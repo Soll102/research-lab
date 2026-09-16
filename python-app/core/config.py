@@ -1,0 +1,58 @@
+"""Cấu hình chung + đường dẫn lưu local cho 1 người dùng."""
+from __future__ import annotations
+import os
+from pathlib import Path
+
+APP_NAME = "NewsReports"
+DEFAULT_MODEL = "nex-agi/nex-n2.5-pro:free"
+OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+
+HN_BASE = "https://hacker-news.firebaseio.com/v0"
+DEVTO_API = "https://dev.to/api/articles"
+GITHUB_SEARCH = "https://api.github.com/search/repositories"
+
+POPULAR_LANGUAGES = ["", "TypeScript", "JavaScript", "Python", "Rust", "Go",
+                     "Java", "C++", "Swift", "Kotlin", "Dart"]
+
+
+def _load_dotenv() -> None:
+    """Nạp file .env siêu nhẹ, không cần cài thêm gói nào.
+
+    Tìm .env ở: thư mục python-app/ (cha của app/) rồi tới thư mục chạy hiện tại.
+    Chỉ set biến chưa có sẵn (ưu tiên biến môi trường hệ thống).
+    """
+    candidates = [
+        Path(__file__).resolve().parent.parent / ".env",
+        Path.cwd() / ".env",
+    ]
+    seen: set[str] = set()
+    for p in candidates:
+        if str(p) in seen or not p.is_file():
+            continue
+        seen.add(str(p))
+        try:
+            # utf-8-sig để chịu được file lưu kiểu có BOM (Notepad/PowerShell)
+            for raw in p.read_text(encoding="utf-8-sig").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k, v = k.strip(), v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+        except Exception:
+            continue
+
+
+_load_dotenv()
+
+
+def data_dir() -> Path:
+    # Ưu tiên %LOCALAPPDATA%/NewsReports, fallback về ./data cạnh source
+    base = os.environ.get("LOCALAPPDATA")
+    if base:
+        p = Path(base) / APP_NAME
+    else:
+        p = Path(__file__).resolve().parent.parent / "data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p

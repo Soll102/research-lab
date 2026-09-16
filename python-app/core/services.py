@@ -1,0 +1,164 @@
+"""Gọi API tin tức + GitHub + OpenRouter. Dùng requests đồng bộ (chạy trong QThread)."""
+from __future__ import annotations
+import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
+import requests
+from . import config
+
+TIMEOUT = 15
+HEADERS_GH = {"Accept": "application/vnd.github+json", "User-Agent": "NewsReports-PySide"}
+
+
+def _hn_item(session: requests.Session, i: int) -> dict | None:
+    """Tải 1 tin HN. Dùng chung Session để tái sử dụng kết nối (nhanh hơn nhiều)."""
+    try:
+        it = session.get(f"{config.HN_BASE}/item/{i}.json", timeout=TIMEOUT).json()
+    except Exception:
+        return None
+    if not it or not it.get("title"):
+        return None
+    ts = it.get("time")
+    return {
+        "id": f"hn-{it.get('id')}",
+        "source": "HackerNews",
+        "title": it.get("title", ""),
+        "url": it.get("url") or f"https://news.ycombinator.com/item?id={it.get('id')}",
+        "points": it.get("score", 0),
+        "comments": it.get("descendants", 0),
+        "author": it.get("by", ""),
+        "published": dt.datetime.fromtimestamp(ts).isoformat() if ts else "",
+        "desc": "",
+    }
+
+
+def fetch_hackernews(kind: str = "top", limit: int = 25) -> list[dict]:
+    endpoint = {"new": "newstories", "best": "beststories"}.get(kind, "topstories")
+    with requests.Session() as s:
+        ids = s.get(f"{config.HN_BASE}/{endpoint}.json", timeout=TIMEOUT).json()[:limit]
+        # Tải song song 10 request/lượt thay vì nối tiếp → nhanh gấp ~5-8 lần
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            items = list(ex.map(lambda i: _hn_item(s, i), ids))
+    return [x for x in items if x]
+
+
+def fetch_devto(per_page: int = 20) -> list[dict]:
+    r = requests.get(f"{config.DEVTO_API}?per_page={per_page}&state=rising", timeout=TIMEOUT)
+    r.raise_for_status()
+    return [{
+        "id": f"devto-{a.get('id')}",
+        "source": "Dev.to",
+        "title": a.get("title", ""),
+        "url": a.get("url", ""),
+        "points": a.get("public_reactions_count", 0),
+        "comments": a.get("comments_count", 0),
+        "author": (a.get("user") or {}).get("name", ""),
+        "published": a.get("published_at", ""),
+        "desc": a.get("description", ""),
+        "tags": a.get("tag_list", []),
+    } for a in r.json()]
+
+
+def _trending_query(range_: str) -> str:
+    """Query riêng cho từng khoảng thời gian.
+
+    Lưu ý: GitHub index số sao chậm ~24-48h với repo mới tạo, nên filter
+    created + stars với cửa sổ 1 ngày luôn trả về rỗng. Tab Ngày dùng
+    pushed (repo phổ biến có commit mới) thay cho created.
+    """
+    today = dt.date.today()
+    if range_ == "daily":
+        since = (today - dt.timedelta(days=1)).isoformat()
+        return f"pushed:>{since} stars:>=50"
+    if range_ == "weekly":
+        since = (today - dt.timedelta(days=7)).isoformat()
+        return f"created:>{since} stars:>50"
+    since = (today - dt.timedelta(days=30)).isoformat()
+    return f"created:>{since} stars:>100"
+
+
+def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25,
+                   token: str = "") -> list[dict]:
+    import os
+    import time as _time
+    q = _trending_query(range_)
+    if language:
+        q += f" language:{language}"
+    headers = dict(HEADERS_GH)
+    token = token or os.environ.get("GITHUB_TOKEN", "")
+    if token:  # có token thì Search API tăng từ 10 lên 30 request/phút
+        headers["Authorization"] = f"Bearer {token}"
+    r = requests.get(config.GITHUB_SEARCH,
+                     params={"q": q, "sort": "stars", "order": "desc", "per_page": per_page},
+                     headers=headers, timeout=TIMEOUT)
+    if r.status_code in (403, 429):
+        wait = ""
+        try:
+            secs = max(0, int(r.headers.get("x-ratelimit-reset", 0)) - int(_time.time()))
+            if secs:
+                wait = f" Thử lại sau khoảng {secs // 60} phút {secs % 60} giây."
+        except Exception:
+            pass
+        raise RuntimeError(
+            "GitHub giới hạn request (10 request/phút nếu không có token). "
+            + wait.strip()
+            + " Thêm GITHUB_TOKEN để tăng lên 30/phút."
+        )
+    r.raise_for_status()
+    out = []
+    for it in r.json().get("items", []):
+        out.append({
+            "id": it.get("id"),
+            "full_name": it.get("full_name", ""),
+            "url": it.get("html_url", ""),
+            "desc": it.get("description") or "",
+            "lang": it.get("language") or "",
+            "stars": it.get("stargazers_count", 0),
+            "forks": it.get("forks_count", 0),
+            "owner": (it.get("owner") or {}).get("login", ""),
+            "avatar": (it.get("owner") or {}).get("avatar_url", ""),
+        })
+    return out
+
+
+def _chat(messages: list[dict], api_key: str, model: str) -> str:
+    if not api_key:
+        raise RuntimeError("Chưa có OpenRouter API key. Vào tab Cài đặt để nhập key.")
+    r = requests.post(config.OPENROUTER_ENDPOINT, timeout=60,
+                      headers={"Content-Type": "application/json",
+                               "Authorization": f"Bearer {api_key}",
+                               "HTTP-Referer": "https://newsreports.local",
+                               "X-Title": "NewsReports PySide"},
+                      json={"model": model, "messages": messages})
+    if r.status_code != 200:
+        raise RuntimeError(f"OpenRouter lỗi {r.status_code}: {r.text[:300]}")
+    j = r.json()
+    try:
+        return j["choices"][0]["message"]["content"]
+    except Exception:
+        raise RuntimeError("AI không trả về nội dung.")
+
+
+def summarize(news: list[dict], repos: list[dict], api_key: str, model: str) -> str:
+    lines = [f"{i+1}. {n['title']}\n   Link: {n['url']}" for i, n in enumerate(news)]
+    lines += [f"{len(news)+i+1}. {r['full_name']} — {r['desc']}\n   Link: {r['url']}"
+              for i, r in enumerate(repos)]
+    return _chat([
+        {"role": "system", "content": "Bạn là trợ lý tin công nghệ tiếng Việt. Tóm tắt ngắn gọn, gạch đầu dòng, nêu điểm chính + vì sao quan trọng với lập trình viên."},
+        {"role": "user", "content": "Tóm tắt các tin sau bằng tiếng Việt:\n\n" + "\n\n".join(lines)},
+    ], api_key, model)
+
+
+def suggest_ideas(news: list[dict], repos: list[dict], api_key: str, model: str) -> str:
+    n = "\n".join(f"{i+1}. {x['title']} ({x['url']})" for i, x in enumerate(news)) or "(chưa chọn tin)"
+    r = "\n".join(f"{i+1}. {x['full_name']} — {x['desc']} [{x['lang']}]" for i, x in enumerate(repos)) or "(chưa chọn repo)"
+    return _chat([
+        {"role": "system", "content": "Bạn là cố vấn sản phẩm. Đề xuất ý tưởng khả thi 2-4 tuần cho dev Việt Nam. Mỗi ý tưởng: tên, vấn đề, giải pháp, tech stack, bước đầu tiên."},
+        {"role": "user", "content": f"Tin tức:\n{n}\n\nRepo trending:\n{r}\n\nGợi ý 5 ý tưởng project/startup mới. Tiếng Việt."},
+    ], api_key, model)
+
+
+def ask(context: str, question: str, api_key: str, model: str) -> str:
+    return _chat([
+        {"role": "system", "content": "Bạn là trợ lý công nghệ, trả lời tiếng Việt, ngắn gọn nhưng đủ sâu."},
+        {"role": "user", "content": f"Ngữ cảnh:\n{context}\n\nCâu hỏi: {question}"},
+    ], api_key, model)
