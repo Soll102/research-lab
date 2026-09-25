@@ -267,9 +267,22 @@ _trend_btns = [b.text() for b in win.pages["trend"].findChildren(_QPB)]
 assert "Tóm tắt" in _trend_btns and "Gợi ý ý tưởng" in _trend_btns, _trend_btns
 ok("Trending có nút Tóm tắt + Gợi ý ý tưởng")
 
-# ---------- 9. (tùy chọn) mạng thật ----------
+# ---------- 9. khôi phục luồng: rút gọn output dài ----------
+print("[9] restore rút gọn")
+storage.get_history = lambda: [
+    {"type": "summary", "input": "Tóm tắt dài", "output": "x" * 5000, "ts": time.time()}]
+_before = win.chat_layout.count()
+win._restore_thread()
+app.processEvents()
+assert win.chat_layout.count() > _before
+assert any("rút gọn" in l.text() for l in win.chat_body.findChildren(QLabel)), \
+    "phải rút gọn bản dài khi khôi phục"
+assert len(win._last_ai_out) == 5000, "hỏi nối mạch vẫn dùng bản đầy đủ"
+ok("restore rút gọn output dài, _last_ai_out giữ bản đầy đủ")
+
+# ---------- 10. (tùy chọn) mạng thật ----------
 if os.environ.get("RUN_LIVE"):
-    print("[9] live network")
+    print("[10] live network")
     from core import services as _s
     for src in ("arxiv", "hf"):
         data = _s.fetch_research(src, "LLM", 5, "Tất cả")

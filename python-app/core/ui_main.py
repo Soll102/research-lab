@@ -1093,7 +1093,10 @@ class MainWindow(QMainWindow):
         timer.setInterval(150)
 
         def flush():
-            label.setText(_fmt_ai(buf["text"]) + " <span style='color:#378ADD'>▌</span>")
+            txt = buf["text"]
+            label.setText(_fmt_ai(txt) + " <span style='color:#378ADD'>▌</span>")
+            # văn bản càng dài thì layout càng tốn → giãn nhịp vẽ để giữ mượt
+            timer.setInterval(250 if len(txt) > 4000 else 150)
             # việc cuộn do _on_chat_range lo (ghim cùng nhịp layout) → không cuộn ở đây
 
         timer.timeout.connect(flush)
@@ -1316,17 +1319,27 @@ class MainWindow(QMainWindow):
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     def _restore_thread(self):
-        """Nạp lại vài lượt gần nhất từ lịch sử vào luồng chat khi mở app."""
+        """Nạp lại vài lượt gần nhất (rút gọn) khi mở app.
+
+        Bản tóm tắt chi tiết có thể dài hàng chục nghìn ký tự — nạp full nhiều lượt
+        sẽ nặng layout và chậm khởi động, nên chỉ hiện phần đầu + ghi chú xem đầy đủ ở Lịch sử.
+        """
         try:
             hist = storage.get_history()
         except Exception:
             return
-        for h in reversed(hist[:8]):  # cũ → mới để đúng thứ tự hội thoại
+        LIMIT, MAXLEN = 4, 1500
+        for h in reversed(hist[:LIMIT]):  # cũ → mới để đúng thứ tự hội thoại
             if h.get("input"):
                 self._add_user_msg(str(h["input"]))
             if h.get("output"):
-                self._add_ai_msg(str(h["output"]))
-        if hist and hist[0].get("output"):  # mới nhất → dùng để hỏi nối mạch
+                out = str(h["output"])
+                if len(out) > MAXLEN:
+                    out = (out[:MAXLEN] +
+                           f"\n\n… (rút gọn khi khôi phục — bản đầy đủ {len(str(h['output'])):,} "
+                           f"ký tự, xem ở nút “Lịch sử”)")
+                self._add_ai_msg(out)
+        if hist and hist[0].get("output"):  # mới nhất → dùng để hỏi nối mạch (giữ nguyên bản đầy đủ)
             self._last_ai_out = str(hist[0]["output"])
 
     # ---------- TRANG CÀI ĐẶT ----------

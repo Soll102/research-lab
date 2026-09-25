@@ -26,7 +26,7 @@ python app.py
 - **Tin tức** (HackerNews + Dev.to): badge nguồn màu, tìm kiếm debounce 300ms, chọn nhiều tin, bookmark (☆)
 - **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi
 - **Papers nghiên cứu**: 4 nguồn free không key — arXiv (mới nhất), HuggingFace Daily Papers (hot trong ngày), Semantic Scholar & OpenAlex (nhiều trích dẫn); tìm theo chủ đề + lọc năm; mở PDF từ thẻ; chọn paper để AI xử lý
-- **AI**: một luồng chat liền mạch (tóm tắt / ý tưởng / hỏi thêm — tin + repo + paper cùng lúc), streaming từng đoạn, hỏi nối mạch, đổi model nhanh trên header, lịch sử dạng ngăn kéo, khôi phục luồng khi mở lại
+- **AI**: một luồng chat liền mạch (tóm tắt **chi tiết, đầy đủ** / ý tưởng / hỏi thêm — tin + repo + paper cùng lúc), streaming từng đoạn có chống giật (gom chunk ~7 lần/giây, ghim đáy cùng nhịp layout), hỏi nối mạch, đổi model nhanh trên header, lịch sử dạng ngăn kéo, khôi phục luồng khi mở lại (rút gọn bản dài)
 - **Đã lưu**: tập hợp tin + paper đã bookmark
 - Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
 
