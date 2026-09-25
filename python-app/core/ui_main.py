@@ -589,6 +589,13 @@ class MainWindow(QMainWindow):
         for label in self._paper_sources:
             self.cbo_psource.addItem(label)
         bar.addWidget(self.cbo_psource)
+        self.cbo_ptopic = QComboBox()
+        self.cbo_ptopic.addItem("Chủ đề gợi ý…")
+        for label in config.RESEARCH_TOPICS:
+            self.cbo_ptopic.addItem(label)
+        self.cbo_ptopic.setToolTip("Chọn chủ đề gợi ý — tự điền vào ô tìm kiếm và tải luôn")
+        self.cbo_ptopic.activated.connect(self._on_topic_pick)
+        bar.addWidget(self.cbo_ptopic)
         self.txt_pquery = QLineEdit()
         self.txt_pquery.setPlaceholderText("Chủ đề… (vd: LLM, RAG, diffusion)")
         self.txt_pquery.returnPressed.connect(lambda: self.load_papers(True))
@@ -610,6 +617,13 @@ class MainWindow(QMainWindow):
         self.papers_scroll, self.papers_layout = self._scroll_with_layout()
         v.addWidget(self.papers_scroll, 1)
         return w
+
+    def _on_topic_pick(self, index: int):
+        label = self.cbo_ptopic.itemText(index)
+        if index <= 0 or label not in config.RESEARCH_TOPICS:
+            return
+        self.txt_pquery.setText(config.RESEARCH_TOPICS[label])
+        self.load_papers(True)
 
     def load_papers(self, force: bool):
         src = self._paper_sources.get(self.cbo_psource.currentText(), "arxiv")

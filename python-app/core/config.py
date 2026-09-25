@@ -27,6 +27,19 @@ OPENALEX_API = "https://api.openalex.org/works"
 HF_PAPERS_SEARCH = "https://huggingface.co/api/papers/search"
 HF_DAILY_PAPERS = "https://huggingface.co/api/daily_papers"
 
+# Chủ đề gợi ý cho ô tìm papers (label -> chuỗi query)
+RESEARCH_TOPICS = {
+    "AI hot nhất": "artificial intelligence LLM transformer",
+    "ML / Machine Learning": "machine learning classification regression",
+    "DL / Deep Learning": "deep learning neural network optimization",
+    "NLP": "natural language processing NLP language model",
+    "LLM / GPT": "large language model LLM reasoning",
+    "AI Agent": "AI agent autonomous tool use",
+    "Diffusion / Video": "diffusion text-to-video generation",
+    "Vision / Multimodal": "vision language multimodal VLM",
+    "RAG / Retrieval": "retrieval augmented generation RAG",
+}
+
 POPULAR_LANGUAGES = ["", "TypeScript", "JavaScript", "Python", "Rust", "Go",
                      "Java", "C++", "Swift", "Kotlin", "Dart"]
 
