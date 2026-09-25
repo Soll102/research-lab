@@ -22,7 +22,7 @@ python app.py
 
 ## Cấu hình AI
 
-Tab **Cài đặt** → dán key từ https://openrouter.ai/keys → Lưu.
+Mục **Cài đặt** trên thanh bên trái → dán key từ https://openrouter.ai/keys → Lưu.
 Model mặc định: `nex-agi/nex-n2.5-pro:free`.
 
 ## Đóng gói .exe

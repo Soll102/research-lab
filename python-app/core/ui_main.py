@@ -1,19 +1,38 @@
-"""Cửa sổ chính PySide6 — nhẹ, đẹp, 1 người dùng."""
+"""Cửa sổ chính PySide6 — layout sidebar + QStackedWidget (thiết kế mới, nhánh design).
+
+Logic tải dữ liệu / cache / AI giữ nguyên như bản cũ, chỉ đổi cấu trúc giao diện:
+- Thanh điều hướng bên trái thay cho tab trên đầu
+- Trang mới "Đã lưu" tập hợp các tin đã bookmark
+- Card tin tức: badge nguồn màu + nút lưu dạng biểu tượng
+"""
 from __future__ import annotations
 import datetime as dt
 import time
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
-    QLabel, QPushButton, QLineEdit, QComboBox, QCheckBox,
-    QScrollArea, QFrame, QTextBrowser, QListWidget, QListWidgetItem,
-    QSplitter, QMessageBox, QStatusBar, QApplication,
-)
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
+    QPushButton, QScrollArea, QSplitter, QStackedWidget, QStatusBar,
+    QTextBrowser, QVBoxLayout, QWidget,
+)
 
 from . import config, storage, services
 from .workers import Worker
+
+SOURCE_COLORS = {
+    "HackerNews": "#EF9F27",
+    "Dev.to": "#97C459",
+    "GitHub": "#85B7EB",
+}
+
+NAV_ITEMS = [
+    ("news", "Tin tức"),
+    ("trend", "Trending"),
+    ("ai", "AI"),
+    ("saved", "Đã lưu"),
+    ("settings", "Cài đặt"),
+]
 
 
 def time_ago(iso: str) -> str:
@@ -36,7 +55,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("NewsReports — Radar công nghệ")
-        self.resize(1150, 760)
+        self.resize(1180, 780)
 
         self.news: list[dict] = []
         self.repos: list[dict] = []
@@ -45,38 +64,88 @@ class MainWindow(QMainWindow):
         self.bookmarks: set = set(storage.get_bookmarks())
         self._workers: list = []
         self.hn_kind = "top"
+        self.trange = "daily"
 
         root = QWidget()
         self.setCentralWidget(root)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(14, 10, 14, 10)
+        layout = QHBoxLayout(root)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._build_sidebar())
 
-        # header
-        head = QHBoxLayout()
-        title = QLabel("<b>NewsReports</b>")
-        title.setTextFormat(Qt.RichText)
-        head.addWidget(title, 1)
-        self.lbl_count = QLabel("")
-        self.lbl_count.setObjectName("meta")
-        head.addWidget(self.lbl_count)
-        btn_refresh = QPushButton("Làm mới")
-        btn_refresh.clicked.connect(lambda: (self.load_news(True), self.load_trending(True)))
-        head.addWidget(btn_refresh)
-        layout.addLayout(head)
-
-        self.tabs = QTabWidget()
-        layout.addWidget(self.tabs, 1)
-        self.tabs.addTab(self._build_news_tab(), "Tin tức")
-        self.tabs.addTab(self._build_trend_tab(), "Trending")
-        self.tabs.addTab(self._build_ai_tab(), "AI")
-        self.tabs.addTab(self._build_settings_tab(), "Cài đặt")
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        builders = {
+            "news": self._build_news_page,
+            "trend": self._build_trend_page,
+            "ai": self._build_ai_page,
+            "saved": self._build_saved_page,
+            "settings": self._build_settings_page,
+        }
+        self.pages: dict[str, QWidget] = {}
+        for key, _label in NAV_ITEMS:
+            page = builders[key]()
+            self.pages[key] = page
+            self.stack.addWidget(page)
 
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("Sẵn sàng.")
+        self.lbl_model = QLabel(f"OpenRouter · {storage.get_model()}")
+        self.lbl_model.setObjectName("statusright")
+        self.statusBar().addPermanentWidget(self.lbl_model)
 
+        self._set_page("news")
         self.load_news(False)
         self.load_trending(False)
         self._refresh_history()
+        self._update_count()
+
+    # ---------- sidebar ----------
+    def _build_sidebar(self) -> QFrame:
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(200)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(12, 16, 12, 12)
+        v.setSpacing(4)
+
+        brand = QLabel("◎ NewsReports")
+        brand.setObjectName("brand")
+        v.addWidget(brand)
+        sub = QLabel("Radar công nghệ")
+        sub.setObjectName("brandsub")
+        v.addWidget(sub)
+        v.addSpacing(14)
+
+        self.nav: dict[str, QPushButton] = {}
+        for key, label in NAV_ITEMS:
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setObjectName("nav")
+            b.clicked.connect(lambda _=False, k=key: self._set_page(k))
+            self.nav[key] = b
+            v.addWidget(b)
+
+        v.addStretch(1)
+        btn_refresh = QPushButton("↻ Làm mới")
+        btn_refresh.setObjectName("refresh")
+        btn_refresh.setToolTip("Tải lại tin tức và trending")
+        btn_refresh.clicked.connect(self.on_refresh_all)
+        v.addWidget(btn_refresh)
+        return side
+
+    def _set_page(self, key: str):
+        self.stack.setCurrentWidget(self.pages[key])
+        for k, b in self.nav.items():
+            active = (k == key)
+            b.setChecked(active)
+            b.setObjectName("nav_active" if active else "nav")
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def on_refresh_all(self):
+        self.load_news(True)
+        self.load_trending(True)
 
     # ---------- helpers ----------
     def _run(self, fn, ok, *args, **kw):
@@ -90,19 +159,56 @@ class MainWindow(QMainWindow):
         return w
 
     def _update_count(self):
-        self.lbl_count.setText(f"Đã chọn {len(self.sel_news) + len(self.sel_repos)} · {len(self.bookmarks)} đã lưu")
+        n = len(self.sel_news) + len(self.sel_repos)
+        if hasattr(self, "lbl_count"):
+            self.lbl_count.setText(f"{n} đã chọn · {len(self.bookmarks)} đã lưu")
+        if hasattr(self, "btn_sum"):
+            self.btn_sum.setText(f"Tóm tắt ({n})" if n else "Tóm tắt đã chọn")
+        if hasattr(self, "nav"):
+            self.nav["saved"].setText(f"Đã lưu · {len(self.bookmarks)}")
         self._render_ai_selected()
 
     def _card(self, selected: bool) -> QFrame:
         f = QFrame()
         f.setObjectName("card_selected" if selected else "card")
-        f.setFrameShape(QFrame.StyledPanel)
         return f
 
-    # ---------- TAB TIN TỨC ----------
-    def _build_news_tab(self) -> QWidget:
+    def _badge(self, source: str) -> QLabel:
+        c = SOURCE_COLORS.get(source, "#8B909A")
+        b = QLabel(f"<span style='color:{c}'>●</span>&nbsp; {source}")
+        b.setObjectName("badge")
+        return b
+
+    def _empty_label(self, text: str) -> QLabel:
+        l = QLabel(text)
+        l.setObjectName("desc")
+        l.setWordWrap(True)
+        return l
+
+    def _scroll_with_layout(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setAlignment(Qt.AlignTop)
+        scroll.setWidget(body)
+        return scroll, lay
+
+    # ---------- TRANG TIN TỨC ----------
+    def _build_news_page(self) -> QWidget:
         w = QWidget()
-        lay = QVBoxLayout(w)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(10)
+
+        head = QHBoxLayout()
+        t = QLabel("Tin tức")
+        t.setObjectName("pagehead")
+        head.addWidget(t, 1)
+        self.lbl_count = QLabel("")
+        self.lbl_count.setObjectName("meta")
+        head.addWidget(self.lbl_count, 0, Qt.AlignVCenter)
+        v.addLayout(head)
 
         bar = QHBoxLayout()
         self.seg_news: dict[str, QPushButton] = {}
@@ -124,19 +230,14 @@ class MainWindow(QMainWindow):
         self._search_timer.timeout.connect(self._render_news)
         self.txt_search.textChanged.connect(lambda _: self._search_timer.start(300))
         bar.addWidget(self.txt_search, 1)
-        btn_sum = QPushButton("Tóm tắt đã chọn")
-        btn_sum.setObjectName("primary")
-        btn_sum.clicked.connect(self.on_summarize)
-        bar.addWidget(btn_sum)
-        lay.addLayout(bar)
+        self.btn_sum = QPushButton("Tóm tắt đã chọn")
+        self.btn_sum.setObjectName("primary")
+        self.btn_sum.clicked.connect(self.on_summarize)
+        bar.addWidget(self.btn_sum)
+        v.addLayout(bar)
 
-        self.news_scroll = QScrollArea()
-        self.news_scroll.setWidgetResizable(True)
-        self.news_body = QWidget()
-        self.news_layout = QVBoxLayout(self.news_body)
-        self.news_layout.setAlignment(Qt.AlignTop)
-        self.news_scroll.setWidget(self.news_body)
-        lay.addWidget(self.news_scroll, 1)
+        self.news_scroll, self.news_layout = self._scroll_with_layout()
+        v.addWidget(self.news_scroll, 1)
         return w
 
     def _set_hn_kind(self, k: str):
@@ -162,7 +263,7 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("Đang tải tin…")
 
-        kind = self.hn_kind  # chốt kind để tránh race khi bấm tab liên tục
+        kind = self.hn_kind  # chốt kind để tránh race khi bấm liên tục
 
         def job():
             hn = services.fetch_hackernews(kind, 25)
@@ -180,6 +281,7 @@ class MainWindow(QMainWindow):
                 return
             self.news = data
             self._render_news()
+            self._render_saved()
             self.statusBar().showMessage(f"Đã tải {len(data)} tin.", 4000)
 
         self._run(job, ok)
@@ -204,6 +306,7 @@ class MainWindow(QMainWindow):
                 return
             self.news = data
             self._render_news()
+            self._render_saved()
 
         self._run(job, ok)
 
@@ -224,41 +327,47 @@ class MainWindow(QMainWindow):
             self.news_layout.itemAt(i).widget().deleteLater()
         items = self._filtered_news()
         if not items:
-            self.news_layout.addWidget(QLabel("Chưa có tin. Bấm “Làm mới”."))
+            self.news_layout.addWidget(self._empty_label("Chưa có tin. Bấm “Làm mới”."))
             return
         for n in items[:80]:
             nid = n["id"]
             card = self._card(nid in self.sel_news)
             lay = QHBoxLayout(card)
+            lay.setContentsMargins(12, 10, 8, 10)
+            lay.setSpacing(10)
             chk = QCheckBox()
             chk.setChecked(nid in self.sel_news)
             chk.setToolTip("Chọn để AI tóm tắt")
             chk.stateChanged.connect(lambda _=0, _id=nid: self._toggle_news(_id))
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
-            t = QLabel(f"<a href='{n['url']}' style='text-decoration:none;color:#ffffff'>{n['title']}</a>")
+            body.setSpacing(2)
+            t = QLabel(f"<a href='{n['url']}' style='text-decoration:none;color:#F2F4F8'>{n['title']}</a>")
             t.setObjectName("title")
             t.setWordWrap(True)
             t.setOpenExternalLinks(True)
+            t.setToolTip("Mở trong trình duyệt")
             body.addWidget(t)
-            meta = QLabel(f"{n['source']} · ▲ {n.get('points',0)} · 💬 {n.get('comments',0)} · {n.get('author','')} · {time_ago(n.get('published',''))}")
+            mrow = QHBoxLayout()
+            mrow.setSpacing(8)
+            mrow.addWidget(self._badge(n["source"]))
+            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} bình luận · "
+                          f"{n.get('author', '')} · {time_ago(n.get('published', ''))}")
             meta.setObjectName("meta")
-            body.addWidget(meta)
+            mrow.addWidget(meta)
+            mrow.addStretch(1)
+            body.addLayout(mrow)
             if n.get("desc"):
                 d = QLabel(n["desc"][:200])
                 d.setObjectName("desc")
                 d.setWordWrap(True)
                 body.addWidget(d)
-            row = QHBoxLayout()
-            b_mark = QPushButton("★ Đã lưu" if nid in self.bookmarks else "☆ Lưu")
-            b_mark.clicked.connect(lambda _=False, _id=nid, _b=b_mark: self._toggle_mark(_id, _b))
-            b_open = QPushButton("Mở link ↗")
-            b_open.clicked.connect(lambda _=False, _u=n["url"]: QDesktopServices.openUrl(QUrl(_u)))
-            row.addWidget(b_mark)
-            row.addWidget(b_open)
-            row.addStretch(1)
-            body.addLayout(row)
             lay.addLayout(body, 1)
+            b_mark = QPushButton("★" if nid in self.bookmarks else "☆")
+            b_mark.setObjectName("iconbtn")
+            b_mark.setToolTip("Bỏ lưu" if nid in self.bookmarks else "Lưu lại")
+            b_mark.clicked.connect(lambda _=False, _id=nid, _b=b_mark: self._toggle_mark(_id, _b))
+            lay.addWidget(b_mark, 0, Qt.AlignTop)
             self.news_layout.addWidget(card)
 
     def _toggle_news(self, nid: str):
@@ -268,42 +377,49 @@ class MainWindow(QMainWindow):
 
     def _toggle_mark(self, nid: str, btn: QPushButton):
         self.bookmarks = set(storage.toggle_bookmark(nid))
-        btn.setText("★ Đã lưu" if nid in self.bookmarks else "☆ Lưu")
+        btn.setText("★" if nid in self.bookmarks else "☆")
+        btn.setToolTip("Bỏ lưu" if nid in self.bookmarks else "Lưu lại")
         self._update_count()
+        self._render_saved()
 
-    # ---------- TAB TRENDING ----------
-    def _build_trend_tab(self) -> QWidget:
+    # ---------- TRANG TRENDING ----------
+    def _build_trend_page(self) -> QWidget:
         w = QWidget()
-        lay = QVBoxLayout(w)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(10)
+
+        t = QLabel("Trending")
+        t.setObjectName("pagehead")
+        v.addWidget(t)
+
         bar = QHBoxLayout()
         self.seg_range: dict[str, QPushButton] = {}
-        for key, label in [("daily", "📅 Ngày"), ("weekly", "📊 Tuần"), ("monthly", "📈 Tháng")]:
+        for key, label in [("daily", "Ngày"), ("weekly", "Tuần"), ("monthly", "Tháng")]:
             b = QPushButton(label)
             b.setCheckable(True)
             b.setObjectName("seg_active" if key == "daily" else "seg")
             b.clicked.connect(lambda _=False, k=key: self._set_range(k))
             self.seg_range[key] = b
             bar.addWidget(b)
-        self.trange = "daily"
         self.cbo_lang = QComboBox()
         self.cbo_lang.addItems(["Mọi ngôn ngữ"] + [x for x in config.POPULAR_LANGUAGES if x])
         self.cbo_lang.currentIndexChanged.connect(lambda _: self.load_trending(True))
         bar.addWidget(self.cbo_lang)
-        btn = QPushButton("💡 Gợi ý ý tưởng")
+        btn = QPushButton("Gợi ý ý tưởng")
         btn.setObjectName("primary")
         btn.clicked.connect(self.on_ideas)
         bar.addWidget(btn)
-        lay.addLayout(bar)
+        bar.addStretch(1)
+        v.addLayout(bar)
+
         hint = QLabel("Ngày: repo phổ biến có cập nhật mới. Tuần/Tháng: repo tạo gần đây nhiều sao nhất.")
-        hint.setObjectName("meta")
-        lay.addWidget(hint)
-        self.trend_scroll = QScrollArea()
-        self.trend_scroll.setWidgetResizable(True)
-        self.trend_body = QWidget()
-        self.trend_layout = QVBoxLayout(self.trend_body)
-        self.trend_layout.setAlignment(Qt.AlignTop)
-        self.trend_scroll.setWidget(self.trend_body)
-        lay.addWidget(self.trend_scroll, 1)
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+        self.trend_scroll, self.trend_layout = self._scroll_with_layout()
+        v.addWidget(self.trend_scroll, 1)
         return w
 
     def _set_range(self, k: str):
@@ -352,36 +468,41 @@ class MainWindow(QMainWindow):
         for i in reversed(range(self.trend_layout.count())):
             self.trend_layout.itemAt(i).widget().deleteLater()
         if not self.repos:
-            self.trend_layout.addWidget(QLabel("Chưa có repo. Bấm “Làm mới”."))
+            self.trend_layout.addWidget(self._empty_label("Chưa có repo. Bấm “Làm mới”."))
             return
         for idx, r in enumerate(self.repos, 1):
             rid = r["id"]
             card = self._card(rid in self.sel_repos)
             lay = QHBoxLayout(card)
+            lay.setContentsMargins(12, 10, 12, 10)
+            lay.setSpacing(10)
             chk = QCheckBox()
             chk.setChecked(rid in self.sel_repos)
+            chk.setToolTip("Chọn để AI gợi ý ý tưởng")
             chk.stateChanged.connect(lambda _=0, _id=rid: self._toggle_repo(_id))
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
-            t = QLabel(f"<a href='{r['url']}' style='text-decoration:none;color:#ffffff'>#{idx} {r['full_name']}</a>")
+            body.setSpacing(2)
+            t = QLabel(f"<a href='{r['url']}' style='text-decoration:none;color:#F2F4F8'>"
+                       f"#{idx} {r['full_name']}</a>")
             t.setObjectName("title")
             t.setOpenExternalLinks(True)
             t.setWordWrap(True)
+            t.setToolTip("Mở trên GitHub")
             body.addWidget(t)
             if r.get("desc"):
                 d = QLabel(r["desc"][:220])
                 d.setObjectName("desc")
                 d.setWordWrap(True)
                 body.addWidget(d)
-            meta = QLabel(f"⭐ {r.get('stars',0):,} · ⑂ {r.get('forks',0):,} · {r.get('lang','?')}")
+            mrow = QHBoxLayout()
+            mrow.setSpacing(8)
+            mrow.addWidget(self._badge("GitHub"))
+            meta = QLabel(f"⭐ {r.get('stars', 0):,} · ⑂ {r.get('forks', 0):,} · {r.get('lang', '?')}")
             meta.setObjectName("meta")
-            body.addWidget(meta)
-            b_open = QPushButton("Mở GitHub ↗")
-            b_open.clicked.connect(lambda _=False, _u=r["url"]: QDesktopServices.openUrl(QUrl(_u)))
-            row = QHBoxLayout()
-            row.addWidget(b_open)
-            row.addStretch(1)
-            body.addLayout(row)
+            mrow.addWidget(meta)
+            mrow.addStretch(1)
+            body.addLayout(mrow)
             lay.addLayout(body, 1)
             self.trend_layout.addWidget(card)
 
@@ -390,22 +511,111 @@ class MainWindow(QMainWindow):
         self._update_count()
         self._render_trending()
 
-    # ---------- TAB AI ----------
-    def _build_ai_tab(self) -> QWidget:
+    # ---------- TRANG ĐÃ LƯU ----------
+    def _build_saved_page(self) -> QWidget:
         w = QWidget()
-        lay = QHBoxLayout(w)
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(10)
+
+        head = QHBoxLayout()
+        t = QLabel("Đã lưu")
+        t.setObjectName("pagehead")
+        head.addWidget(t, 1)
+        b = QPushButton("↻ Làm mới")
+        b.setToolTip("Tải lại dữ liệu rồi hiển thị lại danh sách")
+        b.clicked.connect(self.on_refresh_all)
+        head.addWidget(b, 0, Qt.AlignVCenter)
+        v.addLayout(head)
+
+        hint = QLabel("Các tin bạn lưu (☆ trên card) sẽ tập hợp ở đây. "
+                      "Danh sách lấy từ dữ liệu đã tải trong phiên — bấm “Làm mới” nếu thiếu.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+        self.saved_scroll, self.saved_layout = self._scroll_with_layout()
+        v.addWidget(self.saved_scroll, 1)
+        return w
+
+    def _render_saved(self):
+        if not hasattr(self, "saved_layout"):
+            return
+        for i in reversed(range(self.saved_layout.count())):
+            self.saved_layout.itemAt(i).widget().deleteLater()
+        items = [n for n in self.news if n.get("id") in self.bookmarks]
+        if not items:
+            self.saved_layout.addWidget(self._empty_label("Chưa lưu mục nào. Bấm ☆ trên một tin để lưu lại."))
+            return
+        for n in items:
+            nid = n["id"]
+            card = self._card(False)
+            lay = QHBoxLayout(card)
+            lay.setContentsMargins(12, 10, 8, 10)
+            lay.setSpacing(10)
+            body = QVBoxLayout()
+            body.setSpacing(2)
+            t = QLabel(f"<a href='{n['url']}' style='text-decoration:none;color:#F2F4F8'>{n['title']}</a>")
+            t.setObjectName("title")
+            t.setWordWrap(True)
+            t.setOpenExternalLinks(True)
+            t.setToolTip("Mở trong trình duyệt")
+            body.addWidget(t)
+            mrow = QHBoxLayout()
+            mrow.setSpacing(8)
+            mrow.addWidget(self._badge(n["source"]))
+            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} bình luận · "
+                          f"{time_ago(n.get('published', ''))}")
+            meta.setObjectName("meta")
+            mrow.addWidget(meta)
+            mrow.addStretch(1)
+            body.addLayout(mrow)
+            if n.get("desc"):
+                d = QLabel(n["desc"][:200])
+                d.setObjectName("desc")
+                d.setWordWrap(True)
+                body.addWidget(d)
+            lay.addLayout(body, 1)
+            b = QPushButton("★")
+            b.setObjectName("iconbtn")
+            b.setToolTip("Bỏ lưu")
+            b.clicked.connect(lambda _=False, _id=nid: self._unmark(_id))
+            lay.addWidget(b, 0, Qt.AlignTop)
+            self.saved_layout.addWidget(card)
+
+    def _unmark(self, nid: str):
+        self.bookmarks = set(storage.toggle_bookmark(nid))
+        self._update_count()
+        self._render_saved()
+        self._render_news()
+
+    # ---------- TRANG AI ----------
+    def _build_ai_page(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(10)
+
+        t = QLabel("AI")
+        t.setObjectName("pagehead")
+        v.addWidget(t)
+
         split = QSplitter(Qt.Horizontal)
 
         left = QWidget()
         ll = QVBoxLayout(left)
-        ll.addWidget(QLabel("<b>📌 Đã chọn</b>"))
+        ll.setContentsMargins(0, 0, 10, 0)
+        ll.setSpacing(8)
+        h1 = QLabel("Đã chọn")
+        h1.setObjectName("sectionhead")
+        ll.addWidget(h1)
         self.ai_list = QListWidget()
         ll.addWidget(self.ai_list, 1)
         row = QHBoxLayout()
-        b1 = QPushButton("✨ Tóm tắt")
+        b1 = QPushButton("Tóm tắt")
         b1.setObjectName("primary")
         b1.clicked.connect(self.on_summarize)
-        b2 = QPushButton("💡 Ý tưởng")
+        b2 = QPushButton("Ý tưởng")
         b2.clicked.connect(self.on_ideas)
         row.addWidget(b1)
         row.addWidget(b2)
@@ -414,7 +624,9 @@ class MainWindow(QMainWindow):
         self.txt_chat.setPlaceholderText("Hỏi thêm… (Enter để gửi)")
         self.txt_chat.returnPressed.connect(self.on_chat)
         ll.addWidget(self.txt_chat)
-        ll.addWidget(QLabel("<b>🕘 Lịch sử</b>"))
+        h2 = QLabel("Lịch sử")
+        h2.setObjectName("sectionhead")
+        ll.addWidget(h2)
         self.hist_list = QListWidget()
         self.hist_list.itemClicked.connect(self._load_history_item)
         ll.addWidget(self.hist_list, 1)
@@ -425,20 +637,24 @@ class MainWindow(QMainWindow):
 
         right = QWidget()
         rl = QVBoxLayout(right)
-        rl.addWidget(QLabel("<b>🤖 Kết quả AI</b>"))
+        rl.setContentsMargins(10, 0, 0, 0)
+        rl.setSpacing(8)
+        h3 = QLabel("Kết quả AI")
+        h3.setObjectName("sectionhead")
+        rl.addWidget(h3)
         self.txt_out = QTextBrowser()
         self.txt_out.setObjectName("output")
         self.txt_out.setOpenExternalLinks(True)
         rl.addWidget(self.txt_out, 1)
         row2 = QHBoxLayout()
-        b_copy = QPushButton("📋 Copy")
+        b_copy = QPushButton("Copy")
         b_copy.clicked.connect(lambda: QApplication.clipboard().setText(self.txt_out.toPlainText()))
         row2.addWidget(b_copy)
         row2.addStretch(1)
         rl.addLayout(row2)
         split.addWidget(right)
         split.setSizes([380, 700])
-        lay.addWidget(split)
+        v.addWidget(split, 1)
         return w
 
     def _chosen(self):
@@ -461,7 +677,7 @@ class MainWindow(QMainWindow):
         self.hist_list.clear()
         self._hist_cache = storage.get_history()
         for h in self._hist_cache:
-            QListWidgetItem(f"[{h.get('type')}] {h.get('input','')[:80]}", self.hist_list)
+            QListWidgetItem(f"[{h.get('type')}] {h.get('input', '')[:80]}", self.hist_list)
 
     def _load_history_item(self, item: QListWidgetItem):
         idx = self.hist_list.row(item)
@@ -477,13 +693,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "AI", "Tick chọn ít nhất 1 tin hoặc 1 repo trước.")
             return
         key, model = self._creds()
-        self.tabs.setCurrentIndex(2)
+        self._set_page("ai")
         self.txt_out.setPlainText("AI đang tóm tắt…")
         self.statusBar().showMessage("AI đang tóm tắt…")
 
         def ok(out):
             self.txt_out.setPlainText(out)
-            storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n)+len(r)} mục",
+            storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r)} mục",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
             self.statusBar().showMessage("Xong.", 4000)
@@ -493,7 +709,7 @@ class MainWindow(QMainWindow):
     def on_ideas(self):
         n, r = self._chosen()
         key, model = self._creds()
-        self.tabs.setCurrentIndex(2)
+        self._set_page("ai")
         self.txt_out.setPlainText("AI đang nghĩ ý tưởng…")
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
@@ -524,47 +740,77 @@ class MainWindow(QMainWindow):
 
         self._run(services.ask, ok, ctx or "Tin công nghệ tổng hợp", q, key, model)
 
-    # ---------- TAB CÀI ĐẶT ----------
-    def _build_settings_tab(self) -> QWidget:
+    # ---------- TRANG CÀI ĐẶT ----------
+    def _build_settings_page(self) -> QWidget:
         w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setAlignment(Qt.AlignTop)
-        lay.addWidget(QLabel("<b>⚙ Cài đặt OpenRouter</b>"))
-        lay.addWidget(QLabel("API Key (chỉ lưu trên máy bạn):"))
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(8)
+        v.setAlignment(Qt.AlignTop)
+
+        t = QLabel("Cài đặt")
+        t.setObjectName("pagehead")
+        v.addWidget(t)
+        v.addSpacing(6)
+
+        h1 = QLabel("OpenRouter")
+        h1.setObjectName("sectionhead")
+        v.addWidget(h1)
+        l1 = QLabel("API Key (chỉ lưu trên máy bạn):")
+        l1.setObjectName("meta")
+        v.addWidget(l1)
         self.txt_key = QLineEdit()
         self.txt_key.setEchoMode(QLineEdit.Password)
         self.txt_key.setText(storage.get_api_key())
         self.txt_key.setPlaceholderText("sk-or-v1-...")
-        lay.addWidget(self.txt_key)
-        lay.addWidget(QLabel("Model:"))
+        v.addWidget(self.txt_key)
+        l2 = QLabel("Model:")
+        l2.setObjectName("meta")
+        v.addWidget(l2)
         self.txt_model = QLineEdit()
         self.txt_model.setText(storage.get_model())
-        lay.addWidget(self.txt_model)
-        lay.addWidget(QLabel("GitHub Token (không bắt buộc — chỉ khi bị rate limit):"))
+        v.addWidget(self.txt_model)
+
+        v.addSpacing(8)
+        h2 = QLabel("GitHub")
+        h2.setObjectName("sectionhead")
+        v.addWidget(h2)
+        l3 = QLabel("Token (không bắt buộc — chỉ khi bị rate limit):")
+        l3.setObjectName("meta")
+        v.addWidget(l3)
         self.txt_gh = QLineEdit()
         self.txt_gh.setEchoMode(QLineEdit.Password)
         self.txt_gh.setText(storage.get_github_token())
         self.txt_gh.setPlaceholderText("ghp_... (lấy tại github.com/settings/tokens)")
-        lay.addWidget(self.txt_gh)
-        b = QPushButton("💾 Lưu")
+        v.addWidget(self.txt_gh)
+
+        v.addSpacing(8)
+        b = QPushButton("Lưu")
         b.setObjectName("primary")
         b.clicked.connect(self._save_settings)
-        lay.addWidget(b)
+        v.addWidget(b)
         self.lbl_saved = QLabel("")
-        lay.addWidget(self.lbl_saved)
-        hint = QLabel("1. Lấy key miễn phí tại openrouter.ai/keys<br>2. Dán vào ô trên → Lưu (hoặc điền vào file <b>.env</b> cạnh app.py).<br>3. Model mặc định: <b>nex-agi/nex-n2.5-pro:free</b><br>4. Giá trị đã Lưu trong app sẽ ưu tiên hơn .env.")
+        self.lbl_saved.setObjectName("ok")
+        v.addWidget(self.lbl_saved)
+
+        hint = QLabel("1. Lấy key miễn phí tại openrouter.ai/keys<br>"
+                      "2. Dán vào ô trên → Lưu (hoặc điền vào file <b>.env</b> cạnh app.py).<br>"
+                      "3. Model mặc định: <b>nex-agi/nex-n2.5-pro:free</b><br>"
+                      "4. Giá trị đã Lưu trong app sẽ ưu tiên hơn .env.")
         hint.setTextFormat(Qt.RichText)
         hint.setOpenExternalLinks(True)
-        hint.setObjectName("meta")
-        lay.addWidget(hint)
-        lay.addStretch(1)
+        hint.setObjectName("hint")
+        v.addWidget(hint)
+        v.addStretch(1)
         return w
 
     def _save_settings(self):
         storage.set_setting("openrouter_key", self.txt_key.text().strip())
-        storage.set_setting("openrouter_model", self.txt_model.text().strip() or config.DEFAULT_MODEL)
+        model = self.txt_model.text().strip() or config.DEFAULT_MODEL
+        storage.set_setting("openrouter_model", model)
         storage.set_setting("github_token", self.txt_gh.text().strip())
         import os as _os
         _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # áp dụng ngay, khỏi restart
-        self.lbl_saved.setText("Đã lưu! ✅")
+        self.lbl_model.setText(f"OpenRouter · {model}")
+        self.lbl_saved.setText("Đã lưu!")
         self.statusBar().showMessage("Đã lưu cài đặt.", 3000)
