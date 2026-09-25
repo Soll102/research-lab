@@ -25,7 +25,8 @@ python app.py
 
 - **Tin tức** (HackerNews + Dev.to): badge nguồn màu, tìm kiếm debounce 300ms, chọn nhiều tin, bookmark (☆)
 - **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi
-- **AI**: một luồng chat liền mạch (tóm tắt / ý tưởng / hỏi thêm), streaming từng đoạn, hỏi nối mạch, đổi model nhanh trên header, lịch sử dạng ngăn kéo, khôi phục luồng khi mở lại
+- **Papers nghiên cứu**: 4 nguồn free không key — arXiv (mới nhất), HuggingFace Daily Papers (hot trong ngày), Semantic Scholar & OpenAlex (nhiều trích dẫn); tìm theo chủ đề + lọc năm; mở PDF từ thẻ; chọn paper để AI xử lý
+- **AI**: một luồng chat liền mạch (tóm tắt / ý tưởng / hỏi thêm — tin + repo + paper cùng lúc), streaming từng đoạn, hỏi nối mạch, đổi model nhanh trên header, lịch sử dạng ngăn kéo, khôi phục luồng khi mở lại
 - **Đã lưu**: tập hợp tin đã bookmark
 - Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
 
@@ -43,4 +44,4 @@ python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --name New
 
 Dữ liệu lưu local tại `%LOCALAPPDATA%\NewsReports\store.json`.
 
-**Lưu ý cache**: `store.json` dùng chung cho mọi bản NewsReports trên máy (các biến thể khác cũng ghi vào đây). Cache của bản này dùng tiền tố riêng (`news_`, `trend_v4_`) và mọi giá trị đọc ra đều được ép kiểu an toàn — nhưng nếu bạn phát triển biến thể khác, hãy dùng tiền tố cache riêng để tránh xung đột schema.
+**Lưu ý cache**: `store.json` dùng chung cho mọi bản NewsReports trên máy (các biến thể khác cũng ghi vào đây). Cache của bản này dùng tiền tố riêng (`news_`, `trend_v4_`, `papers_v2_`) và mọi giá trị đọc ra đều được ép kiểu an toàn — nhưng nếu bạn phát triển biến thể khác, hãy dùng tiền tố cache riêng để tránh xung đột schema.
