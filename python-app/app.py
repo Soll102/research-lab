@@ -1,6 +1,7 @@
 """Entry point — chạy: python app.py"""
 import sys
 from pathlib import Path
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -12,6 +13,9 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("NewsReports")
     app.setOrganizationName("NewsReports")
+    icon = Path(__file__).resolve().parent / "app.ico"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     qss = Path(__file__).resolve().parent / "core" / "theme.qss"
     if qss.exists():
         app.setStyleSheet(qss.read_text(encoding="utf-8"))

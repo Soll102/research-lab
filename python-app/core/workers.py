@@ -18,3 +18,30 @@ class Worker(QThread):
             self.done.emit(self._fn(*self._args, **self._kwargs))
         except Exception as e:  # noqa: BLE001
             self.failed.emit(str(e))
+
+
+class StreamWorker(QThread):
+    """Chạy một generator phát text tích lũy (streaming từ AI).
+
+    gen_factory(*args, **kwargs) phải trả về generator yield str;
+    mỗi yield là toàn bộ nội dung tính đến thời điểm đó.
+    """
+    chunk = Signal(str)
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, gen_factory, *args, **kwargs):
+        super().__init__()
+        self._gen = gen_factory
+        self._args = args
+        self._kwargs = kwargs
+
+    def run(self):
+        try:
+            final = ""
+            for partial in self._gen(*self._args, **self._kwargs):
+                final = partial
+                self.chunk.emit(partial)
+            self.done.emit(final)
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(str(e))

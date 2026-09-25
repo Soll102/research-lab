@@ -2,6 +2,7 @@
 from __future__ import annotations
 import datetime as dt
 import html
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -190,7 +191,7 @@ def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25
 
 def _chat(messages: list[dict], api_key: str, model: str) -> str:
     if not api_key:
-        raise RuntimeError("Chưa có OpenRouter API key. Vào tab Cài đặt để nhập key.")
+        raise RuntimeError("Chưa có OpenRouter API key. Vào mục Cài đặt để nhập key.")
     r = requests.post(config.OPENROUTER_ENDPOINT, timeout=60,
                       headers={"Content-Type": "application/json",
                                "Authorization": f"Bearer {api_key}",
@@ -206,27 +207,87 @@ def _chat(messages: list[dict], api_key: str, model: str) -> str:
         raise RuntimeError("AI không trả về nội dung.")
 
 
-def summarize(news: list[dict], repos: list[dict], api_key: str, model: str) -> str:
-    lines = [f"{i+1}. {n['title']}\n   Link: {n['url']}" for i, n in enumerate(news)]
-    lines += [f"{len(news)+i+1}. {r['full_name']} — {r['desc']}\n   Link: {r['url']}"
+def _chat_stream(messages: list[dict], api_key: str, model: str):
+    """Generator stream SSE từ OpenRouter — yield text tích lũy từng bước.
+
+    Dùng cho UI hiển thị AI trả lời dần dần. Lỗi → raise (worker bắt).
+    """
+    if not api_key:
+        raise RuntimeError("Chưa có OpenRouter API key. Vào mục Cài đặt để nhập key.")
+    r = requests.post(config.OPENROUTER_ENDPOINT, timeout=(15, 180),
+                      headers={"Content-Type": "application/json",
+                               "Authorization": f"Bearer {api_key}",
+                               "HTTP-Referer": "https://newsreports.local",
+                               "X-Title": "NewsReports PySide"},
+                      json={"model": model, "messages": messages, "stream": True},
+                      stream=True)
+    if r.status_code != 200:
+        raise RuntimeError(f"OpenRouter lỗi {r.status_code}: {r.text[:300]}")
+    acc = ""
+    for raw in r.iter_lines(decode_unicode=True):
+        if not raw or not raw.startswith("data:"):
+            continue
+        data = raw[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            j = json.loads(data)
+            delta = (j.get("choices") or [{}])[0].get("delta") or {}
+            piece = delta.get("content") or ""
+        except Exception:
+            continue
+        if piece:
+            acc += piece
+            yield acc
+    if not acc.strip():
+        raise RuntimeError("AI không trả về nội dung.")
+
+
+def _summarize_msgs(news: list[dict], repos: list[dict]) -> list[dict]:
+    lines = [f"{i + 1}. {n['title']}\n   Link: {n['url']}" for i, n in enumerate(news)]
+    lines += [f"{len(news) + i + 1}. {r['full_name']} — {r['desc']}\n   Link: {r['url']}"
               for i, r in enumerate(repos)]
-    return _chat([
+    return [
         {"role": "system", "content": "Bạn là trợ lý tin công nghệ tiếng Việt. Tóm tắt ngắn gọn, gạch đầu dòng, nêu điểm chính + vì sao quan trọng với lập trình viên."},
         {"role": "user", "content": "Tóm tắt các tin sau bằng tiếng Việt:\n\n" + "\n\n".join(lines)},
-    ], api_key, model)
+    ]
+
+
+def _ideas_msgs(news: list[dict], repos: list[dict]) -> list[dict]:
+    n = "\n".join(f"{i + 1}. {x['title']} ({x['url']})" for i, x in enumerate(news)) or "(chưa chọn tin)"
+    r = "\n".join(f"{i + 1}. {x['full_name']} — {x['desc']} [{x['lang']}]" for i, x in enumerate(repos)) or "(chưa chọn repo)"
+    return [
+        {"role": "system", "content": "Bạn là cố vấn sản phẩm. Đề xuất ý tưởng khả thi 2-4 tuần cho dev Việt Nam. Mỗi ý tưởng: tên, vấn đề, giải pháp, tech stack, bước đầu tiên."},
+        {"role": "user", "content": f"Tin tức:\n{n}\n\nRepo trending:\n{r}\n\nGợi ý 5 ý tưởng project/startup mới. Tiếng Việt."},
+    ]
+
+
+def _ask_msgs(context: str, question: str) -> list[dict]:
+    return [
+        {"role": "system", "content": "Bạn là trợ lý công nghệ, trả lời tiếng Việt, ngắn gọn nhưng đủ sâu."},
+        {"role": "user", "content": f"Ngữ cảnh:\n{context}\n\nCâu hỏi: {question}"},
+    ]
+
+
+def summarize(news: list[dict], repos: list[dict], api_key: str, model: str) -> str:
+    return _chat(_summarize_msgs(news, repos), api_key, model)
+
+
+def summarize_stream(news: list[dict], repos: list[dict], api_key: str, model: str):
+    return _chat_stream(_summarize_msgs(news, repos), api_key, model)
 
 
 def suggest_ideas(news: list[dict], repos: list[dict], api_key: str, model: str) -> str:
-    n = "\n".join(f"{i+1}. {x['title']} ({x['url']})" for i, x in enumerate(news)) or "(chưa chọn tin)"
-    r = "\n".join(f"{i+1}. {x['full_name']} — {x['desc']} [{x['lang']}]" for i, x in enumerate(repos)) or "(chưa chọn repo)"
-    return _chat([
-        {"role": "system", "content": "Bạn là cố vấn sản phẩm. Đề xuất ý tưởng khả thi 2-4 tuần cho dev Việt Nam. Mỗi ý tưởng: tên, vấn đề, giải pháp, tech stack, bước đầu tiên."},
-        {"role": "user", "content": f"Tin tức:\n{n}\n\nRepo trending:\n{r}\n\nGợi ý 5 ý tưởng project/startup mới. Tiếng Việt."},
-    ], api_key, model)
+    return _chat(_ideas_msgs(news, repos), api_key, model)
+
+
+def suggest_ideas_stream(news: list[dict], repos: list[dict], api_key: str, model: str):
+    return _chat_stream(_ideas_msgs(news, repos), api_key, model)
 
 
 def ask(context: str, question: str, api_key: str, model: str) -> str:
-    return _chat([
-        {"role": "system", "content": "Bạn là trợ lý công nghệ, trả lời tiếng Việt, ngắn gọn nhưng đủ sâu."},
-        {"role": "user", "content": f"Ngữ cảnh:\n{context}\n\nCâu hỏi: {question}"},
-    ], api_key, model)
+    return _chat(_ask_msgs(context, question), api_key, model)
+
+
+def ask_stream(context: str, question: str, api_key: str, model: str):
+    return _chat_stream(_ask_msgs(context, question), api_key, model)

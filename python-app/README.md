@@ -29,7 +29,7 @@ Model mặc định: `nex-agi/nex-n2.5-pro:free`.
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --noconfirm --onefile --windowed --name NewsReports app.py
+python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --name NewsReports app.py
 ```
 
 Dữ liệu lưu local tại `%LOCALAPPDATA%\NewsReports\store.json`.

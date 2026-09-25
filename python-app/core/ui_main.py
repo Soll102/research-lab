@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import config, storage, services
-from .workers import Worker
+from .workers import Worker, StreamWorker
 
 SOURCE_COLORS = {
     "HackerNews": "#EF9F27",
@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         self.load_news(False)
         self.load_trending(False)
         self._refresh_history()
+        self._restore_thread()
         self._update_count()
 
     # ---------- sidebar ----------
@@ -173,6 +174,18 @@ class MainWindow(QMainWindow):
         w.done.connect(ok)
         w.failed.connect(lambda e: self.statusBar().showMessage(f"Lỗi: {e}", 6000))
         w.failed.connect(lambda e: QMessageBox.warning(self, "Lỗi", e))
+        self._workers.append(w)
+        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        w.start()
+        return w
+
+    def _run_stream(self, gen_fn, done, on_chunk, *args, **kw):
+        """Chạy StreamWorker: on_chunk(part) khi AI trả lời dần, done(out) khi xong."""
+        w = StreamWorker(gen_fn, *args, **kw)
+        w.done.connect(done)
+        if on_chunk:
+            w.chunk.connect(on_chunk)
+        w.failed.connect(lambda e: self.statusBar().showMessage(f"Lỗi: {e}", 6000))
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
@@ -884,7 +897,11 @@ class MainWindow(QMainWindow):
         pending = self._add_ai_msg("AI đang tóm tắt…")
         self.statusBar().showMessage("AI đang tóm tắt…")
 
-        def ok(out):
+        def chunk(part):
+            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
+            self._scroll_chat_bottom()
+
+        def done(out):
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r)} mục",
@@ -893,7 +910,7 @@ class MainWindow(QMainWindow):
             self._scroll_chat_bottom()
             self.statusBar().showMessage("Xong.", 4000)
 
-        w = self._run(services.summarize, ok, n, r, key, model)
+        w = self._run_stream(services.summarize_stream, done, chunk, n, r, key, model)
         w.failed.connect(lambda e, p=pending: p.setText(
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
@@ -905,7 +922,11 @@ class MainWindow(QMainWindow):
         pending = self._add_ai_msg("AI đang nghĩ ý tưởng…")
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
-        def ok(out):
+        def chunk(part):
+            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
+            self._scroll_chat_bottom()
+
+        def done(out):
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo",
@@ -914,7 +935,7 @@ class MainWindow(QMainWindow):
             self._scroll_chat_bottom()
             self.statusBar().showMessage("Xong.", 4000)
 
-        w = self._run(services.suggest_ideas, ok, n, r, key, model)
+        w = self._run_stream(services.suggest_ideas_stream, done, chunk, n, r, key, model)
         w.failed.connect(lambda e, p=pending: p.setText(
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
@@ -933,16 +954,34 @@ class MainWindow(QMainWindow):
         if self._last_ai_out:  # hỏi nối mạch: kèm lượt trả lời gần nhất
             ctx += "\n\nTrả lời gần nhất của AI (để hỏi nối mạch):\n" + self._last_ai_out[-1500:]
 
-        def ok(out):
+        def chunk(part):
+            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
+            self._scroll_chat_bottom()
+
+        def done(out):
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "chat", "input": q, "output": out, "ts": time.time()})
             self._refresh_history()
             self._scroll_chat_bottom()
 
-        w = self._run(services.ask, ok, ctx, q, key, model)
+        w = self._run_stream(services.ask_stream, done, chunk, ctx, q, key, model)
         w.failed.connect(lambda e, p=pending: p.setText(
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
+
+    def _restore_thread(self):
+        """Nạp lại vài lượt gần nhất từ lịch sử vào luồng chat khi mở app."""
+        try:
+            hist = storage.get_history()
+        except Exception:
+            return
+        for h in reversed(hist[:8]):  # cũ → mới để đúng thứ tự hội thoại
+            if h.get("input"):
+                self._add_user_msg(str(h["input"]))
+            if h.get("output"):
+                self._add_ai_msg(str(h["output"]))
+        if hist and hist[0].get("output"):  # mới nhất → dùng để hỏi nối mạch
+            self._last_ai_out = str(hist[0]["output"])
 
     # ---------- TRANG CÀI ĐẶT ----------
     def _build_settings_page(self) -> QWidget:
