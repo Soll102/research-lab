@@ -1061,6 +1061,34 @@ class MainWindow(QMainWindow):
         sb = self.chat_scroll.verticalScrollBar()
         return sb.maximum() - sb.value() <= 32
 
+    def _throttled_stream(self, label):
+        """Gom chunk streaming và chỉ vẽ tối đa ~8 lần/giây — chống giật khi AI chảy từng chữ.
+
+        Trả về (on_chunk, stop): on_chunk nhận text tích lũy; stop() dừng timer khi xong.
+        """
+        buf = {"text": ""}
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(120)
+
+        def flush():
+            stick = self._near_bottom()
+            label.setText(_fmt_ai(buf["text"]) + " <span style='color:#378ADD'>▌</span>")
+            self._scroll_chat_bottom(force=stick)
+
+        timer.timeout.connect(flush)
+
+        def on_chunk(part):
+            buf["text"] = part
+            if not timer.isActive():
+                timer.start()
+
+        def stop():
+            timer.stop()
+            timer.deleteLater()
+
+        return on_chunk, stop
+
     def _scroll_chat_bottom(self, force: bool = True):
         sb = self.chat_scroll.verticalScrollBar()
 
@@ -1201,12 +1229,10 @@ class MainWindow(QMainWindow):
         pending = self._add_ai_msg("AI đang tóm tắt…")
         self.statusBar().showMessage("AI đang tóm tắt…")
 
-        def chunk(part):
-            stick = self._near_bottom()
-            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom(force=stick)
+        chunk, stop_stream = self._throttled_stream(pending)
 
         def done(out):
+            stop_stream()
             stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
@@ -1228,12 +1254,10 @@ class MainWindow(QMainWindow):
         pending = self._add_ai_msg("AI đang nghĩ ý tưởng…")
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
-        def chunk(part):
-            stick = self._near_bottom()
-            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom(force=stick)
+        chunk, stop_stream = self._throttled_stream(pending)
 
         def done(out):
+            stop_stream()
             stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
@@ -1262,12 +1286,10 @@ class MainWindow(QMainWindow):
         if self._last_ai_out:  # hỏi nối mạch: kèm lượt trả lời gần nhất
             ctx += "\n\nTrả lời gần nhất của AI (để hỏi nối mạch):\n" + self._last_ai_out[-1500:]
 
-        def chunk(part):
-            stick = self._near_bottom()
-            pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom(force=stick)
+        chunk, stop_stream = self._throttled_stream(pending)
 
         def done(out):
+            stop_stream()
             stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out

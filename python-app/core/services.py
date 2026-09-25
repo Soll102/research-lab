@@ -552,8 +552,13 @@ def _summarize_msgs(news: list, repos: list, papers: list = ()) -> list[dict]:
         lines += [f"{base + i + 1}. [paper] {p['title']} — {(p.get('abstract') or '')[:200]}\n   Link: {p['url']}"
                   for i, p in enumerate(papers)]
     return [
-        {"role": "system", "content": "Bạn là trợ lý tin công nghệ tiếng Việt. Tóm tắt ngắn gọn, gạch đầu dòng, nêu điểm chính + vì sao quan trọng với lập trình viên."},
-        {"role": "user", "content": "Tóm tắt các tin/repo/paper sau bằng tiếng Việt:\n\n" + "\n\n".join(lines)},
+        {"role": "system", "content": (
+            "Bạn là trợ lý tin công nghệ tiếng Việt. Hãy TÓM TẮT CHI TIẾT VÀ ĐẦY ĐỦ — "
+            "KHÔNG tóm tắt ngắn gọn. Với mỗi mục hãy nêu: bối cảnh, nội dung chính, "
+            "số liệu/chi tiết đáng chú ý, điểm mạnh và hạn chế nếu có, và vì sao nó quan trọng "
+            "với lập trình viên. Trình bày Markdown rõ ràng, có tiêu đề cho từng mục, "
+            "viết tiếng Việt có dấu đầy đủ.")},
+        {"role": "user", "content": "Tóm tắt chi tiết (đầy đủ ý, không viết ngắn) các mục sau bằng tiếng Việt:\n\n" + "\n\n".join(lines)},
     ]
 
 

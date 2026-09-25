@@ -230,9 +230,28 @@ finally:
 assert got == VI, f"mojibake tiếng Việt: {got!r}"
 ok("SSE UTF-8 sạch dù byte bị cắt giữa ký tự (bug latin-1 của iter_lines)")
 
-# ---------- 7. (tùy chọn) mạng thật ----------
+# ---------- 7. throttle streaming: gom chunk, không vẽ mỗi chunk ----------
+print("[7] throttle streaming")
+from PySide6.QtWidgets import QLabel
+
+_lbl = QLabel("chờ")
+_lbl.setObjectName("msgtext")
+chunk, stop_stream = win._throttled_stream(_lbl)
+for i in range(60):  # 60 chunk bắn liên tiếp trong vài ms
+    chunk(f"**phần {i}**")
+app.processEvents()
+assert _lbl.text() == "chờ", "phải gom chunk lại, không vẽ ngay từng cái"
+_t0 = time.time()
+while time.time() - _t0 < 0.6:
+    app.processEvents()
+    time.sleep(0.01)
+assert "phần 59" in _lbl.text(), _lbl.text()
+stop_stream()
+ok("60 chunk dồn trong 1 tick vẽ, nội dung là bản mới nhất")
+
+# ---------- 8. (tùy chọn) mạng thật ----------
 if os.environ.get("RUN_LIVE"):
-    print("[7] live network")
+    print("[8] live network")
     from core import services as _s
     for src in ("arxiv", "hf"):
         data = _s.fetch_research(src, "LLM", 5, "Tất cả")
