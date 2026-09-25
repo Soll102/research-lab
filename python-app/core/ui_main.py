@@ -230,6 +230,16 @@ class MainWindow(QMainWindow):
         l.setWordWrap(True)
         return l
 
+    def _clear_layout(self, lay):
+        """Gỡ mọi item khỏi layout ngay (takeAt) + hẹn giờ hủy widget.
+        deleteLater đơn thuần để lại zombie item trong layout cho đến khi
+        event loop xử lý xong — gây đếm/hiển thị sai khi re-render nhanh."""
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w:
+                w.deleteLater()
+
     def _scroll_with_layout(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -368,8 +378,7 @@ class MainWindow(QMainWindow):
         return out
 
     def _render_news(self):
-        for i in reversed(range(self.news_layout.count())):
-            self.news_layout.itemAt(i).widget().deleteLater()
+        self._clear_layout(self.news_layout)
         items = self._filtered_news()
         if not items:
             self.news_layout.addWidget(self._empty_label("Chưa có tin. Bấm “Làm mới”."))
@@ -510,8 +519,7 @@ class MainWindow(QMainWindow):
         self._run(job, ok)
 
     def _render_trending(self):
-        for i in reversed(range(self.trend_layout.count())):
-            self.trend_layout.itemAt(i).widget().deleteLater()
+        self._clear_layout(self.trend_layout)
         if not self.repos:
             self.trend_layout.addWidget(self._empty_label("Chưa có repo. Bấm “Làm mới”."))
             return
@@ -657,8 +665,7 @@ class MainWindow(QMainWindow):
         self._run(job, ok)
 
     def _render_papers(self):
-        for i in reversed(range(self.papers_layout.count())):
-            self.papers_layout.itemAt(i).widget().deleteLater()
+        self._clear_layout(self.papers_layout)
         if not self.papers:
             self.papers_layout.addWidget(self._empty_label("Chưa có paper. Bấm “Tải papers” hoặc đổi chủ đề."))
             self.lbl_papers_info.setText("")
@@ -720,6 +727,11 @@ class MainWindow(QMainWindow):
                 b_pdf.setToolTip("Mở file PDF")
                 b_pdf.clicked.connect(lambda _=False, _u=p["pdf_url"]: QDesktopServices.openUrl(QUrl(_u)))
                 lay.addWidget(b_pdf, 0, Qt.AlignTop)
+            b_mark = QPushButton("★" if pid in self.bookmarks else "☆")
+            b_mark.setObjectName("iconbtn")
+            b_mark.setToolTip("Bỏ lưu" if pid in self.bookmarks else "Lưu paper vào Đã lưu")
+            b_mark.clicked.connect(lambda _=False, _id=pid, _b=b_mark: self._toggle_mark(_id, _b))
+            lay.addWidget(b_mark, 0, Qt.AlignTop)
             self.papers_layout.addWidget(card)
 
     def _toggle_paper(self, pid: str):
@@ -757,11 +769,12 @@ class MainWindow(QMainWindow):
     def _render_saved(self):
         if not hasattr(self, "saved_layout"):
             return
-        for i in reversed(range(self.saved_layout.count())):
-            self.saved_layout.itemAt(i).widget().deleteLater()
+        self._clear_layout(self.saved_layout)
         items = [n for n in self.news if n.get("id") in self.bookmarks]
-        if not items:
-            self.saved_layout.addWidget(self._empty_label("Chưa lưu mục nào. Bấm ☆ trên một tin để lưu lại."))
+        papers = [p for p in self.papers if p.get("id") in self.bookmarks]
+        if not items and not papers:
+            self.saved_layout.addWidget(self._empty_label(
+                "Chưa lưu mục nào. Bấm ☆ trên một tin hoặc paper để lưu lại."))
             return
         for n in items:
             nid = n["id"]
@@ -798,12 +811,54 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, _id=nid: self._unmark(_id))
             lay.addWidget(b, 0, Qt.AlignTop)
             self.saved_layout.addWidget(card)
+        for p in papers:
+            pid = p["id"]
+            card = self._card(False)
+            lay = QHBoxLayout(card)
+            lay.setContentsMargins(12, 10, 8, 10)
+            lay.setSpacing(10)
+            body = QVBoxLayout()
+            body.setSpacing(2)
+            title = html.escape(p.get("title", ""))
+            url = p.get("url") or ""
+            if url:
+                t = QLabel(f"<a href='{url}' style='text-decoration:none;color:#F2F4F8'>{title}</a>")
+                t.setOpenExternalLinks(True)
+            else:
+                t = QLabel(title)
+            t.setObjectName("title")
+            t.setWordWrap(True)
+            body.addWidget(t)
+            mrow = QHBoxLayout()
+            mrow.setSpacing(8)
+            mrow.addWidget(self._badge(p.get("source", "arXiv")))
+            bits = [(p.get("published") or "")[:4]]
+            if p.get("venue"):
+                bits.append(p["venue"])
+            meta = QLabel(html.escape(" · ".join(b for b in bits if b)))
+            meta.setObjectName("meta")
+            mrow.addWidget(meta)
+            mrow.addStretch(1)
+            body.addLayout(mrow)
+            if p.get("abstract"):
+                d = QLabel(p["abstract"][:200])
+                d.setObjectName("desc")
+                d.setWordWrap(True)
+                body.addWidget(d)
+            lay.addLayout(body, 1)
+            b = QPushButton("★")
+            b.setObjectName("iconbtn")
+            b.setToolTip("Bỏ lưu")
+            b.clicked.connect(lambda _=False, _id=pid: self._unmark(_id))
+            lay.addWidget(b, 0, Qt.AlignTop)
+            self.saved_layout.addWidget(card)
 
     def _unmark(self, nid: str):
         self.bookmarks = set(storage.toggle_bookmark(nid))
         self._update_count()
         self._render_saved()
         self._render_news()
+        self._render_papers()
 
     # ---------- TRANG AI (chat liền mạch) ----------
     def _build_ai_page(self) -> QWidget:

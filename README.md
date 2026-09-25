@@ -11,7 +11,7 @@ Code nằm trong `python-app/`. Hướng dẫn chi tiết: [python-app/README.md
 - **Trending thật**: đọc trực tiếp `github.com/trending` (Ngày / Tuần / Tháng + lọc ngôn ngữ), hiện **"+N sao hôm nay/tuần này/tháng này"**; lỗi mạng tự fallback về Search API
 - **Papers nghiên cứu**: 4 nguồn free không cần key — **arXiv** (mới nhất), **HuggingFace Daily Papers** (hot trong ngày), **Semantic Scholar** & **OpenAlex** (nhiều trích dẫn); tìm theo chủ đề + lọc khoảng năm; mở PDF trực tiếp từ thẻ; chọn paper đưa vào AI tóm tắt / gợi ý ý tưởng
 - **AI chat liền mạch**: tóm tắt → gợi ý ý tưởng → hỏi thêm trong **một luồng hội thoại** (tin + repo + paper cùng lúc); trả lời **streaming** từng đoạn; hỏi nối mạch có ngữ cảnh; chip "Đã chọn" bấm ✕ để bỏ chọn tại chỗ; đổi model nhanh ngay trên trang; lịch sử dạng ngăn kéo; khôi phục 8 lượt chat gần nhất khi mở lại app
-- **Đã lưu**: trang riêng tập hợp các tin đã bookmark
+- **Đã lưu**: trang riêng tập hợp các tin và paper đã bookmark
 - **Icon radar** riêng cho exe (theme Slate)
 
 ## Chạy

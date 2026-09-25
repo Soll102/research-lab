@@ -27,7 +27,7 @@ python app.py
 - **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi
 - **Papers nghiên cứu**: 4 nguồn free không key — arXiv (mới nhất), HuggingFace Daily Papers (hot trong ngày), Semantic Scholar & OpenAlex (nhiều trích dẫn); tìm theo chủ đề + lọc năm; mở PDF từ thẻ; chọn paper để AI xử lý
 - **AI**: một luồng chat liền mạch (tóm tắt / ý tưởng / hỏi thêm — tin + repo + paper cùng lúc), streaming từng đoạn, hỏi nối mạch, đổi model nhanh trên header, lịch sử dạng ngăn kéo, khôi phục luồng khi mở lại
-- **Đã lưu**: tập hợp tin đã bookmark
+- **Đã lưu**: tập hợp tin + paper đã bookmark
 - Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
 
 ## Cấu hình AI
