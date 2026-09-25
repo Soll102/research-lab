@@ -667,6 +667,22 @@ class MainWindow(QMainWindow):
         t = QLabel("AI")
         t.setObjectName("pagehead")
         head.addWidget(t, 1)
+        self.cbo_model = QComboBox()
+        self.cbo_model.setEditable(True)
+        models = list(config.COMMON_MODELS)
+        cur = storage.get_model()
+        if cur and cur not in models:
+            models.insert(0, cur)
+        for m in models:
+            self.cbo_model.addItem(m)
+        self.cbo_model.setCurrentText(cur)
+        self.cbo_model.setMinimumWidth(240)
+        self.cbo_model.setToolTip("Model AI — chọn từ danh sách hoặc gõ ID model OpenRouter")
+        self.cbo_model.activated.connect(lambda _i: self._on_model_changed(self.cbo_model.currentText()))
+        le = self.cbo_model.lineEdit()
+        if le:
+            le.returnPressed.connect(lambda: self._on_model_changed(self.cbo_model.currentText()))
+        head.addWidget(self.cbo_model, 0, Qt.AlignVCenter)
         self.btn_hist = QPushButton("Lịch sử")
         self.btn_hist.setObjectName("chipbtn")
         self.btn_hist.setToolTip("Xem các lần tóm tắt / hỏi đáp cũ")
@@ -783,9 +799,19 @@ class MainWindow(QMainWindow):
         self._scroll_chat_bottom()
         return content
 
-    def _scroll_chat_bottom(self):
+    def _near_bottom(self) -> bool:
+        """Đang ở gần đáy luồng chat? (để không giật cuộn khi user đang đọc lên trên)"""
         sb = self.chat_scroll.verticalScrollBar()
-        QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
+        return sb.maximum() - sb.value() <= 32
+
+    def _scroll_chat_bottom(self, force: bool = True):
+        sb = self.chat_scroll.verticalScrollBar()
+
+        def go():
+            if force or sb.maximum() - sb.value() <= 32:
+                sb.setValue(sb.maximum())
+
+        QTimer.singleShot(0, go)
 
     def _chosen(self):
         n = [x for x in self.news if x["id"] in self.sel_news]
@@ -883,6 +909,16 @@ class MainWindow(QMainWindow):
         storage.clear_history()
         self._refresh_history()
 
+    def _on_model_changed(self, text: str):
+        """Đổi model nhanh ngay trên trang AI — lưu ngay, không cần vào Cài đặt."""
+        m = (text or "").strip()
+        if not m or m == storage.get_model():
+            return
+        storage.set_setting("openrouter_model", m)
+        if hasattr(self, "lbl_model"):
+            self.lbl_model.setText(f"OpenRouter · {m}")
+        self.statusBar().showMessage(f"Đã chuyển model: {m}", 3000)
+
     def _creds(self):
         return storage.get_api_key(), storage.get_model()
 
@@ -898,16 +934,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("AI đang tóm tắt…")
 
         def chunk(part):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
 
         def done(out):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r)} mục",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
         w = self._run_stream(services.summarize_stream, done, chunk, n, r, key, model)
@@ -923,16 +961,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
         def chunk(part):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
 
         def done(out):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
         w = self._run_stream(services.suggest_ideas_stream, done, chunk, n, r, key, model)
@@ -955,15 +995,17 @@ class MainWindow(QMainWindow):
             ctx += "\n\nTrả lời gần nhất của AI (để hỏi nối mạch):\n" + self._last_ai_out[-1500:]
 
         def chunk(part):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(part) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
 
         def done(out):
+            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "chat", "input": q, "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom()
+            self._scroll_chat_bottom(force=stick)
 
         w = self._run_stream(services.ask_stream, done, chunk, ctx, q, key, model)
         w.failed.connect(lambda e, p=pending: p.setText(
@@ -1054,6 +1096,8 @@ class MainWindow(QMainWindow):
         storage.set_setting("github_token", self.txt_gh.text().strip())
         import os as _os
         _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # áp dụng ngay, khỏi restart
+        if hasattr(self, "cbo_model"):
+            self.cbo_model.setCurrentText(model)  # đồng bộ combo trên trang AI
         self.lbl_model.setText(f"OpenRouter · {model}")
         self.lbl_saved.setText("Đã lưu!")
         self.statusBar().showMessage("Đã lưu cài đặt.", 3000)

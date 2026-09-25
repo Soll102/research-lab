@@ -50,6 +50,7 @@ QLineEdit, QComboBox, QTextEdit, QListWidget {
 }
 QLineEdit:focus, QComboBox:focus { border-color: #378ADD; }
 QComboBox::drop-down { border: 0; width: 22px; }
+QComboBox QLineEdit { background: transparent; border: 0; padding: 0; }
 QComboBox QAbstractItemView {
   background: #16181C; color: #E8EAED; border: 1px solid #26282E;
   selection-background-color: #2E3138; selection-color: #F2F4F8;

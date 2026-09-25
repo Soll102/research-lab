@@ -5,6 +5,14 @@ from pathlib import Path
 
 APP_NAME = "NewsReports"
 DEFAULT_MODEL = "nex-agi/nex-n2.5-pro:free"
+# Danh sách model gợi ý cho combo trên trang AI (có thể gõ ID khác tùy ý)
+COMMON_MODELS = [
+    DEFAULT_MODEL,
+    "deepseek/deepseek-chat-v3.1:free",
+    "qwen/qwen3-coder:free",
+    "google/gemini-2.0-flash-exp:free",
+    "meta-llama/llama-3.3-70b-instruct",
+]
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 HN_BASE = "https://hacker-news.firebaseio.com/v0"
