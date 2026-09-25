@@ -42,6 +42,18 @@ QPushButton#seg_active { background: #2E3138; color: #F2F4F8; border: 1px solid 
 QPushButton#iconbtn { background: transparent; border: 0; color: #8B909A; font-size: 15px; padding: 4px 6px; }
 QPushButton#iconbtn:hover { color: #378ADD; }
 
+/* ---- Bỏ khung focus trắng khi bấm nút ----
+   Không khai báo :focus thì Qt vẽ focus ring mặc định (sáng) quanh nút vừa bấm. */
+QPushButton:focus { border: 1px solid #26282E; outline: 0; }
+QPushButton#primary:focus { border: 0; background: #378ADD; outline: 0; }
+QPushButton#seg:focus { border: 1px solid #26282E; outline: 0; }
+QPushButton#seg_active:focus { border: 1px solid #2E3138; background: #2E3138; outline: 0; }
+QPushButton#iconbtn:focus, QPushButton#chipx:focus { border: 0; outline: 0; }
+QPushButton#refresh:focus { border: 1px solid #26282E; outline: 0; }
+QPushButton#chipbtn:focus { border: 1px solid #26282E; outline: 0; }
+QPushButton#nav:focus { border: 0; border-left: 3px solid transparent; outline: 0; }
+QPushButton#nav_active:focus { border: 0; border-left: 3px solid #378ADD; background: #16181C; outline: 0; }
+
 /* ---- Input ---- */
 QLineEdit, QComboBox, QTextEdit, QListWidget {
   background: #16181C; color: #E8EAED; border: 1px solid #26282E;
