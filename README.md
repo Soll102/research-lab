@@ -1,11 +1,32 @@
-# NewsReports — Radar công nghệ (bản PySide6)
+# NewsReports — Radar công nghệ (nhánh `design`)
 
-Desktop app thu thập tin công nghệ + GitHub trending ngày/tuần/tháng + AI tóm tắt & gợi ý ý tưởng.
+Desktop app PySide6: tin HackerNews / Dev.to + GitHub trending (khớp 1:1 với github.com/trending) + AI chat OpenRouter.
 
-Code nằm trong `python-app/`. Xem hướng dẫn chi tiết tại [python-app/README.md](python-app/README.md).
+Code nằm trong `python-app/`. Hướng dẫn chi tiết: [python-app/README.md](python-app/README.md).
+
+## Tính năng (bản thiết kế mới — theme Slate)
+
+- **Sidebar trái**: Tin tức / Trending / AI / Đã lưu / Cài đặt (thay tab trên đầu)
+- **Tin tức**: thẻ có badge nguồn màu (HN hổ phách / Dev.to xanh), chọn nhiều tin để AI xử lý, tìm kiếm debounce, lưu tin bằng nút ☆
+- **Trending thật**: đọc trực tiếp `github.com/trending` (Ngày / Tuần / Tháng + lọc ngôn ngữ), hiện **"+N sao hôm nay/tuần này/tháng này"**; lỗi mạng tự fallback về Search API
+- **AI chat liền mạch**: tóm tắt → gợi ý ý tưởng → hỏi thêm trong **một luồng hội thoại**; trả lời **streaming** từng đoạn; hỏi nối mạch có ngữ cảnh; chip "Đã chọn" bấm ✕ để bỏ chọn tại chỗ; đổi model nhanh ngay trên trang; lịch sử dạng ngăn kéo; khôi phục 8 lượt chat gần nhất khi mở lại app
+- **Đã lưu**: trang riêng tập hợp các tin đã bookmark
+- **Icon radar** riêng cho exe (theme Slate)
+
+## Chạy
 
 ```powershell
 cd python-app
 python -m pip install -r requirements.txt
 python app.py
 ```
+
+## Đóng gói exe
+
+```powershell
+cd python-app
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --name NewsReports app.py
+```
+
+File exe: `python-app/dist/NewsReports.exe`.
