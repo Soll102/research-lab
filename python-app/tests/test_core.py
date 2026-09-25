@@ -249,9 +249,27 @@ assert "phần 59" in _lbl.text(), _lbl.text()
 stop_stream()
 ok("60 chunk dồn trong 1 tick vẽ, nội dung là bản mới nhất")
 
-# ---------- 8. (tùy chọn) mạng thật ----------
+# ---------- 8. ghim đáy khi streaming + nút Tóm tắt ở Trending ----------
+print("[8] ghim đáy + nút Trending")
+_sb = win.chat_scroll.verticalScrollBar()
+win._follow_bottom = True
+win._on_chat_range(0, 100000)  # giả lập nội dung cao lên khi AI xuống dòng
+assert _sb.value() == _sb.maximum(), "phải ghim xuống đáy khi đang bám"
+win._follow_bottom = False
+_before = _sb.value()
+win._on_chat_range(0, 100000)
+assert _sb.value() == _before, "không được kéo xuống khi user đang đọc ở trên"
+ok("ghim đáy cùng nhịp layout; không kéo khi đang đọc ở trên")
+
+from PySide6.QtWidgets import QPushButton as _QPB
+
+_trend_btns = [b.text() for b in win.pages["trend"].findChildren(_QPB)]
+assert "Tóm tắt" in _trend_btns and "Gợi ý ý tưởng" in _trend_btns, _trend_btns
+ok("Trending có nút Tóm tắt + Gợi ý ý tưởng")
+
+# ---------- 9. (tùy chọn) mạng thật ----------
 if os.environ.get("RUN_LIVE"):
-    print("[8] live network")
+    print("[9] live network")
     from core import services as _s
     for src in ("arxiv", "hf"):
         data = _s.fetch_research(src, "LLM", 5, "Tất cả")

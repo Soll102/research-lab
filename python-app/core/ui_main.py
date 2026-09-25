@@ -461,10 +461,15 @@ class MainWindow(QMainWindow):
         self.cbo_lang.addItems(["Mọi ngôn ngữ"] + [x for x in config.POPULAR_LANGUAGES if x])
         self.cbo_lang.currentIndexChanged.connect(lambda _: self.load_trending(True))
         bar.addWidget(self.cbo_lang)
-        btn = QPushButton("Gợi ý ý tưởng")
-        btn.setObjectName("primary")
-        btn.clicked.connect(self.on_ideas)
-        bar.addWidget(btn)
+        b_sum = QPushButton("Tóm tắt")
+        b_sum.setObjectName("primary")
+        b_sum.setToolTip("AI tóm tắt chi tiết các repo đã chọn")
+        b_sum.clicked.connect(self.on_summarize)
+        bar.addWidget(b_sum)
+        b_ideas = QPushButton("Gợi ý ý tưởng")
+        b_ideas.setToolTip("AI gợi ý ý tưởng từ các mục đã chọn")
+        b_ideas.clicked.connect(self.on_ideas)
+        bar.addWidget(b_ideas)
         bar.addStretch(1)
         v.addLayout(bar)
 
@@ -961,6 +966,11 @@ class MainWindow(QMainWindow):
         self.chat_layout.setSpacing(10)
         self.chat_scroll.setWidget(self.chat_body)
         v.addWidget(self.chat_scroll, 1)
+        # bám đáy mượt: ghim ngay khi nội dung cao lên (rangeChanged), không để bị đẩy lên
+        sb = self.chat_scroll.verticalScrollBar()
+        sb.rangeChanged.connect(self._on_chat_range)
+        sb.valueChanged.connect(self._on_chat_scrolled)
+        self._follow_bottom = True
         self._placeholder = QLabel("Chọn tin/repo ở trang Tin tức / Trending rồi bấm “Tóm tắt” hoặc "
                                    "“Gợi ý ý tưởng” ở dưới — hoặc gõ thẳng câu hỏi. Cả luồng nằm ở đây, "
                                    "hỏi nối mạch được.")
@@ -1061,20 +1071,30 @@ class MainWindow(QMainWindow):
         sb = self.chat_scroll.verticalScrollBar()
         return sb.maximum() - sb.value() <= 32
 
+    def _on_chat_range(self, _min, _max):
+        """Nội dung cao lên (AI xuống dòng) → ghim ngay xuống đáy trong cùng nhịp layout,
+        tránh khung hình bị 'đẩy lên' rồi giật xuống như khi scroll sau khi layout xong."""
+        if self._follow_bottom:
+            self.chat_scroll.verticalScrollBar().setValue(_max)
+
+    def _on_chat_scrolled(self, val):
+        """Người dùng tự cuộn: rời đáy thì ngừng bám, cuộn về đáy thì bám lại."""
+        sb = self.chat_scroll.verticalScrollBar()
+        self._follow_bottom = val >= sb.maximum() - 8
+
     def _throttled_stream(self, label):
-        """Gom chunk streaming và chỉ vẽ tối đa ~8 lần/giây — chống giật khi AI chảy từng chữ.
+        """Gom chunk streaming và chỉ vẽ tối đa ~7 lần/giây — chống giật khi AI chảy từng chữ.
 
         Trả về (on_chunk, stop): on_chunk nhận text tích lũy; stop() dừng timer khi xong.
         """
         buf = {"text": ""}
         timer = QTimer(self)
         timer.setSingleShot(True)
-        timer.setInterval(120)
+        timer.setInterval(150)
 
         def flush():
-            stick = self._near_bottom()
             label.setText(_fmt_ai(buf["text"]) + " <span style='color:#378ADD'>▌</span>")
-            self._scroll_chat_bottom(force=stick)
+            # việc cuộn do _on_chat_range lo (ghim cùng nhịp layout) → không cuộn ở đây
 
         timer.timeout.connect(flush)
 
@@ -1233,13 +1253,11 @@ class MainWindow(QMainWindow):
 
         def done(out):
             stop_stream()
-            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r) + len(p)} mục",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
         w = self._run_stream(services.summarize_stream, done, chunk, n, r, key, model, p)
@@ -1258,13 +1276,11 @@ class MainWindow(QMainWindow):
 
         def done(out):
             stop_stream()
-            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo + {len(p)} paper",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
         w = self._run_stream(services.suggest_ideas_stream, done, chunk, n, r, key, model, p)
@@ -1290,12 +1306,10 @@ class MainWindow(QMainWindow):
 
         def done(out):
             stop_stream()
-            stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
             storage.push_history({"type": "chat", "input": q, "output": out, "ts": time.time()})
             self._refresh_history()
-            self._scroll_chat_bottom(force=stick)
 
         w = self._run_stream(services.ask_stream, done, chunk, ctx, q, key, model)
         w.failed.connect(lambda e, p=pending: p.setText(
