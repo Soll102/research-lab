@@ -97,6 +97,8 @@ def _scrape_trending(range_: str, language: str) -> list[dict]:
         if not m:
             continue
         full_name = html.unescape(m.group(1)).strip()
+        if full_name.count("/") != 1 or full_name.lower().startswith("sponsors/"):
+            continue  # bỏ link sponsor / nút bấm không phải repo
         desc = ""
         p = re.search(r'<p class="[^"]*">\s*(.*?)\s*</p>', block, re.S)
         if p:

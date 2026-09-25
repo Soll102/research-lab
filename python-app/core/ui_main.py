@@ -51,6 +51,15 @@ def time_ago(iso: str) -> str:
         return ""
 
 
+def _as_int(v) -> int:
+    """Ép số an toàn — store.json dùng chung cho nhiều biến thể app nên cache
+    có thể chứa kiểu/string lạ; không được để crash khi render."""
+    try:
+        return int(str(v).replace(",", "").strip())
+    except Exception:
+        return 0
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -433,7 +442,7 @@ class MainWindow(QMainWindow):
 
     def load_trending(self, force: bool):
         lang = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
-        key = f"trend_v3_{self.trange}_{lang or 'all'}"  # v3: dữ liệu scrape từ trang trending thật
+        key = f"trend_v4_{self.trange}_{lang or 'all'}"  # v4: scrape trang trending thật; v3 bị biến thể khác dùng schema lạ
         rng, lg = self.trange, lang  # chốt để tránh race
         token = storage.get_github_token()
 
@@ -500,9 +509,11 @@ class MainWindow(QMainWindow):
             mrow.addWidget(self._badge("GitHub"))
             _period_vn = {"today": "hôm nay", "this week": "tuần này", "this month": "tháng này"}
             note = ""
-            if r.get("stars_period"):
-                note = f" · <span style='color:#378ADD'>+{r['stars_period']:,}</span> sao {_period_vn.get(r.get('period'), 'hôm nay')}"
-            meta = QLabel(f"⭐ {r.get('stars', 0):,}{note} · ⑂ {r.get('forks', 0):,} · {r.get('lang', '?')}")
+            if _as_int(r.get("stars_period")):
+                note = (f" · <span style='color:#378ADD'>+{_as_int(r['stars_period']):,}</span> "
+                        f"sao {_period_vn.get(str(r.get('period')), 'hôm nay')}")
+            meta = QLabel(f"⭐ {_as_int(r.get('stars', 0)):,}{note} · "
+                          f"⑂ {_as_int(r.get('forks', 0)):,} · {r.get('lang', '?')}")
             meta.setObjectName("meta")
             mrow.addWidget(meta)
             mrow.addStretch(1)
