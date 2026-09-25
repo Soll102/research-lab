@@ -39,8 +39,10 @@ Model mặc định: `nex-agi/nex-n2.5-pro:free` (đổi nhanh bằng combo trê
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --name NewsReports app.py
+python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --add-data "core/theme.qss;core" --name NewsReports app.py
 ```
+
+`--add-data` bắt buộc: không có nó, exe thiếu `theme.qss` → app mở lên màu trắng.
 
 Dữ liệu lưu local tại `%LOCALAPPDATA%\NewsReports\store.json`.
 

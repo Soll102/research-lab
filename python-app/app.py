@@ -19,6 +19,13 @@ def main():
     qss = Path(__file__).resolve().parent / "core" / "theme.qss"
     if qss.exists():
         app.setStyleSheet(qss.read_text(encoding="utf-8"))
+    else:
+        # exe onefile thiếu data file (quên --add-data) → fallback nền tối,
+        # không bao giờ để app biến trắng vì mất theme
+        app.setStyleSheet(
+            "QMainWindow, QWidget { background: #0F1013; color: #E8EAED; "
+            "font-family: 'Segoe UI'; font-size: 13px; }"
+        )
     win = MainWindow()
     win.show()
     sys.exit(app.exec())
