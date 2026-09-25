@@ -181,11 +181,12 @@ class MainWindow(QMainWindow):
         self.load_trending(True)
 
     # ---------- helpers ----------
-    def _run(self, fn, ok, *args, **kw):
+    def _run(self, fn, ok, *args, modal=True, **kw):
         w = Worker(fn, *args, **kw)
         w.done.connect(ok)
         w.failed.connect(lambda e: self.statusBar().showMessage(f"Lỗi: {e}", 6000))
-        w.failed.connect(lambda e: QMessageBox.warning(self, "Lỗi", e))
+        if modal:
+            w.failed.connect(lambda e: QMessageBox.warning(self, "Lỗi", e))
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
@@ -611,10 +612,10 @@ class MainWindow(QMainWindow):
         self.cbo_pyear = QComboBox()
         self.cbo_pyear.addItems(["Tất cả", "2026", "2025-2026", "2024-2025", "2023-2024"])
         bar.addWidget(self.cbo_pyear)
-        b_load = QPushButton("Tải papers")
-        b_load.setObjectName("primary")
-        b_load.clicked.connect(lambda: self.load_papers(True))
-        bar.addWidget(b_load)
+        self.b_load = QPushButton("Tải papers")
+        self.b_load.setObjectName("primary")
+        self.b_load.clicked.connect(lambda: self.load_papers(True))
+        bar.addWidget(self.b_load)
         v.addLayout(bar)
 
         hint = QLabel("Tick chọn paper rồi sang trang AI bấm “Tóm tắt” — hoặc mở PDF trực tiếp từ thẻ.")
@@ -644,25 +645,49 @@ class MainWindow(QMainWindow):
             self._render_papers()
             if not force:
                 return
-        else:
-            self.statusBar().showMessage("Đang tải papers…")
+        # feedback rõ: nút khóa + nhãn "Đang tải…" trong lúc gọi mạng (arXiv có thể chậm 5-15s)
+        self.statusBar().showMessage("Đang tải papers…")
+        self.lbl_papers_info.setText("Đang tải…")
+        self.b_load.setEnabled(False)
+        self.b_load.setText("Đang tải…")
 
         def job():
             data = services.fetch_research(src, query, 25, year)
             storage.set_cache(key, data)
             return data
 
+        def done():
+            self.b_load.setEnabled(True)
+            self.b_load.setText("Tải papers")
+
         def ok(data):
+            done()
             cur = (self._paper_sources.get(self.cbo_psource.currentText(), ""),
                    self.txt_pquery.text().strip(),
                    self.cbo_pyear.currentText())
             if cur != (src, query, year):  # user đã đổi điều kiện → bỏ kết quả cũ
+                self.statusBar().showMessage("Đã bỏ kết quả (điều kiện tìm đã đổi).", 4000)
                 return
             self.papers = data
             self._render_papers()
-            self.statusBar().showMessage(f"Đã tải {len(data)} paper.", 4000)
+            if data:
+                self.statusBar().showMessage(f"Đã tải {len(data)} paper.", 4000)
+            else:
+                self.lbl_papers_info.setText("0 paper — thử chủ đề khác hoặc bỏ lọc năm")
+                self.statusBar().showMessage("Không có paper nào cho chủ đề này.", 6000)
 
-        self._run(job, ok)
+        w = self._run(job, ok, modal=False)
+        w.failed.connect(lambda e: self._papers_failed(str(e)))
+
+    def _papers_failed(self, e: str):
+        self.b_load.setEnabled(True)
+        self.b_load.setText("Tải papers")
+        self.lbl_papers_info.setText("Lỗi tải papers — xem thanh trạng thái")
+        self._clear_layout(self.papers_layout)
+        err = self._empty_label(f"Lỗi tải papers: {e}\nThử bấm lại, đổi nguồn (arXiv/HF), hoặc kiểm tra mạng.")
+        err.setStyleSheet("color: #F09595;")
+        self.papers_layout.addWidget(err)
+        self.statusBar().showMessage(f"Lỗi: {e}", 10000)
 
     def _render_papers(self):
         self._clear_layout(self.papers_layout)

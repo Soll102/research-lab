@@ -374,7 +374,7 @@ def fetch_semantic_scholar_hot(query: str = "large language model",
     }, headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
     r.raise_for_status()
     out = []
-    for p in (r.json().get("data") or []):
+    for p in (r.json().get("data") or [])[:max(1, min(limit, 50))]:
         ext = p.get("externalIds") or {}
         arxiv_id = ext.get("ArXiv") or ""
         pdf = (p.get("openAccessPdf") or {}).get("url", "") or \
