@@ -10,6 +10,7 @@ OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 HN_BASE = "https://hacker-news.firebaseio.com/v0"
 DEVTO_API = "https://dev.to/api/articles"
 GITHUB_SEARCH = "https://api.github.com/search/repositories"
+GITHUB_TRENDING = "https://github.com/trending"
 
 POPULAR_LANGUAGES = ["", "TypeScript", "JavaScript", "Python", "Rust", "Go",
                      "Java", "C++", "Swift", "Kotlin", "Dart"]

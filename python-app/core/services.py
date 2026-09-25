@@ -1,6 +1,8 @@
 """Gọi API tin tức + GitHub + OpenRouter. Dùng requests đồng bộ (chạy trong QThread)."""
 from __future__ import annotations
 import datetime as dt
+import html
+import re
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from . import config
@@ -59,7 +61,7 @@ def fetch_devto(per_page: int = 20) -> list[dict]:
 
 
 def _trending_query(range_: str) -> str:
-    """Query riêng cho từng khoảng thời gian.
+    """Query riêng cho từng khoảng thời gian (fallback khi scrape lỗi).
 
     Lưu ý: GitHub index số sao chậm ~24-48h với repo mới tạo, nên filter
     created + stars với cửa sổ 1 ngày luôn trả về rỗng. Tab Ngày dùng
@@ -76,8 +78,60 @@ def _trending_query(range_: str) -> str:
     return f"created:>{since} stars:>100"
 
 
-def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25,
-                   token: str = "") -> list[dict]:
+def _scrape_trending(range_: str, language: str) -> list[dict]:
+    """Bóc tách trang github.com/trending — khớp 1:1 với web.
+
+    Trang trending không có API chính thức; thuật toán của GitHub (số sao
+    tăng trong khoảng thời gian, theo từng repo) không tái tạo được qua
+    Search API nên phải đọc trực tiếp trang HTML.
+    """
+    url = config.GITHUB_TRENDING
+    if language:
+        url += "/" + language.strip().lower().replace(" ", "-")
+    r = requests.get(url, params={"since": range_}, headers=HEADERS_GH, timeout=TIMEOUT)
+    r.raise_for_status()
+    text = r.text
+    out = []
+    for block in re.split(r'<article[^>]*class="Box-row', text)[1:]:
+        m = re.search(r'<h2[^>]*>.*?href="/([^"]+)"', block, re.S)
+        if not m:
+            continue
+        full_name = html.unescape(m.group(1)).strip()
+        desc = ""
+        p = re.search(r'<p class="[^"]*">\s*(.*?)\s*</p>', block, re.S)
+        if p:
+            desc = html.unescape(re.sub(r"<[^>]+>", "", p.group(1))).strip()
+        lang = ""
+        lm = re.search(r'itemprop="programmingLanguage">([^<]+)<', block)
+        if lm:
+            lang = html.unescape(lm.group(1)).strip()
+        stars, forks = 0, 0
+        s = re.search(r'href="/[^"]+/stargazers"[^>]*>(.*?)</a>', block, re.S)
+        if s:
+            n = re.search(r"([\d,]+)", re.sub(r"<[^>]+>", " ", s.group(1)))
+            stars = int(n.group(1).replace(",", "")) if n else 0
+        f = re.search(r'href="/[^"]+/forks"[^>]*>(.*?)</a>', block, re.S)
+        if f:
+            n = re.search(r"([\d,]+)", re.sub(r"<[^>]+>", " ", f.group(1)))
+            forks = int(n.group(1).replace(",", "")) if n else 0
+        pm = re.search(r"([\d,]+)\s+stars?\s+(today|this week|this month)", block)
+        out.append({
+            "id": f"gh-{full_name}",
+            "full_name": full_name,
+            "url": f"https://github.com/{full_name}",
+            "desc": desc,
+            "lang": lang,
+            "stars": stars,
+            "forks": forks,
+            "stars_period": int(pm.group(1).replace(",", "")) if pm else 0,
+            "period": pm.group(2) if pm else "",
+            "owner": full_name.split("/")[0],
+        })
+    return out
+
+
+def _search_trending(range_: str, language: str, per_page: int, token: str) -> list[dict]:
+    """Cách cũ: Search API xấp xỉ trending (chỉ dùng khi scrape lỗi)."""
     import os
     import time as _time
     q = _trending_query(range_)
@@ -118,6 +172,18 @@ def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25
             "avatar": (it.get("owner") or {}).get("avatar_url", ""),
         })
     return out
+
+
+def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25,
+                   token: str = "") -> list[dict]:
+    """Trending thật từ github.com/trending. Lỗi scrape → fallback Search API."""
+    try:
+        data = _scrape_trending(range_, language)
+        if data:
+            return data
+    except Exception:
+        pass
+    return _search_trending(range_, language, per_page, token)
 
 
 def _chat(messages: list[dict], api_key: str, model: str) -> str:

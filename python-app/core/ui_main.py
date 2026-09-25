@@ -433,7 +433,7 @@ class MainWindow(QMainWindow):
 
     def load_trending(self, force: bool):
         lang = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
-        key = f"trend_v2_{self.trange}_{lang or 'all'}"
+        key = f"trend_v3_{self.trange}_{lang or 'all'}"  # v3: dữ liệu scrape từ trang trending thật
         rng, lg = self.trange, lang  # chốt để tránh race
         token = storage.get_github_token()
 
@@ -498,7 +498,11 @@ class MainWindow(QMainWindow):
             mrow = QHBoxLayout()
             mrow.setSpacing(8)
             mrow.addWidget(self._badge("GitHub"))
-            meta = QLabel(f"⭐ {r.get('stars', 0):,} · ⑂ {r.get('forks', 0):,} · {r.get('lang', '?')}")
+            _period_vn = {"today": "hôm nay", "this week": "tuần này", "this month": "tháng này"}
+            note = ""
+            if r.get("stars_period"):
+                note = f" · <span style='color:#378ADD'>+{r['stars_period']:,}</span> sao {_period_vn.get(r.get('period'), 'hôm nay')}"
+            meta = QLabel(f"⭐ {r.get('stars', 0):,}{note} · ⑂ {r.get('forks', 0):,} · {r.get('lang', '?')}")
             meta.setObjectName("meta")
             mrow.addWidget(meta)
             mrow.addStretch(1)
