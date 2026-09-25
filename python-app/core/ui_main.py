@@ -26,11 +26,16 @@ SOURCE_COLORS = {
     "HackerNews": "#EF9F27",
     "Dev.to": "#97C459",
     "GitHub": "#85B7EB",
+    "arXiv": "#E24B4A",
+    "HF Daily": "#FAC775",
+    "Semantic Scholar": "#85B7EB",
+    "OpenAlex": "#C9A9EC",
 }
 
 NAV_ITEMS = [
     ("news", "Tin tức"),
     ("trend", "Trending"),
+    ("papers", "Papers"),
     ("ai", "AI"),
     ("saved", "Đã lưu"),
     ("settings", "Cài đặt"),
@@ -78,8 +83,11 @@ class MainWindow(QMainWindow):
 
         self.news: list[dict] = []
         self.repos: list[dict] = []
+        self.papers: list[dict] = []
         self.sel_news: set = set()
         self.sel_repos: set = set()
+        self.sel_papers: set = set()
+        self._papers_loaded = False
         self.bookmarks: set = set(storage.get_bookmarks())
         self._workers: list = []
         self.hn_kind = "top"
@@ -98,6 +106,7 @@ class MainWindow(QMainWindow):
         builders = {
             "news": self._build_news_page,
             "trend": self._build_trend_page,
+            "papers": self._build_papers_page,
             "ai": self._build_ai_page,
             "saved": self._build_saved_page,
             "settings": self._build_settings_page,
@@ -157,6 +166,9 @@ class MainWindow(QMainWindow):
 
     def _set_page(self, key: str):
         self.stack.setCurrentWidget(self.pages[key])
+        if key == "papers" and not self._papers_loaded:
+            self._papers_loaded = True
+            self.load_papers(False)  # tải lần đầu khi mở trang (lazy)
         for k, b in self.nav.items():
             active = (k == key)
             b.setChecked(active)
@@ -192,7 +204,7 @@ class MainWindow(QMainWindow):
         return w
 
     def _update_count(self):
-        n = len(self.sel_news) + len(self.sel_repos)
+        n = len(self.sel_news) + len(self.sel_repos) + len(self.sel_papers)
         if hasattr(self, "lbl_count"):
             self.lbl_count.setText(f"{n} đã chọn · {len(self.bookmarks)} đã lưu")
         if hasattr(self, "btn_sum"):
@@ -550,6 +562,157 @@ class MainWindow(QMainWindow):
         self._update_count()
         self._render_trending()
 
+    # ---------- TRANG PAPERS ----------
+    def _build_papers_page(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(18, 16, 18, 12)
+        v.setSpacing(10)
+
+        head = QHBoxLayout()
+        t = QLabel("Papers")
+        t.setObjectName("pagehead")
+        head.addWidget(t, 1)
+        self.lbl_papers_info = QLabel("")
+        self.lbl_papers_info.setObjectName("meta")
+        head.addWidget(self.lbl_papers_info, 0, Qt.AlignVCenter)
+        v.addLayout(head)
+
+        bar = QHBoxLayout()
+        self.cbo_psource = QComboBox()
+        self._paper_sources = {
+            "arXiv — mới nhất": "arxiv",
+            "HF Daily — hot trong ngày": "hf",
+            "Semantic Scholar — nhiều trích dẫn": "semantic",
+            "OpenAlex — nhiều trích dẫn": "openalex",
+        }
+        for label in self._paper_sources:
+            self.cbo_psource.addItem(label)
+        bar.addWidget(self.cbo_psource)
+        self.txt_pquery = QLineEdit()
+        self.txt_pquery.setPlaceholderText("Chủ đề… (vd: LLM, RAG, diffusion)")
+        self.txt_pquery.returnPressed.connect(lambda: self.load_papers(True))
+        bar.addWidget(self.txt_pquery, 1)
+        self.cbo_pyear = QComboBox()
+        self.cbo_pyear.addItems(["Tất cả", "2026", "2025-2026", "2024-2025", "2023-2024"])
+        bar.addWidget(self.cbo_pyear)
+        b_load = QPushButton("Tải papers")
+        b_load.setObjectName("primary")
+        b_load.clicked.connect(lambda: self.load_papers(True))
+        bar.addWidget(b_load)
+        v.addLayout(bar)
+
+        hint = QLabel("Tick chọn paper rồi sang trang AI bấm “Tóm tắt” — hoặc mở PDF trực tiếp từ thẻ.")
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+        self.papers_scroll, self.papers_layout = self._scroll_with_layout()
+        v.addWidget(self.papers_scroll, 1)
+        return w
+
+    def load_papers(self, force: bool):
+        src = self._paper_sources.get(self.cbo_psource.currentText(), "arxiv")
+        query = self.txt_pquery.text().strip()
+        year = self.cbo_pyear.currentText()
+        key = f"papers_v2_{src}_{query.lower().strip()}_{year}"
+        cached = storage.get_cache(key, 30 * 60)
+        if cached:
+            self.papers = cached
+            self._render_papers()
+            if not force:
+                return
+        else:
+            self.statusBar().showMessage("Đang tải papers…")
+
+        def job():
+            data = services.fetch_research(src, query, 25, year)
+            storage.set_cache(key, data)
+            return data
+
+        def ok(data):
+            cur = (self._paper_sources.get(self.cbo_psource.currentText(), ""),
+                   self.txt_pquery.text().strip(),
+                   self.cbo_pyear.currentText())
+            if cur != (src, query, year):  # user đã đổi điều kiện → bỏ kết quả cũ
+                return
+            self.papers = data
+            self._render_papers()
+            self.statusBar().showMessage(f"Đã tải {len(data)} paper.", 4000)
+
+        self._run(job, ok)
+
+    def _render_papers(self):
+        for i in reversed(range(self.papers_layout.count())):
+            self.papers_layout.itemAt(i).widget().deleteLater()
+        if not self.papers:
+            self.papers_layout.addWidget(self._empty_label("Chưa có paper. Bấm “Tải papers” hoặc đổi chủ đề."))
+            self.lbl_papers_info.setText("")
+            return
+        total = len(self.papers)
+        n_sel = sum(1 for x in self.papers if x["id"] in self.sel_papers)
+        self.lbl_papers_info.setText(f"{total} paper · {n_sel} đã chọn")
+        for p in self.papers[:50]:
+            pid = p["id"]
+            card = self._card(pid in self.sel_papers)
+            lay = QHBoxLayout(card)
+            lay.setContentsMargins(12, 10, 8, 10)
+            lay.setSpacing(10)
+            chk = QCheckBox()
+            chk.setChecked(pid in self.sel_papers)
+            chk.setToolTip("Chọn để AI tóm tắt / gợi ý ý tưởng")
+            chk.stateChanged.connect(lambda _=0, _id=pid: self._toggle_paper(_id))
+            lay.addWidget(chk, 0, Qt.AlignTop)
+            body = QVBoxLayout()
+            body.setSpacing(2)
+            url = p.get("url") or ""
+            title = html.escape(p.get("title", ""))
+            if url:
+                t = QLabel(f"<a href='{url}' style='text-decoration:none;color:#F2F4F8'>{title}</a>")
+                t.setOpenExternalLinks(True)
+                t.setToolTip("Mở trang paper")
+            else:
+                t = QLabel(title)
+            t.setObjectName("title")
+            t.setWordWrap(True)
+            body.addWidget(t)
+            authors = p.get("authors") or []
+            au = ", ".join(a for a in authors[:3] if a) + ("…" if len(authors) > 3 else "")
+            year = (p.get("published") or "")[:4]
+            bits = [au, year] if au or year else []
+            if _as_int(p.get("citations")):
+                bits.append(f"{_as_int(p['citations']):,} trích dẫn")
+            if _as_int(p.get("upvotes")):
+                bits.append(f"{_as_int(p['upvotes']):,} upvotes")
+            if p.get("venue"):
+                bits.append(p["venue"])
+            mrow = QHBoxLayout()
+            mrow.setSpacing(8)
+            mrow.addWidget(self._badge(p.get("source", "arXiv")))
+            meta = QLabel(html.escape(" · ".join(bits)))
+            meta.setObjectName("meta")
+            mrow.addWidget(meta)
+            mrow.addStretch(1)
+            body.addLayout(mrow)
+            if p.get("abstract"):
+                d = QLabel(p["abstract"][:220])
+                d.setObjectName("desc")
+                d.setWordWrap(True)
+                body.addWidget(d)
+            lay.addLayout(body, 1)
+            if p.get("pdf_url"):
+                b_pdf = QPushButton("PDF ↗")
+                b_pdf.setObjectName("chipbtn")
+                b_pdf.setToolTip("Mở file PDF")
+                b_pdf.clicked.connect(lambda _=False, _u=p["pdf_url"]: QDesktopServices.openUrl(QUrl(_u)))
+                lay.addWidget(b_pdf, 0, Qt.AlignTop)
+            self.papers_layout.addWidget(card)
+
+    def _toggle_paper(self, pid: str):
+        self.sel_papers.discard(pid) if pid in self.sel_papers else self.sel_papers.add(pid)
+        self._update_count()
+        self._render_papers()
+
     # ---------- TRANG ĐÃ LƯU ----------
     def _build_saved_page(self) -> QWidget:
         w = QWidget()
@@ -816,19 +979,26 @@ class MainWindow(QMainWindow):
     def _chosen(self):
         n = [x for x in self.news if x["id"] in self.sel_news]
         r = [x for x in self.repos if x["id"] in self.sel_repos]
-        return n, r
+        p = [x for x in self.papers if x["id"] in self.sel_papers]
+        return n, r, p
 
-    def _sel_desc(self, n, r) -> str:
+    def _sel_desc(self, n, r, p) -> str:
         parts = []
         if n:
             parts.append(f"{len(n)} tin")
         if r:
             parts.append(f"{len(r)} repo")
+        if p:
+            parts.append(f"{len(p)} paper")
         return " + ".join(parts)
 
-    def _build_ctx(self, n, r) -> str:
+    def _build_ctx(self, n, r, p) -> str:
         ctx = "\n".join(f"- {x['title']} ({x['url']})" for x in n)
         ctx += "\n" + "\n".join(f"- {x['full_name']}: {x['desc']}" for x in r)
+        if p:
+            ctx += "\n" + "\n".join(
+                f"- [paper] {x['title']} — {(x.get('abstract') or '')[:250]} ({x.get('url') or ''})"
+                for x in p)
         return ctx
 
     # ----- chip đã chọn -----
@@ -842,9 +1012,9 @@ class MainWindow(QMainWindow):
         lbl = QLabel("Đã chọn:")
         lbl.setObjectName("selhint")
         self.sel_row.addWidget(lbl)
-        n, r = self._chosen()
-        if not n and not r:
-            hint = QLabel("chưa có mục nào — tick chọn ở trang Tin tức / Trending")
+        n, r, p = self._chosen()
+        if not n and not r and not p:
+            hint = QLabel("chưa có mục nào — tick chọn ở trang Tin tức / Trending / Papers")
             hint.setObjectName("selhint")
             self.sel_row.addWidget(hint)
             self.sel_row.addStretch(1)
@@ -853,6 +1023,8 @@ class MainWindow(QMainWindow):
             self.sel_row.addWidget(self._chip(x["id"], x["source"], x["title"][:34]))
         for x in r:
             self.sel_row.addWidget(self._chip(x["id"], "GitHub", x["full_name"][:34]))
+        for x in p:
+            self.sel_row.addWidget(self._chip(x["id"], x.get("source", "arXiv"), x["title"][:34]))
         self.sel_row.addStretch(1)
 
     def _chip(self, item_id: str, source: str, title: str) -> QFrame:
@@ -879,9 +1051,11 @@ class MainWindow(QMainWindow):
     def _unselect(self, item_id: str):
         self.sel_news.discard(item_id)
         self.sel_repos.discard(item_id)
+        self.sel_papers.discard(item_id)
         self._update_count()
         self._render_news()
         self._render_trending()
+        self._render_papers()
 
     # ----- lịch sử (ngăn kéo) -----
     def _toggle_history(self):
@@ -923,13 +1097,13 @@ class MainWindow(QMainWindow):
         return storage.get_api_key(), storage.get_model()
 
     def on_summarize(self):
-        n, r = self._chosen()
-        if not n and not r:
-            QMessageBox.information(self, "AI", "Tick chọn ít nhất 1 tin hoặc 1 repo trước.")
+        n, r, p = self._chosen()
+        if not n and not r and not p:
+            QMessageBox.information(self, "AI", "Tick chọn ít nhất 1 tin, repo hoặc paper trước.")
             return
         key, model = self._creds()
         self._set_page("ai")
-        self._add_user_msg(f"Tóm tắt {self._sel_desc(n, r)} đã chọn")
+        self._add_user_msg(f"Tóm tắt {self._sel_desc(n, r, p)} đã chọn")
         pending = self._add_ai_msg("AI đang tóm tắt…")
         self.statusBar().showMessage("AI đang tóm tắt…")
 
@@ -942,21 +1116,21 @@ class MainWindow(QMainWindow):
             stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
-            storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r)} mục",
+            storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r) + len(p)} mục",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
             self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
-        w = self._run_stream(services.summarize_stream, done, chunk, n, r, key, model)
-        w.failed.connect(lambda e, p=pending: p.setText(
+        w = self._run_stream(services.summarize_stream, done, chunk, n, r, key, model, p)
+        w.failed.connect(lambda e, p2=pending: p2.setText(
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     def on_ideas(self):
-        n, r = self._chosen()
+        n, r, p = self._chosen()
         key, model = self._creds()
         self._set_page("ai")
-        self._add_user_msg(f"Gợi ý ý tưởng từ {self._sel_desc(n, r)}")
+        self._add_user_msg(f"Gợi ý ý tưởng từ {self._sel_desc(n, r, p)}")
         pending = self._add_ai_msg("AI đang nghĩ ý tưởng…")
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
@@ -969,28 +1143,28 @@ class MainWindow(QMainWindow):
             stick = self._near_bottom()
             pending.setText(_fmt_ai(out))
             self._last_ai_out = out
-            storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo",
+            storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo + {len(p)} paper",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
             self._scroll_chat_bottom(force=stick)
             self.statusBar().showMessage("Xong.", 4000)
 
-        w = self._run_stream(services.suggest_ideas_stream, done, chunk, n, r, key, model)
-        w.failed.connect(lambda e, p=pending: p.setText(
+        w = self._run_stream(services.suggest_ideas_stream, done, chunk, n, r, key, model, p)
+        w.failed.connect(lambda e, p2=pending: p2.setText(
             f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     def on_chat(self):
         q = self.txt_chat.text().strip()
         if not q:
             return
-        n, r = self._chosen()
+        n, r, p = self._chosen()
         key, model = self._creds()
         self.txt_chat.clear()
         self._set_page("ai")
         self._add_user_msg(q)
         pending = self._add_ai_msg("AI đang trả lời…")
         self.statusBar().showMessage("AI đang trả lời…")
-        ctx = self._build_ctx(n, r) or "Tin công nghệ tổng hợp"
+        ctx = self._build_ctx(n, r, p) or "Tin công nghệ tổng hợp"
         if self._last_ai_out:  # hỏi nối mạch: kèm lượt trả lời gần nhất
             ctx += "\n\nTrả lời gần nhất của AI (để hỏi nối mạch):\n" + self._last_ai_out[-1500:]
 

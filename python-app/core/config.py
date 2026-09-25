@@ -20,6 +20,13 @@ DEVTO_API = "https://dev.to/api/articles"
 GITHUB_SEARCH = "https://api.github.com/search/repositories"
 GITHUB_TRENDING = "https://github.com/trending"
 
+# ==== Research papers (free, không cần key) ====
+ARXIV_API = "https://export.arxiv.org/api/query"
+SEMANTIC_SCHOLAR_API = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
+OPENALEX_API = "https://api.openalex.org/works"
+HF_PAPERS_SEARCH = "https://huggingface.co/api/papers/search"
+HF_DAILY_PAPERS = "https://huggingface.co/api/daily_papers"
+
 POPULAR_LANGUAGES = ["", "TypeScript", "JavaScript", "Python", "Rust", "Go",
                      "Java", "C++", "Swift", "Kotlin", "Dart"]
 
