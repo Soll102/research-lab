@@ -7,14 +7,16 @@ Logic tải dữ liệu / cache / AI giữ nguyên như bản cũ, chỉ đổi 
 """
 from __future__ import annotations
 import datetime as dt
+import html
+import re
 import time
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QStackedWidget, QStatusBar,
-    QTextBrowser, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QStackedWidget, QStatusBar,
+    QVBoxLayout, QWidget,
 )
 
 from . import config, storage, services
@@ -60,6 +62,14 @@ def _as_int(v) -> int:
         return 0
 
 
+def _fmt_ai(text: str) -> str:
+    """Đổi text thuần của AI thành HTML an toàn: escape + **đậm** + xuống dòng."""
+    esc = html.escape(text or "")
+    esc = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc)
+    esc = re.sub(r"^###\s*(.+)$", r"<b>\1</b>", esc, flags=re.M)
+    return esc.replace("\n", "<br>")
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -74,6 +84,7 @@ class MainWindow(QMainWindow):
         self._workers: list = []
         self.hn_kind = "top"
         self.trange = "daily"
+        self._last_ai_out = ""  # lượt trả lời gần nhất — để hỏi nối mạch
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -604,100 +615,260 @@ class MainWindow(QMainWindow):
         self._render_saved()
         self._render_news()
 
-    # ---------- TRANG AI ----------
+    # ---------- TRANG AI (chat liền mạch) ----------
     def _build_ai_page(self) -> QWidget:
         w = QWidget()
-        v = QVBoxLayout(w)
+        outer = QHBoxLayout(w)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # ngăn kéo lịch sử — ẩn mặc định, bấm "Lịch sử" để mở
+        self.hist_drawer = QFrame()
+        self.hist_drawer.setObjectName("drawer")
+        self.hist_drawer.setFixedWidth(270)
+        dv = QVBoxLayout(self.hist_drawer)
+        dv.setContentsMargins(10, 14, 10, 12)
+        dv.setSpacing(8)
+        dh = QHBoxLayout()
+        dh_lbl = QLabel("Lịch sử")
+        dh_lbl.setObjectName("sectionhead")
+        dh.addWidget(dh_lbl, 1)
+        b_clear = QPushButton("Xóa")
+        b_clear.setObjectName("chipbtn")
+        b_clear.setToolTip("Xóa toàn bộ lịch sử AI")
+        b_clear.clicked.connect(self._clear_history)
+        dh.addWidget(b_clear)
+        dv.addLayout(dh)
+        self.hist_list = QListWidget()
+        self.hist_list.itemClicked.connect(self._load_history_item)
+        dv.addWidget(self.hist_list, 1)
+        self.hist_drawer.setVisible(False)
+        outer.addWidget(self.hist_drawer)
+
+        col = QWidget()
+        v = QVBoxLayout(col)
         v.setContentsMargins(18, 16, 18, 12)
         v.setSpacing(10)
 
+        head = QHBoxLayout()
         t = QLabel("AI")
         t.setObjectName("pagehead")
-        v.addWidget(t)
+        head.addWidget(t, 1)
+        self.btn_hist = QPushButton("Lịch sử")
+        self.btn_hist.setObjectName("chipbtn")
+        self.btn_hist.setToolTip("Xem các lần tóm tắt / hỏi đáp cũ")
+        self.btn_hist.clicked.connect(self._toggle_history)
+        head.addWidget(self.btn_hist, 0, Qt.AlignVCenter)
+        v.addLayout(head)
 
-        split = QSplitter(Qt.Horizontal)
+        # hàng chip "Đã chọn" — _render_ai_selected lấp đầy
+        self.sel_row = QHBoxLayout()
+        self.sel_row.setSpacing(6)
+        v.addLayout(self.sel_row)
 
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 10, 0)
-        ll.setSpacing(8)
-        h1 = QLabel("Đã chọn")
-        h1.setObjectName("sectionhead")
-        ll.addWidget(h1)
-        self.ai_list = QListWidget()
-        ll.addWidget(self.ai_list, 1)
-        row = QHBoxLayout()
-        b1 = QPushButton("Tóm tắt")
-        b1.setObjectName("primary")
-        b1.clicked.connect(self.on_summarize)
-        b2 = QPushButton("Ý tưởng")
-        b2.clicked.connect(self.on_ideas)
-        row.addWidget(b1)
-        row.addWidget(b2)
-        ll.addLayout(row)
+        # luồng chat
+        self.chat_scroll = QScrollArea()
+        self.chat_scroll.setWidgetResizable(True)
+        self.chat_body = QWidget()
+        self.chat_layout = QVBoxLayout(self.chat_body)
+        self.chat_layout.setAlignment(Qt.AlignTop)
+        self.chat_layout.setSpacing(10)
+        self.chat_scroll.setWidget(self.chat_body)
+        v.addWidget(self.chat_scroll, 1)
+        self._placeholder = QLabel("Chọn tin/repo ở trang Tin tức / Trending rồi bấm “Tóm tắt” hoặc "
+                                   "“Gợi ý ý tưởng” ở dưới — hoặc gõ thẳng câu hỏi. Cả luồng nằm ở đây, "
+                                   "hỏi nối mạch được.")
+        self._placeholder.setObjectName("selhint")
+        self._placeholder.setWordWrap(True)
+        self.chat_layout.addWidget(self._placeholder)
+
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        c1 = QPushButton("Tóm tắt")
+        c1.setObjectName("chipbtn")
+        c1.clicked.connect(self.on_summarize)
+        c2 = QPushButton("Gợi ý ý tưởng")
+        c2.setObjectName("chipbtn")
+        c2.clicked.connect(self.on_ideas)
+        chips.addWidget(c1)
+        chips.addWidget(c2)
+        chips.addStretch(1)
+        hint = QLabel("Enter để gửi")
+        hint.setObjectName("selhint")
+        chips.addWidget(hint)
+        v.addLayout(chips)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
         self.txt_chat = QLineEdit()
-        self.txt_chat.setPlaceholderText("Hỏi thêm… (Enter để gửi)")
+        self.txt_chat.setPlaceholderText("Hỏi thêm về các mục đã chọn…")
         self.txt_chat.returnPressed.connect(self.on_chat)
-        ll.addWidget(self.txt_chat)
-        h2 = QLabel("Lịch sử")
-        h2.setObjectName("sectionhead")
-        ll.addWidget(h2)
-        self.hist_list = QListWidget()
-        self.hist_list.itemClicked.connect(self._load_history_item)
-        ll.addWidget(self.hist_list, 1)
-        b_clear = QPushButton("Xóa lịch sử")
-        b_clear.clicked.connect(lambda: (storage.clear_history(), self._refresh_history()))
-        ll.addWidget(b_clear)
-        split.addWidget(left)
+        bar.addWidget(self.txt_chat, 1)
+        b_send = QPushButton("Gửi")
+        b_send.setObjectName("primary")
+        b_send.clicked.connect(self.on_chat)
+        bar.addWidget(b_send)
+        v.addLayout(bar)
 
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(10, 0, 0, 0)
-        rl.setSpacing(8)
-        h3 = QLabel("Kết quả AI")
-        h3.setObjectName("sectionhead")
-        rl.addWidget(h3)
-        self.txt_out = QTextBrowser()
-        self.txt_out.setObjectName("output")
-        self.txt_out.setOpenExternalLinks(True)
-        rl.addWidget(self.txt_out, 1)
-        row2 = QHBoxLayout()
-        b_copy = QPushButton("Copy")
-        b_copy.clicked.connect(lambda: QApplication.clipboard().setText(self.txt_out.toPlainText()))
-        row2.addWidget(b_copy)
-        row2.addStretch(1)
-        rl.addLayout(row2)
-        split.addWidget(right)
-        split.setSizes([380, 700])
-        v.addWidget(split, 1)
+        self._render_ai_selected()
+        outer.addWidget(col, 1)
         return w
+
+    # ----- tin nhắn trong luồng chat -----
+    def _add_user_msg(self, text: str):
+        if getattr(self, "_placeholder", None) is not None:
+            self._placeholder.deleteLater()
+            self._placeholder = None
+        f = QFrame()
+        f.setObjectName("msg_user")
+        h = QHBoxLayout(f)
+        h.setContentsMargins(10, 7, 10, 7)
+        l = QLabel(html.escape(text))
+        l.setObjectName("msgtext")
+        l.setWordWrap(True)
+        l.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        h.addWidget(l)
+        wrap = QWidget()
+        hrow = QHBoxLayout(wrap)
+        hrow.setContentsMargins(0, 0, 0, 0)
+        hrow.addStretch(1)
+        hrow.addWidget(f)
+        self.chat_layout.addWidget(wrap)
+        self._scroll_chat_bottom()
+
+    def _add_ai_msg(self, text: str) -> QLabel:
+        """Thêm khối trả lời AI. Trả về label nội dung để cập nhật sau."""
+        f = QFrame()
+        f.setObjectName("msg_ai")
+        v = QVBoxLayout(f)
+        v.setContentsMargins(11, 8, 11, 9)
+        v.setSpacing(4)
+        head = QHBoxLayout()
+        lb = QLabel("AI")
+        lb.setObjectName("ailabel")
+        head.addWidget(lb)
+        head.addStretch(1)
+        cp = QPushButton("Copy")
+        cp.setObjectName("chipbtn")
+        cp.setToolTip("Copy nội dung trả lời")
+        cp.clicked.connect(lambda _=False, t=text: QApplication.clipboard().setText(t))
+        head.addWidget(cp)
+        v.addLayout(head)
+        content = QLabel(_fmt_ai(text))
+        content.setObjectName("msgtext")
+        content.setWordWrap(True)
+        content.setTextFormat(Qt.RichText)
+        content.setOpenExternalLinks(True)
+        content.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        v.addWidget(content)
+        wrap = QWidget()
+        hrow = QHBoxLayout(wrap)
+        hrow.setContentsMargins(0, 0, 0, 0)
+        hrow.addWidget(f, 5)
+        hrow.addStretch(1)
+        self.chat_layout.addWidget(wrap)
+        self._scroll_chat_bottom()
+        return content
+
+    def _scroll_chat_bottom(self):
+        sb = self.chat_scroll.verticalScrollBar()
+        QTimer.singleShot(0, lambda: sb.setValue(sb.maximum()))
 
     def _chosen(self):
         n = [x for x in self.news if x["id"] in self.sel_news]
         r = [x for x in self.repos if x["id"] in self.sel_repos]
         return n, r
 
+    def _sel_desc(self, n, r) -> str:
+        parts = []
+        if n:
+            parts.append(f"{len(n)} tin")
+        if r:
+            parts.append(f"{len(r)} repo")
+        return " + ".join(parts)
+
+    def _build_ctx(self, n, r) -> str:
+        ctx = "\n".join(f"- {x['title']} ({x['url']})" for x in n)
+        ctx += "\n" + "\n".join(f"- {x['full_name']}: {x['desc']}" for x in r)
+        return ctx
+
+    # ----- chip đã chọn -----
     def _render_ai_selected(self):
-        if not hasattr(self, "ai_list"):
+        if not hasattr(self, "sel_row"):
             return
-        self.ai_list.clear()
-        for n in self.news:
-            if n["id"] in self.sel_news:
-                QListWidgetItem(f"🗞 {n['title'][:90]}", self.ai_list)
-        for r in self.repos:
-            if r["id"] in self.sel_repos:
-                QListWidgetItem(f"🚀 {r['full_name']}", self.ai_list)
+        while self.sel_row.count():
+            it = self.sel_row.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        lbl = QLabel("Đã chọn:")
+        lbl.setObjectName("selhint")
+        self.sel_row.addWidget(lbl)
+        n, r = self._chosen()
+        if not n and not r:
+            hint = QLabel("chưa có mục nào — tick chọn ở trang Tin tức / Trending")
+            hint.setObjectName("selhint")
+            self.sel_row.addWidget(hint)
+            self.sel_row.addStretch(1)
+            return
+        for x in n:
+            self.sel_row.addWidget(self._chip(x["id"], x["source"], x["title"][:34]))
+        for x in r:
+            self.sel_row.addWidget(self._chip(x["id"], "GitHub", x["full_name"][:34]))
+        self.sel_row.addStretch(1)
+
+    def _chip(self, item_id: str, source: str, title: str) -> QFrame:
+        f = QFrame()
+        f.setObjectName("chip")
+        h = QHBoxLayout(f)
+        h.setContentsMargins(9, 3, 6, 3)
+        h.setSpacing(5)
+        c = SOURCE_COLORS.get(source, "#8B909A")
+        dot = QLabel(f"<span style='color:{c}'>●</span>")
+        dot.setObjectName("selhint")
+        h.addWidget(dot)
+        t = QLabel(html.escape(title))
+        t.setObjectName("selhint")
+        h.addWidget(t)
+        x = QPushButton("✕")
+        x.setObjectName("chipx")
+        x.setFixedSize(18, 18)
+        x.setToolTip("Bỏ chọn")
+        x.clicked.connect(lambda _=False, i=item_id: self._unselect(i))
+        h.addWidget(x)
+        return f
+
+    def _unselect(self, item_id: str):
+        self.sel_news.discard(item_id)
+        self.sel_repos.discard(item_id)
+        self._update_count()
+        self._render_news()
+        self._render_trending()
+
+    # ----- lịch sử (ngăn kéo) -----
+    def _toggle_history(self):
+        vis = not self.hist_drawer.isVisible()
+        self.hist_drawer.setVisible(vis)
+        if vis:
+            self._refresh_history()
 
     def _refresh_history(self):
+        if not hasattr(self, "hist_list"):
+            return
         self.hist_list.clear()
         self._hist_cache = storage.get_history()
         for h in self._hist_cache:
-            QListWidgetItem(f"[{h.get('type')}] {h.get('input', '')[:80]}", self.hist_list)
+            QListWidgetItem(f"[{h.get('type')}] {h.get('input', '')[:60]}", self.hist_list)
 
     def _load_history_item(self, item: QListWidgetItem):
         idx = self.hist_list.row(item)
         if 0 <= idx < len(self._hist_cache):
-            self.txt_out.setPlainText(self._hist_cache[idx].get("output", ""))
+            h = self._hist_cache[idx]
+            self._add_user_msg(h.get("input", "") or "(không có đầu vào)")
+            self._add_ai_msg(h.get("output", ""))
+
+    def _clear_history(self):
+        storage.clear_history()
+        self._refresh_history()
 
     def _creds(self):
         return storage.get_api_key(), storage.get_model()
@@ -709,51 +880,69 @@ class MainWindow(QMainWindow):
             return
         key, model = self._creds()
         self._set_page("ai")
-        self.txt_out.setPlainText("AI đang tóm tắt…")
+        self._add_user_msg(f"Tóm tắt {self._sel_desc(n, r)} đã chọn")
+        pending = self._add_ai_msg("AI đang tóm tắt…")
         self.statusBar().showMessage("AI đang tóm tắt…")
 
         def ok(out):
-            self.txt_out.setPlainText(out)
+            pending.setText(_fmt_ai(out))
+            self._last_ai_out = out
             storage.push_history({"type": "summary", "input": f"Tóm tắt {len(n) + len(r)} mục",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
+            self._scroll_chat_bottom()
             self.statusBar().showMessage("Xong.", 4000)
 
-        self._run(services.summarize, ok, n, r, key, model)
+        w = self._run(services.summarize, ok, n, r, key, model)
+        w.failed.connect(lambda e, p=pending: p.setText(
+            f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     def on_ideas(self):
         n, r = self._chosen()
         key, model = self._creds()
         self._set_page("ai")
-        self.txt_out.setPlainText("AI đang nghĩ ý tưởng…")
+        self._add_user_msg(f"Gợi ý ý tưởng từ {self._sel_desc(n, r)}")
+        pending = self._add_ai_msg("AI đang nghĩ ý tưởng…")
         self.statusBar().showMessage("AI đang gợi ý ý tưởng…")
 
         def ok(out):
-            self.txt_out.setPlainText(out)
+            pending.setText(_fmt_ai(out))
+            self._last_ai_out = out
             storage.push_history({"type": "ideas", "input": f"Ý tưởng từ {len(n)} tin + {len(r)} repo",
                                   "output": out, "ts": time.time()})
             self._refresh_history()
+            self._scroll_chat_bottom()
             self.statusBar().showMessage("Xong.", 4000)
 
-        self._run(services.suggest_ideas, ok, n, r, key, model)
+        w = self._run(services.suggest_ideas, ok, n, r, key, model)
+        w.failed.connect(lambda e, p=pending: p.setText(
+            f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     def on_chat(self):
         q = self.txt_chat.text().strip()
         if not q:
             return
         n, r = self._chosen()
-        ctx = "\n".join(f"- {x['title']} ({x['url']})" for x in n)
-        ctx += "\n" + "\n".join(f"- {x['full_name']}: {x['desc']}" for x in r)
         key, model = self._creds()
         self.txt_chat.clear()
-        self.txt_out.setPlainText("AI đang trả lời…")
+        self._set_page("ai")
+        self._add_user_msg(q)
+        pending = self._add_ai_msg("AI đang trả lời…")
+        self.statusBar().showMessage("AI đang trả lời…")
+        ctx = self._build_ctx(n, r) or "Tin công nghệ tổng hợp"
+        if self._last_ai_out:  # hỏi nối mạch: kèm lượt trả lời gần nhất
+            ctx += "\n\nTrả lời gần nhất của AI (để hỏi nối mạch):\n" + self._last_ai_out[-1500:]
 
         def ok(out):
-            self.txt_out.setPlainText(out)
+            pending.setText(_fmt_ai(out))
+            self._last_ai_out = out
             storage.push_history({"type": "chat", "input": q, "output": out, "ts": time.time()})
             self._refresh_history()
+            self._scroll_chat_bottom()
 
-        self._run(services.ask, ok, ctx or "Tin công nghệ tổng hợp", q, key, model)
+        w = self._run(services.ask, ok, ctx, q, key, model)
+        w.failed.connect(lambda e, p=pending: p.setText(
+            f"<span style='color:#F09595'>Lỗi: {html.escape(str(e))}</span>"))
 
     # ---------- TRANG CÀI ĐẶT ----------
     def _build_settings_page(self) -> QWidget:
