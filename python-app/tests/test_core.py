@@ -201,9 +201,38 @@ b.hide()
 assert white == 0, f"focus ring trắng còn {white} px"
 ok("nút focus không có viền trắng")
 
-# ---------- 6. (tùy chọn) mạng thật ----------
+# ---------- 6. streaming UTF-8: tiếng Việt không được mojibake ----------
+print("[6] streaming tiếng Việt")
+
+
+class FakeSSE:
+    status_code = 200
+
+    def __init__(self, payload: bytes):
+        self._b = payload
+
+    def iter_content(self, chunk_size=1024):
+        for i in range(0, len(self._b), 3):  # 3 byte/lần → ký tự UTF-8 bị cắt giữa chừng
+            yield self._b[i:i + 3]
+
+
+VI = "Chào bạn! Lập trình tiếng Việt có dấu: ạ ế ỗ ứ"
+payload = ('data: {"choices":[{"delta":{"content":"' + VI + '"}}]}\n\n'
+           'data: [DONE]\n\n').encode("utf-8")
+_real_post = services.requests.post
+services.requests.post = lambda *a, **kw: FakeSSE(payload)
+try:
+    got = ""
+    for part in services._chat_stream([{"role": "user", "content": "x"}], "k", "m"):
+        got = part
+finally:
+    services.requests.post = _real_post
+assert got == VI, f"mojibake tiếng Việt: {got!r}"
+ok("SSE UTF-8 sạch dù byte bị cắt giữa ký tự (bug latin-1 của iter_lines)")
+
+# ---------- 7. (tùy chọn) mạng thật ----------
 if os.environ.get("RUN_LIVE"):
-    print("[6] live network")
+    print("[7] live network")
     from core import services as _s
     for src in ("arxiv", "hf"):
         data = _s.fetch_research(src, "LLM", 5, "Tất cả")

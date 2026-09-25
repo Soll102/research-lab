@@ -4,10 +4,12 @@ import os
 from pathlib import Path
 
 APP_NAME = "NewsReports"
-DEFAULT_MODEL = "nex-agi/nex-n2.5-pro:free"
+DEFAULT_MODEL = "cohere/north-mini-code:free"
 # Danh sách model gợi ý cho combo trên trang AI (có thể gõ ID khác tùy ý)
 COMMON_MODELS = [
     DEFAULT_MODEL,
+    "nex-agi/nex-n2.5-pro:free",
+    "z-ai/glm-5.2:free",
     "deepseek/deepseek-chat-v3.1:free",
     "qwen/qwen3-coder:free",
     "google/gemini-2.0-flash-exp:free",

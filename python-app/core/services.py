@@ -464,6 +464,22 @@ def fetch_research(source: str, query: str, limit: int = 25, year_range="") -> l
                        max_results=limit, year_range=year_range)
 
 
+def _http_error(status: int, body: str) -> str:
+    """Đổi lỗi HTTP của OpenRouter thành thông báo tiếng Việt dễ hiểu."""
+    if status == 429:
+        return ("Model đang bị giới hạn lượt (429) — provider tạm hết quota. "
+                "Đổi model ở combo góc phải trang AI (vd: cohere/north-mini-code:free) hoặc chờ vài phút.")
+    if status == 401:
+        return "API key không hợp lệ hoặc hết hạn (401) — kiểm tra lại ở mục Cài đặt."
+    if status == 402:
+        return "Tài khoản OpenRouter hết credit (402) — nạp thêm hoặc chọn model có hậu tố :free."
+    if status == 404:
+        return f"Không tìm thấy model (404) — kiểm tra lại ID model: {body[:120]}"
+    if 500 <= status < 600:
+        return f"OpenRouter đang lỗi phía họ ({status}) — thử lại sau ít phút."
+    return f"OpenRouter lỗi {status}: {body[:200]}"
+
+
 def _chat(messages: list[dict], api_key: str, model: str) -> str:
     if not api_key:
         raise RuntimeError("Chưa có OpenRouter API key. Vào mục Cài đặt để nhập key.")
@@ -474,7 +490,7 @@ def _chat(messages: list[dict], api_key: str, model: str) -> str:
                                "X-Title": "NewsReports PySide"},
                       json={"model": model, "messages": messages})
     if r.status_code != 200:
-        raise RuntimeError(f"OpenRouter lỗi {r.status_code}: {r.text[:300]}")
+        raise RuntimeError(_http_error(r.status_code, r.text))
     j = r.json()
     try:
         return j["choices"][0]["message"]["content"]
@@ -497,23 +513,32 @@ def _chat_stream(messages: list[dict], api_key: str, model: str):
                       json={"model": model, "messages": messages, "stream": True},
                       stream=True)
     if r.status_code != 200:
-        raise RuntimeError(f"OpenRouter lỗi {r.status_code}: {r.text[:300]}")
+        raise RuntimeError(_http_error(r.status_code, r.text))
     acc = ""
-    for raw in r.iter_lines(decode_unicode=True):
-        if not raw or not raw.startswith("data:"):
-            continue
-        data = raw[5:].strip()
-        if data == "[DONE]":
-            break
-        try:
-            j = json.loads(data)
-            delta = (j.get("choices") or [{}])[0].get("delta") or {}
-            piece = delta.get("content") or ""
-        except Exception:
-            continue
-        if piece:
-            acc += piece
-            yield acc
+    buf = b""
+    # Đọc byte thô rồi tự decode UTF-8: iter_lines(decode_unicode=True) của requests
+    # decode SSE bằng latin-1 (stream không có charset) → vỡ tiếng Việt ("ChÃ o báº¡n!").
+    for chunk in r.iter_content(chunk_size=1024):
+        buf += chunk
+        while b"\n" in buf:
+            line_b, buf = buf.split(b"\n", 1)
+            line = line_b.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                if not acc.strip():
+                    raise RuntimeError("AI không trả về nội dung.")
+                return
+            try:
+                j = json.loads(data)
+                delta = (j.get("choices") or [{}])[0].get("delta") or {}
+                piece = delta.get("content") or ""
+            except Exception:
+                continue
+            if piece:
+                acc += piece
+                yield acc
     if not acc.strip():
         raise RuntimeError("AI không trả về nội dung.")
 
