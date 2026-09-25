@@ -32,11 +32,14 @@ RESEARCH_TOPICS = {
     "AI hot nhất": "artificial intelligence LLM transformer",
     "ML / Machine Learning": "machine learning classification regression",
     "DL / Deep Learning": "deep learning neural network optimization",
+    "CNN": "convolutional neural network CNN image classification",
     "NLP": "natural language processing NLP language model",
     "LLM / GPT": "large language model LLM reasoning",
     "AI Agent": "AI agent autonomous tool use",
     "Diffusion / Video": "diffusion text-to-video generation",
     "Vision / Multimodal": "vision language multimodal VLM",
+    "Speech / Audio": "speech audio TTS",
+    "Robotics": "robotics embodied manipulation",
     "RAG / Retrieval": "retrieval augmented generation RAG",
 }
 

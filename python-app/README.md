@@ -30,6 +30,16 @@ python app.py
 - **Đã lưu**: tập hợp tin + paper đã bookmark
 - Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
 
+## Test hồi quy
+
+```powershell
+cd python-app
+python tests/test_core.py
+```
+
+13 test chạy offscreen (stub toàn bộ mạng + storage, không đụng store.json thật).
+Bản có mạng thật: `RUN_LIVE=1 python tests/test_core.py` (Windows PowerShell: `$env:RUN_LIVE=1; python tests/test_core.py`).
+
 ## Cấu hình AI
 
 Mục **Cài đặt** trên thanh bên trái → dán key từ https://openrouter.ai/keys → Lưu.
