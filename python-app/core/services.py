@@ -4,6 +4,8 @@ import datetime as dt
 import html
 import json
 import re
+import threading
+import time
 import xml.etree.ElementTree as _ET
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -16,6 +18,23 @@ HEADERS_WEB = {
     "Accept": "text/html,application/xhtml+xml",
     "Accept-Language": "en-US,en;q=0.9",
 }
+
+# arXiv yêu cầu không quá 1 request / 3 giây. Crew bắn 2 truy vấn liên tiếp nên
+# phải tự giãn cách, nếu không sẽ bị timeout/throttle (đã gặp thật: "HTTPSC..."
+# giữa lượt chạy). Khoá để an toàn khi nhiều thread cùng gọi.
+ARXIV_MIN_GAP = 2.0
+_arxiv_lock = threading.Lock()
+_arxiv_last = [0.0]
+
+
+def _polite_arxiv():
+    """Chờ cho đủ giãn cách tối thiểu giữa 2 lần gọi arXiv."""
+    with _arxiv_lock:
+        wait = ARXIV_MIN_GAP - (time.monotonic() - _arxiv_last[0])
+    if wait > 0:
+        time.sleep(wait)
+    with _arxiv_lock:
+        _arxiv_last[0] = time.monotonic()
 
 
 def _hn_item(session: requests.Session, i: int) -> dict | None:
@@ -296,14 +315,28 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
         search = q or categories or "cat:cs.AI"
     if ":" not in search.replace("https://", ""):
         search = f"all:{search}"
-    r = requests.get(config.ARXIV_API, params={
+    params = {
         "search_query": search,
         "start": 0,
         "max_results": max(1, min(max_results * 2 if year_range else max_results, 50)),
         "sortBy": sort_by,
         "sortOrder": "descending",
-    }, headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
-    r.raise_for_status()
+    }
+    # thử lại 1 lần khi lỗi mạng thoáng qua (timeout/reset giữa chừng rất hay gặp
+    # ở export.arxiv.org); kèm giãn cách theo đúng yêu cầu của arXiv
+    last_err: Exception | None = None
+    for hop in range(2):
+        try:
+            _polite_arxiv()
+            r = requests.get(config.ARXIV_API, params=params,
+                             headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
+            r.raise_for_status()
+            break
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+            time.sleep(2.0)
+    else:
+        raise last_err or RuntimeError("arXiv không phản hồi")
     root = _ET.fromstring(r.text)
     ns = {"atom": "http://www.w3.org/2005/Atom"}
     papers = [_arxiv_to_paper(e) for e in root.findall("atom:entry", ns)]
@@ -352,6 +385,57 @@ def fetch_hf_daily(date: str = "", limit: int = 25) -> list:
     return out
 
 
+def fetch_hf_search(query: str = "", limit: int = 12) -> list:
+    """Tìm paper theo từ khoá trên HuggingFace Papers (có upvote cộng đồng).
+
+    Khác `fetch_hf_daily` (chỉ lấy paper hot theo ngày, không tra theo chủ đề).
+    API public, không cần key: GET /api/papers/search?q=... → list các item, mỗi
+    item có `paper: {id (arXiv id), title, authors[], publishedAt, summary?}` và
+    các trường top-level `title/summary/upvoted/publishedAt`. Cả hai tầng đều
+    phải đọc được vì field xuất hiện không đồng đều giữa các item.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    r = requests.get(config.HF_PAPERS_SEARCH, params={"q": q},
+                     headers=HEADERS_WEB, timeout=20)
+    r.raise_for_status()
+    data = r.json()
+    items = data if isinstance(data, list) else data.get("papers", data.get("data", []))
+    out = []
+    for p in items[: max(1, min(limit * 2, 60))]:
+        if not isinstance(p, dict):
+            continue
+        paper = p.get("paper") if isinstance(p.get("paper"), dict) else {}
+        arxiv_id = str(paper.get("id") or p.get("id") or "").strip()
+        authors = []
+        for a in (paper.get("authors", []) or p.get("authors", []))[:8]:
+            name = a.get("name", "") if isinstance(a, dict) else str(a)
+            if name:
+                authors.append(name)
+        published = (paper.get("publishedAt") or p.get("publishedAt") or "")
+        out.append({
+            "id": f"hf-{arxiv_id or (paper.get('title') or p.get('title', ''))[:30]}",
+            "source": "HF Papers",
+            "arxiv_id": arxiv_id,
+            "title": paper.get("title", "") or p.get("title", ""),
+            "authors": authors,
+            "abstract": paper.get("summary", "") or p.get("summary", "") or "",
+            "published": published,
+            "updated": "",
+            "url": (f"https://huggingface.co/papers/{arxiv_id}" if arxiv_id
+                    else "https://huggingface.co/papers"),
+            "pdf_url": f"https://arxiv.org/pdf/{arxiv_id}.pdf" if arxiv_id else "",
+            "categories": [],
+            "citations": 0,
+            "upvotes": int(p.get("upvoted", paper.get("upvoted", 0)) or 0),
+            "venue": "HuggingFace Papers",
+        })
+        if len(out) >= max(1, limit):
+            break
+    return out
+
+
 def fetch_semantic_scholar_hot(query: str = "large language model",
                                year_from: int = 2025,
                                limit: int = 25,
@@ -365,14 +449,28 @@ def fetch_semantic_scholar_hot(query: str = "large language model",
         if yt:
             year_to = yt
     year_param = f"{year_from}-{year_to}" if year_to else f"{year_from}-"
-    r = requests.get(config.SEMANTIC_SCHOLAR_API, params={
+    params = {
         "query": query,
         "year": year_param,
         "limit": max(1, min(limit, 50)),
         "sort": "citationCount",
         "fields": "title,abstract,authors,year,url,openAccessPdf,citationCount,venue,publicationDate,externalIds",
-    }, headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
-    r.raise_for_status()
+    }
+    # S2 bulk API rate-limit rất gắt khi không có key (429 liên tục, đo thật).
+    # Thử lại 1 lần sau vài giây thay vì bỏ luôn nguồn này.
+    last_err: Exception | None = None
+    r = None
+    for hop in range(2):
+        try:
+            r = requests.get(config.SEMANTIC_SCHOLAR_API, params=params,
+                             headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
+            r.raise_for_status()
+            break
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+            time.sleep(5.0)
+    if r is None:
+        raise last_err or RuntimeError("Semantic Scholar không phản hồi")
     out = []
     for p in (r.json().get("data") or [])[:max(1, min(limit, 50))]:
         ext = p.get("externalIds") or {}
@@ -395,6 +493,28 @@ def fetch_semantic_scholar_hot(query: str = "large language model",
             "venue": p.get("venue", "") or "",
         })
     return out
+
+
+def _openalex_abstract(work: dict) -> str:
+    """Dựng lại abstract từ `abstract_inverted_index` của OpenAlex.
+
+    OpenAlex không trả abstract dạng chuỗi mà trả chỉ mục ngược
+    `{từ: [vị trí...]}` (để tiết kiệm băng thông). Dựng lại bằng cách đặt từng
+    từ đúng vị trí và nối lại. Trả "" nếu không có chỉ mục (một số work thiếu).
+    """
+    inv = (work or {}).get("abstract_inverted_index") or {}
+    if not isinstance(inv, dict) or not inv:
+        return ""
+    try:
+        size = max(max(v) for v in inv.values() if v) + 1
+        words = [""] * size
+        for w, poses in inv.items():
+            for i in poses:
+                if 0 <= int(i) < size and not words[int(i)]:
+                    words[int(i)] = str(w)
+        return re.sub(r"\s+", " ", " ".join(w for w in words if w)).strip()
+    except Exception:
+        return ""
 
 
 def fetch_openalex_hot(query: str = "artificial intelligence",
@@ -428,13 +548,28 @@ def fetch_openalex_hot(query: str = "artificial intelligence",
             au = (a.get("author") or {}).get("display_name", "")
             if au:
                 authors.append(au)
+        # OpenAlex gom nhiều định danh trong `ids` — nhưng KHÔNG có key "arxiv"
+        # riêng; arXiv id nằm trong DOI dạng 10.48550/arxiv.XXXX. Lấy nó để crew
+        # đọc full-text qua ar5iv và để khử trùng chéo với kết quả arXiv/S2.
+        arxiv_id = ""
+        _ids = (w.get("ids") or {})
+        for _k in ("arxiv", "arxiv_id"):
+            _v = str(_ids.get(_k) or "")
+            if _v:
+                arxiv_id = _v.rsplit("/", 1)[-1].strip()
+                break
+        if not arxiv_id:
+            _m = re.search(r"10\.48550/arxiv\.(\d{4}\.\d{4,5})(v\d+)?",
+                           str(_ids.get("doi") or ""), re.I)
+            if _m:
+                arxiv_id = _m.group(1)
         out.append({
             "id": f"oa-{w.get('id', '')}",
             "source": "OpenAlex",
-            "arxiv_id": "",
+            "arxiv_id": arxiv_id,
             "title": w.get("title", "") or "",
             "authors": authors,
-            "abstract": "",
+            "abstract": _openalex_abstract(w),
             "published": w.get("publication_date", "") or "",
             "updated": "",
             "url": doi or (w.get("id", "") or ""),
@@ -480,38 +615,108 @@ def _http_error(status: int, body: str) -> str:
     return f"OpenRouter lỗi {status}: {body[:200]}"
 
 
-def _chat(messages: list[dict], api_key: str, model: str) -> str:
+# ================================ LỚP AI ================================
+# Một hàm duy nhất `stream_chat(messages, key, model)` chạy mọi loại lượt (tóm tắt /
+# gợi ý / hỏi đáp). Trước đây mỗi loại một hàm riêng nên dễ lệch nhau; giờ prompt
+# dựng ở đây, còn UI chỉ lo chuyện hiển thị.
+
+# Độ dài câu trả lời (token) — chặn model miễn phí kéo dài không dứt.
+LENGTH_CHOICES = {"Nhanh": 1200, "Vừa": 3000, "Sâu": 8000}
+DEFAULT_LENGTH = "Vừa"
+
+# Quy tắc định dạng dùng chung: đây là hàng phòng thủ thứ hai sau md.py. Nếu không
+# nhắc, model hay trả về `**` lơ lửng, `###` dính liền câu, code fence không đóng —
+# đúng loại "lỗi ký tự md" mà md.py phải dọn.
+FORMAT_RULES = (
+    "ĐỊNH DẠNG (bắt buộc):\n"
+    "- Markdown chuẩn, tiếng Việt có dấu đầy đủ.\n"
+    "- `##` cho tiêu đề mục, `- ` cho gạch đầu dòng, `**in đậm**` chỉ cho ý thật sự quan trọng.\n"
+    "- Mọi dấu `**`, ` ``` `, `*`, `_` phải có dấu đóng tương ứng. TUYỆT ĐỐI không để dấu thừa ở cuối câu.\n"
+    "- Code fence luôn có dấu mở và dấu đóng riêng dòng.\n"
+    "- Không dùng bảng Markdown.\n"
+    "- Trả lời thẳng nội dung, không mở đầu kiểu 'Dưới đây là...', không kết bằng lời hỏi lại."
+)
+
+
+# Các endpoint bắt buộc reasoning: gửi effort="none" sẽ bị 400
+# ("Reasoning is mandatory for this endpoint and cannot be disabled.").
+# Ghi nhớ sau lần đầu. QUAN TRỌNG: sau đó vẫn gửi effort="low" chứ không gửi
+# rỗng — đo thật với prompt planner cho thấy bỏ hẳn tham số là cách chậm nhất
+# và dễ hỏng nhất (reasoning phình to rồi TRẢ VỀ RỖNG trong khi effort=low cho
+# ra nội dung trong 27s).
+_NO_DISABLE_REASONING: set[str] = set()
+FALLBACK_EFFORT = "low"
+
+
+def _reasoning_field(model: str, effort: str, exclude: bool = True) -> dict:
+    if model in _NO_DISABLE_REASONING:
+        return {"reasoning": {"effort": FALLBACK_EFFORT, "exclude": exclude}}
+    if not effort:
+        return {}
+    return {"reasoning": {"effort": effort, "exclude": exclude}}
+
+
+def _mandatory_reasoning(r, model: str) -> bool:
+    return (r.status_code == 400 and "reasoning" in (r.text or "").lower()
+            and ("mandatory" in r.text.lower() or "cannot be disabled" in r.text.lower()))
+
+
+def _post(messages: list[dict], api_key: str, model: str, max_tokens: int, stream: bool,
+          effort: str = "", exclude_reasoning: bool = True, timeout=(20, 300)):
     if not api_key:
         raise RuntimeError("Chưa có OpenRouter API key. Vào mục Cài đặt để nhập key.")
-    r = requests.post(config.OPENROUTER_ENDPOINT, timeout=60,
-                      headers={"Content-Type": "application/json",
-                               "Authorization": f"Bearer {api_key}",
-                               "HTTP-Referer": "https://newsreports.local",
-                               "X-Title": "NewsReports PySide"},
-                      json={"model": model, "messages": messages})
-    if r.status_code != 200:
-        raise RuntimeError(_http_error(r.status_code, r.text))
-    j = r.json()
-    try:
-        return j["choices"][0]["message"]["content"]
-    except Exception:
-        raise RuntimeError("AI không trả về nội dung.")
+    body = {"model": model, "messages": messages, "max_tokens": int(max_tokens)}
+    if stream:
+        body["stream"] = True
+    if effort:
+        # Model reasoning sinh reasoning TRƯỚC rồi mới sinh câu trả lời, và token
+        # reasoning ĐẾM VÀO max_tokens. Không chặn thì một câu hỏi dễ ăn hết hạn
+        # mức → content = null → "AI không trả về nội dung" dù request vẫn 200.
+        # Đây là lỗi đã gặp thật.
+        # effort: none = tắt, low = suy nghĩ ít, high = hết sức (chế độ "power").
+        # exclude: bật thì không trả reasoning về (giữ mình sạch); tắt thì trả về
+        # để đo được model suy nghĩ bao nhiêu (chỉ dùng ở chế độ hết sức).
+        body.update(_reasoning_field(model, effort, exclude_reasoning))
+    return requests.post(config.OPENROUTER_ENDPOINT, timeout=timeout,
+                         headers={"Content-Type": "application/json",
+                                  "Authorization": f"Bearer {api_key}",
+                                  "HTTP-Referer": "https://newsreports.local",
+                                  "X-Title": "NewsReports PySide"},
+                         json=body, stream=stream)
 
 
-def _chat_stream(messages: list[dict], api_key: str, model: str):
-    """Generator stream SSE từ OpenRouter — yield text tích lũy từng bước.
+def _usage_of(j: dict) -> dict:
+    """Số token thật, gồm cả token reasoning (nếu provider có báo)."""
+    u = j.get("usage") or {}
+    comp = int(u.get("completion_tokens") or 0)
+    rt = int((u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
+    return {"prompt": int(u.get("prompt_tokens") or 0), "completion": comp,
+            "reasoning": rt, "total": comp + rt}
 
-    Dùng cho UI hiển thị AI trả lời dần dần. Lỗi → raise (worker bắt).
+
+def _content_of(delta_or_msg) -> str:
+    """OpenRouter có model trả content dạng chuỗi, có model trả list các đoạn."""
+    c = delta_or_msg
+    if isinstance(c, list):
+        return "".join(p.get("text", "") for p in c if isinstance(p, dict))
+    return c or ""
+
+
+def chat_stream(messages: list[dict], api_key: str, model: str,
+                max_tokens: int = 3000, should_stop=None, stats: dict | None = None,
+                effort: str = ""):
+    """Generator SSE — yield toàn bộ text tích lũy sau mỗi đoạn nhận được.
+
+    `should_stop()` → người dùng bấm Dừng: đóng stream và trả về phần đã có.
+    `stats` (dict, cho UI đọc) nhận {'stopped':bool,'finish':str} để hiện
+    "đã dừng" / "bị cắt do giới hạn độ dài".
     """
-    if not api_key:
-        raise RuntimeError("Chưa có OpenRouter API key. Vào mục Cài đặt để nhập key.")
-    r = requests.post(config.OPENROUTER_ENDPOINT, timeout=(15, 180),
-                      headers={"Content-Type": "application/json",
-                               "Authorization": f"Bearer {api_key}",
-                               "HTTP-Referer": "https://newsreports.local",
-                               "X-Title": "NewsReports PySide"},
-                      json={"model": model, "messages": messages, "stream": True},
-                      stream=True)
+    if stats is None:
+        stats = {}
+    r = _post(messages, api_key, model, max_tokens, True, effort=effort)
+    if _mandatory_reasoning(r, model):
+        _NO_DISABLE_REASONING.add(model)
+        r = _post(messages, api_key, model, max_tokens, True, effort=FALLBACK_EFFORT)
     if r.status_code != 200:
         raise RuntimeError(_http_error(r.status_code, r.text))
     acc = ""
@@ -519,6 +724,9 @@ def _chat_stream(messages: list[dict], api_key: str, model: str):
     # Đọc byte thô rồi tự decode UTF-8: iter_lines(decode_unicode=True) của requests
     # decode SSE bằng latin-1 (stream không có charset) → vỡ tiếng Việt ("ChÃ o báº¡n!").
     for chunk in r.iter_content(chunk_size=1024):
+        if should_stop is not None and should_stop():
+            stats["stopped"] = True
+            break
         buf += chunk
         while b"\n" in buf:
             line_b, buf = buf.split(b"\n", 1)
@@ -532,73 +740,157 @@ def _chat_stream(messages: list[dict], api_key: str, model: str):
                 return
             try:
                 j = json.loads(data)
-                delta = (j.get("choices") or [{}])[0].get("delta") or {}
-                piece = delta.get("content") or ""
             except Exception:
                 continue
+            piece = ""
+            for ch in (j.get("choices") or [{}]):
+                if not isinstance(ch, dict):
+                    continue
+                if ch.get("finish_reason"):
+                    stats["finish"] = ch["finish_reason"]
+                piece += _content_of((ch.get("delta") or {}).get("content"))
             if piece:
                 acc += piece
                 yield acc
+    try:
+        r.close()
+    except Exception:
+        pass
     if not acc.strip():
-        raise RuntimeError("AI không trả về nội dung.")
+        raise RuntimeError("AI không trả về nội dung (model đã bị chặn hoặc không hỗ trợ).")
 
 
-def _summarize_msgs(news: list, repos: list, papers: list = ()) -> list[dict]:
-    lines = [f"{i + 1}. {n['title']}\n   Link: {n['url']}" for i, n in enumerate(news)]
-    lines += [f"{len(news) + i + 1}. {r['full_name']} — {r['desc']}\n   Link: {r['url']}"
-              for i, r in enumerate(repos)]
-    if papers:
-        base = len(news) + len(repos)
-        lines += [f"{base + i + 1}. [paper] {p['title']} — {(p.get('abstract') or '')[:200]}\n   Link: {p['url']}"
-                  for i, p in enumerate(papers)]
+def _clip(items: list, n: int) -> list:
+    return list(items)[:n] if n else list(items)
+
+
+def _lines_for(news: list, repos: list, papers: list) -> str:
+    out = []
+    for i, n in enumerate(_clip(news, 30), 1):
+        out.append(f"{i}. [tin] {n['title']}\n   Nguồn: {n['url']}")
+    for i, r in enumerate(_clip(repos, 20), len(out) + 1):
+        out.append(f"{i}. [repo] {r['full_name']} — {r.get('desc') or ''}\n   Link: {r['url']}")
+    for i, p in enumerate(_clip(papers, 15), len(out) + 1):
+        out.append(f"{i}. [paper] {p['title']} ({p.get('venue') or p.get('source') or ''}, "
+                   f"{len(p.get('authors') or [])} tác giả)\n"
+                   f"   Tóm tắt: {(p.get('abstract') or '')[:600]}\n   Link: {p.get('url') or ''}")
+    return "\n\n".join(out) or "(không có mục nào được chọn)"
+
+
+def _turns(history: list[dict], limit: int = 6) -> list[dict]:
+    """Các lượt gần nhất của chính cuộc trò chuyện này → ngữ cảnh hỏi tiếp."""
+    out = []
+    for m in history[-limit:]:
+        role = "user" if m.get("role") == "user" else "assistant"
+        text = str(m.get("text") or "").strip()
+        if text:
+            out.append({"role": role, "content": text[:4000]})
+    return out
+
+
+def msgs_summarize(news: list, repos: list, papers: list, history=()) -> list[dict]:
     return [
         {"role": "system", "content": (
-            "Bạn là trợ lý tin công nghệ tiếng Việt. Hãy TÓM TẮT CHI TIẾT VÀ ĐẦY ĐỦ — "
-            "KHÔNG tóm tắt ngắn gọn. Với mỗi mục hãy nêu: bối cảnh, nội dung chính, "
-            "số liệu/chi tiết đáng chú ý, điểm mạnh và hạn chế nếu có, và vì sao nó quan trọng "
-            "với lập trình viên. Trình bày Markdown rõ ràng, có tiêu đề cho từng mục, "
-            "viết tiếng Việt có dấu đầy đủ.")},
-        {"role": "user", "content": "Tóm tắt chi tiết (đầy đủ ý, không viết ngắn) các mục sau bằng tiếng Việt:\n\n" + "\n\n".join(lines)},
+            "Bạn là trợ lý tin công nghệ tiếng Việt. Tóm tắt CHI TIẾT, ĐẦY ĐỦ — "
+            "không rút gọn. Mỗi mục một tiêu đề `## <tên> (nguồn)`, rồi 3-6 gạch đầu dòng "
+            "nêu: bối cảnh, nội dung chính, số liệu/chi tiết đáng chú ý, điểm mạnh, hạn chế. "
+            "Kết mỗi mục bằng một dòng `**Vì sao quan trọng:** ...`. "
+            "Cuối cùng có mục `## Tổng hợp` liệt kê xu hướng chung và điều gì đáng theo dõi.\n"
+            + FORMAT_RULES)},
+        *_turns(list(history), 4),
+        {"role": "user", "content": "Tóm tắt chi tiết các mục sau:\n\n" + _lines_for(news, repos, papers)},
     ]
 
 
-def _ideas_msgs(news: list, repos: list, papers: list = ()) -> list[dict]:
-    n = "\n".join(f"{i + 1}. {x['title']} ({x['url']})" for i, x in enumerate(news)) or "(chưa chọn tin)"
-    r = "\n".join(f"{i + 1}. {x['full_name']} — {x['desc']} [{x['lang']}]" for i, x in enumerate(repos)) or "(chưa chọn repo)"
-    pp = "\n".join(f"{i + 1}. {x['title']} [{(x.get('venue') or x.get('source') or '')}]"
-                   for i, x in enumerate(papers)) or "(chưa chọn paper)"
+def msgs_ideas(news: list, repos: list, papers: list, history=()) -> list[dict]:
     return [
-        {"role": "system", "content": "Bạn là cố vấn sản phẩm. Đề xuất ý tưởng khả thi 2-4 tuần cho dev Việt Nam. Mỗi ý tưởng: tên, vấn đề, giải pháp, tech stack, bước đầu tiên."},
-        {"role": "user", "content": f"Tin tức:\n{n}\n\nRepo trending:\n{r}\n\nPaper nghiên cứu:\n{pp}\n\nGợi ý 5 ý tưởng project/startup mới. Tiếng Việt."},
+        {"role": "system", "content": (
+            "Bạn là cố vấn sản phẩm. Đề xuất ý tưởng khả thi 2-4 tuần cho một dev Việt Nam. "
+            "Mỗi ý tưởng: `## <tên ý tưởng>`, một dòng vấn đề, giải pháp, tech stack, "
+            "bước đầu tiên cụ thể, rủi ro. Đưa 5 ý tưởng, ưu tiên ý khác biệt thật sự.\n"
+            + FORMAT_RULES)},
+        *_turns(list(history), 4),
+        {"role": "user", "content": (
+            "Dựa trên các mục đã chọn, gợi ý 5 ý tưởng project/startup mới.\n\n"
+            + _lines_for(news, repos, papers))},
     ]
 
 
-def _ask_msgs(context: str, question: str) -> list[dict]:
+def msgs_ask(context: str, question: str, history=()) -> list[dict]:
     return [
-        {"role": "system", "content": "Bạn là trợ lý công nghệ, trả lời tiếng Việt, ngắn gọn nhưng đủ sâu."},
-        {"role": "user", "content": f"Ngữ cảnh:\n{context}\n\nCâu hỏi: {question}"},
+        {"role": "system", "content": (
+            "Bạn là trợ lý nghiên cứu công nghệ, trả lời tiếng Việt, đi thẳng vào vấn đề, "
+            "không lặp lại câu hỏi. Nếu không biết thì nói thẳng không biết, không bịa.\n"
+            + FORMAT_RULES)},
+        *_turns(list(history), 8),
+        {"role": "user", "content": (
+            (f"Ngữ cảnh đang chọn trong app:\n{context}\n\n" if context else "")
+            + f"Câu hỏi: {question}")},
     ]
 
 
-def summarize(news: list, repos: list, api_key: str, model: str, papers: list = ()) -> str:
-    return _chat(_summarize_msgs(news, repos, papers), api_key, model)
+def context_lines(n: list, r: list, p: list) -> str:
+    """Ngữ cảnh gửi kèm câu hỏi: tiêu đề + mô tả + trích đoạn abstract."""
+    lines = [f"- [tin] {x['title']} ({x['url']})" for x in n]
+    lines += [f"- [repo] {x['full_name']}: {x.get('desc') or ''} ({x['url']})" for x in r]
+    lines += [f"- [paper] {x['title']} — {(x.get('abstract') or '')[:400]}"
+              f" ({x.get('url') or ''})" for x in p]
+    return "\n".join(lines)
 
 
-def summarize_stream(news: list, repos: list, api_key: str, model: str, papers: list = ()):
-    return _chat_stream(_summarize_msgs(news, repos, papers), api_key, model)
+# ================== GỌI KHÔNG STREAM (cho crew, cần số token) ==================
 
+def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: int = 3000,
+                  should_stop=None, stats: dict | None = None, effort: str = "none",
+                  retry_on_empty: bool = True, exclude_reasoning: bool = True,
+                  timeout=(20, 300)) -> str:
+    """Một lần gọi trọn vẹn, trả text + điền `stats['usage']`.
 
-def suggest_ideas(news: list, repos: list, api_key: str, model: str, papers: list = ()) -> str:
-    return _chat(_ideas_msgs(news, repos, papers), api_key, model)
+    Crew dùng hàm này thay `chat_stream` vì: (1) cần `usage` để đo tài nguyên mỗi
+    request, (2) mỗi bước crew là một việc lớn, không cần hiện từng đoạn.
 
-
-def suggest_ideas_stream(news: list, repos: list, api_key: str, model: str, papers: list = ()):
-    return _chat_stream(_ideas_msgs(news, repos, papers), api_key, model)
-
-
-def ask(context: str, question: str, api_key: str, model: str) -> str:
-    return _chat(_ask_msgs(context, question), api_key, model)
-
-
-def ask_stream(context: str, question: str, api_key: str, model: str):
-    return _chat_stream(_ask_msgs(context, question), api_key, model)
+    `effort` bật/tắt reasoning (xem `_post`). Nếu model vẫn trả content rỗng —
+    vì suy nghĩ hết hạn mức hoặc vì nó cố chừa chỗ cho suy nghĩ — thì thử lại
+    một lần: tắt reasoning hẳn và nhân đôi max_tokens. Không có bước này thì một
+    câu hỏi cỡ trung bình làm hỏng cả chặng.
+    """
+    if stats is None:
+        stats = {}
+    if should_stop is not None and should_stop():
+        raise RuntimeError("Đã dừng.")
+    r = _post(messages, api_key, model, max_tokens, False, effort=effort,
+              exclude_reasoning=exclude_reasoning, timeout=timeout)
+    if _mandatory_reasoning(r, model):
+        # Endpoint này bắt buộc reasoning → không tắt được (400). Ghi nhớ và thử
+        # lại ở mức "low" thay vì bỏ hẳn tham số: xem FALLBACK_EFFORT.
+        _NO_DISABLE_REASONING.add(model)
+        r = _post(messages, api_key, model, max_tokens, False, effort=FALLBACK_EFFORT,
+                  exclude_reasoning=exclude_reasoning, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(_http_error(r.status_code, r.text))
+    j = r.json()
+    ch = (j.get("choices") or [{}])[0]
+    text = _content_of((ch.get("message") or {}).get("content"))
+    stats["usage"] = _usage_of(j)
+    stats["usage"]["model"] = j.get("model") or model
+    stats["finish"] = ch.get("finish_reason") or ""
+    stats["reasoning_len"] = len((ch.get("message") or {}).get("reasoning") or "")
+    if not text.strip():
+        if retry_on_empty and (stats["reasoning_len"] or stats["finish"] == "length"):
+            r2 = _post(messages, api_key, model, int(max_tokens) * 2, False,
+                       effort="none" if effort != "none" else "",
+                       exclude_reasoning=exclude_reasoning, timeout=timeout)
+            if r2.status_code == 200:
+                j2 = r2.json()
+                c2 = (j2.get("choices") or [{}])[0]
+                t2 = _content_of((c2.get("message") or {}).get("content"))
+                if t2.strip():
+                    stats["usage"] = _usage_of(j2)
+                    stats["usage"]["model"] = j2.get("model") or model
+                    stats["finish"] = c2.get("finish_reason") or ""
+                    stats["retried"] = True
+                    return t2
+        if stats["reasoning_len"]:
+            raise RuntimeError("Model chỉ suy nghĩ, không trả lời (hết max_tokens).")
+        raise RuntimeError("AI không trả về nội dung.")
+    return text

@@ -1,0 +1,486 @@
+"""Quản lý hạn mức request của OpenRouter (free tier) cho app + crew.
+
+Vì sao cần lớp này: quota model `:free` là **20 request/phút** và **1000
+request/ngày UTC** (tier 1000 chỉ mở khi đã mua ≥ $10 credit — người dùng đã ở
+tier này, xác minh qua `GET /api/v1/key`). Một lần chạy crew dài có thể vượt
+1000 mà không có cảm giác gì; vượt là mất trọn ngày, và quota **reset 0h UTC
+(7h sáng giờ Việt Nam)**. Các việc lớp này làm:
+
+1. **Đếm cục bộ, lưu xuống store.json** theo ngày UTC → mở lại app không bị
+   đếm lại từ 0.
+2. **Đối chiếu số thật** từ `GET /api/v1/key` (`free_model_daily_requests`) và
+   lấy giá trị **lớn hơn** trong hai nguồn — vì key có thể đã dùng ở chỗ khác
+   (Postman, script, app khác) mà app này không thấy.
+3. **Chia quota**: crew chỉ được dùng phần dành riêng, phần còn lại giữ lại cho
+   chat thường, để người dùng không bị "hết quota giữa lúc đang hỏi bài".
+4. **Tự chờ** khi vượt giới hạn/phút (thay vì đâm 429 rồi mất request), và **dừng
+   hẳn** khi hết quota ngày.
+5. **Thống kê theo model / chặng / loại việc** để biết request nào đắt nhất.
+
+Không tính vào quota: các API tra paper (arXiv, Semantic Scholar, OpenAlex, HF
+Daily) — chúng không phải request suy luận. Đây là lý do chặng "tìm paper"
+gần như miễn phí.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Callable
+
+from . import config, storage
+
+# --- giới hạn của OpenRouter (xem https://openrouter.ai/docs/api-reference/limits) ---
+FREE_RPM = 20              # request/phút cho model :free
+FREE_RPD = 1000            # request/ngày UTC cho model :free
+# Chừa 2 request/phút và 60 request/ngày cho chat thường + việc bất thường.
+RPM_MARGIN = 2
+DEFAULT_CHAT_RESERVE = 60
+QUOTA_ENDPOINT = "https://openrouter.ai/api/v1/key"
+
+
+# ============================ catalog model ============================
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """Thông số của 1 model. Rất quan trọng: context/output tối đa khác nhau rất
+    xa (8192 token với lfm-2.5 so với 460800 với dots-3-note) — gửi quá thì
+    provider cắt hoặc báo lỗi, mà request đó vẫn bị trừ quota."""
+    id: str
+    name: str
+    context: int
+    max_out: int
+    vision: bool = False
+    note: str = ""
+
+
+# Catalog model :free — thông số lấy từ GET /api/v1/models và ĐÃ THỬ GỌI THẬT.
+#
+# Bị loại, ghi lại để không thêm nhầm:
+# - `thinkingmachines/inkling:free` (và inkling-small): tồn tại, thông số đẹp
+#   (ctx 1M, nhận audio) nhưng OpenRouter trả 403 cho mọi lời gọi thường —
+#   "only available on agentic harnesses… plug it into a coding agent or
+#   productivity app". Chỉ dùng được nếu app nằm trong danh sách harness của họ.
+# - Dòng `nvidia/nemotron-3-*:free`: bị loại theo yêu cầu của người dùng — dữ liệu
+#   huấn luyện cũ, code và suy luận yếu hơn các lựa chọn còn lại.
+FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
+    ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
+              vision=True, note="ổn định nhất khi đo thật: tổng hợp, kế hoạch, critic, báo cáo"),
+    ModelInfo("inclusionai/ling-3.1-flash", "Ling 3.1 Flash", 262_144, 32_768,
+              note="thay space-bunny-alpha theo yêu cầu (chưa đo riêng); "
+                   "trần output 32k — không giao việc cần trả lời rất dài"),
+    ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
+              note="chuyên viết/sửa code"),
+    ModelInfo("z-ai/glm-5.2:free", "GLM 5.2", 32_768, 29_491,
+              note="context nhỏ — chỉ giao việc ngắn, tóm tắt, chấm điểm"),
+    ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
+              note="dự phòng cho vai trò code"),
+    ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
+              note="rẻ nhất nhưng CHỈ trả 8k token — không viết report dài"),
+    ModelInfo("inclusionai/ling-3.0-flash-sante:free", "Ling 3.0 Flash", 262_144, 32_768,
+              note="dự phòng đa năng"),
+]}
+
+# Thứ tự ưu tiên theo vai trò. Xếp dựa trên ĐO THẬT, không phải trực giác:
+#   dots-3-note: 7/7 lượt thành công (tổng hợp 2, kế hoạch 1, critic 1, báo cáo 3)
+#   north-mini-code: 4/4 lượt code thành công
+#   glm-5.2 hay trả 429 "temporarily rate-limited upstream" → chỉ dự phòng cuối
+#   ling-3.1-flash: thay space-bunny-alpha (chưa đo riêng) — giữ đúng vị trí slot
+#   cũ; trần output 32k nên không để nó gánh việc cần trả lời rất dài một mình.
+# Mọi vai trò cần ≥2 lựa chọn, vì model free có lúc quá tải.
+ROLE_MODELS: dict[str, list[str]] = {
+    # tra cứu + trích xuất: việc rẻ, chạy nhiều, không cần model mạnh
+    "search": ["liquid/lfm-2.5-2.6b:free", "inclusionai/ling-3.0-flash-sante:free",
+               "z-ai/glm-5.2:free"],
+    # Trích xuất: đây là CỔNG CHẤN LƯỢNG của cả lượt chạy — model yếu ở đây thì
+    # giữ nhầm bài lạc đề và cả báo cáo đi theo (đã gặp: 14 ứng viên → giữ 2, một
+    # bài về y tế). dots-3-note quyết định tốt hơn lfm-2.5 rõ rệt.
+    "extract": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
+                "z-ai/glm-5.2:free"],
+    # tổng hợp phương pháp: đọc nhiều abstract + viết dài
+    "synthesize": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+                   "z-ai/glm-5.2:free"],
+    # kế hoạch + critic: JSON / markdown có cấu trúc.
+    # Đo thật 2026-09-26 với đúng prompt planner (literature ~5k token) trên model
+    # cũ cho thấy tham số reasoning quyết định thành bại:
+    #   effort=low  → 27s, 6.290 ký tự (thành công)
+    #   không tham số → 33s, reasoning 12.665 ký tự → rỗng (hỏng)
+    # Bài học giữ lại cho mọi model reasoning: luôn gửi effort rõ ràng, không để
+    # trống (xem _reasoning_field + FALLBACK_EFFORT trong services.py).
+    "planner": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+                "z-ai/glm-5.2:free"],
+    "critic": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+               "z-ai/glm-5.2:free"],
+    "analyst": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+                "z-ai/glm-5.2:free"],
+    # code
+    "coder": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
+              "inclusionai/ling-3.1-flash"],
+    "runner": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
+               "inclusionai/ling-3.1-flash"],
+    # báo cáo: dots-3-note đo được 3/3 lần, lần đầu chỉ 22s cho 4.6k token
+    "reporter": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+                 "z-ai/glm-5.2:free"],
+    # ---- sơ đồ DAG (crew_graph.py) ----
+    # Mọi vai trò mới đều xếp theo số đo các vai trò cũ tương đương, và vẫn giữ
+    # ≥2 lựa chọn vì model free có lúc quá tải đồng loạt.
+    # manager: ra JSON roadmap + chạm vào ngữ cảnh lớn → dots-3-note (ổn định JSON)
+    "manager": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+                "z-ai/glm-5.2:free"],
+    # data: tổng hợp từ tool, đầu ra ngắn → rẻ trước
+    "data": ["liquid/lfm-2.5-2.6b:free", "dots-studio/dots-3-note-preview:free",
+             "z-ai/glm-5.2:free"],
+    # evidence: cổng chống ảo giác — cần model đọc trung thực, ra JSON câu↔quote
+    "evidence": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
+                 "z-ai/glm-5.2:free"],
+    # synthesizer/idea: văn dài, tìm pattern và gap
+    "synthesizer": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+                    "z-ai/glm-5.2:free"],
+    "idea": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+             "z-ai/glm-5.2:free"],
+    # writer/reviewer giữ nguyên thứ tự đã đo của reporter/critic
+    "writer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+               "z-ai/glm-5.2:free"],
+    "reviewer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+                 "z-ai/glm-5.2:free"],
+}
+
+ROLE_LABEL = {
+    "search": "Tìm paper", "extract": "Trích xuất", "synthesize": "Tổng hợp phương pháp",
+    "planner": "Lập kế hoạch", "critic": "Critic", "analyst": "Phân tích kết quả",
+    "coder": "Viết code", "runner": "Chạy thử", "reporter": "Viết báo cáo",
+    "manager": "Quản lý nghiên cứu", "data": "Thu thập dữ liệu",
+    "evidence": "Kiểm chứng dẫn chứng", "synthesizer": "Tổng hợp tri thức",
+    "idea": "Gợi ý giả thuyết", "writer": "Viết báo cáo", "reviewer": "Phản biện",
+}
+
+# Mức suy nghĩ cho từng vai trò. Token reasoning tính vào max_tokens, và cũng là
+# token trả phí/tốn quota — nên chỉ bật "low" cho đúng 3 việc thật sự cần suy nghĩ
+# (thiết kế thí nghiệm, chấm điểm, phân tích kết quả); phần còn lại tắt hẳn.
+ROLE_EFFORT = {
+    "search": "none", "extract": "none", "synthesize": "none",
+    "planner": "low", "critic": "low", "analyst": "low",
+    "coder": "none", "runner": "none", "reporter": "none",
+    "manager": "none", "data": "none", "evidence": "none", "synthesizer": "none",
+    "idea": "none", "writer": "none", "reviewer": "low",
+}
+
+
+def utc_date(now: float | None = None) -> str:
+    return dt.datetime.utcfromtimestamp(now if now is not None else time.time()).date().isoformat()
+
+
+def next_reset_dt(now: float | None = None) -> dt.datetime:
+    """Thời điểm quota reset (0h UTC) — để báo người dùng còn bao lâu nữa mới có."""
+    now = now if now is not None else time.time()
+    d = dt.datetime.utcfromtimestamp(now)
+    return dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+
+
+def reset_countdown(now: float | None = None) -> str:
+    """'07:00 UTC (còn 6h12)' — dùng chung cho thông báo hết quota và trang Crew."""
+    nxt = next_reset_dt(now)
+    now_utc = (dt.datetime.utcfromtimestamp(now) if now is not None
+               else dt.datetime.now(dt.timezone.utc)).replace(tzinfo=dt.timezone.utc)
+    h, m = divmod(max(0, int((nxt - now_utc).total_seconds())), 3600)
+    return f"{nxt:%H:%M} UTC (còn {h}h{m // 60:02d})"
+
+
+class BudgetExhausted(RuntimeError):
+    """Hết quota ngày — dừng cả run, không phải lỗi cần thử lại."""
+
+
+class Budget:
+    """Nút chặn request. Dùng chung cho cả trang AI lẫn crew (nên có khoá)."""
+
+    def __init__(self, clock: Callable[[], float] | None = None,
+                 sleep: Callable[[float], None] | None = None):
+        self._clock = clock or time.monotonic
+        self._sleep = sleep or time.sleep
+        self._lock = threading.Lock()
+        self._recent: deque[float] = deque()      # mốc thời gian request gần đây
+        self._day: str = utc_date()
+        self._local = _new_usage()                # đếm cục bộ hôm nay
+        self._server_used: int | None = None      # số thật từ /api/v1/key
+        self._server_limit: int | None = None
+        self._chat_reserve = int(storage.get_setting("crew_chat_reserve", DEFAULT_CHAT_RESERVE))
+        self._day_cap = int(storage.get_setting("crew_day_cap", FREE_RPD))
+        self._waited = 0.0                        # tổng số giây phải chờ
+        self._cooldown: dict[str, float] = {}     # model → mốc hết khoá (sandbox clock)
+        self._save_failed = False                 # ghi store.json có thất bại không
+        self._save_err = ""
+        self._load_day()
+
+    # ---------- lưu/đọc ----------
+    def _load_day(self):
+        self._day = utc_date()
+        self._local = storage.get_usage(self._day) or _new_usage()
+
+    def _save_day(self):
+        """Ghi số liệu. KHÔNG nuốt lỗi im lặng: mất số đếm nghĩa là app tưởng còn
+        1000 request trong khi thật ra đã hết → phải hiện ra cho người dùng biết."""
+        try:
+            storage.save_usage(self._day, self._local)
+            self._save_failed = False
+            self._save_err = ""
+        except Exception as e:  # noqa: BLE001
+            self._save_failed = True
+            self._save_err = f"{type(e).__name__}: {e}"[:200]
+
+    def _roll_day(self):
+        """Sang ngày UTC mới → đếm lại từ 0 và xoá cửa sổ phút.
+
+        Dùng ngày UTC theo đồng hồ máy là đủ an toàn: nếu lệch, `refresh_quota()`
+        sẽ lấy lại số thật của server (và ta luôn lấy max trong hai nguồn).
+        """
+        today = utc_date()
+        if today != self._day:
+            self._day = today
+            self._local = _new_usage()
+            self._recent.clear()
+
+    # ---------- truy vấn ----------
+    @property
+    def day_used(self) -> int:
+        with self._lock:
+            self._roll_day()
+            local = int(self._local.get("calls", 0))
+        if self._server_used is None:
+            return local
+        return max(local, self._server_used)
+
+    @property
+    def day_cap(self) -> int:
+        if self._server_limit:
+            return min(self._day_cap, int(self._server_limit))
+        return self._day_cap
+
+    @property
+    def crew_cap(self) -> int:
+        """Trần riêng của crew = hạn mức ngày trừ phần dành cho chat."""
+        return max(0, self.day_cap - self._chat_reserve)
+
+    def remaining(self, kind: str = "crew") -> int:
+        cap = self.crew_cap if kind == "crew" else self.day_cap
+        return max(0, cap - self.day_used)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            self._roll_day()
+            u = dict(self._local)
+            recent = len(self._recent)
+        calls = int(u.get("calls", 0))
+        by_model = dict(u.get("by_model") or {})
+        by_stage = dict(u.get("by_stage") or {})
+        by_role = dict(u.get("by_role") or {})
+        return {
+            "date_utc": self._day,
+            "calls": calls,
+            "cap": self.day_cap,
+            "used_pct": round(100 * calls / max(1, self.day_cap)),
+            "server_used": self._server_used,
+            "server_remaining": (None if self._server_used is None or not self._server_limit
+                                 else max(0, int(self._server_limit) - self._server_used)),
+            "chat_reserve": self._chat_reserve,
+            "crew_cap": self.crew_cap,
+            "crew_remaining": self.remaining("crew"),
+            "rpm_used": recent,
+            "rpm_limit": FREE_RPM,
+            "waited_s": round(self._waited, 1),
+            "by_model": by_model,
+            "by_stage": by_stage,
+            "by_role": by_role,
+            "tokens_in": int(u.get("tokens_in", 0)),
+            "tokens_out": int(u.get("tokens_out", 0)),
+            "fails": int(u.get("fails", 0)),
+            "cooldown": dict(self._cooldown),
+            "save_failed": self._save_failed,
+            "save_error": self._save_err,
+            "reset_at_utc": next_reset_dt().strftime("%Y-%m-%d %H:%M UTC"),
+        }
+
+    # ---------- đồng bộ số liệu thật ----------
+    def refresh_quota(self, api_key: str) -> dict:
+        """Gọi GET /api/v1/key (không tốn request suy luận) để lấy số thật."""
+        import requests
+        r = requests.get(QUOTA_ENDPOINT,
+                         headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
+        r.raise_for_status()
+        fr = (r.json().get("data") or {}).get("free_model_daily_requests") or {}
+        with self._lock:
+            self._server_used = fr.get("used")
+            self._server_limit = fr.get("limit")
+        return self.snapshot()
+
+    # ---------- chặn ----------
+    def _cooldown_left(self, model: str) -> float:
+        until = self._cooldown.get(model, 0.0)
+        return max(0.0, until - self._clock())
+
+    def note_model_failure(self, model: str, seconds: float = 60.0):
+        """Model vừa lỗi/429 → tạm khoá nó để thử model khác, tránh đốt request."""
+        with self._lock:
+            self._cooldown[model] = self._clock() + seconds
+
+    def _usable_models(self, role: str, skip: set[str]) -> list[str]:
+        out = []
+        for m in ROLE_MODELS.get(role, list(FREE_MODELS)):
+            if m in skip or m not in FREE_MODELS:
+                continue
+            if self._cooldown_left(m) > 0:
+                continue
+            out.append(m)
+        return out
+
+    def wait_slot(self, kind: str, model: str, stage: str, role: str = "") -> None:
+        """Chờ (nếu cần) rồi mới được gửi 1 request. Bố cục trong `should_stop`
+        để người dùng bấm Dừng không phải đợi hết thời gian chờ."""
+        while True:
+            with self._lock:
+                self._roll_day()
+                # 1) hạn mức ngày
+                cap = self.crew_cap if kind == "crew" else self.day_cap
+                used = max(int(self._local.get("calls", 0)),
+                           self._server_used or 0)
+                if used >= cap:
+                    raise BudgetExhausted(
+                        f"Hết hạn mức ngày ({used}/{cap} request). "
+                        f"Quota reset lúc {reset_countdown()}.")
+                # 2) hạn mứn phút
+                now = self._clock()
+                while self._recent and now - self._recent[0] >= 60:
+                    self._recent.popleft()
+                room = FREE_RPM - RPM_MARGIN - len(self._recent)
+                if room > 0:
+                    self._recent.append(now)
+                    self._local["calls"] = int(self._local.get("calls", 0)) + 1
+                    self._local.setdefault("by_model", {})
+                    self._local["by_model"][model] = \
+                        int(self._local["by_model"].get(model, 0)) + 1
+                    self._local.setdefault("by_stage", {})
+                    self._local["by_stage"][stage] = \
+                        int(self._local["by_stage"].get(stage, 0)) + 1
+                    if role:
+                        self._local.setdefault("by_role", {})
+                        self._local["by_role"][role] = \
+                            int(self._local["by_role"].get(role, 0)) + 1
+                    self._save_day()
+                    return
+                nap = max(0.2, 60 - (now - self._recent[0]))
+            self._waited += nap
+            self._sleep(min(nap, 5.0))
+
+    # ---------- ghi kết quả ----------
+    def record(self, model: str, ok: bool, tokens_in: int = 0, tokens_out: int = 0,
+               stage: str = "", err: str = ""):
+        with self._lock:
+            u = self._local
+            if tokens_in:
+                u["tokens_in"] = int(u.get("tokens_in", 0)) + int(tokens_in)
+            if tokens_out:
+                u["tokens_out"] = int(u.get("tokens_out", 0)) + int(tokens_out)
+            if not ok:
+                u["fails"] = int(u.get("fails", 0)) + 1
+                m = u.setdefault("errors", {})
+                m[err[:80]] = int(m.get(err[:80], 0)) + 1
+            self._save_day()
+
+
+def _new_usage() -> dict:
+    return {"calls": 0, "by_model": {}, "by_stage": {}, "by_role": {},
+            "tokens_in": 0, "tokens_out": 0, "fails": 0, "errors": {}}
+
+
+# Một instance dùng chung cho cả app (trang AI + crew).
+BUDGET = Budget()
+
+
+def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[dict]:
+    """Cắt bớt lịch sử cho vừa context của model (glm-5.2 chỉ 32k!).
+
+    Cả hai kiểu: bỏ lượt cũ khỏi đầu, và — khi *một* lượt đơn lẻ đã dài hơn cả
+    cửa sổ — cắt bớt chính nội dung lượt đó. Không có nhánh thứ hai thì một
+    prompt khổng lồ sẽ đi trọn và provider cắt ngang giữa chừng.
+    """
+    info = FREE_MODELS.get(model)
+    if not info:
+        return messages
+    limit = max(4096, info.context - reserve)
+    out: list[dict] = []
+    total = 0
+    for m in reversed(messages):
+        content = str(m.get("content", ""))
+        # ước lượng ~3,5 ký tự/token (tiếng Việt nhiều ký tự nhiều byte → hơn)
+        cost = int(len(content) / 3.5) + 8
+        if total + cost > limit:
+            if out:
+                break
+            room = max(1000, limit - total)
+            content = (content[:room]
+                       + "\n\n[... phần cuối đã bị cắt để vừa context của model ...]")
+        total += cost
+        out.append({**m, "content": content})
+    out.reverse()
+    return out
+
+
+def fit_output(model: str, want: int, headroom: int = 512) -> int:
+    """Giới hạn max_tokens theo trần thật của model (lfm-2.5 chỉ 8192)."""
+    info = FREE_MODELS.get(model)
+    cap = (info.max_out if info else 8_000)
+    return max(512, min(int(want), cap - headroom))
+
+
+def estimate_prompt_tokens(messages: list[dict]) -> int:
+    """Ước lượng token của prompt. Tiếng Việt nhiều ký tự nhiều byte nên dùng
+    ~3,5 ký tự/token (thay vì 4 như tiếng Anh). Chỉ cần đủ gần để đặt ngân sách
+    trả lời hợp lý — không cần chính xác tuyệt đối."""
+    n = sum(len(str(m.get("content", ""))) for m in messages or [])
+    return int(n / 3.5) + 16 * len(messages or [])
+
+
+class TokenMemory:
+    """Nhớ số token mà mỗi (model, vai trò) thực sự cần, để lượt sau khỏi bị cắt.
+
+    Vấn đề quan sát được: cùng một vai trò "critic" nhưng prompt của critic
+    cuối lớn gấp ~3 lần critic đầu. Ngân sách cố định thì cắt ở bước này, thừa ở
+    bước kia. Ở đây lưu số token đã dùng thật của lần gần nhất rồi cộng 15% biên
+    an toàn — lượt sau khỏi phải mất một request + nửa phút chỉ để thử lại.
+    """
+
+    KEY = "crew_token_memory"
+    HEADROOM = 1.15
+
+    def __init__(self) -> None:
+        import threading as _th
+        self._lock = _th.RLock()
+        raw = storage.get_setting(self.KEY, {}) or {}
+        self.data = {str(k): int(v) for k, v in raw.items()
+                     if isinstance(v, (int, float)) and v > 0}
+
+    @staticmethod
+    def _k(model: str, role: str) -> str:
+        return f"{model}|{role}"
+
+    def hint(self, model: str, role: str) -> int:
+        with self._lock:
+            return int(self.data.get(self._k(model, role), 0) * self.HEADROOM)
+
+    def remember(self, model: str, role: str, used_tokens: int) -> None:
+        if used_tokens <= 0:
+            return
+        k = self._k(model, role)
+        with self._lock:
+            # giữ nguyên giá trị lớn nhất từng thấy cho tới khi người dùng xoá cài đặt
+            if int(used_tokens) <= int(self.data.get(k, 0)):
+                return
+            self.data[k] = int(used_tokens)
+            try:
+                storage.set_setting(self.KEY, self.data)
+            except Exception:
+                pass
+
+    def all(self) -> dict:
+        return dict(self.data)

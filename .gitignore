@@ -23,3 +23,7 @@ build/
 # env
 .env
 .env.local
+
+# runtime/user data (không commit: dữ liệu app + file báo cáo user xuất ra)
+python-app/storage/
+python-app/data/
