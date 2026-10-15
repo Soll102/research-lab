@@ -35,7 +35,7 @@ python app.py
 ## Tính năng
 
 - **Tin tức** (HackerNews + Dev.to): badge nguồn màu, tìm kiếm debounce 300ms, chọn nhiều tin, bookmark (☆)
-- **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi
+- **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi; ô tìm kiếm repo (Enter, lọc theo ngôn ngữ đang chọn, ✕ để về trending)
 - **Papers nghiên cứu**: 4 nguồn free không key — arXiv (mới nhất), HuggingFace Daily Papers (hot trong ngày), Semantic Scholar & OpenAlex (nhiều trích dẫn); tìm theo chủ đề + lọc năm; mở PDF từ thẻ; chọn paper để AI xử lý
 - **Đã lưu**: tập hợp tin + paper đã bookmark
 - Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
@@ -75,14 +75,14 @@ nhiều dòng (Enter gửi · Shift+Enter xuống dòng), combo **độ dài** (
 `max_tokens`, chặn model free kéo dài không dứt), combo model ngay trên trang,
 màn trống có 4 câu gợi ý bấm một cái là chạy.
 
-**Nối sang Crew:** mỗi câu trả lời AI có nút **→ Crew** — bấm là mang câu hỏi,
-vài lượt hội thoại gần nhất và các mục đang chọn (tin/repo/paper) sang trang Crew
+**Nối sang Labs:** mỗi câu trả lời AI có nút **→ Labs** — bấm là mang câu hỏi,
+vài lượt hội thoại gần nhất và các mục đang chọn (tin/repo/paper) sang trang Labs
 làm ngữ cảnh nghiên cứu. Câu hỏi được điền sẵn (không ghi đè nếu bạn đã gõ),
 paper đã chọn đi thẳng vào pool ứng viên rồi vẫn qua bước lọc chấm điểm như
 thường. Ngữ cảnh lưu thành artifact `00_chat_context.md` để mở lại vẫn biết
 lượt chạy này từ đâu mà ra.
 
-## Trang Crew — nghiên cứu tự động theo sơ đồ DAG
+## Trang Labs — nghiên cứu & viết báo cáo khoa học tự động theo sơ đồ DAG
 
 Nhập một câu hỏi nghiên cứu → crew chạy theo sơ đồ 10 node (`core/crew_graph.py`):
 
@@ -119,6 +119,70 @@ Mọi kết quả nằm ở `%LOCALAPPDATA%\NewsReports\crew\run-YYYYmmdd-HHMMSS
 `03_proposal.md`, `04_experiment.py`, `05_results.json`, `06_analysis.md`,
 `evidence.json`, `synthesis.md`, `07_review.md`, `ideas.md`, `08_report.md`,
 `peer_review.json`, `run.json`).
+
+**Loại nhiệm vụ** (combo trên trang Crew): `research` giữ nguyên DAG 10 node có
+code; `paper` viết theo khung bài báo khoa học (Tóm tắt → Giới thiệu →
+Tổng quan → Phương pháp → Kết quả & Thảo luận → Hạn chế →
+Kết luận → Tài liệu tham khảo); `forecast` bỏ node code/chạy/phân tích
+(rẻ hơn vài request), viết theo khung dự báo 5–10 năm (Hiện trạng →
+Kịch bản cơ sở/lạc quan/bi quan → Mốc thời gian → Rủi ro & cơ hội
+→ Khuyến nghị → Giới hạn → Nguồn tham khảo), mọi con số đều
+ghi rõ ước tính + banner ước tính đầu bài. Ngôn ngữ bài
+viết theo câu hỏi (có dấu tiếng Việt → viết tiếng Việt).
+
+**Truy vấn 8 nguồn + rerank 2 vòng** (`core/crew_tools.py`, `Crew.stage1_papers`):
+arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (mỗi nguồn bọc
+lỗi riêng; nguồn kén tiếng Việt dùng bản từ khoá latin). Vòng A
+(0 request): chấm rẻ bằng code (khớp từ khoá tiêu đề ×3 + độ
+mới + venue + log trích dẫn), giữ seed của người dùng, cắt top
+`max_papers × 2`. Vòng B (judge LLM, chia đợt 12 mục/1 request): chấm 0–5 +
+lý do, gộp theo `scored_keep` + trần mỗi nguồn không quá nửa (ađa dạng
+nguồn).
+
+**Pool model free** (`core/budget.py`): 10 model giá 0/0 (dots-3-note, ling-3.1-flash,
+north-mini-code, laguna-s/xs, lfm-2.5, ling-3.0-sante, apodex-1.1-mini, gemma-4 26B/31B).
+App tự quét `GET /api/v1/models` lúc mở (không tốn quota, chỉ nhận id `:free`
+giá 0, bỏ qua inkling/nemotron-3), model mới tự vào cuối hàng dự phòng;
+tắt ở Cài đặt hoặc nút "Quét model mới ngay". `glm-5.2:free` đã chết (10/2026) nên bị loại khỏi mọi vai trò; đo thật cùng đợt: `ling-3.1-flash` 403 "Key limit exceeded" cả 3 lần nên rớt cuối mọi hàng (cơ chế skip 403 tự bỏ qua chỉ tốn 1 request), `gemma-4` hay 429 nên chỉ đứng slot dự phòng, `apodex-1.1-mini` 3/3 lượt live nên lên slot 2, dots-3-note giữ slot 1.
+
+**Hiện suy nghĩ AI** (checkbox trên trang Crew, mặc định TẮaT): bật TRƯỚC
+khi bấm chạy thì mỗi bước hiện thêm thẻ chi tiết (model nào, nghĩ
+gì, trả ra gì — cắt 3000 ký tự, xem full trong artifact). Bật giữa chừng
+chỉ thấy các bước sau đó (reasoning bước cũ không lấy lại
+được), và tốn thêm token mỗi request.
+
+**Xuất PDF** (nút cạnh "Xuất báo cáo .md" trên trang Crew): Markdown → HTML
+(lib `markdown` đã có sẵn) → in qua QPrinter của PySide6, không cài thêm gì,
+font tiếng Việt theo hệ thống.
+
+**Thử model nhanh** (mục Cài đặt): nhập model id bất kỳ → Gọi thử
+1 request, báo SỐNG/không + ms. Model chat dùng `probe_model`; model ra quyết
+định (báo 400 decisions) tự rơi sang `probe_decisions` (endpoint
+`/api/alpha/decisions`). Đo thật: `respan/span-01-lite:free` (state dạng
+{input, output} + câu hỏi noul, trả xác suất) và
+`inception/mercury-decide:free` (state tự do + score/choice/noul kèm probabilities)
+đều SỐNG, cost=0. Chúng không nằm trong `/models` công khai (endpoint alpha).
+
+**Chống chữ lạ** (gặp thật: model viết `làm剧剧本 chệch hướng`):
+`harden_report` quét chữ Hán (U+3400–U+9FFF + Compat), thay bằng `[lỗi font]`,
+reviewer thấy cờ thì bắt verdict Revise + viết lại (tối đa 2 vòng như cũ);
+hết revise mà còn sót thì báo cáo giữ banner đỏ chứ không im lặng.
+
+**Tự mở rộng khi mỏng** (`Crew.stage1_papers`): giữ < 1/3 pool thì tra bổ sung
+đúng 1 đợt (truy vấn `systematic review` / `recent advances`, mỗi nguồn 4),
+prefilter + judge RIÊNG phần mới (idx nối tiếp toàn cục để khớp đúng paper),
+gộp chung khi lọc cuối; kết quả ghi vào `01b_pool.json` (khóa `expand_queries`).
+
+**Deep mode** (checkbox trên trang Crew, mặc định TẮaT): mỗi nguồn tra 18
+(pool ~150 sau khử trùng) + triage bằng `inception/mercury-decide:free` trước vòng
+judge. Triage: mỗi paper 1 câu score 0–5, gộp 25 câu/request (~1.5s), giữ
+điểm ≥ 1.0 (thang mercury bị nén), top 40 vào judge. Tốn thêm ~4-6 request/lượt.
+Model triage không nằm trong `/models` công khai (endpoint alpha) nhưng gọi thật
+cost=0; hỏng thì judge thẳng prefilter (không sập lượt).
+
+**Cổng kiểm trích dẫn bằng code, 0 request** (`coverage_gaps`): trích dẫn `[n]`
+vượt danh mục là bịa — reviewer tự động nhận must_fix; paper nào
+chưa được trích lần nào thì reviewer phải hỏi (trích hay ghi rõ vì sao giữ).
 
 **Quản lý hạn mức** (`core/budget.py`) — đây là phần được làm cẩn thận nhất:
 

@@ -1,0 +1,195 @@
+"""Multi-strategy search (M1) — sinh 5-6 truy vấn bổ trợ nhau từ 1 câu hỏi.
+
+Pure code, 0 request LLM: từ điển đồng nghĩa built-in + quy tắc domain +
+2 truy vấn thời gian. Mọi query đều là chuỗi từ khoá thuần để 8 nguồn
+(`tool_search_papers`) xử lý tốt; nguồn kén dấu tự lọc ở tầng gọi.
+"""
+from __future__ import annotations
+
+import re
+
+# Từ điển đồng nghĩa kỹ thuật (key lowercase, match substring). Không gọi LLM
+# để mở rộng: 1000 quota/ngày không cho phép đốt request cho việc này.
+SYNONYMS: dict[str, list[str]] = {
+    # ---- AI / CS ----
+    "llm": ["large language model", "transformer", "foundation model"],
+    "transformer": ["attention mechanism", "self-attention", "sequence model"],
+    "bert": ["masked language model", "encoder transformer", "roberta"],
+    "gpt": ["autoregressive language model", "decoder transformer", "chatgpt"],
+    "diffusion": ["denoising diffusion", "score-based model", "text-to-image"],
+    "rag": ["retrieval augmented generation", "dense retrieval", "knowledge grounding"],
+    "retrieval": ["dense passage retrieval", "sparse retrieval", "hybrid search"],
+    "reranker": ["rerank", "re-ranking", "cross-encoder"],
+    "rerank": ["reranking", "cross-encoder", "learning to rank"],
+    "embedding": ["vector representation", "sentence embedding", "contrastive learning"],
+    "agent": ["autonomous agent", "tool use", "multi-agent system"],
+    "quantization": ["model compression", "int8 inference", "low-bit weights"],
+    "pruning": ["model compression", "sparse neural network", "lottery ticket"],
+    "distillation": ["knowledge distillation", "teacher student model", "model compression"],
+    "finetune": ["fine-tuning", "parameter efficient", "lora adapter"],
+    "fine-tuning": ["parameter efficient tuning", "lora", "adapter"],
+    "alignment": ["rlhf", "human preference", "instruction tuning"],
+    "rlhf": ["human feedback", "preference optimization", "dpo"],
+    "dpo": ["direct preference optimization", "rlhf alternative", "preference tuning"],
+    "prompt": ["prompt engineering", "in-context learning", "few-shot"],
+    "reasoning": ["chain of thought", "cot", "test-time compute"],
+    "hallucination": ["faithfulness", "factuality", "grounded generation"],
+    "moe": ["mixture of experts", "sparse activation", "switch transformer"],
+    "attention": ["self-attention", "flash attention", "linear attention"],
+    "cnn": ["convolutional neural network", "image classification", "resnet"],
+    "gan": ["generative adversarial network", "image synthesis", "stylegan"],
+    "reinforcement": ["reinforcement learning", "policy gradient", "ppo"],
+    "federated": ["federated learning", "privacy preserving", "distributed training"],
+    "gnn": ["graph neural network", "message passing", "node classification"],
+    "recommender": ["recommendation system", "collaborative filtering", "ranking"],
+    "object detection": ["yolo", "faster r-cnn", "detr"],
+    "segmentation": ["semantic segmentation", "unet", "mask r-cnn"],
+    "tts": ["text to speech", "speech synthesis", "vocoder"],
+    "asr": ["speech recognition", "whisper", "acoustic model"],
+    # ---- Y tế ----
+    "cancer": ["tumor", "neoplasm", "oncology"],
+    "tumor": ["neoplasm", "oncology", "cancer"],
+    "diabetes": ["glycemic control", "insulin", "hba1c"],
+    "alzheimer": ["dementia", "neurodegeneration", "amyloid"],
+    "parkinson": ["neurodegeneration", "dopamine", "movement disorder"],
+    "vaccine": ["immunization", "mrna vaccine", "efficacy trial"],
+    "immunotherapy": ["checkpoint inhibitor", "car-t", "immune response"],
+    "crispr": ["gene editing", "cas9", "genome engineering"],
+    "mri": ["magnetic resonance imaging", "neuroimaging", "radiology"],
+    "diagnosis": ["differential diagnosis", "clinical decision", "biomarker"],
+    "biomarker": ["prognostic marker", "liquid biopsy", "genomics"],
+    "genomics": ["genome sequencing", "variant calling", "precision medicine"],
+    "clinical": ["clinical trial", "randomized controlled", "cohort study"],
+    "drug": ["pharmacology", "drug discovery", "clinical efficacy"],
+    # ---- Kinh tế ----
+    "inflation": ["cpi", "price level", "monetary policy"],
+    "gdp": ["economic growth", "national accounts", "productivity"],
+    "unemployment": ["labor market", "job search", "wage rigidity"],
+    "fiscal": ["fiscal policy", "government spending", "taxation"],
+    "monetary": ["monetary policy", "interest rate", "central bank"],
+    "trade": ["international trade", "tariff", "comparative advantage"],
+    "exchange rate": ["currency", "purchasing power parity", "capital flow"],
+    "stock": ["equity market", "asset pricing", "volatility"],
+    "recession": ["business cycle", "economic downturn", "recovery"],
+    "inequality": ["income distribution", "gini", "welfare economics"],
+    "growth": ["economic growth", "convergence", "endogenous growth"],
+}
+
+_MEDICAL_RE = re.compile(
+    r"patient|clinical|disease|drug|cancer|tumor|diabete|vaccine|therapy|"
+    r"diagnos|treatment|surgery|hospital|pharma|gene|protein|cell\b|medical|"
+    r"health|doctor|nurse|symptom|thuoc|benh|ung thu|tieu duong|lam sang")
+_ECON_RE = re.compile(
+    r"\bgdp\b|inflation|fiscal|monetary|unemployment|trade|tariff|stock\b|"
+    r"recession|inequality|exchange|currency|bank\b|market\b|growth\b|"
+    r"kinh te|lam phat|that nghiep|thue|ngan hang|thi truong")
+
+
+def detect_domain(text: str) -> str:
+    """'medical' | 'econ' | 'cs'. Y tế ưu tiên trước (từ 'cell/market' đa nghĩa
+    nên medical check trước, econ sau, còn lại mặc định cs để khỏi nhiễu."""
+    t = (text or "").lower()
+    if _MEDICAL_RE.search(t):
+        return "medical"
+    if _ECON_RE.search(t):
+        return "econ"
+    return "cs"
+
+
+class SearchStrategy:
+    """Base: mỗi strategy sinh ≥0 query từ câu hỏi (+ roadmap sau này)."""
+
+    def generate_queries(self, question: str, roadmap: dict) -> list[str]:
+        raise NotImplementedError
+
+
+class KeywordStrategy(SearchStrategy):
+    """Truy vấn gốc: từ khoá thuần + bản survey. Giữ y hệt hành vi cũ."""
+
+    def generate_queries(self, question: str, roadmap: dict) -> list[str]:
+        from . import crew as _C
+        return _C.search_queries(question)
+
+
+class SemanticExpandStrategy(SearchStrategy):
+    """Mở rộng bằng từ điển đồng nghĩa (tối đa 2 queries).
+
+    Thứ tự ưu tiên = vị trí xuất hiện trong câu hỏi (thuật ngữ mở đầu thường
+    là chủ đề chính). Bỏ key bị key đã chọn bao hàm ("rerank" khi đã có
+    "reranker") để 2 suất không trùng nhau."""
+
+    def generate_queries(self, question: str, roadmap: dict) -> list[str]:
+        text = (question or "").lower()
+        hits: list[tuple[int, str]] = []
+        for key in SYNONYMS:
+            pos = text.find(key)
+            if pos < 0:
+                continue
+            if any(key in chosen or chosen in key for _, chosen in hits):
+                continue
+            hits.append((pos, key))
+        hits.sort()
+        out: list[str] = []
+        for _, key in hits[:2]:
+            q = " ".join(SYNONYMS[key][:3]).strip()
+            if q and q not in out:
+                out.append(q)
+        return out
+
+
+class DomainStrategy(SearchStrategy):
+    """Hậu tố domain (tối đa 1 query). cs → [] để khỏi nhiễu."""
+
+    def generate_queries(self, question: str, roadmap: dict) -> list[str]:
+        from . import crew as _C
+        dom = detect_domain(question)
+        if dom == "cs":
+            return []
+        kw = _C.keyword_query(question) or (question or "").strip()[:200]
+        if not kw:
+            return []
+        suffix = "clinical trial" if dom == "medical" else "empirical evidence"
+        return [f"{kw} {suffix}".strip()]
+
+
+class TemporalStrategy(SearchStrategy):
+    """2 queries thời gian: bài mới + paper gốc (survey thiếu paper gốc thì
+    không gọi là survey được)."""
+
+    def generate_queries(self, question: str, roadmap: dict) -> list[str]:
+        from . import crew as _C
+        kw = _C.keyword_query(question) or (question or "").strip()[:200]
+        if not kw:
+            return []
+        return [f"{kw} recent advances 2024 2025",
+                f"{kw} foundational systematic review"]
+
+
+_STRATEGIES: tuple[SearchStrategy, ...] = (
+    KeywordStrategy(), SemanticExpandStrategy(), DomainStrategy(),
+    TemporalStrategy(),
+)
+
+
+def build_queries(question: str, roadmap: dict | None = None,
+                  max_queries: int = 6) -> list[str]:
+    """Gộp 4 strategies theo thứ tự ưu tiên, khử trùng, chặn trần.
+    Rỗng → fallback `search_queries()` cũ (không bao giờ trả rỗng khi câu hỏi
+    có chữ). `roadmap` giữ cho interface ổn định (dùng ở phase sau)."""
+    roadmap = roadmap or {}
+    out: list[str] = []
+    for st in _STRATEGIES:
+        try:
+            qs = st.generate_queries(question, roadmap) or []
+        except Exception:
+            continue
+        for q in qs:
+            q = (q or "").strip()
+            if q and q not in out:
+                out.append(q)
+            if len(out) >= max(1, int(max_queries)):
+                return out
+    if not out:
+        from . import crew as _C
+        out = [q for q in _C.search_queries(question) if (q or "").strip()]
+    return out[: max(1, int(max_queries))]

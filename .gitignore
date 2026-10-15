@@ -27,3 +27,7 @@ build/
 # runtime/user data (không commit: dữ liệu app + file báo cáo user xuất ra)
 python-app/storage/
 python-app/data/
+
+# scratch của công cụ (tái tạo được, không thuộc mã nguồn)
+.archify/          # sơ đồ workflow sinh ra, ~764KB HTML
+.superpowers/      # ledger tiến độ của plan (scratch, git đã là bản ghi)

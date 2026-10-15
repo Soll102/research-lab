@@ -1,16 +1,20 @@
 """Tool cho Data Agent (và các node khác) — HTTP thường, KHÔNG tốn quota suy luận.
 
 Phạm vi trung thực của Data Agent trong app này: chỉ những API miễn phí đã có
-sẵn (4 nguồn paper + tin tức HN/Dev.to + GitHub trending) và bộ dữ liệu đóng gói
+sẵn (8 nguồn paper + tin tức HN/Dev.to + GitHub trending) và bộ dữ liệu đóng gói
 của sklearn. KHÔNG có internet tổng quát, KHÔNG tải dataset ngoài — prompt của
 node data phải nói rõ giới hạn này, nếu không model sẽ bịa số liệu thống kê.
 
-4 nguồn paper bổ trợ nhau, không trùng lặp vai trò:
+8 nguồn paper bổ trợ nhau, không trùng lặp vai trò:
 - arXiv: mới nhất theo chủ đề (sort submittedDate/relevance).
 - Semantic Scholar: lọc theo số trích dẫn (sort citationCount) — bài có trọng lượng.
 - OpenAlex: 250M+ works, tìm tốt với câu hỏi tự nhiên dài, có abstract dựng lại
   từ inverted index.
 - HF Papers search: tìm theo từ khoá + upvote cộng đồng — bài đang được chú ý.
+- Crossref: metadata học thuật rộng (DOI/venue/năm), phủ journal mà preprint thiếu.
+- PubMed: y sinh (abstract đầy đủ qua efetch).
+- Europe PMC: y sinh châu Âu, có abstract + số trích dẫn.
+- DOAJ: journal open-access — mạnh ở sức khỏe/môi trường.
 Khử trùng qua arXiv id (bỏ hậu tố version), DOI và tiêu đề chuẩn hoá, vì cùng
 một paper xuất hiện ở cả 3-4 nguồn với id khác nhau.
 """
@@ -107,7 +111,7 @@ def _ascii_keywords(keywords: str) -> str:
 
 def tool_search_papers(keywords: str, per_source: int = 6,
                        year_from: int = 2017) -> tuple[list[dict], list[str]]:
-    """Tra cả 4 nguồn paper, khử trùng. Trả (papers, errors).
+    """Tra cả 8 nguồn paper, khử trùng. Trả (papers, errors).
 
     `year_from` mặc định 2017 (kỷ nguyên deep learning) chứ không phải năm gần
     đây — vì lọc năm gắt sẽ loại hết paper gốc (RLHF 2017, DPO 2023...), mà survey
@@ -115,11 +119,13 @@ def tool_search_papers(keywords: str, per_source: int = 6,
     sẽ tự cân bằng giữa mới và kinh điển. `keywords` là chuỗi từ khoá đã rút gọn
     (crew.keyword_query) — OpenAlex và HF search đều xử lý tốt chuỗi từ khoá thuần.
     Semantic Scholar hay 429 nên bọc riêng từng nguồn: một nguồn lỗi không làm
-    hỏng cả lượt.
+    hỏng cả lượt. Nguồn kén tiếng Việt (S2, Crossref, PubMed, Europe PMC, DOAJ)
+    dùng bản rút gọn latin (_ascii_keywords).
     """
     kw = (keywords or "").strip()
     if not kw:
         return [], ["truy vấn rỗng"]
+    lat = _ascii_keywords(kw) or kw
     got: list[list[dict]] = []
     errors: list[str] = []
     try:
@@ -128,8 +134,7 @@ def tool_search_papers(keywords: str, per_source: int = 6,
     except Exception as e:  # noqa: BLE001
         errors.append(f"arxiv: {e}")
     try:
-        got.append(services.fetch_semantic_scholar_hot(_ascii_keywords(kw) or kw,
-                                                       year_from, per_source))
+        got.append(services.fetch_semantic_scholar_hot(lat, year_from, per_source))
     except Exception as e:  # noqa: BLE001
         errors.append(f"semantic: {e}")
     try:
@@ -140,6 +145,22 @@ def tool_search_papers(keywords: str, per_source: int = 6,
         got.append(services.fetch_hf_search(kw, per_source))
     except Exception as e:  # noqa: BLE001
         errors.append(f"hf: {e}")
+    try:
+        got.append(services.fetch_crossref(lat, per_source))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"crossref: {e}")
+    try:
+        got.append(services.fetch_pubmed(lat, per_source))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"pubmed: {e}")
+    try:
+        got.append(services.fetch_europepmc(lat, per_source))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"europepmc: {e}")
+    try:
+        got.append(services.fetch_doaj(lat, per_source))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"doaj: {e}")
     return merge_papers(got), errors
 
 

@@ -8,6 +8,7 @@ import threading
 import time
 import xml.etree.ElementTree as _ET
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote as _quote
 import requests
 from . import config
 
@@ -158,19 +159,23 @@ def _scrape_trending(range_: str, language: str) -> list[dict]:
     return out
 
 
-def _search_trending(range_: str, language: str, per_page: int, token: str) -> list[dict]:
-    """Cách cũ: Search API xấp xỉ trending (chỉ dùng khi scrape lỗi)."""
+def _github_search_api(q: str, sort: str, per_page: int, token: str) -> list[dict]:
+    """Gọi GitHub Search API, trả danh sách repo đã chuẩn hoá.
+
+    Dùng chung cho trending-fallback và tìm kiếm trực tiếp. Lỗi 403/429 được
+    đổi thành thông báo tiếng Việt có hướng xử lý (thêm token).
+    """
     import os
     import time as _time
-    q = _trending_query(range_)
-    if language:
-        q += f" language:{language}"
     headers = dict(HEADERS_GH)
     token = token or os.environ.get("GITHUB_TOKEN", "")
     if token:  # có token thì Search API tăng từ 10 lên 30 request/phút
         headers["Authorization"] = f"Bearer {token}"
+    if sort not in ("stars", "forks", "updated"):
+        sort = "stars"
     r = requests.get(config.GITHUB_SEARCH,
-                     params={"q": q, "sort": "stars", "order": "desc", "per_page": per_page},
+                     params={"q": q, "sort": sort, "order": "desc",
+                             "per_page": max(1, min(int(per_page or 25), 50))},
                      headers=headers, timeout=TIMEOUT)
     if r.status_code in (403, 429):
         wait = ""
@@ -200,6 +205,35 @@ def _search_trending(range_: str, language: str, per_page: int, token: str) -> l
             "avatar": (it.get("owner") or {}).get("avatar_url", ""),
         })
     return out
+
+
+def search_repos(query: str, language: str = "", per_page: int = 25,
+                 token: str = "", sort: str = "stars") -> list[dict]:
+    """Tìm repo GitHub theo từ khoá (Search API). sort: stars | forks | updated.
+
+    Khác trending (repo hot theo kỳ): tìm kiếm trả repo khớp từ khoá nhất,
+    không có số "+N sao trong kỳ" nên card chỉ hiện tổng sao/forks.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    if language:
+        # Ngôn ngữ có dấu cách (vd "Jupyter Notebook") phải bọc ngoặc kép,
+        # không GitHub parse sai từ khoá.
+        lang = language.strip()
+        q += f' language:"{lang}"' if " " in lang else f" language:{lang}"
+    if sort not in ("stars", "forks", "updated"):
+        sort = "stars"
+    return _github_search_api(q, sort, max(1, min(per_page, 50)), token)
+
+
+def _search_trending(range_: str, language: str, per_page: int, token: str) -> list[dict]:
+    """Cách cũ: Search API xấp xỉ trending (chỉ dùng khi scrape lỗi)."""
+    q = _trending_query(range_)
+    if language:
+        lang = language.strip()
+        q += f' language:"{lang}"' if " " in lang else f" language:{lang}"
+    return _github_search_api(q, "stars", per_page, token)
 
 
 def fetch_trending(range_: str = "daily", language: str = "", per_page: int = 25,
@@ -581,6 +615,279 @@ def fetch_openalex_hot(query: str = "artificial intelligence",
     return out
 
 
+def fetch_crossref(query: str = "", limit: int = 6) -> list:
+    """Metadata học thuật rộng từ Crossref (free, không key). Thường KHÔNG có
+    abstract — giá trị chính là DOI/venue/năm để khử trùng chéo và phủ nguồn
+    journal (merge_papers tự bổ sung abstract từ nguồn khác khi trùng)."""
+    kw = (query or "").strip()
+    if not kw:
+        return []
+    r = requests.get("https://api.crossref.org/works", params={
+        "query.bibliographic": kw,
+        "rows": max(1, min(limit, 100)),
+        "select": "DOI,title,author,published,URL,is-referenced-by-count,container-title",
+    }, headers={"User-Agent": "NewsReports/1.0 (mailto:newsreports@local)"}, timeout=25)
+    r.raise_for_status()
+    out = []
+    for w in ((r.json().get("message") or {}).get("items") or []):
+        if not isinstance(w, dict):
+            continue
+        title = " ".join(w.get("title") or []).strip()
+        if not title:
+            continue
+        authors = []
+        for a in (w.get("author") or [])[:8]:
+            if not isinstance(a, dict):
+                continue
+            nm = f"{a.get('given', '')} {a.get('family', '')}".strip()
+            if nm:
+                authors.append(nm)
+        pub = ((w.get("published") or {}).get("date-parts") or [[]])[0]
+        if not pub:
+            # Có bản ghi chỉ có published-print / published-online.
+            for _k in ("published-print", "published-online"):
+                pub = ((w.get(_k) or {}).get("date-parts") or [[]])[0]
+                if pub:
+                    break
+        year = str(pub[0]) if pub else ""
+        doi = (w.get("DOI") or "").strip().lower()
+        venue = " ".join(w.get("container-title") or []).strip()
+        out.append({
+            "id": f"cr-{doi}" if doi else f"cr-{_norm_doi_title(title)}",
+            "source": "Crossref",
+            "arxiv_id": "",
+            "title": title,
+            "authors": authors,
+            "abstract": "",
+            "published": f"{year}-01-01" if year else "",
+            "updated": "",
+            "url": f"https://doi.org/{doi}" if doi else (w.get("URL") or ""),
+            "pdf_url": "",
+            "categories": [],
+            "citations": w.get("is-referenced-by-count", 0) or 0,
+            "venue": venue,
+            "doi": doi,
+        })
+    return out
+
+
+def _norm_doi_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:40] or "notitle"
+
+
+def _xml_text(el) -> str:
+    """Text đầy đủ của element kể cả khi có markup con (<i>/<b>/<sup>...).
+
+    `findtext()` chỉ lấy text trước thẻ con đầu tiên ("RAG with <i>Foo</i>" →
+    "RAG with ") — abstract PubMed đầy thẻ định dạng nên bắt buộc itertext.
+    """
+    if el is None:
+        return ""
+    return "".join(el.itertext()).strip()
+
+
+def _parse_pubmed_xml(text: str) -> list:
+    """Đọc efetch XML của PubMed thành dict schema app. Lỗi parse → []."""
+    try:
+        root = _ET.fromstring(text)
+    except Exception:
+        return []
+    out = []
+    for art in root.findall(".//PubmedArticle"):
+        pmid = (art.findtext("./MedlineCitation/PMID") or "").strip()
+        title = _xml_text(art.find("./MedlineCitation/Article/ArticleTitle"))
+        if not title:
+            continue
+        authors = []
+        for au in art.findall("./MedlineCitation/Article/AuthorList/Author")[:8]:
+            last = (au.findtext("LastName") or "").strip()
+            fore = (au.findtext("ForeName") or "").strip()
+            nm = f"{fore} {last}".strip()
+            if nm:
+                authors.append(nm)
+        journal = (art.findtext("./MedlineCitation/Article/Journal/Title")
+                   or art.findtext("./MedlineCitation/Article/Journal/ISOAbbreviation")
+                   or "").strip()
+        year = (art.findtext("./MedlineCitation/Article/Journal/JournalIssue/PubDate/Year")
+                or art.findtext("./MedlineCitation/Article/ArticleDate/Year") or "").strip()
+        if not year:
+            # Có bài chỉ ghi khoảng chữ ("2023 Jan-Feb") trong MedlineDate.
+            m = re.search(r"(19|20)\d{2}", art.findtext(
+                "./MedlineCitation/Article/Journal/JournalIssue/PubDate/MedlineDate") or "")
+            year = m.group(0) if m else ""
+        abs_parts = []
+        for a in art.findall("./MedlineCitation/Article/Abstract/AbstractText"):
+            label = (a.get("Label") or a.get("NlmCategory") or "").strip()
+            txt = _xml_text(a)
+            if txt:
+                abs_parts.append(f"[{label}] {txt}" if label else txt)
+        abstract = "\n".join(abs_parts)
+        doi = ""
+        for el in art.findall("./PubmedData/ArticleIdList/ArticleId"):
+            if (el.get("IdType") or "").lower() == "doi" and (el.text or "").strip():
+                doi = el.text.strip().lower()
+                break
+        out.append({
+            "id": f"pm-{pmid}" if pmid else f"pm-{_norm_doi_title(title)}",
+            "source": "PubMed",
+            "arxiv_id": "",
+            "title": title,
+            "authors": authors,
+            "abstract": abstract,
+            "published": f"{year}-01-01" if year else "",
+            "updated": "",
+            "url": f"https://doi.org/{doi}" if doi else (
+                f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else ""),
+            "pdf_url": "",
+            "categories": [],
+            "citations": 0,
+            "venue": journal,
+            "doi": doi,
+        })
+    return out
+
+
+_NCBI_GAP = 0.4
+_NCBI_LOCK = threading.Lock()
+_NCBI_LAST = [0.0]
+
+
+def fetch_pubmed(query: str = "", limit: int = 6) -> list:
+    """Y sinh từ PubMed E-utilities (free, không key). Hai lượt gọi
+    (esearch lấy id, efetch lấy chi tiết) nên giữ nhịp ≤3 req/s theo quy định NCBI."""
+    kw = (query or "").strip()
+    if not kw:
+        return []
+    n = max(1, min(limit, 100))
+    r = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", params={
+        "db": "pubmed", "term": kw, "retmax": n, "retmode": "json", "sort": "relevance",
+    }, headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
+    r.raise_for_status()
+    ids = [str(i) for i in
+           ((r.json().get("esearchresult") or {}).get("idlist") or [])[:n]]
+    if not ids:
+        return []
+    with _NCBI_LOCK:
+        wait = _NCBI_GAP - (time.monotonic() - _NCBI_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            r2 = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi", params={
+                "db": "pubmed", "id": ",".join(ids), "retmode": "xml",
+            }, headers={"User-Agent": "NewsReports/1.0"}, timeout=30)
+            r2.raise_for_status()
+            return _parse_pubmed_xml(r2.text)
+        finally:
+            _NCBI_LAST[0] = time.monotonic()
+
+
+def fetch_europepmc(query: str = "", limit: int = 6) -> list:
+    """Y sinh châu Âu từ Europe PMC (free, không key, có sẵn abstract)."""
+    kw = (query or "").strip()
+    if not kw:
+        return []
+    n = max(1, min(limit, 100))
+    r = requests.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search", params={
+        "query": kw, "format": "json", "pageSize": n, "resultType": "core",
+    }, headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
+    r.raise_for_status()
+    out = []
+    for d in ((r.json().get("resultList") or {}).get("result") or []):
+        if not isinstance(d, dict):
+            continue
+        title = (d.get("title") or "").strip()
+        if not title:
+            continue
+        authors = [a.strip() for a in str(d.get("authorString") or "").split(", ") if a.strip()][:8]
+        _ji = d.get("journalInfo") or {}
+        _jj = _ji.get("journal") if isinstance(_ji, dict) else None
+        journal = (_jj.get("title", "") if isinstance(_jj, dict) else "") or ""
+        year = (str(d.get("pubYear") or "")
+                or str(d.get("firstPublicationDate") or "")[:4]).strip()
+        doi = (d.get("doi") or "").strip().lower()
+        pmid = (d.get("pmid") or "").strip()
+        out.append({
+            "id": f"ep-{doi}" if doi else f"ep-{pmid or _norm_doi_title(title)}",
+            "source": "Europe PMC",
+            "arxiv_id": "",
+            "title": title,
+            "authors": authors,
+            "abstract": (d.get("abstractText") or "").strip(),
+            "published": f"{year}-01-01" if year else "",
+            "updated": "",
+            "url": f"https://doi.org/{doi}" if doi else (
+                f"https://europepmc.org/article/MED/{pmid}" if pmid else ""),
+            "pdf_url": "",
+            "categories": [],
+            "citations": d.get("citedByCount", 0) or 0,
+            "venue": journal,
+            "doi": doi,
+        })
+    return out
+
+
+def fetch_doaj(query: str = "", limit: int = 6) -> list:
+    """Bài open-access từ DOAJ (free, không key) — mạnh ở sức khỏe/môi trường."""
+    kw = (query or "").strip()
+    if not kw:
+        return []
+    n = max(1, min(limit, 100))
+    r = requests.get(f"https://doaj.org/api/search/articles/{_quote(kw, safe='')}",
+                     params={"pageSize": n},
+                     headers={"User-Agent": "NewsReports/1.0"}, timeout=25)
+    r.raise_for_status()
+    out = []
+    for d in (r.json().get("results") or []):
+        if not isinstance(d, dict):
+            continue
+        b = d.get("bibjson") or {}
+        if not isinstance(b, dict):
+            continue
+        title = (b.get("title") or "").strip()
+        if not title:
+            continue
+        authors = [str(a.get("name") or "").strip()
+                   for a in (b.get("author") or [])[:8] if isinstance(a, dict)]
+        authors = [a for a in authors if a]
+        year = str(b.get("year") or "").strip()
+        doi = ""
+        link = ""
+        for ident in (b.get("identifier") or []):
+            if not isinstance(ident, dict):
+                continue
+            t = (ident.get("type") or "").lower()
+            v = (ident.get("id") or "").strip()
+            if t == "doi" and v and not doi:
+                doi = v.lower()
+            if t == "url" and v and not link:
+                link = v
+        for ln in (b.get("link") or []):
+            if not isinstance(ln, dict):
+                continue
+            if (ln.get("url") or "").strip() and not link:
+                link = ln["url"].strip()
+        journal = ((b.get("journal") or {}) if isinstance(b.get("journal"), dict)
+                   else {}).get("title", "") or ""
+        journal = journal.strip()
+        out.append({
+            "id": f"dj-{doi}" if doi else f"dj-{_norm_doi_title(title)}",
+            "source": "DOAJ",
+            "arxiv_id": "",
+            "title": title,
+            "authors": authors,
+            "abstract": (b.get("abstract") or "").strip(),
+            "published": f"{year}-01-01" if year else "",
+            "updated": "",
+            "url": f"https://doi.org/{doi}" if doi else link,
+            "pdf_url": "",
+            "categories": [],
+            "citations": 0,
+            "venue": journal,
+            "doi": doi,
+        })
+    return out
+
+
 def fetch_research(source: str, query: str, limit: int = 25, year_range="") -> list:
     """Router chung cho trang Papers. source: arxiv | hf | semantic | openalex."""
     s = (source or "arxiv").lower()
@@ -699,7 +1006,9 @@ def _content_of(delta_or_msg) -> str:
     c = delta_or_msg
     if isinstance(c, list):
         return "".join(p.get("text", "") for p in c if isinstance(p, dict))
-    return c or ""
+    if isinstance(c, str):
+        return c
+    return str(c or "")
 
 
 def chat_stream(messages: list[dict], api_key: str, model: str,
@@ -840,6 +1149,96 @@ def context_lines(n: list, r: list, p: list) -> str:
 
 # ================== GỌI KHÔNG STREAM (cho crew, cần số token) ==================
 
+DECISIONS_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
+
+
+def decide_call(model: str, state, questions: dict, api_key: str,
+                timeout=(20, 90)) -> dict:
+    """Gọi Decisions endpoint (model ra quyết định, không phải chat).
+
+    Khác chat/completions: body {model, state, questions}, trả typed answers
+    {noul 0..1 | choice | score} kèm probabilities + usage.cost (USD).
+    Trả {"answers", "usage", "model"} — raise RuntimeError khi HTTP lỗi.
+    """
+    if not (api_key or "").strip():
+        raise RuntimeError("Decisions: thiếu API key.")
+    r = requests.post(DECISIONS_ENDPOINT,
+                      headers={"Authorization": f"Bearer {api_key}",
+                               "Content-Type": "application/json",
+                               "User-Agent": "NewsReports/1.0"},
+                      json={"model": (model or "").strip(), "state": state,
+                            "questions": questions or {}},
+                      timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"Decisions lỗi {r.status_code}: {(r.text or '')[:300]}")
+    try:
+        j = r.json()
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"Decisions trả body không phải JSON (HTTP 200): {e}") from e
+    if not isinstance(j, dict):
+        raise RuntimeError("Decisions trả JSON lệch kiểu (không phải object).")
+    return {"answers": j.get("answers") or {}, "usage": j.get("usage") or {},
+            "model": j.get("model") or model}
+
+
+def probe_decisions(model_id: str, api_key: str) -> dict:
+    """Gọi thử decisions model (tốn 1 request). Tự chọn schema theo model:
+    span-* cần state {input, output} + câu hỏi noul (đo thật, sai schema là 400);
+    model khác giả định state tự do + noul (sai thì probe báo ok=False, đọc text
+    để biết). Trả {"ok", "text", "ms"} như probe_model."""
+    mid = (model_id or "").strip()
+    t0 = time.time()
+    try:
+        if "/span-" in mid.lower() or mid.lower().startswith("span-"):
+            state = {
+                "input": [{"role": "user",
+                           "content": "Paper: Reranking for RAG. Worth citing?"}],
+                "output": {"role": "assistant",
+                           "content": "This paper is relevant."},
+            }
+            questions = {"relevant": {
+                "type": "noul",
+                "instructions": "Is the paper relevant?",
+                "criteria": {"true": "Relevant.", "false": "Not relevant."}}}
+        else:
+            state = {"ping": "1+1=?", "want": "one word: ok"}
+            questions = {"ok": {
+                "type": "noul",
+                "instructions": "Reply true.",
+                "criteria": {"true": "True.", "false": "False."}}}
+        res = decide_call(mid, state, questions, api_key)
+        ms = int((time.time() - t0) * 1000)
+        cost = (res.get("usage") or {}).get("cost", "n/a")
+        return {"ok": True,
+                "text": f"answers={json.dumps(res['answers'], ensure_ascii=False)[:200]} "
+                        f"cost={cost}",
+                "ms": ms}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "text": f"{type(e).__name__}: {e}"[:300],
+                "ms": int((time.time() - t0) * 1000)}
+
+
+def probe_model(model_id: str, api_key: str, timeout=(20, 60)) -> dict:
+    """Gọi thử 1 request ngắn để biết model có dùng được với key này không.
+
+    Thường tốn đúng 1 request (kể cả khi lỗi); có thể thành 2 nếu endpoint bắt
+    buộc reasoning (tự thử lại effort=low). Trả {"ok", "text", "ms"} — UI hiện
+    thẳng, không cần đọc log. Model không tồn tại → 404, key bị chặn → 403,
+    quá tải → 429.
+    """
+    t0 = time.time()
+    try:
+        out = chat_complete(
+            [{"role": "user", "content": "Trả lời đúng một từ: ok"}],
+            api_key, (model_id or "").strip(), max_tokens=50,
+            retry_on_empty=False, timeout=timeout)
+        return {"ok": True, "text": (out or "").strip()[:200],
+                "ms": int((time.time() - t0) * 1000)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "text": f"{type(e).__name__}: {e}"[:300],
+                "ms": int((time.time() - t0) * 1000)}
+
+
 def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: int = 3000,
                   should_stop=None, stats: dict | None = None, effort: str = "none",
                   retry_on_empty: bool = True, exclude_reasoning: bool = True,
@@ -875,6 +1274,10 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
     stats["usage"]["model"] = j.get("model") or model
     stats["finish"] = ch.get("finish_reason") or ""
     stats["reasoning_len"] = len((ch.get("message") or {}).get("reasoning") or "")
+    # Text suy nghĩ thô — chỉ có khi caller xin (exclude_reasoning=False, vd crew
+    # bật "Hiện suy nghĩ AI"). Giữ riêng khỏi text trả lời để không lọt vào báo cáo.
+    stats["reasoning_text"] = "" if exclude_reasoning else _content_of(
+        (ch.get("message") or {}).get("reasoning"))
     if not text.strip():
         if retry_on_empty and (stats["reasoning_len"] or stats["finish"] == "length"):
             r2 = _post(messages, api_key, model, int(max_tokens) * 2, False,
@@ -889,6 +1292,12 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
                     stats["usage"]["model"] = j2.get("model") or model
                     stats["finish"] = c2.get("finish_reason") or ""
                     stats["retried"] = True
+                    # Làm mới reasoning theo lượt thành công — giữ số cũ của lượt
+                    # rỗng là sai (viewer hiện suy nghĩ của câu trả lời khác).
+                    stats["reasoning_len"] = len(
+                        (c2.get("message") or {}).get("reasoning") or "")
+                    stats["reasoning_text"] = "" if exclude_reasoning else _content_of(
+                        (c2.get("message") or {}).get("reasoning"))
                     return t2
         if stats["reasoning_len"]:
             raise RuntimeError("Model chỉ suy nghĩ, không trả lời (hết max_tokens).")

@@ -19,6 +19,7 @@ python -m PyInstaller --noconfirm --onefile --windowed `
     --icon app.ico `
     --add-data "app.ico;." `
     --add-data "core/theme.qss;core" `
+    --hidden-import markdown `
     --name NewsReports `
     app.py
 Write-Host "Xong: dist\NewsReports.exe"

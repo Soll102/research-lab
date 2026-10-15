@@ -27,10 +27,12 @@ Cấu trúc một lần chạy (thư mục `crew/run-YYYYmmdd-HHMMSS/`):
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import time
 import traceback
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,6 +52,32 @@ JSON_RULES = (
     "CHỈ trả về JSON hợp lệ, không thêm chữ nào trước/sau, không bọc trong ```.\n"
     "Dùng đúng khóa được yêu cầu. Nếu không chắc, trả mảng rỗng thay vì bịa."
 )
+
+# Loại nhiệm vụ crew: research giữ nguyên DAG đầy đủ (có code); paper viết theo
+# khung bài báo; forecast bỏ nhánh thí nghiệm (dự báo không code) và writer theo
+# khung kịch bản 5-10 năm; survey viết TỔNG QUAN/PHÂN TÍCH thuần túy (không code,
+# không sandbox, khung mục không có Thí nghiệm/Kết quả, reviewer không trừ điểm
+# vì thiếu số liệu). Giá trị lạ → research (hành vi cũ, test cũ không đổi).
+TASK_KINDS = {"research": "Nghiên cứu", "paper": "Bài báo khoa học",
+              "forecast": "Dự báo tương lai", "survey": "Tổng quan nghiên cứu"}
+_VI_BASE_RE = re.compile("[ăâđêôơưĂÂĐÊÔƠƯ]")
+
+
+def _has_vietnamese(text: str) -> bool:
+    """Có dấu tiếng Việt không. Chuẩn hoá NFD: dấu thanh thành combining mark
+    U+0300-U+036F (sắc/huyền/hỏi/ngã/nặng đều trong khoảng), chữ gốc ăâđêôơư
+    giữ nguyên khối. Trước đây chỉ check 14 chữ gốc nên "Báo cáo"/"Dự báo" bị
+    thành tiếng Anh (bug gặp ở lượt live)."""
+    s = unicodedata.normalize("NFD", text or "")
+    if _VI_BASE_RE.search(s):
+        return True
+    return any("\u0300" <= ch <= "\u036f" for ch in s)
+
+
+def detect_lang(question: str) -> str:
+    """Ngôn ngữ bài viết theo câu hỏi: có dấu tiếng Việt → tiếng Việt, còn lại
+    (thường là tiếng Anh) → tiếng Anh."""
+    return "tiếng Việt" if _has_vietnamese(question or "") else "tiếng Anh"
 
 # Cấu trúc báo cáo — ĐỊNH NGHĨA MỘT LẦN DUY NHẤT. Prompt của writer dựng khung
 # mục từ đây, harden_report khớp mục cũng từ đây. Trước đây tên mục nằm rải rác
@@ -80,15 +108,97 @@ REPORT_SECTIONS = [
      "desc": None},
 ]
 
+# Khung mục theo loại nhiệm vụ. research = REPORT_SECTIONS gốc (không đụng vào:
+# harden_report và test cũ khớp chuỗi mục này). paper/forecast/survey có khung
+# riêng; harden_report chỉ thay mục tham khảo + gắn nhãn ước tính (không có thí
+# nghiệm nên không stub số liệu). survey KHÔNG có mục ket_qua/thao_luan nên mọi
+# code dùng _sec("ket_qua", kind) phải đi qua nhánh has_numbers (survey không bao
+# giờ có số vì không chạy code) — đã kiểm tra, an toàn.
+REPORT_STRUCTURES = {
+    "research": list(REPORT_SECTIONS),
+    "paper": [
+        {"key": "tom_tat", "title": "Tóm tắt", "match": "tóm tắt",
+         "desc": "abstract: vấn đề, phương pháp, phát hiện chính, ý nghĩa"},
+        {"key": "gioi_thieu", "title": "1. Giới thiệu", "match": "giới thiệu",
+         "desc": "bối cảnh, vấn đề, đóng góp của bài báo này"},
+        {"key": "tai_lieu", "title": "2. Tổng quan tài liệu", "match": "tổng quan",
+         "desc": "các công trình liên quan, kèm [n]"},
+        {"key": "phuong_phap", "title": "3. Phương pháp", "match": "phương pháp",
+         "desc": "thiết kế, dữ liệu, metric, baseline"},
+        {"key": "ket_qua", "title": "4. Kết quả và Thảo luận", "match": "kết quả và thảo luận",
+         "desc": None},
+        {"key": "han_che", "title": "5. Hạn chế", "match": "hạn chế",
+         "desc": "điểm yếu, điều chưa làm được"},
+        {"key": "ket_luan", "title": "6. Kết luận", "match": "kết luận",
+         "desc": None},
+        {"key": "tham_khao", "title": "Tài liệu tham khảo", "match": "tài liệu tham khảo",
+         "desc": None},
+    ],
+    "forecast": [
+        {"key": "tom_tat", "title": "Tóm tắt điều hành", "match": "tóm tắt",
+         "desc": "kết luận chính trong 5-10 năm + độ chắc chắn"},
+        {"key": "hien_trang", "title": "1. Hiện trạng và động lực", "match": "hiện trạng",
+         "desc": "điểm xuất phát + các lực đẩy chính"},
+        {"key": "kich_ban", "title": "2. Kịch bản 5–10 năm", "match": "kịch bản",
+         "desc": "cơ sở / lạc quan / bi quan, mỗi kịch bản kèm điều kiện xảy ra"},
+        {"key": "moc_thoi_gian", "title": "3. Mốc thời gian", "match": "mốc thời gian",
+         "desc": "cột mốc dự kiến theo năm"},
+        {"key": "rui_ro", "title": "4. Rủi ro và cơ hội", "match": "rủi ro",
+         "desc": "điều gì làm kịch bản chệch hướng, cơ hội nào mở ra"},
+        {"key": "khuyen_nghi", "title": "5. Khuyến nghị", "match": "khuyến nghị",
+         "desc": "ai nên làm gì từ hôm nay"},
+        {"key": "han_che", "title": "6. Giới hạn của phân tích", "match": "giới hạn",
+         "desc": "giả định nào sai thì kết luận đổi"},
+        {"key": "tham_khao", "title": "Nguồn tham khảo", "match": "nguồn tham khảo",
+         "desc": None},
+    ],
+    "survey": [
+        {"key": "tom_tat", "title": "Tóm tắt", "match": "tóm tắt",
+         "desc": "câu hỏi, phạm vi tổng quan, phát hiện chính"},
+        {"key": "gioi_thieu", "title": "1. Giới thiệu", "match": "giới thiệu",
+         "desc": "bối cảnh, câu hỏi, phạm vi và cách chọn tài liệu"},
+        {"key": "tai_lieu", "title": "2. Tổng quan tài liệu", "match": "tổng quan",
+         "desc": "tổng hợp có cấu trúc theo chủ đề, kèm [n]"},
+        {"key": "phan_tich", "title": "3. Phân tích và so sánh", "match": "phân tích",
+         "desc": "so sánh các hướng tiếp cận, điểm đồng thuận và mâu thuẫn"},
+        {"key": "khoang_trong", "title": "4. Khoảng trống và hướng tiếp theo",
+         "match": "khoảng trống",
+         "desc": "điều chưa ai làm, câu hỏi mở xếp hạng quan trọng"},
+        {"key": "han_che", "title": "5. Hạn chế", "match": "hạn chế",
+         "desc": "giới hạn của tổng quan này (phạm vi, nguồn, thời gian)"},
+        {"key": "ket_luan", "title": "6. Kết luận", "match": "kết luận",
+         "desc": None},
+        {"key": "tham_khao", "title": "Tài liệu tham khảo", "match": "tài liệu tham khảo",
+         "desc": None},
+    ],
+}
 
-def _sec(key: str) -> dict:
-    return next(s for s in REPORT_SECTIONS if s["key"] == key)
+
+def _sec(key: str, kind: str = "research") -> dict:
+    return next(s for s in REPORT_STRUCTURES.get(kind, REPORT_SECTIONS) if s["key"] == key)
 
 
-def report_structure_text() -> str:
-    """Khung mục cho prompt writer, dựng từ REPORT_SECTIONS (không viết tay)."""
+# Chữ Hán (model glitch thật: "làm剩剩本 chệch hướng" trong mục Rủi ro).
+# Quét Unified + Ext A + Compat — hiragana/katakana/hangul không quét vì báo cáo
+# có thể trích thuật ngữ gốc hợp lệ; chữ Hán trong bài Việt/Anh luôn là lỗi.
+CJK_RE = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+
+
+def scrub_cjk(report: str) -> tuple[str, int]:
+    """Thay mỗi cụm chữ Hán bằng `[lỗi font]`, giữ nguyên cấu trúc dòng/mục để
+    các matcher section phía sau vẫn khớp. Trả (báo cáo, số cụm đã thay)."""
+    n = [0]
+
+    def _sub(m):
+        n[0] += 1
+        return "[lỗi font]"
+    return CJK_RE.sub(_sub, report or ""), n[0]
+
+
+def report_structure_text(kind: str = "research") -> str:
+    """Khung mục cho prompt writer, dựng từ REPORT_STRUCTURES (không viết tay)."""
     lines = ["# <tiêu đề>"]
-    for s in REPORT_SECTIONS:
+    for s in REPORT_STRUCTURES.get(kind, REPORT_SECTIONS):
         if s["desc"]:
             lines.append(f"## {s['title']} ({s['desc']})")
         else:
@@ -186,6 +296,19 @@ _STOPWORDS = {
     "đó", "được", "về", "như", "khi", "nếu", "từ", "trong", "ra", "thì", "mà",
     "nên", "tại", "theo", "để", "nào", "bao", "nhiêu", "so", "nghiên", "cứu",
     "tổng", "hợp", "phân", "tích", "đánh", "giá", "thử", "làm", "thực",
+    # biến thể không dấu (câu hỏi không dấu rất phổ biến; lượt live attention
+    # đã lọt "quan" từ "Tổng quan" vào mọi query latin → nhiễu S2/Crossref).
+    # Chỉ là bản không dấu của các từ trên + "quan" (tổng quan = overview).
+    "cua", "va", "co", "la", "voi", "cac", "nhung", "mot", "nay",
+    "do", "duoc", "ve", "nhu", "neu", "tu", "thi", "ma",
+    "nen", "tai", "de", "nao", "nhieu", "nghien", "cuu",
+    "tong", "hop", "phan", "tich", "danh", "gia", "thu", "lam", "thuc",
+    "quan", "đến", "den",
+    # mảnh từ ghép Việt hay sót (cơ chế, chế độ, tốc độ): đứng một mình vô nghĩa
+    # với nguồn lập chỉ mục tiếng Anh, giữ lại chỉ làm nhiễu query.
+    "cơ", "chế", "độ", "tốc", "co", "che", "toc",
+    # động từ ghép phổ biến (so sánh, sử dụng/áp dụng, xây dựng): tách ra là mảnh vụn.
+    "sánh", "sử", "dụng", "xây", "áp", "sanh", "su", "dung", "xay", "ap",
 }
 # \w là Unicode-aware nên giữ được từ khoá tiếng Việt có dấu ("hiệu quả", "mất cân
 # bằng"). Regex ASCII-only sẽ âm thầm vứt hết chúng — hỏng đúng ngôn ngữ app này.
@@ -273,6 +396,13 @@ def norm_keep(pick) -> list[dict]:
 
 MIN_KEEP = 3          # sàn: luôn giữ ít nhất bấy nhiêu bài (trừ khi không có ứng viên)
 KEEP_SCORE = 3        # ngưỡng điểm liên quan (0-5) để giữ
+PREFILTER_TOPN = 2    # vòng A giữ top (max_papers × số này) cho vòng B chấm
+JUDGE_BATCH = 12      # mỗi request judge chấm tối đa bấy nhiêu mục (quá thì chia đợt)
+TRIAGE_BATCH = 25     # decisions chấm 25 paper/request (mỗi paper 1 câu score)
+TRIAGE_KEEP = 1.0     # thang mercury bị nén (bài đúng nhất ~4.3) — ngưỡng tương đương judge 3
+TRIAGE_TOPN = 40      # tối đa vào vòng judge sau triage
+DEEP_PER_SOURCE = 18  # deep mode: mỗi nguồn 18 (pool ~150 sau khử trùng)
+DEEP_PREFILTER_TOP = 60  # deep mode: prefilter giữ 60 cho triage
 
 
 def _score_of(item: dict) -> int:
@@ -284,13 +414,182 @@ def _score_of(item: dict) -> int:
         return 4
 
 
-def scored_keep(pick, max_papers: int, min_keep: int = MIN_KEEP) -> tuple[list[dict], list[dict]]:
+def prefilter_candidates(papers: list[dict], keywords: str = "", top_n: int = 16,
+                         pin_ids=()) -> list[dict]:
+    """Vòng A rerank (0 request): chấm rẻ bằng code rồi cắt top_n cho vòng B.
+
+    điểm = khớp từ khoá (tiêu đề ×3, abstract ×1) + mới (2023+: 2, 2020+: 1) +
+    có venue (+1) + log10(trích dẫn + 1). `pin_ids`: paper người dùng đã chọn
+    (seed) luôn được giữ và đứng đầu — lọc rẻ không được loại ý người dùng.
+    Mỗi mục ra kèm thêm key "pre_score" (để chẩn đoán, không dùng để trích dẫn).
+    """
+    words = [w.lower() for w in re.split(r"\s+", keywords or "") if len(w) > 2]
+    pins = {str(i) for i in (pin_ids or ())
+            if str(i) not in ("", "None")}  # seed thiếu id thì không pin gì cả
+    scored = []
+    for p in papers or []:
+        if not isinstance(p, dict):
+            continue
+        t = (p.get("title") or "").lower()
+        a = (p.get("abstract") or "").lower()
+        hit_t = sum(1 for w in words if w in t)
+        hit_a = sum(1 for w in words if w in a)
+        yr = _as_year(p.get("published"))
+        fresh = 2 if yr >= 2023 else (1 if yr >= 2020 else 0)
+        venue = 1 if (p.get("venue") or "").strip() else 0
+        try:
+            cite = math.log10(int(p.get("citations") or 0) + 1)
+        except Exception:
+            cite = 0
+        q = dict(p)
+        q["pre_score"] = round(hit_t * 3 + hit_a + fresh + venue + cite, 2)
+        scored.append(q)
+    scored.sort(key=lambda p: -p["pre_score"])
+    head = [p for p in scored if str(p.get("id")) in pins]
+    rest = [p for p in scored if str(p.get("id")) not in pins]
+    return (head + rest)[: max(1, int(top_n))]
+
+
+def _chunks(items: list, n: int) -> list[list]:
+    """Chia danh sách thành đợt ≤ n mục (judge LLM chấm từng đợt)."""
+    n = max(1, int(n))
+    return [list(items[i:i + n]) for i in range(0, len(items or []), n)]
+
+
+def expand_queries(question: str, keywords: str) -> list[str]:
+    """Truy vấn mở rộng cho đợt tra bổ sung khi tài liệu mỏng (tối đa 2).
+
+    Dùng bản latin (nguồn mới kén dấu) + hậu tố tổng quan — khác với 2 truy vấn
+    gốc (từ khoá thuần + survey review) để đợt 2 ra paper mới chứ không trùng.
+    """
+    kw = (keywords or "").strip()
+    lat = T._ascii_keywords(kw) or kw
+    out = []
+    for suffix in ("systematic review", "recent advances"):
+        q = f"{lat} {suffix}".strip()
+        if q and q not in out:
+            out.append(q)
+    return out[:2]
+
+
+def coverage_gaps(text: str, papers: list[dict]) -> dict:
+    """Trích dẫn [n] trong văn bản có khớp danh mục không — kiểm bằng code,
+    0 request. Chỉ quét PHẦN THÂN (cắt bỏ mục Tài liệu/Nguồn tham khảo ở cuối —
+    nếu không số [n] trong danh mục tự nó sẽ làm mọi paper thành "đã trích").
+    Trả {"cited": [...], "uncited": [tiêu đề chưa trích lần nào],
+    "bad": [số vượt quá danh mục = trích dẫn bịa]}."""
+    body = (text or "").splitlines()
+    cut = len(body)
+    for i, ln in enumerate(body):
+        if ln.startswith("## ") and "tham khảo" in ln.lower():
+            cut = i
+            break
+    body = "\n".join(body[:cut])
+    n = len(papers or [])
+    used = sorted({int(m) for m in re.findall(r"\[(\d{1,3})\]", body)})
+    bad = [m for m in used if m < 1 or m > max(1, n)]
+    cited = [m for m in used if 1 <= m <= n]
+    uncited = [(p.get("title") or "")[: 100] for i, p in enumerate(papers or [], 1)
+               if i not in cited]
+    return {"cited": cited, "uncited": uncited, "bad": bad}
+
+
+TRIAGE_MODEL = "inception/mercury-decide:free"
+
+
+def mercury_triage(papers: list[dict], question: str, api_key: str,
+                   topn: int = TRIAGE_TOPN, batch: int = TRIAGE_BATCH,
+                   keep: float = TRIAGE_KEEP, stop=None) -> list[dict]:
+    """Triage rẻ bằng decisions model: mỗi paper 1 câu score 0-5, gộp nhiều câu
+    vào 1 request (đã đo: 3 paper/1 request, ~1.5s). Trả topn paper điểm ≥ keep,
+    kèm key "tri_score". Hết quota thì ném ra ngoài (dừng cả lượt); lỗi khác thì
+    trả [] để vòng judge dùng thẳng kết quả prefilter (không sập lượt chạy)."""
+    items = [p for p in (papers or []) if isinstance(p, dict)]
+    out: list[dict] = []
+    for chunk in _chunks(items, batch):
+        if stop is not None and stop():
+            break
+        qs = {}
+        order: list[tuple[str, dict]] = []
+        for i, p in enumerate(chunk):
+            # Paper thiếu id vẫn phải chấm được: key dự phòng theo vị trí, tra
+            # cứu đúng cả hai chiều (trước đây pid rỗng là rớt thầm).
+            pid = str(p.get("id") or "")
+            key = pid or ("__pos%d" % i)
+            order.append((key, p))
+            qs[key] = {
+                "type": "score",
+                "instructions":
+                    "Paper '%s'. Abstract: %s. How directly relevant is it to: %s"
+                    % ((p.get("title") or "")[:180],
+                       (p.get("abstract") or "")[:500], (question or "")[:200]),
+                "criteria": ["Completely off-topic", "Same broad field only",
+                             "Indirectly related", "Partially relevant",
+                             "Directly usable", "Answers exactly"],
+            }
+        B.BUDGET.wait_slot("crew", TRIAGE_MODEL, "tim-paper", "triage")
+        try:
+            res = services.decide_call(TRIAGE_MODEL, {"task": "rank papers"},
+                                       qs, api_key)
+            B.BUDGET.record(TRIAGE_MODEL, True, stage="tim-paper")
+        except Exception as e:  # noqa: BLE001
+            if isinstance(e, (B.BudgetExhausted, CrewStopped)):
+                raise
+            B.BUDGET.record(TRIAGE_MODEL, False, stage="tim-paper",
+                            err=str(e)[:80])
+            continue
+        ans = (res.get("answers") or {})
+        for key, p in order:
+            a = ans.get(key) or {}
+            try:
+                s = float(a.get("score", -1))
+            except (TypeError, ValueError):
+                continue
+            if s >= keep:
+                q = dict(p)
+                q["tri_score"] = round(s, 2)
+                out.append(q)
+    out.sort(key=lambda p: -p.get("tri_score", 0))
+    return out[: max(1, int(topn))]
+
+
+def _apply_source_cap(kept: list[dict], dropped: list[dict], cap: int,
+                      max_papers: int) -> tuple[list[dict], list[dict]]:
+    """Không nguồn nào chiếm quá `cap` suất. Bỏ bài điểm thấp nhất của nguồn vượt
+    trần (ưu tiên bỏ bài dưới ngưỡng trước), rồi lấy bù từ nhóm rớt theo điểm."""
+    from collections import Counter as _Counter
+    cnt = _Counter(str(p.get("source") or "?") for p in kept)
+    # thứ tự bỏ: điểm thấp trước, cùng điểm thì bài dưới ngưỡng (below_bar) trước
+    for p in sorted(kept, key=lambda p: (p.get("score", 0),
+                                        0 if p.get("below_bar") else 1)):
+        s = str(p.get("source") or "?")
+        if cnt[s] > cap:
+            kept = [q for q in kept if id(q) != id(p)]
+            dropped = dropped + [p]
+            cnt[s] -= 1
+    for p in sorted(dropped, key=lambda p: -p.get("score", 0)):
+        if len(kept) >= max_papers:
+            break
+        s = str(p.get("source") or "?")
+        if cnt[s] >= cap:
+            continue
+        kept = kept + [p]
+        dropped = [q for q in dropped if id(q) != id(p)]
+        cnt[s] += 1
+    kept.sort(key=lambda p: -p.get("score", 0))
+    return kept, dropped
+
+
+def scored_keep(pick, max_papers: int, min_keep: int = MIN_KEEP,
+                max_per_source: int = 0) -> tuple[list[dict], list[dict]]:
     """Chia output lọc thành (giữ, loại-bỏ-theo-điểm).
 
     - Giữ mọi mục điểm >= KEEP_SCORE (tối đa max_papers), sắp theo điểm giảm dần.
     - Nếu thiếu so với sàn min_keep thì lấy thêm mục điểm cao nhất cho đủ sàn
       (kể cả < KEEP_SCORE), đánh dấu để người đọc biết đây là bài yếu.
     - Không bao giờ vượt max_papers; sàn cũng bị chặn bởi max_papers.
+    - max_per_source > 0: không nguồn nào chiếm quá bấy nhiêu suất (đa dạng
+      nguồn; mặc định 0 = giữ hành vi cũ).
     Trả về (kept, dropped) — mỗi mục giữ nguyên dict gốc kèm thêm key "score".
     """
     items = norm_keep(pick)
@@ -308,7 +607,34 @@ def scored_keep(pick, max_papers: int, min_keep: int = MIN_KEEP) -> tuple[list[d
             kept.append(it)
             have.add(id(it))
     dropped = [it for it in items if id(it) not in have]
+    if max_per_source and max_per_source > 0:
+        kept, dropped = _apply_source_cap(kept, dropped, int(max_per_source),
+                                          int(max_papers))
     return kept, dropped
+
+
+STRONG_SCORE = 4        # paper "mạnh": liên quan trực tiếp, dùng được ngay
+STRONG_FLOOR = 3        # sàn paper mạnh để không bị gắn "tài liệu mỏng"
+
+
+def assess_depth(kept: list[dict] | None, max_papers: int) -> str | None:
+    """Cảnh báo khi thiếu paper mạnh (score≥STRONG_SCORE).
+
+    Thay quy tắc cũ (tỷ lệ giữ/pool < 1/3): lọc kỹ pool rộng cũng ra tỷ lệ
+    thấp mà papers toàn điểm cao — gắn "mỏng" là sai ngữ nghĩa, còn pool
+    8 paper toàn điểm 2 thì tỷ lệ 100% vẫn lọt. Trả None khi đủ sâu.
+    """
+    papers = [p for p in (kept or []) if isinstance(p, dict)]
+    try:
+        strong = sum(1 for p in papers if int(p.get("score") or 0) >= STRONG_SCORE)
+    except Exception:
+        strong = 0
+    floor = max(1, min(STRONG_FLOOR, int(max_papers or 1)))
+    if strong < floor:
+        return (f"Cơ sở tài liệu mỏng: chỉ có {strong}/{len(papers)} paper điểm cao "
+                f"(cần ≥{floor}). Mọi khẳng định ngoài phạm vi các paper nêu ở mục "
+                "Tài liệu tham khảo không được coi là có căn cứ.")
+    return None
 
 
 def slug(text: str) -> str:
@@ -394,18 +720,58 @@ def _stub_conclusion_body(body_lines: list[str]) -> list[str]:
     return stub + [""] + body_lines[start:]
 
 
-def harden_report(report: str, results: dict, papers: list[dict], question: str = "") -> tuple[str, list[str]]:
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+
+
+def clean_headings(report: str) -> tuple[str, int]:
+    """Dọn headings do model viết bẩn (pure code, 0 requests).
+
+    Lỗi thật ở lượt RAG premium: `## 6. Thảo luận (kết quả nói gì, có/không]</b>
+    endors</b> giả thuyết, vì sao)` — model copy desc trong ngoặc từ prompt vào
+    heading + chèn tag HTML rác. Dọn:
+    1. Tag HTML trong dòng heading → xóa.
+    2. Phần `(...)` ở CUỐI dòng heading → cắt (đó là desc prompt, không phải
+       tên mục). Chỉ cắt khi ngoặc đóng ở cuối dòng để không phá nội dung
+       thân bài (chỉ chạm dòng bắt đầu `## `).
+    Trả (report, số heading đã dọn).
+    """
+    n = [0]
+    out_lines = []
+    for ln in (report or "").splitlines():
+        if ln.startswith("## "):
+            new = _HTML_TAG_RE.sub("", ln)
+            m = re.search(r"\s+\([^()]*\)\s*$", new)
+            if m:
+                new = new[: m.start()].rstrip()
+            if new != ln:
+                n[0] += 1
+            out_lines.append(new)
+        else:
+            out_lines.append(ln)
+    return "\n".join(out_lines), n[0]
+
+
+def harden_report(report: str, results: dict, papers: list[dict], question: str = "",
+                  task_kind: str = "research") -> tuple[str, list[str]]:
     """Đảm bảo báo cáo không chứa số liệu bịa và không chứa trích dẫn bịa.
 
-    - Thí nghiệm chưa chạy → thay cả **Tóm tắt điều hành** lẫn mục **Kết quả**, vì
-      model hay đặt con số bịa ngay ở tóm tắt ("nDCG@10 68,1 → 72,3, p<0,01"), chỉ
-      xoá mục Kết quả là không đủ. Thay bằng tóm tắt trung thực do code sinh.
-    - Đã chạy thật → mục Kết quả lấy nguyên số đo trong `results`, không để
-      model tự viết lại.
-    - Mục Tài liệu tham khảo → thay bằng đúng danh sách paper đã tra về.
+    - research: như cũ (stub số liệu khi chưa chạy thí nghiệm).
+    - paper/forecast/survey: không có thí nghiệm nên không stub số liệu; chỉ
+      thay mục tham khảo bằng đúng paper đã tra, và forecast gắn thêm nhãn
+      "ước tính".
+    Ngoài ra cả hai nhánh đều quét CHỮ LẠ (chữ Hán do model glitch) trước mọi
+    xử lý khác — thay bằng `[lỗi font]` để reviewer bắt viết lại, không để sót
+    trong báo cáo xuất ra.
     Trả về (báo cáo đã sửa, danh sách cảnh báo để hiện lên UI).
     """
+    report, n_cjk = scrub_cjk(report)
     warns: list[str] = []
+    if n_cjk:
+        warns.append(f"Phát hiện CHỮ LẠ (nghi chữ Hán) ở {n_cjk} chỗ — đã thay bằng "
+                     "[lỗi font], reviewer bắt viết lại.")
+    if task_kind in ("paper", "forecast", "survey"):
+        return _harden_no_experiment(report, results, papers, task_kind, warns)
+    # (research: tiếp tục như cũ bên dưới, giữ nguyên warns đã có)
     r = results or {}
     ran = bool(r.get("ran"))
     metrics = r.get("metrics") or {}
@@ -490,6 +856,80 @@ def harden_report(report: str, results: dict, papers: list[dict], question: str 
     return report, warns
 
 
+def _harden_no_experiment(report: str, results: dict, papers: list[dict],
+                          task_kind: str,
+                          warns: list[str] | None = None) -> tuple[str, list[str]]:
+    """Lưới an toàn cho paper/forecast: thay danh mục tham khảo bằng paper
+    thật (model hay bịa tác giả/năm), forecast gắn thêm nhãn ước tính. Nếu đã
+    chạy thí nghiệm thật (paper giữ nhánh code) thì mục Kết quả cũng bị thay
+    bằng số đo — như nhánh research, không để số bịa sống."""
+    warns = list(warns or [])
+    r = results or {}
+    metrics = r.get("metrics") or {}
+    has_numbers = bool(r.get("ran")) and bool(metrics) and not (
+        len(metrics) == 1 and "ERROR" in metrics)
+    if has_numbers:
+        m = metrics
+        body = ["Số liệu đo được (đọc từ stdout của lần chạy):", ""]
+        body += ([f"- `{k}`: {v}" for k, v in list(m.items())[:12]]
+                 or ["- (không đọc được metric)"])
+        if r.get("result_json"):
+            body += ["", "```json", json.dumps(r["result_json"], ensure_ascii=False)[:1200], "```"]
+        report, done = replace_section(report, _sec("ket_qua", task_kind)["match"],
+                                       "\n".join(body))
+        if done:
+            warns.append("Mục Kết quả đã thay bằng số liệu đọc thật từ lần chạy.")
+    refs = []
+    for i, p in enumerate(papers or [], 1):
+        au = ", ".join(a for a in (p.get("authors") or [])[:3] if a)
+        bits = [b for b in ((p.get("venue") or p.get("source") or "").strip(),
+                            (p.get("published") or "")[:4]) if b]
+        refs.append(f"[{i}] {p.get('title','').strip()}."
+                    + (f" {au}." if au else "")
+                    + (f" {', '.join(bits)}." if bits else "")
+                    + (f" {p.get('url','')}" if p.get("url") else ""))
+    match = _sec("tham_khao", task_kind)["match"]
+    if refs:
+        report, done = replace_section(report, match, "\n".join(refs))
+        if done:
+            warns.append("Mục tham khảo đã thay bằng đúng paper đã tra về.")
+    else:
+        report, done = replace_section(
+            report, match, "_Chưa tra được paper nào, không có tài liệu tham khảo để dẫn._")
+        if done:
+            warns.append("Đã xoá danh mục tham khảo vì không có paper thật nào.")
+    if task_kind == "forecast":
+        report = ("\n".join([
+            "> 🔮 **PHÂN TÍCH DỰ BÁO — mọi con số trong bài là ƯỚC TÍNH, không phải "
+            "số liệu đo được.** Kịch bản thay đổi khi giả định nền đổi.",
+            "", report])).strip() + "\n"
+    return report, warns
+
+
+def _metadata_context(metadata, timeline) -> str:
+    """Đoạn [METADATA]/[TIMELINE] chèn vào prompt literature (M3).
+    Trống thì trả "" để prompt y hệt cũ. Cắt 6000 ký tự tổng."""
+    parts = []
+    if isinstance(metadata, list) and metadata:
+        lines = []
+        for m in metadata[:8]:
+            if not isinstance(m, dict):
+                continue
+            claims = "; ".join(str(c)[:120] for c in (m.get("key_claims") or [])[:3])
+            lines.append(f"- [{m.get('idx')}] ({m.get('type', '?')}): "
+                         f"{(m.get('contribution') or '')[:150]}"
+                         + (f" | khẳng định: {claims}" if claims else ""))
+        if lines:
+            parts.append("[METADATA TRÍCH XUẤT — dùng khẳng định này thay vì đoán "
+                         "từ abstract]\n" + "\n".join(lines))
+    if isinstance(timeline, dict) and (timeline.get("years") or timeline.get("narrative")):
+        parts.append("[TIẾN TRIỂN THEO THỜI GIAN]\n"
+                     + str(timeline.get("narrative") or "")[:300])
+    if not parts:
+        return ""
+    return "\n\n" + "\n\n".join(parts)[:6000]
+
+
 # ============================== lớp Crew ==============================
 
 @dataclass
@@ -502,6 +942,8 @@ class Step:
     model: str = ""
     calls: int = 0
     tokens: int = 0
+    reasoning: str = ""   # suy nghĩ thô của model (chỉ khi bật want_reasoning)
+    output: str = ""      # câu trả lời thô (rút gọn, xem full trong artifact)
 
 
 class Crew:
@@ -511,9 +953,25 @@ class Crew:
                  allow_run: bool = False, timeout_s: int = 120, should_stop=None,
                  max_papers: int = 8, log=None, power: bool = False,
                  power_cap: int = 32768, power_step_timeout: int = 900,
-                 chat_context: str = "", seed_papers: list | None = None):
+                 chat_context: str = "", seed_papers: list | None = None,
+                 task_kind: str = "research", want_reasoning: bool = False,
+                 deep: bool = False, budget_mode: str = "balanced"):
         self.question = (question or "").strip()
         self.api_key = api_key
+        # Loại nhiệm vụ: research (đầy đủ, có code) / paper / forecast (bỏ code).
+        # Giá trị lạ → research để giữ hành vi cũ.
+        self.task_kind = task_kind if task_kind in TASK_KINDS else "research"
+        self.output_lang = detect_lang(self.question)  # bài viết theo ngôn ngữ câu hỏi
+        # Budget mode (Ý tưởng 6 - Phase 1): eco / balanced / premium
+        self.budget_mode = budget_mode if budget_mode in ["eco", "balanced", "premium"] else "balanced"
+        # Hiện suy nghĩ AI: bật thì mỗi request xin reasoning về để hiện lên UI
+        # (mặc định TẮT — tốn token, dễ làm câu trả lời dài bị cắt).
+        self.want_reasoning = bool(want_reasoning)
+        # Deep mode: pool ~150 (mỗi nguồn 18) + triage mercury trước vòng judge.
+        # Tốn thêm ~4-6 request/lượt — chỉ bật khi cần đào sâu.
+        self.deep = bool(deep)
+        # Cờ chữ lạ: harden phát hiện chữ Hán thì reviewer bắt viết lại.
+        self.cjk_found = False
         self.allow_run = allow_run
         self.timeout_s = int(timeout_s)
         self.should_stop = should_stop or (lambda: False)
@@ -598,7 +1056,9 @@ class Crew:
         effort = "high" if self.power else B.ROLE_EFFORT.get(role, "none")
         # Ở chế độ hết sức, trả cả reasoning về để ĐO được model suy nghĩ bao nhiêu
         # (nội dung trả về vẫn chỉ lấy `content` — reasoning không lọt vào báo cáo).
-        exclude_rs = not self.power
+        # Tương tự khi người dùng bật "Hiện suy nghĩ AI": xin reasoning về để HIỆN
+        # lên UI (tốn token, mặc định tắt).
+        exclude_rs = (not self.power) and (not self.want_reasoning)
         http_timeout = (20, self.power_step_timeout) if self.power else (20, 300)
         skip: set[str] = set()
         last_err = ""
@@ -664,7 +1124,9 @@ class Crew:
                     self._log(stage, B.ROLE_LABEL.get(role, role), ok=True,
                               model=model, calls=1, tokens=tok,
                               seconds=round(time.time() - t0, 1),
-                              note=f"{tok:,} token · {time.time() - t0:.1f}s{cut}")
+                              note=f"{tok:,} token · {time.time() - t0:.1f}s{cut}",
+                              reasoning=(stats.get("reasoning_text") or "")[:4000],
+                              output=(out or "")[:4000])
                     return out
                 except CrewStopped:
                     raise
@@ -695,6 +1157,22 @@ class Crew:
                               ok=False, model=model, calls=1,
                               seconds=round(time.time() - t0, 1), note=last_err[:160])
                     break
+                except Exception as e:  # noqa: BLE001
+                    # Lỗi mạng thô (ChunkedEncodingError, ConnectionError, DNS...):
+                    # chat_complete thường bọc thành RuntimeError, nhưng chunk stream
+                    # vỡ giữa chừng văng thẳng exception gốc ra ngoài — gặp thật ở
+                    # run live 2, làm sập cả lượt chạy. Coi như model lỗi thời vụ:
+                    # khoá tạm rồi thử model khác, không bao giờ sập run vì 1 chunk.
+                    # (CrewStopped/BudgetExhausted đã raise ở trên, không lọt vào đây.)
+                    last_err = f"{type(e).__name__}: {e}"[:200]
+                    B.BUDGET.record(model, False, stage=stage, err=last_err)
+                    skip.add(model)
+                    B.BUDGET.note_model_failure(model, 60.0)
+                    self._log(stage, f"{B.ROLE_LABEL.get(role, role)} — thử model khác",
+                              ok=False, model=model, calls=1,
+                              seconds=round(time.time() - t0, 1),
+                              note=f"lỗi mạng thô, {last_err[:120]}")
+                    break
         raise CrewError(f"Vai trò '{role}' thất bại sau {max_try} model: {last_err}")
 
     def _nap(self, seconds: float):
@@ -709,7 +1187,7 @@ class Crew:
     def _ok_text(t: str) -> bool:
         return bool((t or "").strip())
 
-    # ======================= CHẶNG 1: tìm paper (cả 4 nguồn) =======================
+    # ======================= CHẶNG 1: tìm paper (cả 8 nguồn) =======================
     # Không tốn quota suy luận: chỉ gọi API tra paper.
     def stage1_papers(self) -> list[dict]:
         self._check_stop()
@@ -718,21 +1196,40 @@ class Crew:
         lists: list[list[dict]] = []
         errors: list[str] = []
         seen_q = set()
+        # Budget mode (Phase 1 - Ý tưởng 6): eco tra ít hơn, premium tra rộng
+        # hơn. deep=True (checkbox cũ) vẫn ưu tiên cao nhất để giữ hành vi cũ.
+        try:
+            from .config import CREW_BUDGET_MODES as _MODES
+            _pps = int(_MODES.get(getattr(self, "budget_mode", "balanced"), {}).get(
+                "paper_per_source", 6))
+        except Exception:
+            _pps = 6
+        # premium + deep checkbox: deep mode pool ~150 giữ nguyên
+        if self.deep and getattr(self, "budget_mode", "balanced") == "premium":
+            from .config import CREW_BUDGET_MODES as _M2
+            _deep_flag = bool(_M2.get("premium", {}).get("deep_papers", True))
+            per_source = DEEP_PER_SOURCE if _deep_flag else max(4, _pps)
+        else:
+            per_source = DEEP_PER_SOURCE if self.deep else max(1, min(_pps, 12))
         for qq in queries:
             if qq in seen_q:
                 continue
             seen_q.add(qq)
-            ps, errs = T.tool_search_papers(qq, per_source=6)
+            ps, errs = T.tool_search_papers(qq, per_source=per_source)
             lists.append(ps)
             errors += errs
-        cand = T.merge_papers(lists)[:self.max_papers * 2]
+        cand = T.merge_papers(lists)
         # Paper người dùng đã chọn ở trang chat/AI đi thẳng vào pool ứng viên
-        # (đứng đầu để ưu tiên khi trùng) rồi vẫn qua bước lọc chấm điểm như
-        # thường — không có đặc quyền qua mặt filter.
+        # (đứng đầu để ưu tiên khi trùng) rồi vẫn qua các vòng lọc như thường —
+        # không có đặc quyền qua mặt filter.
+        pin_ids: set = set()
         if self.seed_papers:
-            cand = T.merge_papers([self.seed_papers, cand])[:self.max_papers * 2]
+            pin_ids = {str(p.get("id")) for p in self.seed_papers
+                       if isinstance(p, dict)}
+            cand = T.merge_papers([self.seed_papers, cand])
+        full_n = len(cand)
         # Lưu cả pool thô (kèm nguồn gốc) để chẩn đoán nguồn nào đóng góp gì —
-        # lượt chạy thật cho thấy có khi cả 4 nguồn đều trả về mà bước lọc chỉ giữ
+        # lượt chạy thật cho thấy có khi cả 8 nguồn đều trả về mà bước lọc chỉ giữ
         # lại 1-2 nguồn, không có file này thì không biết được.
         try:
             from collections import Counter as _Counter
@@ -743,40 +1240,127 @@ class Crew:
             self._write("01b_pool.json", json.dumps(
                 {"queries": queries,
                  "per_source": dict(_Counter(p.get("source", "?") for p in cand)),
+                 "prefilter_topn": self.max_papers * PREFILTER_TOPN,
                  "candidates": pool_info}, ensure_ascii=False, indent=2))
         except Exception:
             pass
+        # Vòng A rerank (0 request): chấm rẻ bằng code, chỉ top cho vòng B —
+        # 8 nguồn × 2 truy vấn có thể ra ~100 ứng viên, judge LLM không đọc hết.
+        pre_top = DEEP_PREFILTER_TOP if self.deep else self.max_papers * PREFILTER_TOPN
+        cand = prefilter_candidates(cand, " ".join(queries),
+                                    top_n=pre_top,
+                                    pin_ids=pin_ids)
+        if self.deep and len(cand) > 20:
+            # Deep: triage mercury (score có probabilities, ~25 paper/request)
+            # trước vòng judge — pool lớn mà judge hết thì vỡ quota.
+            tri = mercury_triage(cand, self.question, self.api_key,
+                                 topn=TRIAGE_TOPN, stop=self.should_stop)
+            if tri:
+                errors.append(f"deep triage: {len(cand)} → {len(tri)} (ngưỡng {TRIAGE_KEEP})")
+                cand = tri
+            else:
+                errors.append("deep triage hỏng → judge thẳng kết quả prefilter")
         kept: list[dict] = []
         if cand:
-            brief = T.brief_papers(cand, 400, self.max_papers * 2)
-            try:
+            # Deep: judge cả top triage (40), không cắt ngọn ở 16 — nếu không
+            # request triage thành vô ích (chấm xong vứt).
+            _brief_top = TRIAGE_TOPN if self.deep else self.max_papers * PREFILTER_TOPN
+            brief = T.brief_papers(cand, 400, _brief_top)
+            batches = _chunks(brief, JUDGE_BATCH)
+            raws = []
+            batch_picks: list[dict] = []
+            JSYS = ("Bạn lọc tài liệu nghiên cứu. CHẤM ĐIỂM từng paper 0-5 theo "
+                    "mức liên quan TRỰC TIẾP tới câu hỏi (không phải lĩnh vực rộng):\n"
+                    "5 = trả lời đúng câu hỏi; 4 = phương pháp/kết quả dùng được ngay; "
+                    "3 = liên quan một phần (bối cảnh/kỹ thuật lân cận); "
+                    "2 = gián tiếp (chỉ chung từ khoá); 1 = cùng lĩnh vực rộng; "
+                    "0 = lạc đề hoàn toàn.\n"
+                    "Ví dụ: câu hỏi về lịch sử phát triển mô hình ngôn ngữ mà gặp bài "
+                    "về ứng dụng lâm sàng thì cho 0-1, DÙ abstract có chữ 'language model'.\n"
+                    "Ngang điểm thì ưu tiên bài MỚI (2023+) và bài có venue/journal "
+                    "rõ ràng hơn preprint không nguồn. Mỗi mục giữ lại BẮT BUỘC "
+                    "có \"why\" 1 câu.\n"
+                    "Chấm HẾT mọi mục trong danh sách, kể cả khi bạn nghĩ không cái "
+                    "nào đạt — hệ thống tự lấy top điểm cao nếu thiếu.\n"
+                    "CHỈ trả về JSON: {\"scored\":[{\"idx\":<số thứ tự>,"
+                    "\"score\":0-5,\"why\":\"lý do, 1 câu\","
+                    "\"claim\":\"phát hiện chính, 1 câu\"}]}\n"
+                    + JSON_RULES)
+
+            def _judge(chunk, tag):
                 ans = self.ask("extract", "tim-paper", [
-                    {"role": "system", "content":
-                        "Bạn lọc tài liệu nghiên cứu. CHẤM ĐIỂM từng paper 0-5 theo "
-                        "mức liên quan TRỰC TIẾP tới câu hỏi (không phải lĩnh vực rộng):\n"
-                        "5 = trả lời đúng câu hỏi; 4 = phương pháp/kết quả dùng được ngay; "
-                        "3 = liên quan một phần (bối cảnh/kỹ thuật lân cận); "
-                        "2 = gián tiếp (chỉ chung từ khoá); 1 = cùng lĩnh vực rộng; "
-                        "0 = lạc đề hoàn toàn.\n"
-                        "Ví dụ: câu hỏi về lịch sử phát triển mô hình ngôn ngữ mà gặp bài "
-                        "về ứng dụng lâm sàng thì cho 0-1, DÙ abstract có chữ 'language model'.\n"
-                        "Chấm HẾT mọi mục trong danh sách, kể cả khi bạn nghĩ không cái "
-                        "nào đạt — hệ thống tự lấy top điểm cao nếu thiếu.\n"
-                        "CHỈ trả về JSON: {\"scored\":[{\"idx\":<số thứ tự>,"
-                        "\"score\":0-5,\"why\":\"lý do, 1 câu\","
-                        "\"claim\":\"phát hiện chính, 1 câu\"}]}\n"
-                        + JSON_RULES},
+                    {"role": "system", "content": JSYS},
                     {"role": "user", "content":
                         f"Câu hỏi nghiên cứu: {self.question}\n\n"
-                        f"Danh sách paper (chấm hết {len(brief)} mục, "
+                        f"Danh sách paper ({tag} — chấm hết {len(chunk)} mục, "
                         f"giữ tối đa {self.max_papers}):\n"
-                        f"{json.dumps(brief, ensure_ascii=False)}"},
+                        f"{json.dumps(chunk, ensure_ascii=False)}"},
                 ], want_tokens=2500)
                 # Lưu output thô để chẩn đoán vì sao giữ/bỏ (đã từng giữ 1 bài lạc đề
                 # mà bỏ 10 bài đúng chủ đề — không có file này thì không biết được).
-                self._write("01c_filter_raw.md", ans)
-                pick = extract_json(ans, {}) or {}
-                kept_items, dropped = scored_keep(pick, self.max_papers)
+                raws.append(f"--- {tag} ---\n{ans}")
+                return list(norm_keep(extract_json(ans, {}) or {}))
+
+            try:
+                for bi, chunk in enumerate(batches, 1):
+                    batch_picks += _judge(chunk, f"đợt {bi}/{len(batches)}")
+                self._write("01c_filter_raw.md", "\n\n".join(raws))
+                cap = max(2, (self.max_papers + 1) // 2)  # không nguồn nào quá nửa
+                judged_ids = {str(b.get("id")) for b in brief}
+                kept_items, dropped = scored_keep({"scored": batch_picks},
+                                                 self.max_papers,
+                                                 max_per_source=cap)
+                # So mỏng với pool GỐC (full_n), không phải pool sau prefilter/
+                # triage — giữ 6/16 trông đủ, nhưng 6/100 thì thiếu (pool to mà
+                # chỉ chấm 16 là do cắt ngọn, không phải do đủ bài tốt).
+                thin_base = full_n
+                if thin_base and len(kept_items) * 3 < thin_base:
+                    # TỰ MỞ RỘNG (trần cứng 1 đợt/lượt): giữ < 1/3 pool thì tra bổ
+                    # sung bằng truy vấn mở rộng rồi chấm RIÊNG phần mới (đợt cũ
+                    # khỏi chấm lại), gộp chung khi lọc cuối.
+                    kw_all = " ".join(queries)
+                    extra_q = [q for q in expand_queries(self.question, kw_all)
+                               if q not in queries]
+                    new_lists = []
+                    for qq in extra_q[:2]:
+                        self._check_stop()
+                        ps2, errs2 = T.tool_search_papers(qq, per_source=4)
+                        new_lists.append(ps2)
+                        errors += [f"mở rộng: {e}" for e in errs2]
+                    full2 = T.merge_papers([cand, *new_lists])
+                    pool2 = [p for p in full2 if str(p.get("id")) not in judged_ids]
+                    pins = {str(p.get("id")) for p in (self.seed_papers or [])
+                            if isinstance(p, dict)}
+                    cand2 = prefilter_candidates(pool2, kw_all,
+                                                top_n=self.max_papers, pin_ids=pins)
+                    errors.append(f"mở rộng đợt 2: pool {len(cand)} → {len(full2)}, "
+                                  f"chấm thêm {len(cand2)}")
+                    try:
+                        self._write("01b_pool.json", json.dumps(
+                            {"queries": queries, "expand_queries": extra_q,
+                             "per_source": dict(_Counter(p.get("source", "?")
+                                                         for p in full2)),
+                             "prefilter_topn": self.max_papers * PREFILTER_TOPN,
+                             "candidates": [
+                                 {"source": p.get("source", "?"),
+                                  "title": (p.get("title") or "")[: 100],
+                                  "year": (p.get("published") or "")[: 4],
+                                  "citations": p.get("citations", 0)}
+                                 for p in full2]}, ensure_ascii=False, indent=2))
+                    except Exception:
+                        pass
+                    for chunk in _chunks(T.brief_papers(cand2, 400, self.max_papers),
+                                        JUDGE_BATCH):
+                        # idx đợt 2 phải TIẾP NỐI toàn cục (đợt 1 đã chiếm 1..N) —
+                        # nếu không bước khớp `cand[i-1]` sẽ trỏ nhầm paper đợt 1.
+                        for b in chunk:
+                            b["idx"] = int(b.get("idx", 0)) + len(cand)
+                        batch_picks += _judge(chunk, "mở rộng đợt 2")
+                    cand = T.merge_papers([cand, cand2])  # giữ thứ tự: đợt 1 trước
+                    self._write("01c_filter_raw.md", "\n\n".join(raws))
+                    kept_items, dropped = scored_keep({"scored": batch_picks},
+                                                     self.max_papers,
+                                                     max_per_source=cap)
                 n_low = sum(1 for it in kept_items if it.get("below_bar"))
                 if n_low:
                     errors.append(f"{n_low} bài dưới ngưỡng, giữ cho đủ sàn {MIN_KEEP}")
@@ -833,28 +1417,30 @@ class Crew:
         # Cơ sở tài liệu mỏng là nguyên nhân báo cáo sai độ tin cậy nhất. Đo thật:
         # 14 ứng viên → giữ 2 (một bài lạc đề hoàn toàn) mà crew vẫn viết ra báo
         # cáo 20k ký tự như thể tài liệu đã đủ.
-        # Ngưỡng dạng "giữ được dưới 1/3": viết kiểu len(kept)*3 < len(cand) chứ
-        # không phải len(kept) < len(cand)//3 — phép chia nguyên làm 2/8 thoát
-        # (2 < 2 sai trong khi 2/8 = 25% < 33% phải cảnh báo).
-        if cand and len(kept) * 3 < len(cand):
-            self.warnings.append(
-                f"Cơ sở tài liệu mỏng: chỉ giữ được {len(kept)}/{len(cand)} ứng viên. "
-                "Mọi khẳng định ngoài phạm vi các paper nêu ở mục Tài liệu tham khảo "
-                "không được coi là có căn cứ.")
+        # Cảnh báo theo SỐ PAPER MẠNH (score≥4), không theo tỷ lệ giữ/pool:
+        # lọc kỹ pool rộng cũng ra tỷ lệ thấp — đó là selectivity tốt (lượt live
+        # attention giữ 8/161 toàn paper đúng chủ đề vẫn bị gắn "mỏng" oan).
+        if cand:
+            _thin = assess_depth(kept, self.max_papers)
+            if _thin:
+                self.warnings.append(_thin)
         self._write("01_papers.json", json.dumps(kept, ensure_ascii=False, indent=2))
         note = "không cần request suy luận cho phần tra"
         if self.warnings:
             note = self.warnings[-1]
         if errors:
             note += f" · lỗi: {'; '.join(errors[:2])}"
-        self._log("tim-paper", f"Tra {len(cand)} → giữ {len(kept)} paper",
+        self._log("tim-paper", f"Tra {full_n} → giữ {len(kept)} paper",
                   ok=True, seconds=round(time.time() - t0, 1), note=note)
         return kept
 
     # ======================= CHẶNG 2: tổng hợp =======================
-    def stage2_literature(self, focus: str = "") -> str:
+    def stage2_literature(self, focus: str = "", metadata=None,
+                          timeline=None) -> str:
         """Rà soát tài liệu. `focus`: câu hỏi con từ Manager (crew_graph) để tài
-        liệu có trọng tâm thay vì tổng hợp lan man."""
+        liệu có trọng tâm thay vì tổng hợp lan man. `metadata`/`timeline`
+        (M3, optional): kết quả trích xuất có cấu trúc — có thì writer dùng số
+        thật thay vì tóm tắt abstract; None thì viết như cũ (tương thích)."""
         self._check_stop()
         if not self.papers:
             self.literature = "_Không tìm được paper nào._\n"
@@ -881,11 +1467,12 @@ class Crew:
                 "abstract và phần trích full-text (extended) đã cho. Paper nào có extended "
                 "thì ưu tiên dùng nó thay vì chỉ abstract. Nếu tư liệu quá ngắn để kết "
                 "luận, nói rõ 'chưa đủ dữ liệu'.\n"
-                "Không dùng bảng Markdown."},
+                 "Không dùng bảng Markdown."},
             {"role": "user", "content":
                 f"Câu hỏi: {self.question}\n\n"
                 + (f"Trọng tâm (từ roadmap):\n{focus}\n\n" if focus else "")
-                + "Danh mục paper:\n" + "\n".join(digest)},
+                + "Danh mục paper:\n" + "\n".join(digest)
+                + _metadata_context(metadata, timeline)},
         ], want_tokens=6000)
         self.literature = out
         self._write("02_literature.md", out)
@@ -940,88 +1527,13 @@ class Crew:
                       if l.startswith(("import ", "from ", "def ", "class ", "#"))), 0)
         return "\n".join(lines[start:]).strip() + "\n"
 
-    # ======================= CHẶNG 5: chạy (trong sandbox) =======================
+    # ======================= CHẶNG 5: chạy (đã tắt, chỉ nghiên cứu) =======================
     def stage5_run(self) -> dict:
         self._check_stop()
-        if not self.allow_run:
-            self.results = {"ran": False,
-                            "note": "Chế độ chỉ-đọc: code đã viết nhưng KHÔNG chạy "
-                                    "(bật 'cho phép chạy code' nếu bạn chấp nhận rủi ro)."}
-            self._write("05_results.json", json.dumps(self.results, ensure_ascii=False, indent=2))
-            self._log("chay", "Bỏ qua (chỉ-đọc)", ok=True, note="bật tùy chọn để chạy")
-            return self.results
-        from . import sandbox as SB
-        work = self.dir / "work"
-        backend = storage.get_setting("crew_sandbox", "auto")
-        # Dùng đúng tập gói đã kiểm chứng (nếu setup từng verify xong), để scanner
-        # fail-closed theo thực tế máy thay vì theo danh sách tĩnh.
-        verified = storage.get_setting("crew_wsl_pkgs", {}) or {}
-        third_party = {str(k) for k, v in verified.items() if v} or None
-        res = SB.run(self.code or "print('DONE: ok')", work,
-                     timeout_s=self.timeout_s, backend=backend,
-                     third_party=third_party)
-        out = res.stdout
-        if res.backend == "blocked":
-            self.results = {"ran": False, "backend": "blocked",
-                            "note": "Sandbox chặn code nguy hiểm, không chạy.",
-                            "blocked": res.blocked}
-            self._write("05_results.json",
-                        json.dumps(self.results, ensure_ascii=False, indent=2))
-            self._log("chay", "Sandbox chặn (code nguy hiểm)", ok=False,
-                      note="; ".join(res.blocked)[: 200])
-            return self.results
-        # Tự sửa 1 lần nếu code crash vì lỗi LOGIC (không phải thiếu gói — thiếu
-        # gói thì sandbox cắt mạng nên pip không được, sửa cũng vô ích).
-        # Nhận diện gói thiếu bằng "No module named 'X'" (code contract bắt lỗi
-        # rồi in `ERROR: ...` nên tên exception class KHÔNG xuất hiện trong output
-        # — check "ModuleNotFoundError" thuần tuý sẽ trượt, đã tốn 1 request vô
-        # ích trong lượt chạy thật).
-        missing = re.search(r"No module named ['\"]([\w.]+)['\"]", out)
-        if missing:
-            self._log("chay", "Thiếu gói, không tự sửa được", ok=False,
-                      note=f"cần cài '{missing.group(1)}' (nút Chuẩn bị sandbox) "
-                           f"rồi chạy lại")
-        if not res.ok and not res.timed_out and not missing:
-            tail = out[-2500:]
-            try:
-                fixed = self.ask("coder", "code", [
-                    {"role": "system", "content":
-                        "Sửa code Python bị lỗi khi chạy. Giữ nguyên contract output "
-                        f"({SB.CODE_IMPORTS_HINT}; in `KEY: value`, `RESULT_JSON: `, "
-                        "`DONE: ok`). Chỉ sửa phần gây lỗi, không viết lại toàn bộ. "
-                        "CHỈ trả về code trong MỘT khối ```python."},
-                    {"role": "user", "content":
-                        f"Code cũ:\n{self.code[:8000]}\n\nLỗi khi chạy:\n{tail}"},
-                ], want_tokens=3000)
-                new_code = self._extract_code(fixed)
-                if new_code.strip() and new_code != self.code:
-                    self.code = new_code
-                    self._write("04_experiment.py", new_code)
-                    self._write("04b_fixed.md", fixed)
-                    self._log("chay", "Tự sửa code 1 lần", ok=True,
-                              note="chạy lại sau khi sửa")
-                    res = SB.run(new_code, work, timeout_s=self.timeout_s,
-                                 backend=backend, third_party=third_party)
-                    out = res.stdout
-            except (CrewError, B.BudgetExhausted):
-                pass  # giữ kết quả lần chạy đầu, analyst xử lý tiếp
-        metrics = {}
-        for m in re.finditer(r"^([A-Z][A-Z0-9_ ]{1,30}):\s*(.+)$", out, re.M):
-            metrics.setdefault(m.group(1).strip(), m.group(2).strip())
-        rj = re.search(r"^RESULT_JSON:\s*(\{.*\})\s*$", out, re.M)
-        parsed = extract_json(rj.group(1), None) if rj else None
-        has_figure = (work / "figure.png").exists()
-        self.results = {"ran": True, "backend": res.backend, "exit": res.exit,
-                        "timeout": res.timed_out,
-                        "seconds": res.seconds,
-                        "metrics": metrics, "result_json": parsed,
-                        "has_figure": has_figure,
-                        "stdout_tail": out[-4000:],
-                        "sandbox_note": res.note}
+        self.results = {"ran": False,
+                        "note": "Chế độ nghiên cứu khoa học: không thực thi code trong sandbox."}
         self._write("05_results.json", json.dumps(self.results, ensure_ascii=False, indent=2))
-        self._log("chay", f"[{res.backend}] exit={res.exit} · {res.seconds}s",
-                  ok=res.ok, note=(f"{len(metrics)} metric" if metrics
-                                   else "không đọc được metric"))
+        self._log("chay", "Bỏ qua (chế độ nghiên cứu)", ok=True, note="không thực thi code")
         return self.results
 
     # ======================= CHẶNG 6: phân tích + chấm lần cuối =======================
@@ -1030,7 +1542,7 @@ class Crew:
         r = self.results or {}
         if not r.get("ran"):
             self.analysis = ("_Chưa chạy thí nghiệm nên chưa có kết quả để phân tích._\n"
-                             "Bật tùy chọn 'cho phép chạy code' rồi chạy lại.")
+                             "Nghiên cứu tập trung vào phân tích lý thuyết và tài liệu khoa học.")
             self._write("06_analysis.md", self.analysis)
             return self.analysis
         out = self.ask("analyst", "phan-tich", [
@@ -1057,7 +1569,10 @@ class Crew:
                 "Bạn là reviewer nghiêm khắc, đọc như reviewer hội nghị. Chỉ ra mọi chỗ "
                 "thiếu căn cứ, khẳng định quá tay, hoặc mâu thuẫn số liệu. Đặc biệt: "
                 "mọi khẳng định về paper phải có [n] hợp lệ; mọi con số phải truy được "
-                "về kết quả chạy thật. Trả về Markdown với các mục: "
+                "về kết quả chạy thật. Khi nghi số hiệu paper (arXiv/DOI/năm) sai: chỉ "
+                "nêu 'số hiệu [n] cần đối chiếu lại danh mục', không tự đưa ra mã thay "
+                "thế, không tự điền mã arXiv 'đúng' từ trí nhớ. Trả về Markdown với "
+                "các mục: "
                 "## Điểm mạnh / ## Vấn đề nghiêm trọng / ## Sai sót cần sửa / "
                 "## Kết luận (đáng tin / cần dè dặt / không tin). Không dùng bảng."},
             {"role": "user", "content":
@@ -1074,55 +1589,124 @@ class Crew:
         self._check_stop()
         r = self.results or {}
         ran = bool(r.get("ran"))
+        kind = self.task_kind
         # Danh sách paper tra về, đưa thẳng vào prompt: không có nó, model sẽ tự
         # bịa ra [1] "Smith, J. — arXiv:2310.12345" (đã xảy ra thật).
         reflist = "\n".join(
             f"[{i}] {p.get('title','').strip()} | {(p.get('authors') or ['?'])[0]} | "
             f"{(p.get('published') or '')[:4]} | {p.get('url','')}"
             for i, p in enumerate(self.papers, 1)) or "(không có paper nào)"
-        out = self.ask("reporter", "bao-cao", [
-            {"role": "system", "content":
-                "Viết BÁO CÁO NGHIÊN CỨU cuối cùng bằng tiếng Việt, Markdown, theo đúng "
-                "cấu trúc sau (giữ nguyên tên mục, đúng thứ tự):\n"
-                + report_structure_text() + "\n\n"
-                "QUY TẮC CỨNG (vi phạm làm báo cáo bị loại):\n"
-                + (f"- Thí nghiệm CHƯA CHẠY. Các mục sau KHÔNG được chứa bất kỳ con số "
-                   "kết quả nào (không % accuracy, không số episode, không độ trễ, "
-                   "không p-value): '## 4. Thí nghiệm' (chỉ mô tả môi trường), "
-                   "'## 5. Kết quả' (viết đúng một câu: 'Chưa chạy thí nghiệm nên "
-                   "chưa có số liệu.'), '## 6. Thảo luận' và '## 8. Kết luận' (không "
-                   "được khẳng định giả thuyết được ủng hộ/phủ nhận). TUYỆT ĐỐI KHÔNG "
-                   "tự ra số hay vẽ bảng số liệu.\n"
-                   if not ran else
-                   "- Chỉ được dùng đúng số liệu trong mục [KẾT QUẢ] dưới đây.\n")
-                + ("- Có file hình `figure.png` do code sinh ra: mục Kết quả phải có dòng "
-                   "`![Kết quả thí nghiệm](figure.png)`.\n"
-                   if r.get("has_figure") else "")
-                + f"- Trích dẫn chỉ được dùng số [n] có trong danh sách [{len(self.papers)} "
-                  "paper] dưới đây, và mục 'Tài liệu tham khảo' phải liệt kê đúng danh "
-                  "sách đó. KHÔNG được tự chế tác giả/năm/đường dẫn.\n"
-                "- Không dùng bảng Markdown. Số liệu viết dạng gạch đầu dòng: "
-                "`- nDCG@10: A 68,1 → B 72,3`.\n"
-                "- Không suy đoán: nếu tài liệu không nói, viết 'tài liệu chưa đề cập'."},
-            {"role": "user", "content":
-                f"Câu hỏi: {self.question}\n\n"
+        role = "writer" if kind in ("paper", "forecast", "survey") else "reporter"
+        struct = report_structure_text(kind)
+        if kind == "paper":
+            sys = (f"Viết BÀI BÁO KHOA HỌC hoàn chỉnh bằng {self.output_lang}, Markdown, "
+                   "theo đúng cấu trúc sau (giữ nguyên tên mục, đúng thứ tự):\n"
+                   + struct + "\n\n"
+                   "QUY TẮC CỨNG (vi phạm làm bài báo bị loại):\n"
+                   + (f"- Thí nghiệm CHƯA CHẠY. Mục '4. Kết quả và Thảo luận' chỉ được "
+                      "tổng hợp từ tài liệu đã tra, KHÔNG được chứa số đo mới (không "
+                      "% accuracy, không p-value). TUYỆT ĐỐI KHÔNG tự ra số hay vẽ "
+                      "bảng số liệu.\n"
+                      if not ran else
+                      "- Chỉ được dùng đúng số liệu trong mục [KẾT QUẢ] dưới đây.\n")
+                   + ("- Có file hình `figure.png` do code sinh ra: mục Kết quả phải có dòng "
+                      "`![Kết quả thí nghiệm](figure.png)`.\n"
+                      if r.get("has_figure") else "")
+                   + f"- Trích dẫn chỉ được dùng số [n] có trong danh sách [{len(self.papers)} "
+                     "paper] dưới đây, và mục 'Tài liệu tham khảo' phải liệt kê đúng danh "
+                     "sách đó. KHÔNG được tự chế tác giả/năm/đường dẫn.\n"
+                   "- Không dùng bảng Markdown.\n"
+                   "- Không suy đoán: nếu tài liệu không nói, viết 'tài liệu chưa đề cập'.")
+        elif kind == "forecast":
+            sys = (f"Viết PHÂN TÍCH DỰ BÁO 5–10 NĂM bằng {self.output_lang}, Markdown, "
+                   "theo đúng cấu trúc sau (giữ nguyên tên mục, đúng thứ tự):\n"
+                   + struct + "\n\n"
+                   "QUY TẮC CỨNG (vi phạm làm bài phân tích bị loại):\n"
+                   "- Mọi con số đều là ƯỚC TÍNH — mỗi số phải kèm chữ 'ước tính' hoặc "
+                   "khoảng (vd: 'khoảng 30–50%'). Cấm viết số như sự thật đã đo.\n"
+                   "- Mục Kịch bản phải có ít nhất 3 kịch bản (cơ sở / lạc quan / bi quan), "
+                   "mỗi kịch bản nêu rõ ĐIỀU KIỆN nào thì xảy ra.\n"
+                    "- Cấm khẳng định chắc chắn về tương lai ('sẽ') — dùng 'có thể', "
+                    "'dự kiến', 'nhiều khả năng'.\n"
+                    f"- Trích dẫn chỉ được dùng số [n] có trong danh sách [{len(self.papers)} "
+                    "paper] dưới đây, và mục 'Nguồn tham khảo' phải liệt kê đúng danh "
+                    "sách đó. KHÔNG được tự chế tác giả/năm/đường dẫn.\n"
+                    "- Không dùng bảng Markdown.")
+        elif kind == "survey":
+            sys = (f"Viết BÀI TỔNG QUAN NGHIÊN CỨU bằng {self.output_lang}, Markdown, "
+                    "theo đúng cấu trúc sau (giữ nguyên tên mục, đúng thứ tự):\n"
+                    + struct + "\n\n"
+                    "QUY TẮC CỨNG (vi phạm làm bài tổng quan bị loại):\n"
+                    "- Đây là tổng quan tài liệu, KHÔNG có thí nghiệm — không được "
+                    "viết mục Thí nghiệm/Kết quả đo lường, không được bịa số "
+                    "(không % accuracy, không p-value, không bảng số liệu). Số liệu "
+                    "nào có thì phải là SỐ TRONG PAPER đã tra (kèm [n]), giữ nguyên "
+                    "văn bản gốc.\n"
+                    "- Mục '3. Phân tích và so sánh' phải chỉ ra điểm đồng thuận và "
+                    "mâu thuẫn GIỮA CÁC PAPER, mỗi nhận định kèm [n].\n"
+                    f"- Trích dẫn chỉ được dùng số [n] có trong danh sách [{len(self.papers)} "
+                    "paper] dưới đây, và mục 'Tài liệu tham khảo' phải liệt kê đúng danh "
+                    "sách đó. KHÔNG được tự chế tác giả/năm/đường dẫn.\n"
+                    "- Không dùng bảng Markdown.\n"
+                    "- Không suy đoán: nếu tài liệu không nói, viết 'tài liệu chưa đề cập'.")
+        else:
+            sys = (f"Viết BÁO CÁO NGHIÊN CỨU cuối cùng bằng {self.output_lang}, Markdown, "
+                   "theo đúng cấu trúc sau (giữ nguyên tên mục, đúng thứ tự):\n"
+                   + struct + "\n\n"
+                   "QUY TẮC CỨNG (vi phạm làm báo cáo bị loại):\n"
+                   + (f"- Thí nghiệm CHƯA CHẠY. Các mục sau KHÔNG được chứa bất kỳ con số "
+                      "kết quả nào (không % accuracy, không số episode, không độ trễ, "
+                      "không p-value): '## 4. Thí nghiệm' (chỉ mô tả môi trường), "
+                      "'## 5. Kết quả' (viết đúng một câu: 'Chưa chạy thí nghiệm nên "
+                      "chưa có số liệu.'), '## 6. Thảo luận' và '## 8. Kết luận' (không "
+                      "được khẳng định giả thuyết được ủng hộ/phủ nhận). TUYỆT ĐỐI KHÔNG "
+                      "tự ra số hay vẽ bảng số liệu.\n"
+                      if not ran else
+                      "- Chỉ được dùng đúng số liệu trong mục [KẾT QUẢ] dưới đây.\n")
+                   + ("- Có file hình `figure.png` do code sinh ra: mục Kết quả phải có dòng "
+                      "`![Kết quả thí nghiệm](figure.png)`.\n"
+                      if r.get("has_figure") else "")
+                   + f"- Trích dẫn chỉ được dùng số [n] có trong danh sách [{len(self.papers)} "
+                     "paper] dưới đây, và mục 'Tài liệu tham khảo' phải liệt kê đúng danh "
+                     "sách đó. KHÔNG được tự chế tác giả/năm/đường dẫn.\n"
+                   "- Không dùng bảng Markdown. Số liệu viết dạng gạch đầu dòng: "
+                   "`- nDCG@10: A 68,1 → B 72,3`.\n"
+                   "- Không suy đoán: nếu tài liệu không nói, viết 'tài liệu chưa đề cập'.")
+        user = (f"Câu hỏi: {self.question}\n\n"
                 f"[RÀ SOÁT]\n{(self.literature or '')[:14000]}\n\n"
                 + (f"[DỮ LIỆU THỰC TẾ]\n{(self.data_text or '')[:4000]}\n\n"
-                   if (self.data_text or "").strip() else "")
-                + f"[KẾ HOẠCH]\n{(self.proposal or '')[:6000]}\n\n"
-                f"[KẾT QUẢ CHẠY] {'(thí nghiệm đã chạy, số liệu thật)' if ran else '(CHƯA CHẠY)'}\n"
-                f"{json.dumps(r.get('metrics') or {}, ensure_ascii=False)}\n\n"
-                f"[PHÂN TÍCH]\n{(self.analysis or '')[:6000]}\n\n"
-                f"[KIỂM CHỨNG]\n{(self.evidence or '')[:1500]}\n\n"
-                f"[CRITIC]\n{(self.review or '')[:5000]}\n\n"
-                + (f"[Ý TƯỞNG ĐÃ QUA CRITIC]\n{(self.ideas or '')[:4000]}\n\n"
-                   if (self.ideas or "").strip() else "")
-                + (f"[YÊU CẦU SỬA CỦA REVIEWER — BẮT BUỘC ÁP DỤNG]\n"
-                   f"{(self.reviewer_feedback or '')[:2000]}\n\n"
-                   if (self.reviewer_feedback or "").strip() else "")
-                + f"[DANH SÁCH PAPER ĐÃ TRA VỀ — chỉ được trích dẫn trong này]\n{reflist}"},
+                   if (self.data_text or "").strip() else ""))
+        if kind not in ("forecast", "survey"):
+            user += (f"[KẾ HOẠCH]\n{(self.proposal or '')[:6000]}\n\n"
+                     f"[KẾT QUẢ CHẠY] {'(thí nghiệm đã chạy, số liệu thật)' if ran else '(CHƯA CHẠY)'}\n"
+                     f"{json.dumps(r.get('metrics') or {}, ensure_ascii=False)}\n\n"
+                     f"[PHÂN TÍCH]\n{(self.analysis or '')[:6000]}\n\n")
+        user += (f"[KIỂM CHỨNG]\n{(self.evidence or '')[:1500]}\n\n"
+                 f"[CRITIC]\n{(self.review or '')[:5000]}\n\n"
+                 + (f"[Ý TƯỞNG ĐÃ QUA CRITIC]\n{(self.ideas or '')[:4000]}\n\n"
+                    if (self.ideas or "").strip() else "")
+                 + (f"[YÊU CẦU SỬA CỦA REVIEWER — BẮT BUỘC ÁP DỤNG]\n"
+                    f"{(self.reviewer_feedback or '')[:2000]}\n\n"
+                    if (self.reviewer_feedback or "").strip() else "")
+                 + f"[DANH SÁCH PAPER ĐÃ TRA VỀ — chỉ được trích dẫn trong này]\n{reflist}")
+        out = self.ask(role, "bao-cao", [
+            {"role": "system", "content": sys
+             + f"\n- Chỉ dùng chữ {self.output_lang}: TUYỆT ĐỐI không chèn chữ Hán "
+               "hay chữ nước ngoài khác (kể cả trong tên mục) — câu nào dính chữ "
+               "lạ sẽ bị loại."
+             + f"\n- Toàn bài chỉ dùng đúng {self.output_lang} (trừ thuật ngữ chuyên môn "
+               "và tên riêng đã quốc tế hoá như Transformer, F1-score, arXiv ID): "
+               "không lẫn câu/chữ ngôn ngữ khác, headings và câu chuyển ý viết đúng "
+               "ngôn ngữ bài — lẫn một cụm tiếng Anh vào bài tiếng Việt (hay ngược "
+               "lại) là lỗi trình bày."},
+            {"role": "user", "content": user},
         ], want_tokens=8000)
-        out, warns = harden_report(out, r, self.papers, self.question)
+        out, n_clean = clean_headings(out)
+        if n_clean:
+            self._log("bao-cao", "Dọn headings (bỏ desc/tag HTML model chèn)", ok=True,
+                      note=f"{n_clean} headings")
+        out, warns = harden_report(out, r, self.papers, self.question, kind)
+        self.cjk_found = any("CHỮ LẠ" in w for w in warns)
         # cảnh báo chất lượng tài liệu (mỏng/lạc đề) đứng ngay dưới cảnh báo số liệu
         for w in self.warnings:
             if w not in warns:
@@ -1164,13 +1748,17 @@ class Crew:
             "calls": self.calls, "tokens": self.tokens,
             "reasoning_tokens": self.reasoning_tokens,
             "power": self.power, "power_cap": self.power_cap if self.power else 0,
+            "budget_mode": getattr(self, "budget_mode", "balanced"),
+            "task_kind": self.task_kind, "want_reasoning": self.want_reasoning,
             "warnings": list(self.warnings),
             "verdict": ctx.get("verdict", ""),
             "revise_rounds": ctx.get("revise_rounds", 0),
             "models": self.models_used,
             "papers": len(self.papers),
             "steps": [{"stage": s.stage, "title": s.title, "ok": s.ok, "model": s.model,
-                       "seconds": s.seconds, "tokens": s.tokens, "note": s.note}
+                       "seconds": s.seconds, "tokens": s.tokens, "note": s.note,
+                       "reasoning": (s.reasoning or "")[:1500],
+                       "output": (s.output or "")[:1500]}
                       for s in self.steps],
             "dir": str(self.dir),
             "has_report": bool(self.report),
@@ -1179,7 +1767,8 @@ class Crew:
         storage.save_crew_run({k: summary[k] for k in
                                ("id", "question", "ts", "status", "error", "seconds",
                                 "calls", "tokens", "reasoning_tokens", "power", "models",
-                                "papers", "dir", "has_report")})
+                                "papers", "dir", "has_report", "task_kind", "verdict",
+                                "revise_rounds", "warnings")})
         self._write_reproduce(summary)
         return summary
 

@@ -77,7 +77,9 @@ class CrewWorker(QThread):
                  allow_run: bool = False, timeout_s: int = 120, max_papers: int = 8,
                  out_dir=None, power: bool = False, power_cap: int = 32768,
                  power_step_timeout: int = 900,
-                 chat_context: str = "", seed_papers: list | None = None):
+                 chat_context: str = "", seed_papers: list | None = None,
+                 task_kind: str = "research", want_reasoning: bool = False,
+                 deep: bool = False, budget_mode: str = "balanced"):
         super().__init__()
         self.args = dict(question=question, api_key=api_key,
                          should_stop=lambda: bool(stop_flag.get("stop", False)),
@@ -85,7 +87,13 @@ class CrewWorker(QThread):
                          max_papers=max_papers, out_dir=out_dir, power=power,
                          power_cap=power_cap, power_step_timeout=power_step_timeout,
                          chat_context=chat_context or "",
-                         seed_papers=list(seed_papers or []))
+                         seed_papers=list(seed_papers or []),
+                         task_kind=task_kind or "research",
+                         want_reasoning=bool(want_reasoning),
+                         deep=bool(deep),
+                         budget_mode=budget_mode
+                         if budget_mode in ("eco", "balanced", "premium")
+                         else "balanced")
 
     def run(self):
         from .crew import Crew

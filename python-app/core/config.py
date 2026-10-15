@@ -48,6 +48,52 @@ RESEARCH_TOPICS = {
 POPULAR_LANGUAGES = ["", "TypeScript", "JavaScript", "Python", "Rust", "Go",
                      "Java", "C++", "Swift", "Kotlin", "Dart"]
 
+# ======================== Crew Budget Modes ========================
+# 3 chế độ ngân sách: Eco (nhanh), Balanced (cân bằng), Premium (chất lượng)
+CREW_BUDGET_MODES = {
+    "eco": {
+        "label": "Eco - Nhanh (~55 requests, 3-5 phút)",
+        "max_rounds": 1,  # Không revise loop
+        "deep_papers": False,
+        "paper_per_source": 4,  # Giảm từ 6
+        "enable_verifier": False,
+        "enable_deep_reader": False,
+        "enable_gap_detection": False,
+        "enable_ensemble": False,
+        "enable_structured_reasoning": False,
+        "enable_smart_search": False,  # Eco chạy flow stage1 cũ 100%
+        "power_mode": False,
+    },
+    "balanced": {
+        "label": "Balanced - Cân bằng (~80 requests, 6-8 phút)",
+        "max_rounds": 2,  # Hiện tại
+        "deep_papers": False,
+        "paper_per_source": 6,
+        "enable_verifier": False,
+        "enable_deep_reader": False,
+        "enable_gap_detection": True,  # Phase 1
+        "enable_ensemble": False,
+        "enable_structured_reasoning": False,
+        "enable_smart_search": True,  # M1→M2→M3 (multi-strategy + rerank + analysis)
+        "power_mode": False,
+    },
+    "premium": {
+        "label": "Premium - Chất lượng cao (~120 requests, 10-15 phút)",
+        "max_rounds": 3,
+        "deep_papers": True,  # Triage với judge
+        "paper_per_source": 8,
+        "enable_verifier": True,  # Phase 2
+        "enable_deep_reader": True,  # Phase 3
+        "enable_gap_detection": True,  # Phase 1
+        "enable_ensemble": True,  # Phase 2
+        "enable_structured_reasoning": True,  # Phase 3
+        "enable_smart_search": True,
+        "power_mode": True,  # effort=high
+    },
+}
+
+DEFAULT_CREW_MODE = "balanced"
+
 
 def _load_dotenv() -> None:
     """Nạp file .env siêu nhẹ, không cần cài thêm gói nào.

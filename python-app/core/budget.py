@@ -24,6 +24,7 @@ gần như miễn phí.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import threading
 import time
 from collections import deque
@@ -65,43 +66,60 @@ class ModelInfo:
 #   productivity app". Chỉ dùng được nếu app nằm trong danh sách harness của họ.
 # - Dòng `nvidia/nemotron-3-*:free`: bị loại theo yêu cầu của người dùng — dữ liệu
 #   huấn luyện cũ, code và suy luận yếu hơn các lựa chọn còn lại.
+# - `z-ai/glm-5.2:free`: CHẾT ngày 2026-10-07 (không còn trong /models, chỉ còn
+#   bản trả phí) — đã thay bằng gemma/apodex ở mọi vai trò.
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
     ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
               vision=True, note="ổn định nhất khi đo thật: tổng hợp, kế hoạch, critic, báo cáo"),
     ModelInfo("inclusionai/ling-3.1-flash", "Ling 3.1 Flash", 262_144, 32_768,
-              note="thay space-bunny-alpha theo yêu cầu (chưa đo riêng); "
-                   "trần output 32k — không giao việc cần trả lời rất dài"),
+              note="SỐNG LẠI 2026-10-07 (probe OK sau khi key limit lên $0.5). Bài học: "
+                   "id thiếu :free đi cổng trả phí — key limit=0 là 403 mọi lần gọi. "
+                   "Không có bản :free; trần output 32k."),
     ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
               note="chuyên viết/sửa code"),
-    ModelInfo("z-ai/glm-5.2:free", "GLM 5.2", 32_768, 29_491,
-              note="context nhỏ — chỉ giao việc ngắn, tóm tắt, chấm điểm"),
     ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
               note="dự phòng cho vai trò code"),
+    ModelInfo("poolside/laguna-xs-2.1:free", "Laguna XS 2.1 (Poolside)", 262_144, 32_768,
+              note="coding agent 33B-A3B mới (2026-10) — dự phòng code, chưa đo riêng"),
     ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
               note="rẻ nhất nhưng CHỈ trả 8k token — không viết report dài"),
     ModelInfo("inclusionai/ling-3.0-flash-sante:free", "Ling 3.0 Flash", 262_144, 32_768,
               note="dự phòng đa năng"),
+    ModelInfo("apodex/apodex-1.1-mini:free", "Apodex 1.1 Mini", 262_144, 235_929,
+              note="reasoning-first, chuyên research/dự báo (2026-10); output tới "
+                   "235k — hợp vai trò viết dài, chưa đo riêng"),
+    ModelInfo("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B MoE", 262_144, 32_768,
+              note="Google MoE đa năng (2026-10), chưa đo riêng"),
+    ModelInfo("google/gemma-4-31b-it:free", "Gemma 4 31B", 262_144, 32_768,
+              vision=True, note="Google dense đa năng + multimodal (2026-10), chưa đo riêng"),
 ]}
 
 # Thứ tự ưu tiên theo vai trò. Xếp dựa trên ĐO THẬT, không phải trực giác:
 #   dots-3-note: 7/7 lượt thành công (tổng hợp 2, kế hoạch 1, critic 1, báo cáo 3)
+#     + lượt live forecast 2026-10-07 (manager/extract/evidence/critic/writer/reviewer)
 #   north-mini-code: 4/4 lượt code thành công
-#   glm-5.2 hay trả 429 "temporarily rate-limited upstream" → chỉ dự phòng cuối
-#   ling-3.1-flash: thay space-bunny-alpha (chưa đo riêng) — giữ đúng vị trí slot
-#   cũ; trần output 32k nên không để nó gánh việc cần trả lời rất dài một mình.
+#   apodex-1.1-mini: 3/3 lượt live forecast (tổng hợp, tri thức, ý tưởng) — lên slot 2
+#   laguna-xs-2.1: probe gọi thật OK (dự phòng code)
+#   glm-5.2:free CHẾT 2026-10-07 → thay bằng gemma/apodex (slot dự phòng cuối)
+#   ling-3.1-flash: SỐNG LẠI 2026-10-07 — 403 trước đó là do key limit=0 (id
+#     thiếu :free nên đi cổng trả phí); người dùng nâng limit key lên $0.5 thì probe
+#     OK 2352ms. Về lại slot đầu các vai trò reasoning (vị trí đo cũ), apodex/dots
+#     đã chứng minh live thì giữ slot 2-3.
+#   gemma-4 26B/31B: 429 provider 2 lần liên tiếp (probe) — chưa rõ nhất thời hay
+#     triền miên, chỉ đứng slot 3 (cơ chế thử lại 429 của Crew.ask tự xử lý).
 # Mọi vai trò cần ≥2 lựa chọn, vì model free có lúc quá tải.
 ROLE_MODELS: dict[str, list[str]] = {
     # tra cứu + trích xuất: việc rẻ, chạy nhiều, không cần model mạnh
     "search": ["liquid/lfm-2.5-2.6b:free", "inclusionai/ling-3.0-flash-sante:free",
-               "z-ai/glm-5.2:free"],
+               "google/gemma-4-26b-a4b-it:free"],
     # Trích xuất: đây là CỔNG CHẤN LƯỢNG của cả lượt chạy — model yếu ở đây thì
     # giữ nhầm bài lạc đề và cả báo cáo đi theo (đã gặp: 14 ứng viên → giữ 2, một
     # bài về y tế). dots-3-note quyết định tốt hơn lfm-2.5 rõ rệt.
     "extract": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                "z-ai/glm-5.2:free"],
+                "google/gemma-4-31b-it:free"],
     # tổng hợp phương pháp: đọc nhiều abstract + viết dài
-    "synthesize": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-                   "z-ai/glm-5.2:free"],
+    "synthesize": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+                   "dots-studio/dots-3-note-preview:free", "google/gemma-4-26b-a4b-it:free"],
     # kế hoạch + critic: JSON / markdown có cấu trúc.
     # Đo thật 2026-09-26 với đúng prompt planner (literature ~5k token) trên model
     # cũ cho thấy tham số reasoning quyết định thành bại:
@@ -110,41 +128,53 @@ ROLE_MODELS: dict[str, list[str]] = {
     # Bài học giữ lại cho mọi model reasoning: luôn gửi effort rõ ràng, không để
     # trống (xem _reasoning_field + FALLBACK_EFFORT trong services.py).
     "planner": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-                "z-ai/glm-5.2:free"],
+                "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
     "critic": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-               "z-ai/glm-5.2:free"],
+               "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
     "analyst": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-                "z-ai/glm-5.2:free"],
+                "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
     # code
     "coder": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
-              "inclusionai/ling-3.1-flash"],
+              "poolside/laguna-xs-2.1:free"],
     "runner": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
-               "inclusionai/ling-3.1-flash"],
+               "poolside/laguna-xs-2.1:free"],
     # báo cáo: dots-3-note đo được 3/3 lần, lần đầu chỉ 22s cho 4.6k token
     "reporter": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-                 "z-ai/glm-5.2:free"],
+                 "apodex/apodex-1.1-mini:free"],
     # ---- sơ đồ DAG (crew_graph.py) ----
     # Mọi vai trò mới đều xếp theo số đo các vai trò cũ tương đương, và vẫn giữ
     # ≥2 lựa chọn vì model free có lúc quá tải đồng loạt.
     # manager: ra JSON roadmap + chạm vào ngữ cảnh lớn → dots-3-note (ổn định JSON)
     "manager": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-                "z-ai/glm-5.2:free"],
+                "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
     # data: tổng hợp từ tool, đầu ra ngắn → rẻ trước
     "data": ["liquid/lfm-2.5-2.6b:free", "dots-studio/dots-3-note-preview:free",
-             "z-ai/glm-5.2:free"],
+             "google/gemma-4-26b-a4b-it:free"],
     # evidence: cổng chống ảo giác — cần model đọc trung thực, ra JSON câu↔quote
     "evidence": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                 "z-ai/glm-5.2:free"],
+                 "google/gemma-4-26b-a4b-it:free"],
     # synthesizer/idea: văn dài, tìm pattern và gap
-    "synthesizer": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-                    "z-ai/glm-5.2:free"],
-    "idea": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
-             "z-ai/glm-5.2:free"],
-    # writer/reviewer giữ nguyên thứ tự đã đo của reporter/critic
+    "synthesizer": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+                    "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
+    "idea": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+             "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
+    # writer/reviewer: apodex hợp viết dài (output 235k); reviewer giữ dots đầu
     "writer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-               "z-ai/glm-5.2:free"],
+               "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
     "reviewer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-                 "z-ai/glm-5.2:free"],
+                 "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
+    # ---- Tiered model selection (Ý tưởng 6) ----
+    # Vai trò mới cho taxonomy, deep reader, verifier, reflection
+    "taxonomy": ["cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free"],
+    "deep_reader": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash"],
+    "verifier": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free"],
+    "reflection": ["apodex/apodex-1.1-mini:free", "inclusionai/ling-3.1-flash"],
+    # inventory là pure code (0 requests) nên KHÔNG có trong ROLE_MODELS —
+    # test bắt mọi role ≥2 model, để [] sẽ rớt collection.
+    "judge": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free"],
+    # analyzer (M3): trích metadata batch + đối chiếu claims — việc đọc trung
+    # thực, ra JSON; dots đầu vì ổn định JSON, ling dự phòng
+    "analyzer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash"],
 }
 
 ROLE_LABEL = {
@@ -154,6 +184,10 @@ ROLE_LABEL = {
     "manager": "Quản lý nghiên cứu", "data": "Thu thập dữ liệu",
     "evidence": "Kiểm chứng dẫn chứng", "synthesizer": "Tổng hợp tri thức",
     "idea": "Gợi ý giả thuyết", "writer": "Viết báo cáo", "reviewer": "Phản biện",
+    # Vai trò mới (Phase 2-3) — inventory là pure code nên không có label role
+    "taxonomy": "Phân loại paper", "deep_reader": "Đọc sâu",
+    "verifier": "Kiểm chứng trích dẫn", "reflection": "Phản tư",
+    "judge": "Đánh giá", "analyzer": "Trích xuất metadata",
 }
 
 # Mức suy nghĩ cho từng vai trò. Token reasoning tính vào max_tokens, và cũng là
@@ -165,7 +199,110 @@ ROLE_EFFORT = {
     "coder": "none", "runner": "none", "reporter": "none",
     "manager": "none", "data": "none", "evidence": "none", "synthesizer": "none",
     "idea": "none", "writer": "none", "reviewer": "low",
+    # Vai trò mới
+    "taxonomy": "none", "deep_reader": "none", "verifier": "low",
+    "reflection": "low", "judge": "low", "analyzer": "none",
 }
+
+# ============================ tự phát hiện model free ============================
+
+MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+# Tiền tố không bao giờ tự thêm (dù API còn liệt kê):
+# - inkling: 403 với lời gọi thường; - nemotron-3*: loại theo yêu cầu người dùng.
+BLOCKED_MODEL_PREFIXES = ("thinkingmachines/inkling", "nvidia/nemotron-3")
+
+
+def _price_is_free(pricing: dict) -> bool:
+    """Giá 0/0 mới là free. Thiếu key hoặc None KHÔNG tính là free — model trả
+    phí mà API lược pricing mà lọt vào pool thì crew đốt tiền/403."""
+    if not isinstance(pricing, dict):
+        return False
+    if "prompt" not in pricing or "completion" not in pricing:
+        return False
+    try:
+        return float(pricing.get("prompt") or 0) == 0 and \
+            float(pricing.get("completion") or 0) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
+    """Quét GET /api/v1/models (không tốn quota suy luận), trả model free thật.
+
+    Chỉ nhận id `:free` + giá prompt/completion đều 0 + context > 0, và bỏ qua
+    `BLOCKED_MODEL_PREFIXES`. `fetcher` để test chọc dữ liệu giả, không chạm mạng.
+    """
+    import requests
+    raw = fetcher() if fetcher else requests.get(MODELS_ENDPOINT, timeout=15).json()
+    items = (raw.get("data") if isinstance(raw, dict) else raw) or []
+    found: dict[str, ModelInfo] = {}
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id") or "")
+        if not mid.endswith(":free") or mid in FREE_MODELS:
+            continue
+        if any(mid.startswith(p) for p in BLOCKED_MODEL_PREFIXES):
+            continue
+        if not _price_is_free(m.get("pricing") or {}):
+            continue
+        try:
+            ctx = int(m.get("context_length") or 0)
+        except (TypeError, ValueError):
+            ctx = 0
+        if ctx <= 0:
+            continue
+        try:
+            mx = int((m.get("top_provider") or {}).get("max_completion_tokens") or 0)
+        except (TypeError, ValueError):
+            mx = 0
+        if mx <= 0:
+            mx = min(max(ctx // 8, 8192), 32768)
+        found[mid] = ModelInfo(mid, str(m.get("name") or mid), ctx, mx,
+                               note="tự phát hiện từ /models — dự phòng cuối, chưa đo riêng")
+    return found
+
+
+_MERGE_LOCK = threading.Lock()
+
+
+def merge_discovered(found: dict[str, ModelInfo]) -> list[str]:
+    """Thêm model mới vào catalog + cuối mọi hàng dự phòng. Trả về id mới thêm.
+
+    Model lạ chỉ đứng cuối hàng nên không bao giờ tranh slot đã đo; cơ chế skip
+    403/404/400 của `Crew.ask` tự loại model không gọi được (tốn tối đa 1 request
+    để biết).
+    """
+    with _MERGE_LOCK:
+        added = [mid for mid in (found or {}) if mid not in FREE_MODELS]
+        for mid in added:
+            FREE_MODELS[mid] = found[mid]
+        for lst in ROLE_MODELS.values():
+            for mid in added:
+                if mid not in lst:
+                    lst.append(mid)
+        return added
+
+
+def auto_refresh_models() -> list[str]:
+    """Quét một lần lúc mở app. Không mạng / tắt trong Cài đặt / đang test →
+    im lặng bỏ qua, app chạy tiếp bằng list chốt trong file."""
+    if os.environ.get("NEWSREPORTS_NO_AUTO_MODEL_REFRESH"):
+        return []
+    try:
+        if not storage.get_setting("models_auto_refresh", True):
+            return []
+    except Exception:
+        return []
+    try:
+        return merge_discovered(discover_free_models())
+    except Exception:
+        return []
+
+
+def refresh_models_async() -> None:
+    """Gọi ở khởi động: quét nền, không chặn UI."""
+    threading.Thread(target=auto_refresh_models, daemon=True).start()
 
 
 def utc_date(now: float | None = None) -> str:
@@ -398,7 +535,7 @@ BUDGET = Budget()
 
 
 def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[dict]:
-    """Cắt bớt lịch sử cho vừa context của model (glm-5.2 chỉ 32k!).
+    """Cắt bớt lịch sử cho vừa context của model (lfm-2.5 chỉ 65k!).
 
     Cả hai kiểu: bỏ lượt cũ khỏi đầu, và — khi *một* lượt đơn lẻ đã dài hơn cả
     cửa sổ — cắt bớt chính nội dung lượt đó. Không có nhánh thứ hai thì một
