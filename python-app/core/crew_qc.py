@@ -121,6 +121,15 @@ def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
 
     # ---- terminology ------------------------------------------------------
     for grp in _TERMS:
+        # Convention học thuật: viết tắt lần đầu "mô hình ngôn ngữ lớn (LLM)".
+        # Báo ở đây là báo động giả — đúng thứ làm người dùng bỏ tool.
+        caps = [t for t in grp if t.isascii() and t.isupper()]
+        if len(caps) == 1:
+            full = next((t for t in grp if t is not caps[0]), "")
+            if full and re.search(r"%s\s*\(\s*%s\s*\)" % (re.escape(full),
+                                                           re.escape(caps[0])),
+                                  text or ""):
+                continue
         present = [t for t in grp if t not in ban and _has_token(text, t)]
         if len(present) < 2:
             continue
@@ -134,20 +143,50 @@ def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
     return out
 
 
+def _tok_re(token: str):
+    return re.compile(r"(?<![A-Za-zÀ-ỹ])%s(?![A-Za-zÀ-ỹ])" % re.escape(token))
+
+
 def _has_token(text: str, token: str) -> bool:
     """Có token như một TỪ RIÊNG, không phải chuỗi con.
 
-    'AI' phải khớp 'AI và ...' nhưng KHÔNG khớp 'AIR' hay 'MAIN'."""
-    return re.search(r"(?<![A-Za-zÀ-ỹ])%s(?![A-Za-zÀ-ỹ])" % re.escape(token),
-                     text or "") is not None
+    'AI' phải khớp 'AI và ...' nhưng KHÔNG khớp 'AIR' hay 'MAIN'.
+
+    Cho phép CHỮ ĐẦU viết hoa khi đứng đầu câu — "Mô hình ngôn ngữ lớn" phải
+    khớp từ điển "mô hình ngôn ngữ lớn". Chỉ đổi chữ đầu, không đổi cả từ:
+    bỏ qua luật này thì toàn bộ thuật ngữ tiếng Việt ở đầu câu đều bị bỏ sót.
+    """
+    if _tok_re(token).search(text or ""):
+        return True
+    if token[:1].isalpha():
+        return bool(_tok_re(token[0].swapcase() + token[1:]).search(text or ""))
+    return False
 
 
 def _locate(text: str, token: str) -> tuple[int, int]:
-    m = re.search(r"(?<![A-Za-zÀ-ỹ])%s(?![A-Za-zÀ-ỹ])" % re.escape(token), text or "")
-    if not m:
-        return 1, 1
-    before = (text or "")[:m.start()]
-    return before.count("\n") + 1, m.start() - before.rfind("\n")
+    for cand in (token, token[:1].swapcase() + token[1:] if token[:1].isalpha()
+                 else token):
+        m = _tok_re(cand).search(text or "")
+        if m:
+            before = (text or "")[:m.start()]
+            return before.count("\n") + 1, m.start() - before.rfind("\n")
+    return 1, 1
+
+
+def body_only(text: str) -> str:
+    """Cắt bỏ mục Tài liệu/Nguồn tham khảo.
+
+    Danh mục tham khảo là danh sách tiêu đề paper, không phải văn xuôi — so
+    câu ở đó ra những cặp gần trùng rất giống nhau và báo động giả. `crew
+    .coverage_gaps` cắt theo đúng luật này; QC phải cắt giống hệt, nếu
+    không hai bộ quét sẽ bất đồng về cùng một câu."""
+    lines = (text or "").split("\n")
+    cut = len(lines)
+    for i, ln in enumerate(lines):
+        if ln.startswith("## ") and "tham khảo" in ln.lower():
+            cut = i
+            break
+    return "\n".join(lines[:cut])
 
 
 def scan_claim_drift(text: str) -> list[dict]:
@@ -157,10 +196,16 @@ def scan_claim_drift(text: str) -> list[dict]:
     khác nhau; câu trùng lặp hoàn toàn (ratio ≥0.95) là lặp ý, không phải lỗi.
     """
     out: list[dict] = []
-    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text or "")
-             if len(s.split()) >= 6]
-    for i, a in enumerate(sents):
-        for b in sents[i + 1:]:
+    # Phải giữ số DÒNG thật của từng câu: Task 4 dựng block quanh finding này,
+    # trả (1,1) nghĩa là ghép nhầm đoạn.
+    sents: list[tuple[str, int]] = []
+    for ln_no, line in enumerate(body_only(text).split("\n"), 1):
+        for s in re.split(r"(?<=[.!?])\s+", line):
+            s = s.strip()
+            if len(s.split()) >= 6:
+                sents.append((s, ln_no))
+    for i, (a, la) in enumerate(sents):
+        for b, lb in sents[i + 1:]:
             r = difflib.SequenceMatcher(None, a, b).ratio()
             if not (0.75 <= r < 0.95):
                 continue
@@ -168,7 +213,7 @@ def scan_claim_drift(text: str) -> list[dict]:
             if not wa or not wb or wa[-1].lower().strip(".,!?:;") == \
                     wb[-1].lower().strip(".,!?:;"):
                 continue
-            out.append(_mk(1, 1, "claim_drift", a,
+            out.append(_mk(lb, 1, "claim_drift", a,
                            "Hai câu gần trùng nhau nhưng kết luận lệch nhau",
                            severity="medium",
                            fix_hint="thống nhất kết luận: '%s' hay '%s'"

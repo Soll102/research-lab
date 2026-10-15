@@ -3302,4 +3302,40 @@ _m = T.merge_papers([[{"title": "A", "id": "a"}], ["rac chuoi khong phai dict", 
                      [{"title": "B", "id": "b"}]])
 assert [p.get("title") for p in _m] == ["A", "B"], _m
 
+# --- regression: chạy trên báo cáo THẬT đã lộ 2 lỗi, fixture tự chế không thấy ---
+
+# (1) claim_drift phải trả ĐÚNG dòng, không phải (1,1) — Task 4 dựng block quanh
+# dòng này; (1,1) sẽ ghép nhầm đoạn.
+_dl_text = ("# Tieu de\n\n"
+            "Mot cau rat dan va day du, tap trung vao mot van de duoc bao dam.\n\n"
+            "Mot cau rat dan va day du, tap trung vao mot van de khac bi.\n")
+_dd = QC.scan_claim_drift(_dl_text)
+assert len(_dd) == 1, _dd
+assert _dd[0]["line"] == 5, ("claim_drift phải trỏ về dòng THẬT của câu thứ hai "
+                            "(dòng 5 trong fixture), không phải 1 — nhận được %r"
+                            % _dd[0]["line"])
+
+# (2) "mô hình ngôn ngữ lớn (LLM)" là convention viết tắt lần đầu → KHÔNG báo.
+_def = ("# T\n\nViệc phát triển của mô hình ngôn ngữ lớn (LLM) đã thay đổi cách "
+        "tiếp cận với bài toán này theo hướng hoàn toàn khác so với trước đây.\n")
+assert QC.scan_numbers(_def) == [], QC.scan_numbers(_def)
+# nhưng nếu cả tên đầy đủ lẫn viết tắt đều dùng RỜI rạc (không phải định nghĩa)
+# thì vẫn phải báo
+_loose = ("# T\n\nMô hình ngôn ngữ lớn đạt kết quả tốt, và LLM cũng vậy, cả hai "
+          "đều cần cải thiện thêm rất nhiều việc nữa để đạt chất lượng cao.\n")
+assert any(f["kind"] == "terminology" for f in QC.scan_numbers(_loose)), "bo loi loose"
+
+# (3) danh mục tham khảo là danh sách TIÊU ĐỀ, không phải văn xuôi — hai paper
+# cùng venue có tiêu đề gần trùng rất dễ. Không được báo.
+_refs = ("# T\n\nKet luan rat ro rang va day du ve phuong phap deu la quan trong.\n\n"
+         "## Tài liệu tham khảo\n\n"
+         "[1] Measuring the practice of shared decision making in clinical teams.\n"
+         "[2] Measuring the practice of shared decision making in surgical teams.\n")
+assert QC.scan_claim_drift(_refs) == [], QC.scan_claim_drift(_refs)
+# ...nhưng phần thân TRƯỚC mục tham khảo vẫn phải bắt (body_only không cắt quá)
+_body_then_refs = (_dl_text +
+                   "## Tài liệu tham khảo\n\n[1] Một tài liệu tham khảo khá dài và "
+                   "chi tiết về chủ đề này được trích dẫn ở đây.\n")
+assert QC.scan_claim_drift(_body_then_refs), "bo loi o phan than truoc muc tham khao"
+
 print(f"\n=== {len(PASS)} tests PASS ===")
