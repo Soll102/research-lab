@@ -54,6 +54,9 @@ CREW_BUDGET_MODES = {
     "eco": {
         "label": "Eco - Nhanh (~55 requests, 3-5 phút)",
         "max_rounds": 1,  # Không revise loop
+        # Trần cứng 1 lượt chạy. ~1.8x số trong nhãn: đủ để một lượt hợp lệ có
+        # retry 429 chạy trót, nhưng chặn được lượt hỏng đốt sạch 1000 req/ngày.
+        "max_requests": 100,
         "deep_papers": False,
         "paper_per_source": 4,  # Giảm từ 6
         "enable_verifier": False,
@@ -67,6 +70,7 @@ CREW_BUDGET_MODES = {
     "balanced": {
         "label": "Balanced - Cân bằng (~80 requests, 6-8 phút)",
         "max_rounds": 2,  # Hiện tại
+        "max_requests": 150,
         "deep_papers": False,
         "paper_per_source": 6,
         "enable_verifier": False,
@@ -80,6 +84,7 @@ CREW_BUDGET_MODES = {
     "premium": {
         "label": "Premium - Chất lượng cao (~120 requests, 10-15 phút)",
         "max_rounds": 3,
+        "max_requests": 220,
         "deep_papers": True,  # Triage với judge
         "paper_per_source": 8,
         "enable_verifier": True,  # Phase 2

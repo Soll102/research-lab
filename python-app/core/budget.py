@@ -92,6 +92,16 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
               note="Google MoE đa năng (2026-10), chưa đo riêng"),
     ModelInfo("google/gemma-4-31b-it:free", "Gemma 4 31B", 262_144, 32_768,
               vision=True, note="Google dense đa năng + multimodal (2026-10), chưa đo riêng"),
+    # 2026-10-15 — NGUỒI DÙNG yêu cầu thêm NGUYÊN văn, đảo lại quyết định cũ ở
+    # dòng 67-68 (trước đây loại cả dòng nemotron-3 với lý do "dữ liệu cũ").
+    # Chỉ thêm đúng bản ULTRA, KHÔNG mở lại cả dòng: nano/super vẫn để ngoài.
+    # ctx/out đọc thật từ GET /api/v1/models (top_provider.max_completion_tokens)
+    # — suy ra bằng `ctx // 8` sẽ ra 32768 và cắt cụt bài dài.
+    ModelInfo("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B",
+              1_000_000, 65_536,
+              note="550B-A55B MoE, ctx 1.000.000 — LỚN NHẤT catalog, đọc được báo "
+                   "cáo dài không cắt. MoE thì chậm hơn model đặc. Chưa đo riêng "
+                   "trong app: xếp sau model đã đo thật."),
 ]}
 
 # Thứ tự ưu tiên theo vai trò. Xếp dựa trên ĐO THẬT, không phải trực giác:
@@ -153,16 +163,23 @@ ROLE_MODELS: dict[str, list[str]] = {
     # evidence: cổng chống ảo giác — cần model đọc trung thực, ra JSON câu↔quote
     "evidence": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
                  "google/gemma-4-26b-a4b-it:free"],
-    # synthesizer/idea: văn dài, tìm pattern và gap
-    "synthesizer": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
-                    "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
+    # idea: văn dài, tìm pattern và gap. (Khoá "synthesizer" ở đây ĐÃ BỎ — nó
+    # trùng với bản trong khối sơ đồ DAG bên dưới, mà dict Python ghi đè
+    # khoá trùng nên bản này chết lặng lẽ; ai sửa nó sẽ thấy không có tác dụng.)
     "idea": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
              "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
-    # writer/reviewer: apodex hợp viết dài (output 235k); reviewer giữ dots đầu
+    # writer/reviewer: apodex hợp viết dài (output 235k); reviewer giữ dots đầu.
+    # nemotron-3-ultra ctx 1M: đọc được cả báo cáo dài + số liệu + review mà
+    # không phải cắt. CHƯA đo trong app nên xếp SAU model đã đo thật, không
+    # giành slot 1 — nếu 429 nhiều thì dots/ling phải còn đứng trước.
     "writer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-               "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
+               "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "reviewer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
-                 "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
+                 "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    # synthesizer: đọc nhiều abstract + hợp đồng + evidence, context rất lớn thì lợi
+    "synthesizer": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+                    "dots-studio/dots-3-note-preview:free",
+                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # ---- Tiered model selection (Ý tưởng 6) ----
     # Vai trò mới cho taxonomy, deep reader, verifier, reflection
     "taxonomy": ["cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free"],

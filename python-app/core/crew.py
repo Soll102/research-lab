@@ -39,7 +39,7 @@ from pathlib import Path
 from . import budget as B
 from . import crew_tools as T
 from . import sandbox as SB
-from . import services, storage
+from . import config, services, storage
 from .config import data_dir
 
 STAGES = ["tim-paper", "tong-hop", "de-xuat", "code", "chay", "phan-tich", "critic", "bao-cao"]
@@ -955,7 +955,8 @@ class Crew:
                  power_cap: int = 32768, power_step_timeout: int = 900,
                  chat_context: str = "", seed_papers: list | None = None,
                  task_kind: str = "research", want_reasoning: bool = False,
-                 deep: bool = False, budget_mode: str = "balanced"):
+                 deep: bool = False, budget_mode: str = "balanced",
+                 max_requests: int = 0):
         self.question = (question or "").strip()
         self.api_key = api_key
         # Loại nhiệm vụ: research (đầy đủ, có code) / paper / forecast (bỏ code).
@@ -976,6 +977,14 @@ class Crew:
         self.timeout_s = int(timeout_s)
         self.should_stop = should_stop or (lambda: False)
         self.max_papers = max(1, min(int(max_papers), 20))
+        # Trần request MỖI LƯỢT chạy. Đã rà toàn bộ `while` trong core/: không
+        # có vòng lặp vô hạn nào (mọi vòng đều có biến đếm, mốc thời gian, hoặc
+        # return/raise). Trần này là lớp phòng thủ cho thứ khác: một lượt chạy
+        # hỏng vẫn có thể đốt hết 1000 request/ngày nếu các node cứ quay lại
+        # việc đã làm. `0` = mặc định theo budget_mode.
+        self.max_requests = int(max_requests) if int(max_requests or 0) > 0 else \
+            int(config.CREW_BUDGET_MODES.get(budget_mode, {}).get("max_requests", 120))
+        self.requests = 0
         # --- ngữ cảnh từ trang chat AI: hội thoại + mục đã chọn ---
         # Không phải nguồn trích dẫn (writer được dặn rõ), chỉ giúp Manager chia
         # câu hỏi con sát với thứ người dùng đang bàn, và giữ paper đã chọn.
@@ -1035,8 +1044,21 @@ class Crew:
         p.write_text(text or "", encoding="utf-8")
         return p
 
+    def _charge(self) -> None:
+        """Trừ 1 request vào trần lượt chạy. Tách riêng khỏi `ask` để test
+        gọi thẳng được — gọi bên trong `ask` thì test phải monkeypatch `ask` và
+        như vậy là test của cái giả, không phải của code thật."""
+        self.requests += 1
+        if self.max_requests and self.requests > self.max_requests:
+            raise B.BudgetExhausted(
+                "Đạt trần %d request cho một lượt chạy — dừng để không đốt hết "
+                "hạn mức ngày." % self.max_requests)
+
     def ask(self, role: str, stage: str, messages: list[dict], want_tokens: int = 3000,
             max_try: int = 4) -> str:
+        # Chặn TRƯỚC mỗi lần thử model: chỉ chặn ở request thành công thì một
+        # vòng retry 4 model vẫn lách qua trần.
+        self._charge()
         """Gọi 1 vai trò: chờ quota → thử lần lượt các model → trả text.
 
         Bốn kiểu lỗi, xử lý khác nhau:

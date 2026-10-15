@@ -869,7 +869,10 @@ assert len(B.fit_context(mid, "liquid/lfm-2.5-2.6b:free")[0]["content"]) == 40_0
 ok("chỉ bỏ context/output theo trần thật của từng model")
 
 # 9g. catalog: model nào dùng thật được, model nào đã bị loại và vì sao
-for _banned in ("thinkingmachines/inkling:free", "nvidia/nemotron-3-ultra-550b-a55b:free",
+# 2026-10-15: nemotron-3-ultra được ĐƯA LẠO theo yêu cầu của người dùng (đảo
+# lại quyết định cũ ở block này). CHỈ bản ultra; các biến thể nano/super vẫn
+# bị chặn qua BLOCKED_MODEL_PREFIXES — xem assert ở block 12c.
+for _banned in ("thinkingmachines/inkling:free",
                 "stealth/space-bunny-alpha", "z-ai/glm-5.2:free"):
     assert _banned not in B.FREE_MODELS, f"{_banned} đã bị loại, không được đưa lại"
     for _r, _ms in B.ROLE_MODELS.items():
@@ -3374,5 +3377,60 @@ assert set(QC.KINDS) == {"terminology", "unit", "precision", "claim_drift",
 _m = QC.scan("Kết luận [9] cho hiệu sất cao.", _papers)
 assert {f["kind"] for f in _m} >= {"spelling", "citation"}, _m
 assert QC.severity_weight([{"severity": "high"}, {"severity": "low"}]) == 1
+
+# ================= 12c. NEMOTRON + TRAN REQUEST =================
+print("[12c] nemotron + tran request")
+
+# (1) nemotron-3-ultra:free đăng ký tay với thông số THẬT đọc từ /models.
+# Ghi "ctx // 8" hay clamp 32768 sẽ cắt cụt output -> báo cáo dài bị đứt.
+_nm = "nvidia/nemotron-3-ultra-550b-a55b:free"
+assert _nm in B.FREE_MODELS, "chua dang ky nemotron ultra"
+assert B.FREE_MODELS[_nm].max_out == 65_536, B.FREE_MODELS[_nm].max_out
+assert B.FREE_MODELS[_nm].context == 1_000_000, B.FREE_MODELS[_nm].context
+
+# đăng ký tay phải MIỄN block list (budget.py kiem tra FREE_MODELS TRƯỚC block)
+assert "nvidia/nemotron-3" in B.BLOCKED_MODEL_PREFIXES, "van phai chan auto-discovery"
+_found = B.discover_free_models(fetcher=lambda: {"data": [
+    {"id": _nm, "name": "N", "context_length": 1_000_000, "pricing": {"prompt": "0", "completion": "0"}},
+    {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "name": "N2",
+     "context_length": 256000, "pricing": {"prompt": "0", "completion": "0"}},
+]})
+assert _nm not in _found, "nemotron ultra da dang ky tay -> khong phai tim lai"
+assert not any(k.startswith("nvidia/nemotron-3") for k in _found), \
+    "cau hinh fetch da o trong block nen khong thay gi: %s" % sorted(_found)
+
+# nemotron phai co mat o vai tro viet/phan bien (context 1M doc duoc bao cao dai)
+for _r in ("writer", "reviewer", "synthesizer"):
+    assert _nm in B.ROLE_MODELS[_r], "%s chua co nemotron" % _r
+    assert len(B.ROLE_MODELS[_r]) >= 2, _r
+# Chỉ nemotron phải free. Lưu ý: các vai trò này VẪN còn ling-3.1-flash —
+# model TRẢ PHÍ (budget.py ghi: id thiếu :free nên đi cổng trả phí, key đã nâng
+# limit $0.5). App không thật sự "chỉ dùng model free" như nguyên tắc ghi.
+assert _nm.endswith(":free"), _nm
+
+# (2) trần request mỗi lượt chạy — lớp phòng thủ chống vòng lặp đốt quota.
+# Không có `while` vô hạn nào trong code (đã rà), nhưng một lượt vẫn có thể đốt
+# hết 1000 request/ngày nếu các node cứ quay lại. Trần này chặn mọi cấu trúc.
+#
+# Gọi `_charge()` TRỰC TIẾP. Bản đầu của test này monkeypatch `ask` bằng một
+# hàm tự raise BudgetExhausted — đó là test của cái giả, xanh mà vô nghĩa.
+# `_charge` tách riêng khỏi `ask` chính là để tránh cái bẫy đó.
+_c = CR.Crew("hỏi", "k")
+assert _c.max_requests > 0, "Crew phai co trần request mac dinh"
+assert _c.requests == 0, _c.requests
+
+_c3 = CR.Crew("hỏi", "k", max_requests=3)
+_c3._charge(); _c3._charge(); _c3._charge()          # đúng 3 lần thì còn chạy
+assert _c3.requests == 3, _c3.requests
+try:
+    _c3._charge()                                     # lần 4 phải chặn
+    raise AssertionError("tran 3 phai chan o lan goi thu 4")
+except B.BudgetExhausted as _e:
+    assert "3" in str(_e), _e
+
+# mặc định lấy theo budget_mode, và mode nào cũng phải hợp lý
+for _m, _lo in (("eco", 50), ("balanced", 80), ("premium", 100)):
+    _cc = CR.Crew("hỏi", "k", budget_mode=_m)
+    assert _cc.max_requests >= _lo, (_m, _cc.max_requests)
 
 print(f"\n=== {len(PASS)} tests PASS ===")
