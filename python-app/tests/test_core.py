@@ -3251,4 +3251,55 @@ if os.environ.get("RUN_LIVE"):
         print(f"  {src}: {len(data)} papers")
     ok("live fetch chạy")
 
+# ================= 12a. QC SO + THUAT NGU =================
+print("[12a] QC so + thuat ngu")
+from core import crew_qc as QC          # noqa: E402
+
+_dirty = ("# Ket qua\n\n"
+          "Mô hình tăng 15% hiệu năng.\n"
+          "Mô hình tăng 15.0% hiệu năng.\n"
+          "Muc 5 ug, sau do 5 μg.\n"
+          "AI thay cho trí tuệ nhân tạo.\n")
+_p = QC.scan_numbers(_dirty)
+_kinds = {f["kind"] for f in _p}
+assert "precision" in _kinds, _p
+assert "unit" in _kinds, _p
+assert "terminology" in _kinds, _p
+assert all(1 <= f["line"] <= 6 for f in _p), _p   # _dirty có 6 dòng
+assert all(f["col"] >= 1 for f in _p), _p
+
+# fixture sạch: KHÔNG được báo động giả — mỗi khái niệm CHỈ một cách viết
+_clean = ("# Ket qua\n\n"
+          "Mô hình tăng 15% hiệu năng.\n"
+          "Dung lượng 5 μg.\n"
+          "AI đạt điểm cao.\n")
+assert QC.scan_numbers(_clean) == [], QC.scan_numbers(_clean)
+
+# số trong bảng nhiều chữ số là chủ đích → không báo precision
+_table = "| Nhom | Do tang |\n|---|---|\n| A | 15.0% |\n| B | 12.5% |\n"
+assert QC.scan_numbers(_table) == [], QC.scan_numbers(_table)
+
+# jargon miễn cảnh báo cho cả 3 loại: miễn cách viết thay thế thì khái niệm đó
+# coi như đã thống nhất
+assert QC.scan_numbers(_dirty, jargon={"15.0%", "ug", "trí tuệ nhân tạo"}) == []
+
+# claim drift: cùng một claim, hai cách viết
+_drift = ("Ket luan: mo hinh nay co hieu qua cao.\n\n"
+          "Ket luan: mo hinh nay co hieu qua thap.\n")
+assert any(f["kind"] == "claim_drift" for f in QC.scan_claim_drift(_drift)), "claim drift"
+
+# signature BỎ số dòng → phải bằng nhau dù lệch dòng
+_a = [{"line": 3, "col": 1, "kind": "unit", "excerpt": "ug", "message": "M",
+       "severity": "low", "fix_hint": "h"}]
+_b = [{"line": 99, "col": 7, "kind": "unit", "excerpt": "ug", "message": "M",
+       "severity": "low", "fix_hint": "h"}]
+assert QC.signature(_a) == QC.signature(_b)
+assert QC.signature(_a + [{"kind": "precision", "message": "Z"}]) != QC.signature(_a)
+
+# REGRESSION GUARD (không phải test dẫn dắt fix): merge_papers ĐÃ có sẵn guard
+# `isinstance(p, dict)` — giữ assert này để chặn ai xoá nhầm về sau.
+_m = T.merge_papers([[{"title": "A", "id": "a"}], ["rac chuoi khong phai dict", None, 42],
+                     [{"title": "B", "id": "b"}]])
+assert [p.get("title") for p in _m] == ["A", "B"], _m
+
 print(f"\n=== {len(PASS)} tests PASS ===")
