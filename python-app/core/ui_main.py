@@ -1601,7 +1601,7 @@ class MainWindow(QMainWindow):
         if not text:
             QMessageBox.information(self, "Xuất PDF", "Chưa có báo cáo để xuất.")
             return
-        default = str(Path.home() / f"crew-report-{time.strftime('%Y%m%d-%H%M%S')}.pdf")
+        default = str(config.out_path(f"crew-report-{config.stamp()}.pdf"))
         path, _ = QFileDialog.getSaveFileName(self, "Xuất báo cáo PDF", default,
                                               "PDF (*.pdf);;Tất cả (*)")
         if not path:
@@ -1624,7 +1624,7 @@ class MainWindow(QMainWindow):
         if not text:
             QMessageBox.information(self, "Xuất báo cáo", "Chưa có báo cáo để xuất.")
             return
-        default = str(Path.home() / f"crew-report-{time.strftime('%Y%m%d-%H%M%S')}.md")
+        default = str(config.out_path(f"crew-report-{config.stamp()}.md"))
         path, _ = QFileDialog.getSaveFileName(self, "Xuất báo cáo", default,
                                               "Markdown (*.md);;Tất cả (*)")
         if not path:
@@ -2047,7 +2047,7 @@ class MainWindow(QMainWindow):
             name = "".join(c for c in (conv.get("title") or "chat")
                            if c not in '\\/:*?"<>|').strip()[:60] or "chat"
             path, _ = QFileDialog.getSaveFileName(self, "Xuất cuộc trò chuyện",
-                                                  str(Path.home() / f"{name}.md"),
+                                                  str(config.out_path(f"{name}.md")),
                                                   "Markdown (*.md);;Tất cả (*)")
             if not path:
                 return

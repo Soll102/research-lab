@@ -3444,4 +3444,30 @@ for _m, _lo in (("eco", 50), ("balanced", 80), ("premium", 100)):
     _cc = CR.Crew("hỏi", "k", budget_mode=_m)
     assert _cc.max_requests >= _lo, (_m, _cc.max_requests)
 
+# ================= 12d. THU MUC DAU RA =================
+print("[12d] thu muc dau ra")
+
+# 2026-10-15: người dùng chốt MỌI file app tạo ra nằm trong python-app/storage/.
+_sd = _cfg.storage_dir()
+assert _sd.name == "storage", _sd
+assert _sd.is_dir(), _sd
+# phải cạnh app, KHÔNG phải trong %LOCALAPPDATA% (đó là chỗ của data_dir)
+assert "NewsReports" not in str(_sd) or "LOCALAPPDATA" not in str(_sd), _sd
+assert _sd != _cfg.data_dir(), (_sd, _cfg.data_dir())
+# cùng thư mục với .gitignore đã liệt kê sẵn
+assert str(_sd).replace("\\", "/").endswith("python-app/storage"), _sd
+
+_op = _cfg.out_path("probe.txt")
+assert _op.parent == _sd, _op
+_op.write_text("x", encoding="utf-8")
+assert _op.exists()
+_op.unlink()
+
+# KHÔNG được dùng sys._MEIPASS: onefile giải nén ra temp, app đóng là mất file.
+assert not hasattr(_cfg, "resource_path"), "config khong nen phu thuoc app.resource_path"
+import sys as _sys
+assert not hasattr(_sys, "_MEIPASS") or _cfg.storage_dir() != Path(_sys._MEIPASS)
+
+assert len(_cfg.stamp()) == 15 and _cfg.stamp()[8] == "-", _cfg.stamp()
+
 print(f"\n=== {len(PASS)} tests PASS ===")

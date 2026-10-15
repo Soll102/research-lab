@@ -1,6 +1,7 @@
 """Cấu hình chung + đường dẫn lưu local cho 1 người dùng."""
 from __future__ import annotations
 import os
+import sys
 from pathlib import Path
 
 APP_NAME = "NewsReports"
@@ -141,3 +142,44 @@ def data_dir() -> Path:
         p = Path(__file__).resolve().parent.parent / "data"
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def storage_dir() -> Path:
+    """Thư mục nhận MỌI file app tạo ra cho người dùng: PDF, báo cáo .md,
+    BibTeX, RIS… (yêu cầu của người dùng, 2026-10-15).
+
+    KHÁC `data_dir()`: đó là trạng thái nội bộ (store.json, bộ đếm quota) và
+    thư mục làm việc của crew — để trong %LOCALAPPDATA% cho gọn và không lộ
+    ra ngoài. Đây là OUTPUT: người dùng phải tìm thấy được, nên đặt cạnh app.
+
+    Cố ý KHÔNG dùng `app.resource_path()`: với PyInstaller onefile, đường dẫn
+    đó trỏ vào thư mục giải nén tạm (sys._MEIPASS) và **mất sạch khi app đóng**
+    — file người dùng cần giữ sẽ biến mất. Khi frozen thì lấy thư mục chứa
+    file .exe.
+    """
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent.parent      # core/ -> python-app/
+    d = base / "storage"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # App nằm ở thư mục không ghi được (Program Files, ổ đĩa read-only…)
+        # không được làm hỏng chức năng xuất — lùi về data_dir().
+        d = data_dir() / "storage"
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def out_path(name: str) -> Path:
+    """Đường dẫn đầy đủ cho 1 file đầu ra, tự tạo thư mục cha."""
+    p = storage_dir() / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def stamp() -> str:
+    """Nhãn thời gian dùng cho tên file đầu ra (không có dấu, an toàn Windows)."""
+    import time
+    return time.strftime("%Y%m%d-%H%M%S")
