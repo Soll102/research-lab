@@ -71,10 +71,11 @@ class ModelInfo:
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
     ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
               vision=True, note="ổn định nhất khi đo thật: tổng hợp, kế hoạch, critic, báo cáo"),
-    ModelInfo("inclusionai/ling-3.1-flash", "Ling 3.1 Flash", 262_144, 32_768,
-              note="SỐNG LẠI 2026-10-07 (probe OK sau khi key limit lên $0.5). Bài học: "
-                   "id thiếu :free đi cổng trả phí — key limit=0 là 403 mọi lần gọi. "
-                   "Không có bản :free; trần output 32k."),
+    # 2026-10-15: `inclusionai/ling-3.1-flash` BỊ GỠ khỏi catalog. Nó không có
+    # bản :free nên đi cổng trả phí; key đã nâng limit $0.5 nên vẫn gọi được —
+    # tức app âm thầm dùng model trả phí trong khi nguyên tắc ghi "chỉ free".
+    # Gỡ theo yêu cầu của người dùng. Hậu quả: 5 vai trò mất slot 1 và phải bù
+    # model free — xem khối ROLE_MODELS.
     ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
               note="chuyên viết/sửa code"),
     ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
@@ -101,8 +102,7 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
               1_000_000, 65_536,
               note="550B-A55B MoE, ctx 1.000.000 — LỚN NHẤT catalog, đọc được báo "
                    "cáo dài không cắt. MoE thì chậm hơn model đặc. Chưa đo riêng "
-                   "trong app: xếp sau model đã đo thật."),
-]}
+                   "trong app: xếp sau model đã đo thật.")]}
 
 # Thứ tự ưu tiên theo vai trò. Xếp dựa trên ĐO THẬT, không phải trực giác:
 #   dots-3-note: 7/7 lượt thành công (tổng hợp 2, kế hoạch 1, critic 1, báo cáo 3)
@@ -128,7 +128,7 @@ ROLE_MODELS: dict[str, list[str]] = {
     "extract": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
                 "google/gemma-4-31b-it:free"],
     # tổng hợp phương pháp: đọc nhiều abstract + viết dài
-    "synthesize": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+    "synthesize": ["apodex/apodex-1.1-mini:free",
                    "dots-studio/dots-3-note-preview:free", "google/gemma-4-26b-a4b-it:free"],
     # kế hoạch + critic: JSON / markdown có cấu trúc.
     # Đo thật 2026-09-26 với đúng prompt planner (literature ~5k token) trên model
@@ -137,11 +137,11 @@ ROLE_MODELS: dict[str, list[str]] = {
     #   không tham số → 33s, reasoning 12.665 ký tự → rỗng (hỏng)
     # Bài học giữ lại cho mọi model reasoning: luôn gửi effort rõ ràng, không để
     # trống (xem _reasoning_field + FALLBACK_EFFORT trong services.py).
-    "planner": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+    "planner": ["dots-studio/dots-3-note-preview:free",
                 "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
-    "critic": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+    "critic": ["dots-studio/dots-3-note-preview:free",
                "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
-    "analyst": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free",
+    "analyst": ["dots-studio/dots-3-note-preview:free",
                 "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
     # code
     "coder": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
@@ -149,13 +149,13 @@ ROLE_MODELS: dict[str, list[str]] = {
     "runner": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
     # báo cáo: dots-3-note đo được 3/3 lần, lần đầu chỉ 22s cho 4.6k token
-    "reporter": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+    "reporter": ["dots-studio/dots-3-note-preview:free",
                  "apodex/apodex-1.1-mini:free"],
     # ---- sơ đồ DAG (crew_graph.py) ----
     # Mọi vai trò mới đều xếp theo số đo các vai trò cũ tương đương, và vẫn giữ
     # ≥2 lựa chọn vì model free có lúc quá tải đồng loạt.
     # manager: ra JSON roadmap + chạm vào ngữ cảnh lớn → dots-3-note (ổn định JSON)
-    "manager": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+    "manager": ["dots-studio/dots-3-note-preview:free",
                 "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
     # data: tổng hợp từ tool, đầu ra ngắn → rẻ trước
     "data": ["liquid/lfm-2.5-2.6b:free", "dots-studio/dots-3-note-preview:free",
@@ -166,32 +166,36 @@ ROLE_MODELS: dict[str, list[str]] = {
     # idea: văn dài, tìm pattern và gap. (Khoá "synthesizer" ở đây ĐÃ BỎ — nó
     # trùng với bản trong khối sơ đồ DAG bên dưới, mà dict Python ghi đè
     # khoá trùng nên bản này chết lặng lẽ; ai sửa nó sẽ thấy không có tác dụng.)
-    "idea": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+    "idea": ["apodex/apodex-1.1-mini:free",
              "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
     # writer/reviewer: apodex hợp viết dài (output 235k); reviewer giữ dots đầu.
     # nemotron-3-ultra ctx 1M: đọc được cả báo cáo dài + số liệu + review mà
     # không phải cắt. CHƯA đo trong app nên xếp SAU model đã đo thật, không
     # giành slot 1 — nếu 429 nhiều thì dots/ling phải còn đứng trước.
-    "writer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+    "writer": ["dots-studio/dots-3-note-preview:free",
                "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "reviewer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash",
+    "reviewer": ["dots-studio/dots-3-note-preview:free",
                  "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # synthesizer: đọc nhiều abstract + hợp đồng + evidence, context rất lớn thì lợi
-    "synthesizer": ["inclusionai/ling-3.1-flash", "apodex/apodex-1.1-mini:free",
+    "synthesizer": ["apodex/apodex-1.1-mini:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # ---- Tiered model selection (Ý tưởng 6) ----
     # Vai trò mới cho taxonomy, deep reader, verifier, reflection
     "taxonomy": ["cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free"],
-    "deep_reader": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash"],
-    "verifier": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free"],
-    "reflection": ["apodex/apodex-1.1-mini:free", "inclusionai/ling-3.1-flash"],
+    "deep_reader": ["dots-studio/dots-3-note-preview:free",
+                    "inclusionai/ling-3.0-flash-sante:free"],
+    "verifier": ["inclusionai/ling-3.0-flash-sante:free",
+                 "dots-studio/dots-3-note-preview:free"],
+    "reflection": ["apodex/apodex-1.1-mini:free",
+                   "dots-studio/dots-3-note-preview:free"],
     # inventory là pure code (0 requests) nên KHÔNG có trong ROLE_MODELS —
     # test bắt mọi role ≥2 model, để [] sẽ rớt collection.
-    "judge": ["inclusionai/ling-3.1-flash", "dots-studio/dots-3-note-preview:free"],
+    "judge": ["dots-studio/dots-3-note-preview:free", "apodex/apodex-1.1-mini:free"],
     # analyzer (M3): trích metadata batch + đối chiếu claims — việc đọc trung
     # thực, ra JSON; dots đầu vì ổn định JSON, ling dự phòng
-    "analyzer": ["dots-studio/dots-3-note-preview:free", "inclusionai/ling-3.1-flash"],
+    "analyzer": ["dots-studio/dots-3-note-preview:free",
+                   "inclusionai/ling-3.0-flash-sante:free"],
 }
 
 ROLE_LABEL = {

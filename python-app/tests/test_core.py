@@ -853,9 +853,12 @@ assert b7._usable_models("search", set()), "vẫn phải còn model khác dùng 
 ok("model vừa lỗi bị khoá tạm, tự chuyển sang model khác")
 
 # 9f. giới hạn theo từng model (lfm-2.5 chỉ trả được 8192 token)
+# 2026-10-15: ling-3.1-flash đã bị gỡ (model trả phí). Dùng
+# ling-3.0-flash-sante:free — trùng trần output 32768 nên test giữ nguyên ý.
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 20_000) <= 8192
-assert B.fit_output("inclusionai/ling-3.1-flash", 20_000) == 20_000
-assert B.fit_output("inclusionai/ling-3.1-flash", 100_000) == 32768 - 512
+assert B.fit_output("inclusionai/ling-3.0-flash-sante:free", 20_000) == 20_000
+assert B.fit_output("inclusionai/ling-3.0-flash-sante:free", 100_000) == 32768 - 512
+assert B.fit_output("nvidia/nemotron-3-ultra-550b-a55b:free", 100_000) == 65536 - 512
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 1000) == 1000
 # ước lượng ~3,5 ký tự/token → cửa sổ của lfm-2.5 (65k ctx) chỉ chứa ~200k ký tự
 big = [{"role": "user", "content": "x" * 300_000}]
@@ -872,11 +875,18 @@ ok("chỉ bỏ context/output theo trần thật của từng model")
 # 2026-10-15: nemotron-3-ultra được ĐƯA LẠO theo yêu cầu của người dùng (đảo
 # lại quyết định cũ ở block này). CHỈ bản ultra; các biến thể nano/super vẫn
 # bị chặn qua BLOCKED_MODEL_PREFIXES — xem assert ở block 12c.
-for _banned in ("thinkingmachines/inkling:free",
+# ling-3.1-flash cũng vào danh sách cấm: model TRẢ PHÍ, app phải thật sự free-only.
+for _banned in ("thinkingmachines/inkling:free", "inclusionai/ling-3.1-flash",
                 "stealth/space-bunny-alpha", "z-ai/glm-5.2:free"):
     assert _banned not in B.FREE_MODELS, f"{_banned} đã bị loại, không được đưa lại"
     for _r, _ms in B.ROLE_MODELS.items():
         assert _banned not in _ms, f"{_r} vẫn còn trỏ tới {_banned}"
+
+# 2026-10-15: bỏ ling-3.1-flash → app thật sự chỉ dùng model FREE. Trước đó
+# vai trò vẫn trộn model trả phí dù nguyên tắc ghi "chỉ free".
+for _r, _ms in B.ROLE_MODELS.items():
+    for _m in _ms:
+        assert _m.endswith(":free"), f"{_r} -> {_m} KHÔNG phải model free"
 for _new in ("apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free",
              "google/gemma-4-31b-it:free", "poolside/laguna-xs-2.1:free"):
     assert _new in B.FREE_MODELS, f"thiếu model free mới {_new}"
@@ -1426,10 +1436,11 @@ assert res["ran"] is False and "nghiên cứu" in res.get("note", "").lower(), r
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
 assert roles["coder"][0] == "cohere/north-mini-code:free"
-# ling-3.1-flash sống lại (key limit $0.5) → về slot đầu vai trò reasoning
-assert roles["planner"][0] == "inclusionai/ling-3.1-flash"
-assert roles["critic"][0] == "inclusionai/ling-3.1-flash"
-assert "inclusionai/ling-3.1-flash" in roles["manager"]
+# 2026-10-15: ling-3.1-flash gỡ khỏi mọi vai trò (model trả phí) → slot đầu
+# các vai trò reasoning chuyển về dots-3-note, đúng theo số đo 7/7 ghi ở budget.py.
+assert roles["planner"][0] == "dots-studio/dots-3-note-preview:free"
+assert roles["critic"][0] == "dots-studio/dots-3-note-preview:free"
+assert "apodex/apodex-1.1-mini:free" in roles["manager"]
 assert roles["reporter"][0] == "dots-studio/dots-3-note-preview:free"
 # mọi vai trò vẫn phải có dự phòng
 for _r, _ms in roles.items():
@@ -2576,7 +2587,7 @@ calls["models"] = []
 def _ling403(messages, api_key, model, max_tokens=3000, should_stop=None,
              stats=None, **kw):
     calls["models"].append(model)
-    if model == "inclusionai/ling-3.1-flash":
+    if model == "inclusionai/ling-3.0-flash-sante:free":
         raise RuntimeError('OpenRouter lỗi 403: {"error":{"message":'
                            '"Key limit exceeded (total limit)."}}')
     return fake_complete(messages, api_key, model, max_tokens, should_stop, stats)
@@ -2585,15 +2596,15 @@ def _ling403(messages, api_key, model, max_tokens=3000, should_stop=None,
 services.chat_complete = _ling403
 B.BUDGET = new_budget(day_cap=1000)
 _saved_analyst = list(B.ROLE_MODELS["analyst"])
-B.ROLE_MODELS["analyst"] = ["inclusionai/ling-3.1-flash",
+B.ROLE_MODELS["analyst"] = ["inclusionai/ling-3.0-flash-sante:free",
                             "dots-studio/dots-3-note-preview:free"]
 try:
-    c_ling = CR.Crew("Test ling 403", "k",
+    c_ling = CR.Crew("Test 403 fallback", "k",
                      out_dir=Path(tempfile.mkdtemp()) / "run-ling")
     out_ling = c_ling.ask("analyst", "test-403",
                           [{"role": "user", "content": "x" * 100}], want_tokens=500)
     assert out_ling, "phải có câu trả lời từ model dự phòng"
-    assert calls["models"].count("inclusionai/ling-3.1-flash") == 1, \
+    assert calls["models"].count("inclusionai/ling-3.0-flash-sante:free") == 1, \
         f"403 chỉ được tốn đúng 1 request, không thử lại: {calls['models']}"
     assert calls["models"][-1] == "dots-studio/dots-3-note-preview:free"
 finally:
