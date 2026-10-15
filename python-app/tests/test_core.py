@@ -3338,4 +3338,41 @@ _body_then_refs = (_dl_text +
                    "chi tiết về chủ đề này được trích dẫn ở đây.\n")
 assert QC.scan_claim_drift(_body_then_refs), "bo loi o phan than truoc muc tham khao"
 
+# ================= 12b. QC VAN BAN + TRICH DAN =================
+print("[12b] QC van ban + trich dan")
+
+_bad = ("# T\n\n### Nhay cap bac (h1 -> h3, bo qua h2)\n\n## Mat so\n\n## Ket luan\n\n"
+        "Bang sai cot.\n\n"
+        "| a | b |\n|---|---|\n| 1 |\n"
+        "cong thuc $x^2 khong dong.\n![](khong-ton-tai.png)\n")
+_b = QC.scan_text(_bad)
+_kf = {f["kind"] for f in _b}
+assert "formatting" in _kf, _kf
+_msgs = " | ".join(f["message"] for f in _b)
+assert "nhảy bậc" in _msgs, _msgs       # h1 -> h3 la nhay bac
+assert "$" in _msgs, _msgs                 # cong thuc khong dong
+assert "không tồn tại" in _msgs, _msgs     # anh tro file khong ton tai
+assert "Bảng lệch số cột" in _msgs, _msgs  # bang lech so cot
+
+# spelling: lỗi THẬT có dấu. Test trong plan viết "khoa hoc ky thuat" — không
+# dấu hết, mà bảng chính tả chỉ so được dấu; test đó bắt bộ quét làm điều
+# không thể làm. Phải dùng lỗi thật trong bảng, giữ nguyên dấu.
+assert any(f["kind"] == "spelling"
+           for f in QC.scan_text("Mô hình đạt hiệu sất tăng dần.")), "spelling"
+# thuat ngu tieng Anh + tinh doi khong bao spelling
+assert QC.scan_text("Transformer architecture achieves SOTA performance.") == []
+# chuoi co dau dung -> sach
+assert QC.scan_text("Mô hình đạt hiệu suất tăng đần.") == []
+
+_papers = [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}]
+_c = QC.scan_citation("Ket luan rat tot [1] va rat xau [9].", _papers)
+assert len(_c) == 1 and _c[0]["kind"] == "citation" and _c[0]["severity"] == "high", _c
+assert QC.scan_citation("Ket luan tot [1] va [2].", _papers) == []
+
+assert set(QC.KINDS) == {"terminology", "unit", "precision", "claim_drift",
+                         "citation", "spelling", "formatting", "ref_mismatch"}
+_m = QC.scan("Kết luận [9] cho hiệu sất cao.", _papers)
+assert {f["kind"] for f in _m} >= {"spelling", "citation"}, _m
+assert QC.severity_weight([{"severity": "high"}, {"severity": "low"}]) == 1
+
 print(f"\n=== {len(PASS)} tests PASS ===")

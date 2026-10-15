@@ -9,6 +9,7 @@ Xem spec: docs/superpowers/specs/2026-10-15-qc-polish-report-design.md
 import json
 import re
 import difflib
+from pathlib import Path
 
 # 8 loại lỗi. `severity` luôn ∈ {high, medium, low}.
 KINDS = frozenset({
@@ -241,3 +242,126 @@ def _sort(findings: list[dict]) -> list[dict]:
 def severity_weight(findings: list[dict]) -> int:
     """Đếm lỗi đủ nặng để bào một vòng LLM. Lỗi `low` thì không."""
     return sum(1 for f in (findings or []) if f.get("severity") in ("high", "medium"))
+
+
+# ---------------- spelling ----------------
+# CHỈ so dấu và chỉ lỗi SAI CHỮ (thiếu/thêm phụ âm), không chứa biến thể chấp
+# nhận được — báo "văn hoá" là "văn hóa" chỉ là gây nhiễu. Bảng nằm sẵn trong
+# file, 0 request.
+_SPELL: dict[str, str] = {
+    "hiệu sất": "hiệu suất",
+    "độ chính xá": "độ chính xác",
+    "tương tấc": "tương tác",
+    "hội tấc": "hội tác",
+    "hiệu thực hoá": "hiện thực hóa",
+    "lý do": "lý do",
+}
+
+_HEADING = re.compile(r"^(#{1,6})\s")
+_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+_TABLE_SEP = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
+
+
+def scan_text(text: str, jargon: set[str] | None = None,
+              base_dir: Path | None = None) -> list[dict]:
+    """`spelling` + `formatting`. Chỉ soi PHẦN THÂN — mục tham khảo không phải
+    văn xuôi (xem `body_only`).
+
+    `base_dir` là thư mục chứa file ảnh của báo cáo (thường là run dir). Mặc
+    định lấy cwd — sai với báo cáo chạy từ chỗ khác nên `run_polish` phải truyền
+    `base_dir` vào."""
+    ban = set(jargon or ())
+    lines = body_only(text).split("\n")
+    out: list[dict] = []
+
+    # ---- spelling ----
+    for ln_no, line in enumerate(lines, 1):
+        for wrong, right in _SPELL.items():
+            if wrong == right or wrong in ban:
+                continue
+            m = _tok_re(wrong).search(line)
+            if m:
+                out.append(_mk(ln_no, m.start() + 1, "spelling", m.group(0),
+                               "Viết sai: %s" % right, severity="low",
+                               fix_hint="đổi '%s' thành '%s'" % (wrong, right)))
+
+    # ---- formatting: heading nhảy bậc ----
+    prev_lvl = 0
+    for ln_no, line in enumerate(lines, 1):
+        m = _HEADING.match(line)
+        if not m:
+            continue
+        lvl = len(m.group(1))
+        if prev_lvl and lvl > prev_lvl + 1:
+            out.append(_mk(ln_no, 1, "formatting", line[:60],
+                           "Tiêu đề nhảy bậc: h%d → h%d" % (prev_lvl, lvl),
+                           severity="medium",
+                           fix_hint="thêm bậc tiêu đề còn thiếu giữa h%d và h%d"
+                                    % (prev_lvl, lvl)))
+        prev_lvl = lvl
+
+    # ---- formatting: $ không đóng ----
+    if "\n".join(lines).count("$") % 2:
+        out.append(_mk(1, 1, "formatting", "$",
+                       "Công thức $...$ không đóng số dấu $",
+                       severity="medium", fix_hint="đóng/thêm dấu $ còn thiếu"))
+
+    # ---- formatting: ảnh trỏ file không tồn tại ----
+    root = Path(base_dir) if base_dir else Path.cwd()
+    for ln_no, line in enumerate(lines, 1):
+        for m in _IMAGE.finditer(line):
+            src = m.group(1)
+            if "://" in src or src.startswith("data:"):
+                continue
+            if not (root / src).exists():
+                out.append(_mk(ln_no, 1, "formatting", m.group(0),
+                               "Ảnh trỏ file không tồn tại: %s" % src,
+                               severity="high",
+                               fix_hint="tạo file ảnh hoặc bỏ dòng ảnh"))
+
+    out.extend(_scan_tables(lines))
+    return _sort(out)
+
+
+def _scan_tables(lines: list[str]) -> list[dict]:
+    out: list[dict] = []
+    i = 0
+    while i < len(lines) - 1:
+        if not (_is_table_row(lines[i]) and _TABLE_SEP.match(lines[i + 1])):
+            i += 1
+            continue
+        ncol = len(lines[i].strip().strip("|").split("|"))
+        i += 2
+        while i < len(lines) and _is_table_row(lines[i]):
+            cells = len(lines[i].strip().strip("|").split("|"))
+            if cells != ncol:
+                out.append(_mk(i + 1, 1, "formatting", lines[i].strip()[:60],
+                               "Bảng lệch số cột: dòng có %d cột, tiêu đề có %d"
+                               % (cells, ncol), severity="medium",
+                               fix_hint="thêm/bớt ô cho khớp %d cột" % ncol))
+            i += 1
+    return out
+
+
+def scan_citation(text: str, papers: list[dict]) -> list[dict]:
+    """Trích dẫn vượt danh mục = bịa. Dùng lại `crew.coverage_gaps` — cùng luật
+    với pipeline cũ, để hai bộ kiểm không bất đồng về cùng một câu."""
+    from .crew import coverage_gaps
+    cov = coverage_gaps(text or "", papers or [])
+    return [_mk(1, 1, "citation", "[%d]" % n,
+                "Trích dẫn [%d] vượt quá danh mục (%d tài liệu) — đây là trích "
+                "dẫn BỊA" % (n, len(papers or [])), severity="high",
+                fix_hint="xoá [n] hoặc thêm tài liệu tương ứng")
+            for n in (cov.get("bad") or [])]
+
+
+def scan(text: str, papers: list[dict] | None = None,
+         jargon: set[str] | None = None,
+         base_dir: Path | None = None) -> list[dict]:
+    """Entry point duy nhất: gộp mọi bộ quét, xếp theo mức nghiêm trọng."""
+    out = scan_numbers(text, jargon)
+    out += scan_claim_drift(text)
+    out += scan_text(text, jargon, base_dir)
+    if papers is not None:
+        out += scan_citation(text, papers)
+    return _sort(out)
