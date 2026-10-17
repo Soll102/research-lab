@@ -1,23 +1,23 @@
-"""Sandbox chạy code do AI viết: 3 tầng, tự phát hiện theo máy.
+"""Sandbox for running AI-written code: 3 tiers, auto-detected per machine.
 
-Vì sao 3 tầng: máy dev không giống nhau. Windows Sandbox chỉ có ở bản Pro,
-Docker không phải ai cũng cài — nhưng code crew phải chạy được ở mọi nơi nên
-luôn có tầng cuối (subprocess cô lập) để không bao giờ chết hẳn.
+Why 3 tiers: dev machines differ. Windows Sandbox is Pro-only,
+not everyone has Docker installed — but crew code must run everywhere, so there is
+always a final tier (isolated subprocess) so it never dies completely.
 
-    Tier 1 "wsl"    — WSL2 + user riêng + `unshare -n` (cắt mạng thật) +
-                       `setpriv` hạ quyền. ĐÃ KIỂM CHỨNG trên máy dev:
-                       ping ra ngoài → "Network is unreachable".
-    Tier 2 "docker" — container `--network none --read-only`, giới hạn RAM/CPU.
-                       Tự dùng khi phát hiện `docker info` chạy được.
-    Tier 3 "subprocess" — tiến trình con cô lập (`-I`, cwd riêng, env tối thiểu,
-                       timeout). KHÔNG chặn được mạng/file hệ thống → chỉ dùng
-                       khi không còn lựa chọn, và LUÔN kèm AST scan.
+    Tier 1 "wsl"    — WSL2 + dedicated user + `unshare -n` (cuts the real network) +
+                       `setpriv` privilege drop. VERIFIED on the dev machine:
+                       ping outside → "Network is unreachable".
+    Tier 2 "docker" — container `--network none --read-only`, RAM/CPU limits.
+                       Automatically used when `docker info` is detected working.
+    Tier 3 "subprocess" — isolated child process (`-I`, own cwd, minimal env,
+                       timeout). Cannot block network/system files → only used
+                       when there is no other option, and ALWAYS with an AST scan.
 
-Dù tầng nào, code cũng qua `scan_code()` TRƯỚC: chặn import mạng
-(socket/urllib/requests/http...), sinh tiến trình (subprocess/os.system/exec*),
-truy cập file tuyệt đối hoặc `..`, `__import__`/eval với tên không phải hằng.
-Đây là phòng thủ chiều sâu — tầng WSL đã cắt mạng, scan chặn nốt việc đọc file
-host qua đường tuyệt đối (`/mnt/c/...`) mà netns không chặn được.
+Whatever the tier, code passes through `scan_code()` FIRST: block network imports
+(socket/urllib/requests/http...), process spawning (subprocess/os.system/exec*),
+absolute-path file access or `..`, `__import__`/eval with non-constant names.
+This is defense in depth — the WSL tier already cuts the network; the scan also blocks
+reading host files via absolute paths (`/mnt/c/...`) that netns cannot block.
 """
 from __future__ import annotations
 
@@ -34,83 +34,84 @@ from pathlib import Path
 
 # ============================ AST scan ============================
 
-# Import là mạng hoặc sinh tiến trình → cấm hẳn.
+# Imports that are network or process-spawning → banned outright.
 _BLOCKED_IMPORTS = {
     "socket", "urllib", "http", "requests", "httpx", "aiohttp", "trio",
     "ftplib", "smtplib", "telnetlib", "xmlrpc", "paramiko", "fabric",
     "subprocess", "multiprocessing", "concurrent", "ctypes", "cffi",
     "pty", "tty", "termios", "fcntl", "resource",
 }
-# Hàm gọi nguy hiểm kể cả khi import lọt (vd `from os import system`).
+# Dangerous calls even when the import slipped through (e.g. `from os import system`).
 _BLOCKED_CALLS = {
     "system", "popen", "execv", "execve", "execl", "execlp", "execvp", "execvpe",
     "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp",
     "spawnvpe", "fork", "forkpty", "kill", "killpg",
 }
 
-# Gói pip cài trong sandbox WSL (wsl_setup_commands). Mọi import bên thứ ba
-# NGOÀI danh sách này đều bị chặn — vì sandbox cắt mạng nên pip install lúc chạy
-# là không thể, import thứ lạ chắc chắn chết ModuleNotFoundError (đã gặp thật:
-# code `import pandas` trong khi setup chưa có pandas).
+# Pip packages installed in the WSL sandbox (wsl_setup_commands). Every third-party
+# import OUTSIDE this list is blocked — because the sandbox cuts the network, pip install
+# at runtime is impossible, and a strange import certainly dies with ModuleNotFoundError (seen for real:
+# code `import pandas` while setup has not installed pandas yet).
 WSL_PKGS = ("numpy", "scikit-learn", "matplotlib", "pandas")
-# Tên import tương ứng (gồm dependency đi kèm các gói trên — fail-closed: thiếu
-# tên nào thì model bị chặn oan còn hơn lọt import chạy không được).
+# Corresponding import names (including the dependencies of the packages above — fail-closed: better
+# to wrongly block a name than to let an import through that cannot run).
 THIRD_PARTY_OK = frozenset({
     "numpy", "scipy", "sklearn", "pandas", "matplotlib", "pylab",
     "joblib", "threadpoolctl", "PIL", "pillow", "dateutil", "pytz",
     "cycler", "kiwisolver", "pyparsing", "packaging", "fonttools",
     "contourpy", "six",
 })
-CODE_IMPORTS_HINT = ("chỉ import: thư viện chuẩn Python + "
+CODE_IMPORTS_HINT = ("import only: the Python standard library + "
                      + ", ".join(sorted({"numpy", "scipy", "sklearn",
                                           "pandas", "matplotlib"})))
 def _is_dangerous_path(s: str) -> bool:
-    """Đường dẫn tuyệt đối (Windows `C:\\...`, Unix `/...`) hoặc chứa `..`."""
+    """Absolute path (Windows `C:\\...`, Unix `/...`) or containing `..`."""
     t = (s or "").replace("\\\\", "/")
     return t.startswith("/") or bool(re.match(r"^[a-zA-Z]:/", t)) or ".." in t.split("/")
 
 
 def scan_code(code: str, third_party: set[str] | frozenset | None = None) -> list[str]:
-    """Quét code, trả về danh sách vi phạm `dòng: mô tả`. Rỗng = sạch.
+    """Scan code, return a list of violations `line: description`. Empty = clean.
 
-    Không bao giờ là sandbox thật (mã hoá né được static scan), nhưng nó chặn
-    được 100% code "vô tình nguy hiểm" mà model hay viết (urllib tải dataset,
-    os.system chạy lệnh shell, open('/mnt/c/...')), và buộc mọi tầng — kể cả
-    tầng mạnh nhất — phải qua cùng một cửa.
+    It is never a real sandbox (obfuscation can evade static scans), but it blocks
+    100% of the "accidentally dangerous" code models tend to write (urllib downloading
+    datasets, os.system running shell commands, open('/mnt/c/...')), and forces every tier — even
+    the strongest — through the same gate.
 
-    `third_party`: tập tên import bên thứ ba đã KIỂM CHỨNG là có trong sandbox
-    (từ wsl_verify_command). None → dùng THIRD_PARTY_OK tĩnh (tương đương bộ đã
-    cài chuẩn). Truyền tập đã kiểm chứng thì scanner fail-closed đúng thực tế:
-    setup thiếu gói nào là code import gói đó bị chặn ngay, khỏi tốn 1 lượt chạy.
+    `third_party`: the set of third-party import names VERIFIED present in the sandbox
+    (from wsl_verify_command). None → use the static THIRD_PARTY_OK (equivalent to the
+    standard installed set). Passing a verified set makes the scanner fail-closed to reality:
+    if setup is missing a package, code importing it is blocked immediately instead of
+    burning one run to find out.
     """
     findings: list[str] = []
     try:
         tree = ast.parse(code or "")
     except SyntaxError as e:
-        return [f"dòng {e.lineno or '?'}: lỗi cú pháp Python ({e.msg})"]
+        return [f"line {e.lineno or '?'}: Python syntax error ({e.msg})"]
     allowed_3p = THIRD_PARTY_OK if third_party is None else set(third_party)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
                 root = (a.name or "").split(".")[0]
                 if root in _BLOCKED_IMPORTS:
-                    findings.append(f"dòng {node.lineno}: cấm import `{a.name}`")
+                    findings.append(f"line {node.lineno}: import `{a.name}` is forbidden")
                 elif root and root not in sys.stdlib_module_names \
                         and root not in allowed_3p:
                     findings.append(
-                        f"dòng {node.lineno}: `{a.name}` chưa cài trong sandbox "
-                        f"— import sẽ chết ModuleNotFoundError")
+                        f"line {node.lineno}: `{a.name}` is not installed in the sandbox "
+                        f"— the import will die with ModuleNotFoundError")
         elif isinstance(node, ast.ImportFrom):
             root = (node.module or "").split(".")[0]
             if root in _BLOCKED_IMPORTS:
-                findings.append(f"dòng {node.lineno}: cấm from `{node.module}` import")
+                findings.append(f"line {node.lineno}: from `{node.module}` import is forbidden")
             elif root and root not in sys.stdlib_module_names \
                     and root not in allowed_3p:
                 findings.append(
-                    f"dòng {node.lineno}: `{node.module}` chưa cài trong sandbox")
+                    f"line {node.lineno}: `{node.module}` is not installed in the sandbox")
             for a in node.names:
                 if a.name in _BLOCKED_CALLS:
-                    findings.append(f"dòng {node.lineno}: cấm `{a.name}` (sinh tiến trình)")
+                    findings.append(f"line {node.lineno}: `{a.name}` is forbidden (spawns processes)")
         elif isinstance(node, ast.Call):
             f = node.func
             name = ""
@@ -119,13 +120,13 @@ def scan_code(code: str, third_party: set[str] | frozenset | None = None) -> lis
             elif isinstance(f, ast.Attribute):
                 name = f.attr
             if name in _BLOCKED_CALLS:
-                findings.append(f"dòng {node.lineno}: cấm gọi `{name}()`")
+                findings.append(f"line {node.lineno}: calling `{name}()` is forbidden")
             if name == "__import__":
-                # import động đánh lừa mọi static scan (__import__('so'+'cket'));
-                # code thí nghiệm không bao giờ cần nó nên cấm hẳn cho đơn giản
-                findings.append(f"dòng {node.lineno}: cấm `__import__` động")
+                # dynamic import dodges every static scan (__import__('so'+'cket'));
+                # experiment code never needs it, so ban it outright for simplicity
+                findings.append(f"line {node.lineno}: dynamic `__import__` is forbidden")
             if name in ("eval", "exec", "compile"):
-                findings.append(f"dòng {node.lineno}: cấm `{name}` (thực thi động)")
+                findings.append(f"line {node.lineno}: `{name}` is forbidden (dynamic execution)")
             if name in ("open", "Path", "mkdir", "makedirs", "remove", "unlink",
                         "rmdir", "listdir", "scandir", "walk", "glob", "chdir",
                         "loadtxt", "genfromtxt", "load", "save", "savetxt",
@@ -134,9 +135,9 @@ def scan_code(code: str, third_party: set[str] | frozenset | None = None) -> lis
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str) \
                             and _is_dangerous_path(arg.value):
                         findings.append(
-                            f"dòng {node.lineno}: cấm đường dẫn tuyệt đối/`..` "
-                            f"trong `{name}()` — chỉ được file tương đối trong thư mục chạy")
-    # bỏ trùng, giữ thứ tự
+                            f"line {node.lineno}: absolute path/`..` forbidden "
+                            f"in `{name}()` — only relative files inside the run directory are allowed")
+    # drop duplicates, keep order
     seen, out = set(), []
     for f in findings:
         if f not in seen:
@@ -149,24 +150,24 @@ def scan_code(code: str, third_party: set[str] | frozenset | None = None) -> lis
 
 @dataclass
 class SandboxResult:
-    ok: bool                    # chạy xong, exit 0
+    ok: bool                    # finished running, exit 0
     backend: str                # "wsl" | "docker" | "subprocess" | "blocked"
     exit: int = -1
     seconds: float = 0.0
     stdout: str = ""
     timed_out: bool = False
-    blocked: list = field(default_factory=list)   # vi phạm scan (nếu bị chặn)
+    blocked: list = field(default_factory=list)   # scan violations (if blocked)
     note: str = ""
 
 
 def _run_cmd(cmd: list[str], timeout: float, cwd: str | None = None,
              env: dict | None = None) -> tuple[int, str, bool]:
-    """Chạy 1 lệnh, trả (exit, output gộp, có timeout không).
+    """Run 1 command, return (exit, merged output, whether it timed out).
 
-    `cwd`: thư mục chạy — script thí nghiệm ghi file tương đối (result.json...)
-    phải rơi vào thư mục run riêng, không phải thư mục của app.
-    `env`: môi trường tối thiểu (None = kế thừa). Tầng subprocess dùng env rút gọn
-    để TEMP/HOME không trỏ lung tung.
+    `cwd`: the working directory — experiment scripts write relative files (result.json...)
+    that must land in the dedicated run directory, not the app's directory.
+    `env`: minimal environment (None = inherit). The subprocess tier uses a trimmed env
+    so TEMP/HOME do not point somewhere random.
     """
     t0 = time.time()
     try:
@@ -175,18 +176,18 @@ def _run_cmd(cmd: list[str], timeout: float, cwd: str | None = None,
         return p.returncode, (p.stdout or "") + (p.stderr or ""), False
     except subprocess.TimeoutExpired as e:
         out = e.stdout if isinstance(e.stdout, str) else ""
-        out += f"\n[TIMEOUT sau {timeout:.0f}s — tiến trình đã bị dừng]"
+        out += f"\n[TIMEOUT after {timeout:.0f}s — the process has been stopped]"
         return -9, out, True
     except Exception as e:  # noqa: BLE001
-        return -1, f"[LỖI KHỞI CHẠY] {e}", False
+        return -1, f"[LAUNCH ERROR] {e}", False
 
 
 def detect_backends(run=None, which=None) -> list[str]:
-    """Các backend dùng được trên máy này, mạnh trước.
+    """The backends usable on this machine, strongest first.
 
-    `run`/`which` là điểm chèn fake cho test (mặc định dùng thật). Thứ tự ưu
-    tiên: docker (cô lập tốt nhất, có giới hạn tài nguyên) → wsl (cắt mạng +
-    hạ quyền) → subprocess (luôn có, yếu nhất).
+    `run`/`which` are injection points for tests (real ones by default). Priority
+    order: docker (best isolation, has resource limits) → wsl (cuts network +
+    drops privileges) → subprocess (always available, weakest).
     """
     run = run or (lambda cmd, timeout: _run_cmd(cmd, timeout))
     which = which or shutil.which
@@ -213,26 +214,26 @@ def win_to_wsl(path: str) -> str:
     """`C:\\Users\\x\\f.py` -> `/mnt/c/Users/x/f.py`."""
     m = re.match(r"^([a-zA-Z]):[\\/](.*)$", (path or "").replace("\\", "/"))
     if not m:
-        raise ValueError(f"không đổi được sang đường dẫn WSL: {path!r}")
+        raise ValueError(f"cannot convert to a WSL path: {path!r}")
     return f"/mnt/{m.group(1).lower()}/{m.group(2)}"
 
 
-WSL_USER = "crewjail"     # user riêng trong WSL, tạo 1 lần bằng "Chuẩn bị sandbox"
+WSL_USER = "crewjail"     # dedicated user in WSL, created once via "Prepare sandbox"
 WSL_HOME = f"/home/{WSL_USER}"
 WSL_VENV = f"{WSL_HOME}/venv"
 WSL_PYTHON = f"{WSL_VENV}/bin/python"
 
 
 def wsl_setup_commands(python_pkgs: tuple[str, ...] = WSL_PKGS) -> list[list[str]]:
-    """Các lệnh chuẩn bị sandbox WSL (chạy 1 lần, cần mạng trong WSL).
+    """Commands to prepare the WSL sandbox (run once, needs network inside WSL).
 
-    1. tạo user riêng `crewjail` (không sudo, khoá mật khẩu, home 700),
-    2. tạo venv riêng (`python3 -m venv`) — BẮT BUỘC vì Ubuntu chặn pip install
-       vào system Python (PEP 668, lỗi "externally-managed-environment" — đây
-       chính là lý do setup cũ "thành công giả": user tạo được nhưng pip fail,
-       numpy có sẵn còn sklearn/pandas/matplotlib thì không),
-    3. cài đúng các gói trong WSL_PKGS vào venv bằng pip của venv.
-    Trả về danh sách lệnh để UI hiện trước khi chạy — không chạy lén.
+    1. create the dedicated user `crewjail` (no sudo, locked password, home 700),
+    2. create a dedicated venv (`python3 -m venv`) — MANDATORY because Ubuntu blocks pip install
+       into the system Python (PEP 668, the "externally-managed-environment" error — this
+       is exactly why the old setup "succeeded falsely": the user was created but pip failed;
+       numpy was present but sklearn/pandas/matplotlib were not),
+    3. install exactly the packages in WSL_PKGS into the venv using the venv's pip.
+    Returns the command list for the UI to show before running — not run behind the scenes.
     """
     pkgs = " ".join(python_pkgs)
     return [
@@ -252,10 +253,10 @@ VERIFY_PKGS = ("numpy", "scipy", "sklearn", "pandas", "matplotlib")
 
 
 def wsl_verify_command() -> list[str]:
-    """Lệnh kiểm chứng: venv python import được từng gói không, in JSON.
+    """Verification command: whether the venv python can import each package, printing JSON.
 
-    Chạy sau setup (và bất cứ lúc nào muốn kiểm tra). Output là JSON
-    {"numpy": "2.3.5", "pandas": null, ...} — null nghĩa là thiếu.
+    Run after setup (and any time you want to check). The output is JSON
+    {"numpy": "2.3.5", "pandas": null, ...} — null means missing.
     """
     lines = ["import json, importlib",
              "wanted = %s" % list(VERIFY_PKGS),
@@ -271,7 +272,7 @@ def wsl_verify_command() -> list[str]:
 
 
 def parse_verify_output(text: str) -> dict:
-    """Đọc JSON từ output của wsl_verify_command. Lỗi → {} (coi như chưa rõ)."""
+    """Read JSON from the output of wsl_verify_command. Error → {} (treat as unknown)."""
     try:
         for line in (text or "").splitlines():
             line = line.strip()
@@ -286,11 +287,11 @@ def parse_verify_output(text: str) -> dict:
 
 def build_wsl_command(script_wsl: str, work_wsl: str, uid: int, gid: int,
                       timeout_s: int) -> list[str]:
-    """Dựng lệnh chạy script trong WSL: cắt mạng (unshare -n) → hạ quyền
-    (setpriv) → timeout → python. Thứ tự bắt buộc: unshare cần quyền, nên phải
-    đứng TRƯỚC setpriv; setpriv không cần shell nên user nologin vẫn chạy được.
-    MPLBACKEND=Agg để matplotlib vẽ được khi không có màn hình.
-    Chạy bằng venv python (có đủ gói ML) chứ không phải system python3.
+    """Build the command to run a script inside WSL: cut network (unshare -n) → drop
+    privileges (setpriv) → timeout → python. Mandatory order: unshare needs privileges so it
+    must come BEFORE setpriv; setpriv does not need a shell so a nologin user still works.
+    MPLBACKEND=Agg lets matplotlib draw without a display.
+    Runs the venv python (which has the ML packages) not the system python3.
     """
     inner = (f"cd {work_wsl} && MPLBACKEND=Agg exec timeout {int(timeout_s)} "
              f"{WSL_PYTHON} {script_wsl} > stdout.txt 2>&1")
@@ -300,7 +301,7 @@ def build_wsl_command(script_wsl: str, work_wsl: str, uid: int, gid: int,
 
 
 def _wsl_uid(run) -> tuple[int, int] | None:
-    """UID/GID của user jail; None nếu chưa chuẩn bị sandbox."""
+    """UID/GID of the jail user; None if the sandbox is not prepared yet."""
     code, out, _ = run(["wsl", "-u", "root", "id", "-u", WSL_USER], 20)
     if code != 0:
         return None
@@ -318,15 +319,15 @@ def _wsl_uid(run) -> tuple[int, int] | None:
 
 def run(code: str, workdir: str | Path, timeout_s: int = 120,
         backend: str = "auto", run=None, third_party=None) -> SandboxResult:
-    """Chạy code trong sandbox. `backend`: auto/wsl/docker/subprocess.
+    """Run code in the sandbox. `backend`: auto/wsl/docker/subprocess.
 
-    Luồng chung mọi tầng: scan trước (vi phạm → chặn, KHÔNG chạy) → chạy →
-    gom output. Tầng WSL/Docker cần chuẩn bị trước (nút "Chuẩn bị sandbox" /
-    image docker); chưa chuẩn bị thì trả lỗi rõ ràng thay vì rơi xuống tầng yếu
-    hơn một cách im lặng — im lặng downgrade là cách mất an toàn.
+    Common flow for every tier: scan first (violation → blocked, do NOT run) → run →
+    collect output. The WSL/Docker tiers need preparation first (the "Prepare sandbox" button /
+    docker image); if not prepared, return a clear error instead of silently falling
+    back to a weaker tier — a silent downgrade is how safety is lost.
 
-    `third_party`: tập import bên thứ ba đã kiểm chứng (từ bước verify setup).
-    None → dùng THIRD_PARTY_OK tĩnh.
+    `third_party`: the set of verified third-party imports (from the setup verify step).
+    None → use the static THIRD_PARTY_OK.
     """
     t0 = time.time()
     workdir = Path(workdir)
@@ -334,7 +335,7 @@ def run(code: str, workdir: str | Path, timeout_s: int = 120,
     bad = scan_code(code, third_party)
     if bad:
         return SandboxResult(ok=False, backend="blocked", seconds=round(time.time() - t0, 2),
-                             blocked=bad, note=f"chặn {len(bad)} mẫu nguy hiểm, không chạy")
+                             blocked=bad, note=f"blocked {len(bad)} dangerous patterns, not run")
     run = run or (lambda cmd, timeout: _run_cmd(cmd, timeout))
     want = (backend or "auto").lower()
     avail = detect_backends(run)
@@ -344,9 +345,9 @@ def run(code: str, workdir: str | Path, timeout_s: int = 120,
         if want in ("wsl", "docker"):
             return SandboxResult(
                 ok=False, backend=want, seconds=round(time.time() - t0, 2),
-                note=f"backend '{want}' chưa sẵn sàng trên máy này "
-                     f"(đang có: {', '.join(avail)}). Bấm 'Chuẩn bị sandbox' "
-                     f"hoặc chọn backend khác.")
+                note=f"backend '{want}' is not ready on this machine "
+                     f"(available: {', '.join(avail)}). Click 'Prepare sandbox' "
+                     f"or choose another backend.")
         want = "subprocess"
     if want == "wsl":
         return _run_wsl(code, workdir, timeout_s, run, t0)
@@ -356,8 +357,8 @@ def run(code: str, workdir: str | Path, timeout_s: int = 120,
 
 
 def _run_subprocess(code: str, workdir: Path, timeout_s: int, t0: float) -> SandboxResult:
-    """Tầng yếu nhất: tiến trình con cô lập. Không chặn được mạng/file hệ thống —
-    chỉ là lưới cuối, và scan ở trên mới là thứ giữ an toàn chính ở tầng này."""
+    """The weakest tier: an isolated child process. Cannot block network/system files —
+    it is only the final net; the scan above is what really keeps this tier safe."""
     script = workdir / "experiment.py"
     script.write_text(code, encoding="utf-8")
     env = {"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
@@ -365,12 +366,12 @@ def _run_subprocess(code: str, workdir: Path, timeout_s: int, t0: float) -> Sand
            "MPLBACKEND": "Agg", "PYTHONHASHSEED": "0", "HOME": str(workdir)}
     code_exit, out, timed_out = _run_cmd([sys.executable, "-I", str(script)],
                                          timeout_s, cwd=str(workdir), env=env)
-    # _run_cmd chạy ở cwd hiện tại của app; script tự lo đường dẫn tương đối.
-    # (cwd của app không đổi để khỏi ảnh hưởng UI.)
+    # _run_cmd runs in the app's current cwd; the script handles relative paths itself.
+    # (the app's cwd is left unchanged so the UI is unaffected.)
     return SandboxResult(ok=(code_exit == 0), backend="subprocess", exit=code_exit,
                          seconds=round(time.time() - t0, 2), stdout=out[-20000:],
                          timed_out=timed_out,
-                         note="tầng subprocess: không chặn mạng/file hệ thống")
+                         note="subprocess tier: does not block network/system files")
 
 
 def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> SandboxResult:
@@ -378,9 +379,9 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
     if ids is None:
         return SandboxResult(
             ok=False, backend="wsl", seconds=round(time.time() - t0, 2),
-            note=f"chưa chuẩn bị sandbox WSL (không thấy user '{WSL_USER}'). "
-                 f"Bấm 'Chuẩn bị sandbox' trên trang Crew để tạo user riêng + "
-                 f"cài numpy/sklearn/matplotlib (chạy 1 lần).")
+            note=f"WSL sandbox not prepared (user '{WSL_USER}' not found). "
+                 f"Click 'Prepare sandbox' on the Crew page to create the dedicated user + "
+                 f"install numpy/sklearn/matplotlib (runs once).")
     uid, gid = ids
     try:
         host_script = workdir / "experiment.py"
@@ -388,7 +389,7 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
         stamp = f"{os.getpid()}-{int(time.time())}"
         stage = f"{WSL_HOME}/runs/{stamp}"
         src = win_to_wsl(str(host_script))
-        # đưa script vào jail (root copy + chown), chạy, đọc kết quả về
+        # move the script into the jail (root copy + chown), run, read results back
         for cmd in (
             ["wsl", "-u", "root", "mkdir", "-p", stage],
             ["wsl", "-u", "root", "cp", src, f"{stage}/experiment.py"],
@@ -399,14 +400,14 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
             if c != 0:
                 return SandboxResult(ok=False, backend="wsl",
                                      seconds=round(time.time() - t0, 2),
-                                     note=f"không đưa được script vào jail: {o[:200]}")
+                             note=f"could not move the script into the jail: {o[:200]}")
         cmd = build_wsl_command(f"{stage}/experiment.py", stage, uid, gid, timeout_s)
         c, _, _ = run(cmd, timeout_s + 60)
-        # đọc kết quả (root đọc được file của jail user)
+        # read results (root can read the jail user's files)
         _, out, _ = run(["wsl", "-u", "root", "cat", f"{stage}/stdout.txt"],
                         30)
-        # copy figure.png (nếu code vẽ) về workdir host qua base64 — jail sắp bị
-        # xoá nên phải lấy trước. File nhị phân không cat thẳng được qua text.
+        # copy figure.png (if the code draws one) back to the host workdir via base64 — the jail is
+        # about to be deleted so we must fetch it first. Binary files cannot be cat'd as text.
         try:
             _, b64, _ = run(["wsl", "-u", "root", "base64", "-w0",
                              f"{stage}/figure.png"], 30)
@@ -416,17 +417,17 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
                 (workdir / "figure.png").write_bytes(raw)
         except Exception:
             pass
-        run(["wsl", "-u", "root", "rm", "-rf", stage], 30)   # dọn jail sau chạy
-        # exit của cả chuỗi = exit của `timeout`: 0 = xong, 124 = hết giờ, còn
-        # lại là exit code của chính script python. wsl.exe truyền nguyên số này.
+        run(["wsl", "-u", "root", "rm", "-rf", stage], 30)   # clean up the jail after the run
+        # the exit of the whole chain = the exit of `timeout`: 0 = done, 124 = out of time, the
+        # rest are the exit codes of the python script itself. wsl.exe passes this number through unchanged.
         timed_out = (c == 124)
         return SandboxResult(ok=(c == 0), backend="wsl", exit=c,
                              seconds=round(time.time() - t0, 2), stdout=out[-20000:],
                              timed_out=timed_out,
-                             note="WSL: cắt mạng (unshare -n) + hạ quyền (setpriv)")
+                             note="WSL: network cut (unshare -n) + privileges dropped (setpriv)")
     except Exception as e:  # noqa: BLE001
         return SandboxResult(ok=False, backend="wsl", seconds=round(time.time() - t0, 2),
-                             note=f"lỗi tầng WSL: {e}")
+                             note=f"WSL tier error: {e}")
 
 
 def _run_docker(code: str, workdir: Path, timeout_s: int, run, t0: float) -> SandboxResult:

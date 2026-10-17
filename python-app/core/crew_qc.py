@@ -1,7 +1,7 @@
-"""QC tất định cho `08_report.md`. 0 request, chỉ stdlib.
+"""Deterministic QC for `08_report.md`. 0 requests, stdlib only.
 
-Bất biến quan trọng nhất: **KHÔNG BAO GIỜ báo động giả**. Một bộ quét báo động
-giá làm người dùng bỏ dụng ngay, nên mọi quy tắc đều kèm phép loại trừ.
+Most important invariant: **NEVER raise false alarms**. A scanner that cries wolf
+makes users drop the tool immediately, so every rule ships with an exclusion.
 
 Xem spec: docs/superpowers/specs/2026-10-15-qc-polish-report-design.md
 """
@@ -11,7 +11,7 @@ import re
 import difflib
 from pathlib import Path
 
-# 8 loại lỗi. `severity` luôn ∈ {high, medium, low}.
+# 8 issue kinds. `severity` is always in {high, medium, low}.
 KINDS = frozenset({
     "terminology", "unit", "precision", "claim_drift",
     "citation", "spelling", "formatting", "ref_mismatch",
@@ -19,10 +19,10 @@ KINDS = frozenset({
 
 _SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 
-# Số + đơn vị đứng ngay sau, ví dụ "15%" / "15.0 %" / "5 μg".
+# Number + unit immediately after, e.g. "15%" / "15.0 %" / "5 ug".
 _NUM_UNIT = re.compile(r"(\d+(?:[.,]\d+)?)\s*([a-zA-Zµμ°%‰]*)")
 
-# Đơn vị hay bị viết nhiều kiểu. Giá trị là dạng ĐÚNG.
+# Units often written several ways. Value = the CORRECT form.
 _UNIT_CANON = {
     "ug": "μg", "µg": "μg", "μg": "μg",
     "mg": "mg", "kg": "kg", "g": "g",
@@ -31,23 +31,23 @@ _UNIT_CANON = {
     "cm": "cm", "mm": "mm", "km": "km", "m": "m",
 }
 
-# Nhóm đồng nghĩa: chỉ phủ miền công nghệ-AI/ML, đúng chủ đề app.
+# Synonym groups: technology/AI-ML domain only, matching the app topic.
 _TERMS = [
-    {"AI", "trí tuệ nhân tạo"},
-    {"CNN", "mạng tích chập"},
-    {"RNN", "mạng hồi quy"},
-    {"NLP", "xử lý ngôn ngữ tự nhiên"},
-    {"LLM", "mô hình ngôn ngữ lớn"},
-    {"ML", "học máy"},
-    {"DL", "học sâu"},
-    {"GPU", "bộ xử lý đồ hoạ"},
-    {"CPU", "bộ xử lý trung tâm"},
-    {"API", "giao diện lập trình ứng dụng"},
-    {"DB", "cơ sở dữ liệu"},
-    {"UI", "giao diện người dùng"},
-    {"TTFT", "độ trễ token đầu tiên"},
-    {"batch", "lô"},
-    {"checkpoint", "điểm kiểm tra"},
+    {"AI", "artificial intelligence"},
+    {"CNN", "convolutional neural network"},
+    {"RNN", "recurrent neural network"},
+    {"NLP", "natural language processing"},
+    {"LLM", "large language model"},
+    {"ML", "machine learning"},
+    {"DL", "deep learning"},
+    {"GPU", "graphics processing unit"},
+    {"CPU", "central processing unit"},
+    {"API", "application programming interface"},
+    {"DB", "database"},
+    {"UI", "user interface"},
+    {"TTFT", "time to first token"},
+    {"batch", "mini-batch"},
+    {"checkpoint", "save point"},
 ]
 
 
@@ -63,7 +63,7 @@ def _is_table_row(line: str) -> bool:
 
 
 def _num_key(raw: str) -> tuple:
-    """(15.0, '%') cho cả '15%' và '15.0%' — đó là lý do chúng phải gộp."""
+    """(15.0, '%') for both '15%' and '15.0%' — that is why they must be grouped."""
     s = raw.replace(",", ".")
     try:
         val = float(s)
@@ -73,17 +73,17 @@ def _num_key(raw: str) -> tuple:
 
 
 def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
-    """Gộp `precision` + `unit` + `terminology`.
+    """Merge `precision` + `unit` + `terminology`.
 
-    Bỏ qua dòng bảng (bắt đầu bằng `|`) — số nhiều chữ số trong bảng là chủ
-    đích, báo ở đó là báo động giả.
+    Skip table rows (starting with `|`) — multi-digit numbers in tables are intentional;
+    flagging them is a false alarm.
     """
     ban = set(jargon or ())
     lines = (text or "").split("\n")
     out: list[dict] = []
 
     # ---- precision + unit -------------------------------------------------
-    # key = (giá trị, đơn vị chuẩn) -> {cách viết: (line, col)}
+    # key = (value, canonical unit) -> {spelling: (line, col)}
     groups: dict[tuple, dict[str, tuple]] = {}
     for ln_no, line in enumerate(lines, 1):
         if _is_table_row(line):
@@ -92,8 +92,8 @@ def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
             raw_num, raw_unit = m.group(1), m.group(2)
             if not raw_unit:
                 continue
-            # Miễn cảnh báo ở MỨC TOKEN: jargon có thể liệt kê "ug" (đơn vị),
-            # "15.0%" (cả cụm) hoặc "15.0" (số) — phải khớp cả ba.
+            # Exempt at TOKEN level: jargon may list "ug" (unit),
+            # "15.0%" (whole phrase) or "15.0" (number) — all three must match.
             if (m.group(0) in ban or raw_num in ban or raw_unit in ban
                     or raw_unit.lower() in ban):
                 continue
@@ -102,28 +102,28 @@ def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
             groups.setdefault(key, {}).setdefault(m.group(0), (ln_no, m.start() + 1))
 
     for (val, unit), variants in groups.items():
-        # 1 cách viết = đã thống nhất. Chỉ báo khi CÓ MẤT HAI cách viết khác nhau.
+        # 1 spelling = consistent. Only flag when there are at least TWO different spellings.
         if len(variants) < 2:
             continue
         lit = sorted(variants)
         parts = [m for m in (_NUM_UNIT.fullmatch(x) for x in lit) if m]
-        # `ug` vs `μg` → đơn vị GỐC khác (dù chuẩn hoá về cùng) → lỗi đơn vị.
-        # `15` vs `15.0` → đơn vị gốc giống → lỗi độ chính xác số.
+        # `ug` vs `μg` → different ORIGINAL unit (though normalized the same) → unit issue.
+        # `15` vs `15.0` → same original unit → numeric precision issue.
         raw_units = {(m.group(2) or "") for m in parts}
         kind = "unit" if len(raw_units) > 1 else "precision"
-        message = ("Đơn vị viết không thống nhất cho cùng đại lượng"
+        message = ("Inconsistent unit spelling for the same quantity"
                    if kind == "unit" else
-                   "Độ chính xác số không thống nhất cho cùng đại lượng")
-        hint = ("chọn một dạng '%s' cho toàn bài" % unit if kind == "unit"
-                else "chọn một dạng số cho toàn bài")
+                   "Inconsistent numeric precision for the same quantity")
+        hint = ("pick one form '%s' for the whole report" % unit if kind == "unit"
+                else "pick one number format for the whole report")
         for text_form, (ln_no, col) in sorted(variants.items(), key=lambda kv: kv[1]):
             out.append(_mk(ln_no, col, kind, text_form, message,
                            severity="low", fix_hint=hint))
 
     # ---- terminology ------------------------------------------------------
     for grp in _TERMS:
-        # Convention học thuật: viết tắt lần đầu "mô hình ngôn ngữ lớn (LLM)".
-        # Báo ở đây là báo động giả — đúng thứ làm người dùng bỏ tool.
+        # Academic convention: spell out on first use "large language model (LLM)".
+        # Flagging here is a false alarm — exactly what makes users drop the tool.
         caps = [t for t in grp if t.isascii() and t.isupper()]
         if len(caps) == 1:
             full = next((t for t in grp if t is not caps[0]), "")
@@ -138,9 +138,9 @@ def scan_numbers(text: str, jargon: set[str] | None = None) -> list[dict]:
         ln_no, col = _locate(text, first)
         out.append(_mk(
             ln_no, col, "terminology", " / ".join(present),
-            "Cùng một khái niệm dùng nhiều cách viết: %s" % ", ".join(present),
+            "Same concept written several ways: %s" % ", ".join(present),
             severity="low",
-            fix_hint="chọn một dạng duy nhất, ví dụ '%s'" % first))
+            fix_hint="pick a single form, e.g. '%s'" % first))
     return out
 
 
@@ -149,13 +149,13 @@ def _tok_re(token: str):
 
 
 def _has_token(text: str, token: str) -> bool:
-    """Có token như một TỪ RIÊNG, không phải chuỗi con.
+    """Token present as a WHOLE WORD, not a substring.
 
-    'AI' phải khớp 'AI và ...' nhưng KHÔNG khớp 'AIR' hay 'MAIN'.
+    'AI' must match 'AI and ...' but NOT 'AIR' or 'MAIN'.
 
-    Cho phép CHỮ ĐẦU viết hoa khi đứng đầu câu — "Mô hình ngôn ngữ lớn" phải
-    khớp từ điển "mô hình ngôn ngữ lớn". Chỉ đổi chữ đầu, không đổi cả từ:
-    bỏ qua luật này thì toàn bộ thuật ngữ tiếng Việt ở đầu câu đều bị bỏ sót.
+    Allow the first letter to be capitalized at sentence start — "Large language model" must
+    match the dictionary entry "large language model". Only change the first letter, not the whole word:
+    skipping this rule misses every capitalized term at sentence start.
     """
     if _tok_re(token).search(text or ""):
         return True
@@ -175,30 +175,30 @@ def _locate(text: str, token: str) -> tuple[int, int]:
 
 
 def body_only(text: str) -> str:
-    """Cắt bỏ mục Tài liệu/Nguồn tham khảo.
+    """Strip the References/Sources section.
 
-    Danh mục tham khảo là danh sách tiêu đề paper, không phải văn xuôi — so
-    câu ở đó ra những cặp gần trùng rất giống nhau và báo động giả. `crew
-    .coverage_gaps` cắt theo đúng luật này; QC phải cắt giống hệt, nếu
-    không hai bộ quét sẽ bất đồng về cùng một câu."""
+    The reference list is a list of paper titles, not prose — comparing
+    sentences there yields near-duplicate pairs and false alarms. `crew
+    .coverage_gaps` cuts by exactly this rule; QC must cut identically, otherwise
+    the two scanners disagree about the same sentence."""
     lines = (text or "").split("\n")
     cut = len(lines)
     for i, ln in enumerate(lines):
-        if ln.startswith("## ") and "tham khảo" in ln.lower():
+        if ln.startswith("## ") and "references" in ln.lower():
             cut = i
             break
     return "\n".join(lines[:cut])
 
 
 def scan_claim_drift(text: str) -> list[dict]:
-    """Hai câu gần trùng nhau nhưng kết luận lệch (cao/thap, tăng/giảm...).
+    """Two near-duplicate sentences with diverging conclusions (high/low, up/down...).
 
-    Chỉ xét câu ≥6 từ. Ngưỡng hẹp 0.75–0.92 để tránh bắt nhầm hai câu thật sự
-    khác nhau; câu trùng lặp hoàn toàn (ratio ≥0.95) là lặp ý, không phải lỗi.
+    Only sentences with >=6 words. Narrow 0.75-0.92 threshold to avoid flagging two genuinely
+    different sentences; fully duplicated sentences (ratio >=0.95) are repetition, not an error.
     """
     out: list[dict] = []
-    # Phải giữ số DÒNG thật của từng câu: Task 4 dựng block quanh finding này,
-    # trả (1,1) nghĩa là ghép nhầm đoạn.
+    # Must keep the real LINE number of each sentence: Task 4 builds blocks around this finding,
+    # returning (1,1) means patching the wrong block.
     sents: list[tuple[str, int]] = []
     for ln_no, line in enumerate(body_only(text).split("\n"), 1):
         for s in re.split(r"(?<=[.!?])\s+", line):
@@ -215,20 +215,20 @@ def scan_claim_drift(text: str) -> list[dict]:
                     wb[-1].lower().strip(".,!?:;"):
                 continue
             out.append(_mk(lb, 1, "claim_drift", a,
-                           "Hai câu gần trùng nhau nhưng kết luận lệch nhau",
+                           "Two near-duplicate sentences with diverging conclusions",
                            severity="medium",
-                           fix_hint="thống nhất kết luận: '%s' hay '%s'"
+                           fix_hint="unify the conclusion: '%s' or '%s'"
                                     % (wa[-1], wb[-1])))
             break
     return out
 
 
 def signature(findings: list[dict]) -> str:
-    """Chữ ký phục vụ phát hiện KHÔNG HỘI TỤ.
+    """Signature for NON-CONVERGENCE detection.
 
-    Cố tình BỎ `line`/`col`: polish luôn làm dịch dòng, nên giữ số dòng thì
-    hai vòng lặp khác nhau luôn ra chữ ký khác nhau và vòng lặp không bao giờ
-    dừng được."""
+    Deliberately DROP `line`/`col`: polish shifts lines, so keeping line numbers means
+    two different rounds always produce different signatures and the loop never
+    stops."""
     return json.dumps(sorted({(f.get("kind", ""), f.get("message", ""))
                               for f in (findings or [])}), ensure_ascii=False)
 
@@ -240,13 +240,13 @@ def _sort(findings: list[dict]) -> list[dict]:
 
 
 def severity_weight(findings: list[dict]) -> int:
-    """Đếm lỗi đủ nặng để bào một vòng LLM. Lỗi `low` thì không."""
+    """Count issues severe enough to justify an LLM round. `low` ones do not count."""
     return sum(1 for f in (findings or []) if f.get("severity") in ("high", "medium"))
 
 
 # ---------------- spelling ----------------
-# CHỈ so dấu và chỉ lỗi SAI CHỮ (thiếu/thêm phụ âm), không chứa biến thể chấp
-# nhận được — báo "văn hoá" là "văn hóa" chỉ là gây nhiễu. Bảng nằm sẵn trong
+# Diacritics only, real misspellings (missing/extra consonants); no accepted variants
+# — flagging "văn hoá" vs "văn hóa" is just noise. Table kept for Vietnamese input.
 # file, 0 request.
 _SPELL: dict[str, str] = {
     "hiệu sất": "hiệu suất",
@@ -264,12 +264,12 @@ _TABLE_SEP = re.compile(r"^\s*\|[\s:|-]+\|\s*$")
 
 def scan_text(text: str, jargon: set[str] | None = None,
               base_dir: Path | None = None) -> list[dict]:
-    """`spelling` + `formatting`. Chỉ soi PHẦN THÂN — mục tham khảo không phải
-    văn xuôi (xem `body_only`).
+    """`spelling` + `formatting`. Body only — the references section is not
+    prose (see `body_only`).
 
-    `base_dir` là thư mục chứa file ảnh của báo cáo (thường là run dir). Mặc
-    định lấy cwd — sai với báo cáo chạy từ chỗ khác nên `run_polish` phải truyền
-    `base_dir` vào."""
+    `base_dir` is the folder holding the report images (usually the run dir). By
+    default it uses cwd — wrong for reports produced elsewhere, so `run_polish` must pass
+    `base_dir` in."""
     ban = set(jargon or ())
     lines = body_only(text).split("\n")
     out: list[dict] = []
@@ -282,10 +282,10 @@ def scan_text(text: str, jargon: set[str] | None = None,
             m = _tok_re(wrong).search(line)
             if m:
                 out.append(_mk(ln_no, m.start() + 1, "spelling", m.group(0),
-                               "Viết sai: %s" % right, severity="low",
-                               fix_hint="đổi '%s' thành '%s'" % (wrong, right)))
+                               "Misspelled: %s" % right, severity="low",
+                               fix_hint="change '%s' to '%s'" % (wrong, right)))
 
-    # ---- formatting: heading nhảy bậc ----
+    # ---- formatting: heading level skip ----
     prev_lvl = 0
     for ln_no, line in enumerate(lines, 1):
         m = _HEADING.match(line)
@@ -294,19 +294,19 @@ def scan_text(text: str, jargon: set[str] | None = None,
         lvl = len(m.group(1))
         if prev_lvl and lvl > prev_lvl + 1:
             out.append(_mk(ln_no, 1, "formatting", line[:60],
-                           "Tiêu đề nhảy bậc: h%d → h%d" % (prev_lvl, lvl),
+                           "Heading level skip: h%d -> h%d" % (prev_lvl, lvl),
                            severity="medium",
-                           fix_hint="thêm bậc tiêu đề còn thiếu giữa h%d và h%d"
+                           fix_hint="add the missing heading level between h%d and h%d"
                                     % (prev_lvl, lvl)))
         prev_lvl = lvl
 
-    # ---- formatting: $ không đóng ----
+    # ---- formatting: unclosed $ ----
     if "\n".join(lines).count("$") % 2:
         out.append(_mk(1, 1, "formatting", "$",
-                       "Công thức $...$ không đóng số dấu $",
-                       severity="medium", fix_hint="đóng/thêm dấu $ còn thiếu"))
+                       "Math $...$ has an odd number of $ signs",
+                       severity="medium", fix_hint="close/add the missing $ sign"))
 
-    # ---- formatting: ảnh trỏ file không tồn tại ----
+    # ---- formatting: image points to missing file ----
     root = Path(base_dir) if base_dir else Path.cwd()
     for ln_no, line in enumerate(lines, 1):
         for m in _IMAGE.finditer(line):
@@ -315,9 +315,9 @@ def scan_text(text: str, jargon: set[str] | None = None,
                 continue
             if not (root / src).exists():
                 out.append(_mk(ln_no, 1, "formatting", m.group(0),
-                               "Ảnh trỏ file không tồn tại: %s" % src,
+                               "Image points to missing file: %s" % src,
                                severity="high",
-                               fix_hint="tạo file ảnh hoặc bỏ dòng ảnh"))
+                               fix_hint="create the image file or drop the image line"))
 
     out.extend(_scan_tables(lines))
     return _sort(out)
@@ -336,29 +336,29 @@ def _scan_tables(lines: list[str]) -> list[dict]:
             cells = len(lines[i].strip().strip("|").split("|"))
             if cells != ncol:
                 out.append(_mk(i + 1, 1, "formatting", lines[i].strip()[:60],
-                               "Bảng lệch số cột: dòng có %d cột, tiêu đề có %d"
+                               "Table column mismatch: row has %d columns, header has %d"
                                % (cells, ncol), severity="medium",
-                               fix_hint="thêm/bớt ô cho khớp %d cột" % ncol))
+                               fix_hint="add/remove cells to match %d columns" % ncol))
             i += 1
     return out
 
 
 def scan_citation(text: str, papers: list[dict]) -> list[dict]:
-    """Trích dẫn vượt danh mục = bịa. Dùng lại `crew.coverage_gaps` — cùng luật
-    với pipeline cũ, để hai bộ kiểm không bất đồng về cùng một câu."""
+    """Citation beyond the catalogue = fabrication. Reuses `crew.coverage_gaps` — same rule
+    as the old pipeline, so the two checkers agree about the same sentence."""
     from .crew import coverage_gaps
     cov = coverage_gaps(text or "", papers or [])
     return [_mk(1, 1, "citation", "[%d]" % n,
-                "Trích dẫn [%d] vượt quá danh mục (%d tài liệu) — đây là trích "
-                "dẫn BỊA" % (n, len(papers or [])), severity="high",
-                fix_hint="xoá [n] hoặc thêm tài liệu tương ứng")
+                "Citation [%d] is beyond the catalogue (%d references) — this is a "
+                "FABRICATED citation" % (n, len(papers or [])), severity="high",
+                fix_hint="remove [n] or add the corresponding reference")
             for n in (cov.get("bad") or [])]
 
 
 def scan(text: str, papers: list[dict] | None = None,
          jargon: set[str] | None = None,
          base_dir: Path | None = None) -> list[dict]:
-    """Entry point duy nhất: gộp mọi bộ quét, xếp theo mức nghiêm trọng."""
+    """Single entry point: merge all scanners, sort by severity."""
     out = scan_numbers(text, jargon)
     out += scan_claim_drift(text)
     out += scan_text(text, jargon, base_dir)

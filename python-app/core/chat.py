@@ -1,18 +1,18 @@
-"""Lớp chat thuần logic (không Qt): biến text AI tích lũy thành các khối để hiển thị.
+"""Pure-logic chat layer (no Qt): turns accumulated AI text into display blocks.
 
-Vấn đề đang giải: bản cũ vẽ lại cả nhãn mỗi ~90ms nên AI "in từng chữ", đọc rất
-khó chịu. Cách ở đây: **chỉ chốt những gì đã hoàn chỉnh rồi hiện nguyên khối, một
-lần** — không sửa lại nội dung đã hiện (append-only), nên vừa mượt vừa không bao
-giờ nhảy layout giữa chừng.
+The problem being solved: the old version redrew the whole label every ~90ms so the AI
+"typed letter by letter", which was very hard to read. The approach here: **only finalize
+what is already complete and show it as a whole block, once** — never revise already
+displayed content (append-only), so it is both smooth and never jumps layout midway.
 
-Một khối chỉ được chốt khi:
-  1. nó đóng bằng dấu xuống dòng trống / khối mới (đoạn văn, trích dẫn, code), hoặc
-  2. dòng đó KHÔNG còn dấu markdown mở dấu (`md.open_markup`), và
-  3. đã im lặng `quiet_after` giây (model đang chậm / dừng giữa chừng).
+A block is only finalized when:
+  1. it closes with a blank line / a new block (paragraph, quote, code), or
+  2. the line no longer has an open markdown mark (`md.open_markup`), and
+  3. `quiet_after` seconds of silence have passed (the model is slow / paused midway).
 
-Điểm mấu chốt của (2): dòng `**Bối cảnh:**` chưa có chữ sau dấu `**` thì chưa đem ra
-hiển thị — chờ chunk sau đóng nốt. Nhờ vậy người đọc không bao giờ thấy `**` lơ lửng
-hay ` ``` ` mở dang mà mọi đoạn sau bị nuốt mất.
+The crux of (2): a line `**Background:**` with no text after the `**` is not shown yet —
+wait for the next chunk to close it. That way the reader never sees dangling `**`
+or an open ` ``` ` swallowing every following segment.
 """
 from __future__ import annotations
 
@@ -21,13 +21,13 @@ from dataclasses import dataclass, field
 
 from . import md
 
-QUIET_AFTER = 0.55     # giây không có ký tự mới → chốt bớt phần đang mở
-CODE_MIN_LINES = 3     # code dài hơn thế thì cũng chốt (người đọc chờ đủ lâu rồi)
+QUIET_AFTER = 0.55     # seconds with no new characters → finalize the open part
+CODE_MIN_LINES = 3     # code longer than that gets finalized too (the reader has waited long enough)
 
 
 @dataclass
 class Block:
-    """Một khối hiển thị: heading / đoạn / gạch đầu dòng / số / trích dẫn / code / kẻ ngang."""
+    """One display block: heading / paragraph / bullet / number / quote / code / horizontal rule."""
     kind: str
     text: str
     level: int = 0
@@ -44,33 +44,33 @@ class _Open:
 
 
 class BlockStream:
-    """Ăn text tích lũy, nhả khối đã chốt. Dùng cho cả streaming lẫn dựng lại
-    một câu trả lời cũ (xem `blocks_of`)."""
+    """Eats accumulated text, emits finalized blocks. Used for both streaming and
+    rebuilding an old answer (see `blocks_of`)."""
 
     def __init__(self, quiet_after: float = QUIET_AFTER):
         self.quiet_after = quiet_after
-        self._seen = ""      # toàn bộ text đã nhận (để chỉ xử lý phần mới)
-        self._buf = ""       # phần sau xuống dòng cuối cùng (dòng đang viết dở)
+        self._seen = ""      # all text received so far (so only the new part is processed)
+        self._buf = ""       # everything after the last newline (the half-written line)
         self._open = _Open()
         self._last_new = time.monotonic()
-        self.count = 0       # số khối đã chốt (đo)
+        self.count = 0       # number of finalized blocks (measured)
 
     # ---------- API ----------
     def feed(self, text: str, now: float | None = None) -> list[Block]:
-        """`text` là TOÀN BỘ nội dung AI đã trả về (không phải phần mới)."""
+        """`text` is the ENTIRE content the AI has returned (not just the new part)."""
         now = time.monotonic() if now is None else now
         if text != self._seen:
             if text.startswith(self._seen):
                 self._buf += text[len(self._seen):]
             else:
-                self._buf = text          # lệch chuỗi (đổi luồng) → lấy lại từ đầu
+                self._buf = text          # stream diverged (stream switched) → restart from the beginning
                 self._seen = ""
             self._seen = text
             self._last_new = now
         out = self._drain()
-        # Nhịp của UI gọi feed() lặp lại với cùng text khi AI đang im lặng — đó
-        # chính là lúc cần chốt bớt đoạn đang mở, nên phần này phải nằm NGOÀI
-        # nhánh "text không đổi" (trước đây bị return sớm → không bao giờ chốt).
+        # The UI's render loop calls feed() again with the same text while the AI is silent — that
+        # is exactly when the open segment should be finalized, so this part must sit OUTSIDE
+        # the "text unchanged" branch (it previously returned early → never finalized).
         if self._open.kind != "none" and now - self._last_new >= self.quiet_after:
             out += self._release()
         if out:
@@ -78,7 +78,7 @@ class BlockStream:
         return out
 
     def flush(self) -> list[Block]:
-        """Stream kết thúc → chốt nốt phần còn lại (dấu thừa sẽ bị bỏ khi render)."""
+        """Stream ended → finalize the remainder (stray marks are dropped when rendering)."""
         out: list[Block] = []
         if self._buf.strip():
             out += self._line(self._buf)
@@ -89,13 +89,13 @@ class BlockStream:
         return out
 
     def pending(self) -> str:
-        """Phần chưa chốt (để hiện trạng thái 'đang viết')."""
+        """The unfinalized part (to show the 'writing…' status)."""
         return "\n".join(self._open.lines + ([self._buf] if self._buf.strip() else []))
 
     def is_idle(self) -> bool:
         return self._open.kind == "none" and not self._buf.strip()
 
-    # ---------- nội bộ ----------
+    # ---------- internal ----------
     def _drain(self) -> list[Block]:
         out: list[Block] = []
         if "\n" not in self._buf:
@@ -131,7 +131,7 @@ class BlockStream:
                                          indent=p["indent"], num=p.get("num", 1))]
         if kind == "quote":
             return self._close() + [Block("quote", p["text"])]
-        # đoạn văn: gom các dòng liên tiếp, chờ dấu kết thúc mới chốt
+        # paragraph: gather consecutive lines, wait for the closing mark to finalize
         if o.kind == "para":
             o.lines.append(p["text"])
         else:
@@ -140,15 +140,15 @@ class BlockStream:
         return []
 
     def _release(self) -> list[Block]:
-        """Chốt bớt khi im lặng đã đủ lâu — nhưng KHÔNG cắt giữa dấu markdown mở."""
+        """Finalize after enough silence — but never cut in the middle of an open markdown mark."""
         o = self._open
         if o.kind in ("para", "quote"):
             joined = "\n".join(o.lines)
             if md.open_markup(joined):
-                return []                      # đang dang dấu → chờ thêm
+                return []                      # marks still open → wait more
             return self._close()
         if o.kind == "code" and len(o.lines) >= CODE_MIN_LINES:
-            return self._close()               # code chưa đóng fence, vẫn hiện được
+            return self._close()               # code fence not closed yet, still showable
         return []
 
     def _close(self) -> list[Block]:
@@ -159,9 +159,9 @@ class BlockStream:
             return []
         if kind == "code":
             if lines and md.is_fence(lines[0]):
-                lines = lines[1:]                      # bỏ dòng mở fence
+                lines = lines[1:]                      # drop the opening fence line
             if lines and md.is_fence(lines[-1]):
-                lines = lines[:-1]                    # bỏ dòng đóng fence
+                lines = lines[:-1]                    # drop the closing fence line
             lines = [l for l in lines if l.strip()]
             return [Block("code", "\n".join(lines), lang=lang)] if lines else []
         text = "\n".join(lines).strip()
@@ -169,13 +169,13 @@ class BlockStream:
 
 
 def blocks_of(text: str) -> list[Block]:
-    """Dựng lại toàn bộ khối từ một câu trả lời đã hoàn chỉnh (mở lại lịch sử)."""
+    """Rebuild all blocks from one complete answer (reopening history)."""
     s = BlockStream(quiet_after=0)
     return s.feed(text or "") + s.flush()
 
 
 def visible_text(blocks) -> str:
-    """Ghép lại phần chữ của các khối (test: phải khớp text gốc đã sạch dấu)."""
+    """Reassemble the text of the blocks (test: must match the original text with marks stripped)."""
     out = []
     for b in blocks:
         if b.kind == "hr":

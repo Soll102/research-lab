@@ -1,25 +1,25 @@
-"""Quản lý hạn mức request của OpenRouter (free tier) cho app + crew.
+"""Manage OpenRouter (free tier) request quota for the app + crew.
 
-Vì sao cần lớp này: quota model `:free` là **20 request/phút** và **1000
-request/ngày UTC** (tier 1000 chỉ mở khi đã mua ≥ $10 credit — người dùng đã ở
-tier này, xác minh qua `GET /api/v1/key`). Một lần chạy crew dài có thể vượt
-1000 mà không có cảm giác gì; vượt là mất trọn ngày, và quota **reset 0h UTC
-(7h sáng giờ Việt Nam)**. Các việc lớp này làm:
+Why this layer is needed: the quota for `:free` models is **20 requests/min** and
+**1000 requests/UTC day** (the 1000 tier only opens after buying ≥ $10 credit —
+the user is already on this tier, verified via `GET /api/v1/key`). One long crew
+run can exceed 1000 without any warning; exceeding it costs the whole day, and the
+quota **resets at 00:00 UTC (7 AM Vietnam time)**. What this layer does:
 
-1. **Đếm cục bộ, lưu xuống store.json** theo ngày UTC → mở lại app không bị
-   đếm lại từ 0.
-2. **Đối chiếu số thật** từ `GET /api/v1/key` (`free_model_daily_requests`) và
-   lấy giá trị **lớn hơn** trong hai nguồn — vì key có thể đã dùng ở chỗ khác
-   (Postman, script, app khác) mà app này không thấy.
-3. **Chia quota**: crew chỉ được dùng phần dành riêng, phần còn lại giữ lại cho
-   chat thường, để người dùng không bị "hết quota giữa lúc đang hỏi bài".
-4. **Tự chờ** khi vượt giới hạn/phút (thay vì đâm 429 rồi mất request), và **dừng
-   hẳn** khi hết quota ngày.
-5. **Thống kê theo model / chặng / loại việc** để biết request nào đắt nhất.
+1. **Count locally, save to store.json** per UTC day → restarting the app does
+   not recount from 0.
+2. **Cross-check the real number** from `GET /api/v1/key` (`free_model_daily_requests`)
+   and take the **larger** of the two sources — because the key may already be used
+   elsewhere (Postman, script, another app) that this app cannot see.
+3. **Split the quota**: the crew only gets its reserved share, the rest is kept
+   for regular chat, so the user is never caught "out of quota mid-question".
+4. **Auto-wait** when exceeding the per-minute limit (instead of hitting 429 and
+   losing a request), and **stop entirely** when the day quota is gone.
+5. **Stats by model / stage / job type** to see which request costs the most.
 
-Không tính vào quota: các API tra paper (arXiv, Semantic Scholar, OpenAlex, HF
-Daily) — chúng không phải request suy luận. Đây là lý do chặng "tìm paper"
-gần như miễn phí.
+Not counted against quota: the paper lookup APIs (arXiv, Semantic Scholar,
+OpenAlex, HF Daily) — they are not reasoning requests. This is why the "find
+papers" stage is almost free.
 """
 from __future__ import annotations
 
@@ -33,10 +33,10 @@ from typing import Callable
 
 from . import config, storage
 
-# --- giới hạn của OpenRouter (xem https://openrouter.ai/docs/api-reference/limits) ---
-FREE_RPM = 20              # request/phút cho model :free
-FREE_RPD = 1000            # request/ngày UTC cho model :free
-# Chừa 2 request/phút và 60 request/ngày cho chat thường + việc bất thường.
+# --- OpenRouter limits (see https://openrouter.ai/docs/api-reference/limits) ---
+FREE_RPM = 20              # requests/min for :free models
+FREE_RPD = 1000            # requests/UTC day for :free models
+# Reserve 2 requests/min and 60 requests/day for regular chat + unusual work.
 RPM_MARGIN = 2
 DEFAULT_CHAT_RESERVE = 60
 QUOTA_ENDPOINT = "https://openrouter.ai/api/v1/key"
@@ -46,9 +46,9 @@ QUOTA_ENDPOINT = "https://openrouter.ai/api/v1/key"
 
 @dataclass(frozen=True)
 class ModelInfo:
-    """Thông số của 1 model. Rất quan trọng: context/output tối đa khác nhau rất
-    xa (8192 token với lfm-2.5 so với 460800 với dots-3-note) — gửi quá thì
-    provider cắt hoặc báo lỗi, mà request đó vẫn bị trừ quota."""
+    """Specs of one model. Very important: maximum context/output vary widely
+    (8192 tokens for lfm-2.5 vs 460800 for dots-3-note) — sending more, the
+    provider truncates or errors, and that request still costs quota."""
     id: str
     name: str
     context: int
@@ -57,185 +57,200 @@ class ModelInfo:
     note: str = ""
 
 
-# Catalog model :free — thông số lấy từ GET /api/v1/models và ĐÃ THỬ GỌI THẬT.
+# Catalog of :free models — specs taken from GET /api/v1/models and ACTUALLY TESTED.
 #
-# Bị loại, ghi lại để không thêm nhầm:
-# - `thinkingmachines/inkling:free` (và inkling-small): tồn tại, thông số đẹp
-#   (ctx 1M, nhận audio) nhưng OpenRouter trả 403 cho mọi lời gọi thường —
+# Excluded, recorded here so they are not added by mistake:
+# - `thinkingmachines/inkling:free` (and inkling-small): exists, nice specs
+#   (ctx 1M, accepts audio) but OpenRouter returns 403 for every ordinary call —
 #   "only available on agentic harnesses… plug it into a coding agent or
-#   productivity app". Chỉ dùng được nếu app nằm trong danh sách harness của họ.
-# - Dòng `nvidia/nemotron-3-*:free`: bị loại theo yêu cầu của người dùng — dữ liệu
-#   huấn luyện cũ, code và suy luận yếu hơn các lựa chọn còn lại.
-# - `z-ai/glm-5.2:free`: CHẾT ngày 2026-10-07 (không còn trong /models, chỉ còn
-#   bản trả phí) — đã thay bằng gemma/apodex ở mọi vai trò.
+#   productivity app". Only usable if the app is on their harness list.
+# - The `nvidia/nemotron-3-*:free` line: excluded per user request — old training
+#   data, weaker code and reasoning than the remaining choices.
+# - `z-ai/glm-5.2:free`: DIED on 2026-10-07 (no longer in /models, only the paid
+#   version remains) — already replaced with gemma/apodex in every role.
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
     ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
-              vision=True, note="ổn định nhất khi đo thật: tổng hợp, kế hoạch, critic, báo cáo"),
-    # 2026-10-15: `inclusionai/ling-3.1-flash` BỊ GỠ khỏi catalog. Nó không có
-    # bản :free nên đi cổng trả phí; key đã nâng limit $0.5 nên vẫn gọi được —
-    # tức app âm thầm dùng model trả phí trong khi nguyên tắc ghi "chỉ free".
-    # Gỡ theo yêu cầu của người dùng. Hậu quả: 5 vai trò mất slot 1 và phải bù
-    # model free — xem khối ROLE_MODELS.
+              vision=True, note="most stable when tested for real: synthesis, planning, critic, reporting"),
+    # 2026-10-17: `google/gemma-4-26b-a4b-it:free` and `google/gemma-4-31b-it:free`
+    # REMOVED from the catalog per user request — the provider returned 429 twice in a row
+    # on probe, so they failed repeatedly in real runs. Every slot they held is filled with
+    # `nvidia/nemotron-3.5-super-vl:free` (vision-language, 256k ctx).
+    # 2026-10-15: `inclusionai/ling-3.1-flash` REMOVED from the catalog. It has no
+    # :free variant so it goes through the paid gate; the key raised its limit to $0.5 so it
+    # still works — meaning the app silently used a paid model while the principle
+    # says "free only". Removed per user request. Consequence: 5 roles lost slot 1 and
+    # must be filled with free models — see the ROLE_MODELS block.
     ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
-              note="chuyên viết/sửa code"),
+              note="specialized in writing/fixing code"),
     ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
-              note="dự phòng cho vai trò code"),
+              note="backup for code roles"),
     ModelInfo("poolside/laguna-xs-2.1:free", "Laguna XS 2.1 (Poolside)", 262_144, 32_768,
-              note="coding agent 33B-A3B mới (2026-10) — dự phòng code, chưa đo riêng"),
+              note="new coding agent 33B-A3B (2026-10) — code backup, not separately measured"),
     ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
-              note="rẻ nhất nhưng CHỈ trả 8k token — không viết report dài"),
-    ModelInfo("inclusionai/ling-3.0-flash-sante:free", "Ling 3.0 Flash", 262_144, 32_768,
-              note="dự phòng đa năng"),
-    ModelInfo("apodex/apodex-1.1-mini:free", "Apodex 1.1 Mini", 262_144, 235_929,
-              note="reasoning-first, chuyên research/dự báo (2026-10); output tới "
-                   "235k — hợp vai trò viết dài, chưa đo riêng"),
-    ModelInfo("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B MoE", 262_144, 32_768,
-              note="Google MoE đa năng (2026-10), chưa đo riêng"),
-    ModelInfo("google/gemma-4-31b-it:free", "Gemma 4 31B", 262_144, 32_768,
-              vision=True, note="Google dense đa năng + multimodal (2026-10), chưa đo riêng"),
-    # 2026-10-15 — NGUỒI DÙNG yêu cầu thêm NGUYÊN văn, đảo lại quyết định cũ ở
-    # dòng 67-68 (trước đây loại cả dòng nemotron-3 với lý do "dữ liệu cũ").
-    # Chỉ thêm đúng bản ULTRA, KHÔNG mở lại cả dòng: nano/super vẫn để ngoài.
-    # ctx/out đọc thật từ GET /api/v1/models (top_provider.max_completion_tokens)
-    # — suy ra bằng `ctx // 8` sẽ ra 32768 và cắt cụt bài dài.
+              note="cheapest but ONLY returns 8k tokens — cannot write long reports"),
+    ModelInfo("xingchen-agi/xing4.0-29b-a4b:free", "Xing 4.0 29B-A4B", 262_144, 235_929,
+              note="MoE generalist (2026-10); 235k output fits long-writing roles. "
+                   "Replaced apodex-1.1-mini, which OpenRouter removed (404, 2026-10-17)"),
+    # 2026-10-17 — THE USER asks to add it VERBATIM, reversing the old decision at
+    # lines 67-68 (which previously excluded the whole nemotron-3 line for "old data"
+    # reasons). Only adding the ULTRA variant, NOT reopening the whole line: nano/super
+    # stay out. ctx/out read from the real GET /api/v1/models (top_provider.max_completion_tokens)
+    # — deriving them as `ctx // 8` gives 32768 and would truncate long pieces.
     ModelInfo("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B",
               1_000_000, 65_536,
-              note="550B-A55B MoE, ctx 1.000.000 — LỚN NHẤT catalog, đọc được báo "
-                   "cáo dài không cắt. MoE thì chậm hơn model đặc. Chưa đo riêng "
-                   "trong app: xếp sau model đã đo thật.")]}
+              note="550B-A55B MoE, ctx 1,000,000 — LARGEST in the catalog, reads long "
+                   "reports without truncating. MoE is slower than dense models. Not separately "
+                   "measured in the app: ranked after models actually measured."),
+    ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
+              262_144, 32_768, vision=True,
+              note="NVIDIA vision-language MoE (2026-10), multimodal — useful for "
+                   "extraction/synthesis roles that may encounter figures or tables.")]}
 
-# Thứ tự ưu tiên theo vai trò. Xếp dựa trên ĐO THẬT, không phải trực giác:
-#   dots-3-note: 7/7 lượt thành công (tổng hợp 2, kế hoạch 1, critic 1, báo cáo 3)
-#     + lượt live forecast 2026-10-07 (manager/extract/evidence/critic/writer/reviewer)
-#   north-mini-code: 4/4 lượt code thành công
-#   apodex-1.1-mini: 3/3 lượt live forecast (tổng hợp, tri thức, ý tưởng) — lên slot 2
-#   laguna-xs-2.1: probe gọi thật OK (dự phòng code)
-#   glm-5.2:free CHẾT 2026-10-07 → thay bằng gemma/apodex (slot dự phòng cuối)
-#   ling-3.1-flash: SỐNG LẠI 2026-10-07 — 403 trước đó là do key limit=0 (id
-#     thiếu :free nên đi cổng trả phí); người dùng nâng limit key lên $0.5 thì probe
-#     OK 2352ms. Về lại slot đầu các vai trò reasoning (vị trí đo cũ), apodex/dots
-#     đã chứng minh live thì giữ slot 2-3.
-#   gemma-4 26B/31B: 429 provider 2 lần liên tiếp (probe) — chưa rõ nhất thời hay
-#     triền miên, chỉ đứng slot 3 (cơ chế thử lại 429 của Crew.ask tự xử lý).
-# Mọi vai trò cần ≥2 lựa chọn, vì model free có lúc quá tải.
+# Priority order per role. Ranked by REAL MEASUREMENT, not intuition:
+#   dots-3-note: 7/7 successful turns (synthesis 2, planning 1, critic 1, reporting 3)
+#     + the live forecast turn on 2026-10-07 (manager/extract/evidence/critic/writer/reviewer)
+#   north-mini-code: 4/4 successful code turns
+#   xing4.0 (replaced apodex 2026-10-17 after OpenRouter 404) — slot 2
+#   laguna-xs-2.1: real probe call OK (code backup)
+#   glm-5.2:free DIED 2026-10-07 → replaced with gemma/apodex (last backup slot)
+#   ling-3.1-flash: BACK ALIVE 2026-10-07 — the earlier 403 was due to key limit=0 (id
+#     missing :free so it went through the paid gate); after the user raised the key
+#     limit to $0.5 the probe passed in 2352ms. Back to slot 1 of reasoning roles
+#     (the old measured position), while apodex/dots proven live keep slots 2-3.
+#   gemma-4 26B/31B: provider 429 twice in a row (probe) — unclear whether transient
+#     or persistent, they only stand in slot 3 (Crew.ask's 429 retry handles it).
+# Every role needs ≥2 choices, since free models are sometimes overloaded.
 ROLE_MODELS: dict[str, list[str]] = {
-    # tra cứu + trích xuất: việc rẻ, chạy nhiều, không cần model mạnh
-    "search": ["liquid/lfm-2.5-2.6b:free", "inclusionai/ling-3.0-flash-sante:free",
-               "google/gemma-4-26b-a4b-it:free"],
-    # Trích xuất: đây là CỔNG CHẤN LƯỢNG của cả lượt chạy — model yếu ở đây thì
-    # giữ nhầm bài lạc đề và cả báo cáo đi theo (đã gặp: 14 ứng viên → giữ 2, một
-    # bài về y tế). dots-3-note quyết định tốt hơn lfm-2.5 rõ rệt.
+    # lookup + extraction: cheap work, run often, no strong model needed
+    "search": ["liquid/lfm-2.5-2.6b:free",
+               "nvidia/nemotron-3.5-super-vl:free"],
+    # Extraction: this is the QUALITY GATE of the whole run — a weak model here keeps
+    # off-topic papers and the whole report follows (seen: 14 candidates → kept 2, one
+    # about healthcare). dots-3-note decides clearly better than lfm-2.5.
     "extract": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                "google/gemma-4-31b-it:free"],
-    # tổng hợp phương pháp: đọc nhiều abstract + viết dài
-    "synthesize": ["apodex/apodex-1.1-mini:free",
-                   "dots-studio/dots-3-note-preview:free", "google/gemma-4-26b-a4b-it:free"],
-    # kế hoạch + critic: JSON / markdown có cấu trúc.
-    # Đo thật 2026-09-26 với đúng prompt planner (literature ~5k token) trên model
-    # cũ cho thấy tham số reasoning quyết định thành bại:
-    #   effort=low  → 27s, 6.290 ký tự (thành công)
-    #   không tham số → 33s, reasoning 12.665 ký tự → rỗng (hỏng)
-    # Bài học giữ lại cho mọi model reasoning: luôn gửi effort rõ ràng, không để
-    # trống (xem _reasoning_field + FALLBACK_EFFORT trong services.py).
+                "nvidia/nemotron-3.5-super-vl:free"],
+    # method synthesis: read many abstracts + write long
+    "synthesize": ["xingchen-agi/xing4.0-29b-a4b:free",
+                   "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3.5-super-vl:free"],
+    # planning + critic: structured JSON / markdown.
+    # Measured 2026-09-26 with the exact planner prompt (literature ~5k tokens) on an
+    # older model, showing the reasoning parameter decides success or failure:
+    #   effort=low  → 27s, 6,290 characters (success)
+    #   no parameter → 33s, reasoning 12,665 characters → empty (broken)
+    # Lesson kept for every reasoning model: always send an explicit effort, never leave
+    # it empty (see _reasoning_field + FALLBACK_EFFORT in services.py).
     "planner": ["dots-studio/dots-3-note-preview:free",
-                "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
+                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
     "critic": ["dots-studio/dots-3-note-preview:free",
-               "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
+               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
     "analyst": ["dots-studio/dots-3-note-preview:free",
-                "apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free"],
+                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
     # code
     "coder": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
               "poolside/laguna-xs-2.1:free"],
     "runner": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
-    # báo cáo: dots-3-note đo được 3/3 lần, lần đầu chỉ 22s cho 4.6k token
+    # reporting: dots-3-note measured 3/3 times, the first in only 22s for 4.6k tokens
     "reporter": ["dots-studio/dots-3-note-preview:free",
-                 "apodex/apodex-1.1-mini:free"],
-    # ---- sơ đồ DAG (crew_graph.py) ----
-    # Mọi vai trò mới đều xếp theo số đo các vai trò cũ tương đương, và vẫn giữ
-    # ≥2 lựa chọn vì model free có lúc quá tải đồng loạt.
-    # manager: ra JSON roadmap + chạm vào ngữ cảnh lớn → dots-3-note (ổn định JSON)
+                 "xingchen-agi/xing4.0-29b-a4b:free"],
+    # ---- DAG diagram (crew_graph.py) ----
+    # Every new role is ranked by the measurements of the equivalent older roles, and still keeps
+    # ≥2 choices because free models are sometimes simultaneously overloaded.
+    # manager: produces roadmap JSON + touches large context → dots-3-note (stable JSON)
     "manager": ["dots-studio/dots-3-note-preview:free",
-                "apodex/apodex-1.1-mini:free", "google/gemma-4-31b-it:free"],
-    # data: tổng hợp từ tool, đầu ra ngắn → rẻ trước
+                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
+    # data: synthesize from tools, short output → cheapest first
     "data": ["liquid/lfm-2.5-2.6b:free", "dots-studio/dots-3-note-preview:free",
-             "google/gemma-4-26b-a4b-it:free"],
-    # evidence: cổng chống ảo giác — cần model đọc trung thực, ra JSON câu↔quote
+             "nvidia/nemotron-3.5-super-vl:free"],
+    # evidence: the anti-hallucination gate — needs a faithful-reading model, outputs sentence↔quote JSON
     "evidence": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                 "google/gemma-4-26b-a4b-it:free"],
-    # idea: văn dài, tìm pattern và gap. (Khoá "synthesizer" ở đây ĐÃ BỎ — nó
-    # trùng với bản trong khối sơ đồ DAG bên dưới, mà dict Python ghi đè
-    # khoá trùng nên bản này chết lặng lẽ; ai sửa nó sẽ thấy không có tác dụng.)
-    "idea": ["apodex/apodex-1.1-mini:free",
-             "dots-studio/dots-3-note-preview:free", "google/gemma-4-31b-it:free"],
-    # writer/reviewer: apodex hợp viết dài (output 235k); reviewer giữ dots đầu.
-    # nemotron-3-ultra ctx 1M: đọc được cả báo cáo dài + số liệu + review mà
-    # không phải cắt. CHƯA đo trong app nên xếp SAU model đã đo thật, không
-    # giành slot 1 — nếu 429 nhiều thì dots/ling phải còn đứng trước.
+                 "nvidia/nemotron-3.5-super-vl:free"],
+    # idea: long text, finds patterns and gaps. (The "synthesizer" key here was REMOVED — it
+    # duplicated the one in the DAG block below, and Python dicts overwrite
+    # duplicate keys so this copy died silently; anyone editing it would see no effect.)
+    "idea": ["xingchen-agi/xing4.0-29b-a4b:free",
+             "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3.5-super-vl:free"],
+    # writer/reviewer: apodex is good at long output (235k); the reviewer keeps dots first.
+    # nemotron-3-ultra ctx 1M: can read a whole long report + figures + review
+    # without truncating. NOT yet measured in the app so it ranks AFTER models actually
+    # measured, not taking slot 1 — if 429s pile up, dots/ling must still stand ahead.
     "writer": ["dots-studio/dots-3-note-preview:free",
-               "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
+               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "reviewer": ["dots-studio/dots-3-note-preview:free",
-                 "apodex/apodex-1.1-mini:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    # synthesizer: đọc nhiều abstract + hợp đồng + evidence, context rất lớn thì lợi
-    "synthesizer": ["apodex/apodex-1.1-mini:free",
+                 "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    # synthesizer: reads many abstracts + contracts + evidence; a very large context helps
+    "synthesizer": ["xingchen-agi/xing4.0-29b-a4b:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    # ---- Tiered model selection (Ý tưởng 6) ----
-    # Vai trò mới cho taxonomy, deep reader, verifier, reflection
+    # ---- Tiered model selection (Idea 6) ----
+    # New roles for taxonomy, deep reader, verifier, reflection
     "taxonomy": ["cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free"],
     "deep_reader": ["dots-studio/dots-3-note-preview:free",
-                    "inclusionai/ling-3.0-flash-sante:free"],
-    "verifier": ["inclusionai/ling-3.0-flash-sante:free",
+                    "nvidia/nemotron-3.5-super-vl:free"],
+    "verifier": ["nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free"],
-    "reflection": ["apodex/apodex-1.1-mini:free",
+    "reflection": ["xingchen-agi/xing4.0-29b-a4b:free",
                    "dots-studio/dots-3-note-preview:free"],
-    # inventory là pure code (0 requests) nên KHÔNG có trong ROLE_MODELS —
-    # test bắt mọi role ≥2 model, để [] sẽ rớt collection.
-    "judge": ["dots-studio/dots-3-note-preview:free", "apodex/apodex-1.1-mini:free"],
-    # analyzer (M3): trích metadata batch + đối chiếu claims — việc đọc trung
-    # thực, ra JSON; dots đầu vì ổn định JSON, ling dự phòng
+    # inventory is pure code (0 requests) so it is NOT in ROLE_MODELS —
+    # tests require every role to have ≥2 models; [] would fail the collection.
+    "judge": ["dots-studio/dots-3-note-preview:free", "xingchen-agi/xing4.0-29b-a4b:free"],
+    # analyzer (M3): batch metadata extraction + claims cross-checking — faithful
+    # reading work, JSON output; dots first for JSON stability, ling as backup
     "analyzer": ["dots-studio/dots-3-note-preview:free",
-                   "inclusionai/ling-3.0-flash-sante:free"],
+                   "nvidia/nemotron-3.5-super-vl:free"],
+    # QC & polish (2026-10-17). dots-3-note measured 7/7 on writer+reviewer;
+    # banned: ling-3.1-flash (paid only), glm-5.2 (dead since 2026-10-07).
+    "polish": ["dots-studio/dots-3-note-preview:free",
+               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
+    "polish_reviewer": ["dots-studio/dots-3-note-preview:free",
+                        "xingchen-agi/xing4.0-29b-a4b:free",
+                        "nvidia/nemotron-3.5-super-vl:free"],
 }
 
 ROLE_LABEL = {
-    "search": "Tìm paper", "extract": "Trích xuất", "synthesize": "Tổng hợp phương pháp",
-    "planner": "Lập kế hoạch", "critic": "Critic", "analyst": "Phân tích kết quả",
-    "coder": "Viết code", "runner": "Chạy thử", "reporter": "Viết báo cáo",
-    "manager": "Quản lý nghiên cứu", "data": "Thu thập dữ liệu",
-    "evidence": "Kiểm chứng dẫn chứng", "synthesizer": "Tổng hợp tri thức",
-    "idea": "Gợi ý giả thuyết", "writer": "Viết báo cáo", "reviewer": "Phản biện",
-    # Vai trò mới (Phase 2-3) — inventory là pure code nên không có label role
-    "taxonomy": "Phân loại paper", "deep_reader": "Đọc sâu",
-    "verifier": "Kiểm chứng trích dẫn", "reflection": "Phản tư",
-    "judge": "Đánh giá", "analyzer": "Trích xuất metadata",
+    "search": "Literature Search", "extract": "Extractor", "synthesize": "Method Synthesizer",
+    "planner": "Planner", "critic": "Critic", "analyst": "Results Analysis",
+    "coder": "Coder", "runner": "Runner", "reporter": "Reporter",
+    "manager": "Research Manager", "data": "Data Collection",
+    "evidence": "Evidence Verification", "synthesizer": "Knowledge Synthesizer",
+    "idea": "Hypothesis Ideas", "writer": "Reporter", "reviewer": "Critic",
+    # New roles (Phase 2-3) — inventory is pure code so it has no role label
+    "taxonomy": "Paper Taxonomy", "deep_reader": "Deep Reader",
+    "verifier": "Citation Verifier", "reflection": "Reflection",
+    "judge": "Judge", "analyzer": "Metadata Extractor",
+    "polish": "Report Fixer", "polish_reviewer": "Quality Reviewer",
 }
 
-# Mức suy nghĩ cho từng vai trò. Token reasoning tính vào max_tokens, và cũng là
-# token trả phí/tốn quota — nên chỉ bật "low" cho đúng 3 việc thật sự cần suy nghĩ
-# (thiết kế thí nghiệm, chấm điểm, phân tích kết quả); phần còn lại tắt hẳn.
+# Thinking level per role. Reasoning tokens count toward max_tokens, and are also
+# paid/quota-consuming tokens — so only enable "low" for exactly the 3 jobs that truly need
+# thinking (experiment design, scoring, results analysis); everything else is fully off.
 ROLE_EFFORT = {
     "search": "none", "extract": "none", "synthesize": "none",
     "planner": "low", "critic": "low", "analyst": "low",
     "coder": "none", "runner": "none", "reporter": "none",
     "manager": "none", "data": "none", "evidence": "none", "synthesizer": "none",
     "idea": "none", "writer": "none", "reviewer": "low",
-    # Vai trò mới
+    # New roles
     "taxonomy": "none", "deep_reader": "none", "verifier": "low",
     "reflection": "low", "judge": "low", "analyzer": "none",
+    "polish": "none", "polish_reviewer": "low",
 }
 
-# ============================ tự phát hiện model free ============================
+# ============================ free model auto-discovery ============================
 
 MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
-# Tiền tố không bao giờ tự thêm (dù API còn liệt kê):
-# - inkling: 403 với lời gọi thường; - nemotron-3*: loại theo yêu cầu người dùng.
-BLOCKED_MODEL_PREFIXES = ("thinkingmachines/inkling", "nvidia/nemotron-3")
+# Prefixes never auto-added (even if the API still lists them):
+# - inkling: 403 for ordinary calls; - nemotron-3*: excluded per user request.
+BLOCKED_MODEL_PREFIXES = ("thinkingmachines/inkling", "nvidia/nemotron-3-",
+                          # gemma-4 26B/31B: removed 2026-10-17 after repeated 429s.
+                          # Blocked here too so a manual rediscovery cannot bring
+                          # back the exact models the user deleted.
+                          "google/gemma-4")
 
 
 def _price_is_free(pricing: dict) -> bool:
-    """Giá 0/0 mới là free. Thiếu key hoặc None KHÔNG tính là free — model trả
-    phí mà API lược pricing mà lọt vào pool thì crew đốt tiền/403."""
+    """Only 0/0 pricing counts as free. A missing key or None does NOT count as free — a
+    paid model that the API omits pricing for, if it slips into the pool, the crew burns money/403."""
     if not isinstance(pricing, dict):
         return False
     if "prompt" not in pricing or "completion" not in pricing:
@@ -248,10 +263,10 @@ def _price_is_free(pricing: dict) -> bool:
 
 
 def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
-    """Quét GET /api/v1/models (không tốn quota suy luận), trả model free thật.
+    """Scan GET /api/v1/models (costs no reasoning quota), return truly free models.
 
-    Chỉ nhận id `:free` + giá prompt/completion đều 0 + context > 0, và bỏ qua
-    `BLOCKED_MODEL_PREFIXES`. `fetcher` để test chọc dữ liệu giả, không chạm mạng.
+    Only accepts `:free` ids + prompt/completion pricing both 0 + context > 0, and skips
+    `BLOCKED_MODEL_PREFIXES`. `fetcher` lets tests inject fake data without touching the network.
     """
     import requests
     raw = fetcher() if fetcher else requests.get(MODELS_ENDPOINT, timeout=15).json()
@@ -280,7 +295,7 @@ def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
         if mx <= 0:
             mx = min(max(ctx // 8, 8192), 32768)
         found[mid] = ModelInfo(mid, str(m.get("name") or mid), ctx, mx,
-                               note="tự phát hiện từ /models — dự phòng cuối, chưa đo riêng")
+                               note="auto-discovered from /models — last-resort backup, not separately measured")
     return found
 
 
@@ -288,11 +303,11 @@ _MERGE_LOCK = threading.Lock()
 
 
 def merge_discovered(found: dict[str, ModelInfo]) -> list[str]:
-    """Thêm model mới vào catalog + cuối mọi hàng dự phòng. Trả về id mới thêm.
+    """Add new models to the catalog + the end of every backup row. Returns the newly added ids.
 
-    Model lạ chỉ đứng cuối hàng nên không bao giờ tranh slot đã đo; cơ chế skip
-    403/404/400 của `Crew.ask` tự loại model không gọi được (tốn tối đa 1 request
-    để biết).
+    Unknown models only stand at the end of the row so they never contest measured slots; the
+    403/404/400 skip mechanism of `Crew.ask` prunes models that cannot be called (costs at
+    most 1 request to find out).
     """
     with _MERGE_LOCK:
         added = [mid for mid in (found or {}) if mid not in FREE_MODELS]
@@ -306,23 +321,28 @@ def merge_discovered(found: dict[str, ModelInfo]) -> list[str]:
 
 
 def auto_refresh_models() -> list[str]:
-    """Quét một lần lúc mở app. Không mạng / tắt trong Cài đặt / đang test →
-    im lặng bỏ qua, app chạy tiếp bằng list chốt trong file."""
+    """Scan once at app startup. No network / disabled in Settings / running tests →
+    silently skipped, the app continues with the hardcoded list in this file.
+
+    DISABLED BY DEFAULT (2026-10-17, user request): auto-merge used to append every
+    `:free` model OpenRouter listed to the end of every role row, so a model the
+    user had deliberately deleted (gemma-4, apodex) silently came back and kept
+    eating requests. Discovery is still callable from Settings for a manual
+    "look what is available" check, but it no longer edits the pool by itself.
+    The pool is now exactly the list pinned in this file.
+    """
     if os.environ.get("NEWSREPORTS_NO_AUTO_MODEL_REFRESH"):
         return []
     try:
-        if not storage.get_setting("models_auto_refresh", True):
+        if not storage.get_setting("models_auto_refresh", False):
             return []
     except Exception:
         return []
-    try:
-        return merge_discovered(discover_free_models())
-    except Exception:
-        return []
+    return []
 
 
 def refresh_models_async() -> None:
-    """Gọi ở khởi động: quét nền, không chặn UI."""
+    """Called at startup: scan in the background, do not block the UI."""
     threading.Thread(target=auto_refresh_models, daemon=True).start()
 
 
@@ -331,54 +351,54 @@ def utc_date(now: float | None = None) -> str:
 
 
 def next_reset_dt(now: float | None = None) -> dt.datetime:
-    """Thời điểm quota reset (0h UTC) — để báo người dùng còn bao lâu nữa mới có."""
+    """When the quota resets (00:00 UTC) — to tell the user how long until it is back."""
     now = now if now is not None else time.time()
     d = dt.datetime.utcfromtimestamp(now)
     return dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
 
 
 def reset_countdown(now: float | None = None) -> str:
-    """'07:00 UTC (còn 6h12)' — dùng chung cho thông báo hết quota và trang Crew."""
+    """'07:00 UTC (6h12 left)' — shared by the out-of-quota message and the Crew page."""
     nxt = next_reset_dt(now)
     now_utc = (dt.datetime.utcfromtimestamp(now) if now is not None
                else dt.datetime.now(dt.timezone.utc)).replace(tzinfo=dt.timezone.utc)
     h, m = divmod(max(0, int((nxt - now_utc).total_seconds())), 3600)
-    return f"{nxt:%H:%M} UTC (còn {h}h{m // 60:02d})"
+    return f"{nxt:%H:%M} UTC ({h}h{m // 60:02d} left)"
 
 
 class BudgetExhausted(RuntimeError):
-    """Hết quota ngày — dừng cả run, không phải lỗi cần thử lại."""
+    """Out of daily quota — stop the whole run, not an error worth retrying."""
 
 
 class Budget:
-    """Nút chặn request. Dùng chung cho cả trang AI lẫn crew (nên có khoá)."""
+    """Request throttle. Shared by the AI page and the crew (hence the lock)."""
 
     def __init__(self, clock: Callable[[], float] | None = None,
                  sleep: Callable[[float], None] | None = None):
         self._clock = clock or time.monotonic
         self._sleep = sleep or time.sleep
         self._lock = threading.Lock()
-        self._recent: deque[float] = deque()      # mốc thời gian request gần đây
+        self._recent: deque[float] = deque()      # timestamps of recent requests
         self._day: str = utc_date()
-        self._local = _new_usage()                # đếm cục bộ hôm nay
-        self._server_used: int | None = None      # số thật từ /api/v1/key
+        self._local = _new_usage()                # local count for today
+        self._server_used: int | None = None      # real number from /api/v1/key
         self._server_limit: int | None = None
         self._chat_reserve = int(storage.get_setting("crew_chat_reserve", DEFAULT_CHAT_RESERVE))
         self._day_cap = int(storage.get_setting("crew_day_cap", FREE_RPD))
-        self._waited = 0.0                        # tổng số giây phải chờ
-        self._cooldown: dict[str, float] = {}     # model → mốc hết khoá (sandbox clock)
-        self._save_failed = False                 # ghi store.json có thất bại không
+        self._waited = 0.0                        # total number of seconds spent waiting
+        self._cooldown: dict[str, float] = {}     # model → unlock time (sandbox clock)
+        self._save_failed = False                 # whether writing store.json failed
         self._save_err = ""
         self._load_day()
 
-    # ---------- lưu/đọc ----------
+    # ---------- save/load ----------
     def _load_day(self):
         self._day = utc_date()
         self._local = storage.get_usage(self._day) or _new_usage()
 
     def _save_day(self):
-        """Ghi số liệu. KHÔNG nuốt lỗi im lặng: mất số đếm nghĩa là app tưởng còn
-        1000 request trong khi thật ra đã hết → phải hiện ra cho người dùng biết."""
+        """Save stats. Do NOT swallow errors silently: losing the count means the app
+        thinks 1000 requests remain when they are actually gone → the user must be told."""
         try:
             storage.save_usage(self._day, self._local)
             self._save_failed = False
@@ -388,10 +408,10 @@ class Budget:
             self._save_err = f"{type(e).__name__}: {e}"[:200]
 
     def _roll_day(self):
-        """Sang ngày UTC mới → đếm lại từ 0 và xoá cửa sổ phút.
+        """New UTC day → recount from 0 and clear the per-minute window.
 
-        Dùng ngày UTC theo đồng hồ máy là đủ an toàn: nếu lệch, `refresh_quota()`
-        sẽ lấy lại số thật của server (và ta luôn lấy max trong hai nguồn).
+        Using the UTC day off the machine clock is safe enough: if it is off, `refresh_quota()`
+        refetches the real server number (and we always take the max of both sources).
         """
         today = utc_date()
         if today != self._day:
@@ -399,7 +419,7 @@ class Budget:
             self._local = _new_usage()
             self._recent.clear()
 
-    # ---------- truy vấn ----------
+    # ---------- queries ----------
     @property
     def day_used(self) -> int:
         with self._lock:
@@ -417,7 +437,7 @@ class Budget:
 
     @property
     def crew_cap(self) -> int:
-        """Trần riêng của crew = hạn mức ngày trừ phần dành cho chat."""
+        """The crew's own cap = day limit minus the share reserved for chat."""
         return max(0, self.day_cap - self._chat_reserve)
 
     def remaining(self, kind: str = "crew") -> int:
@@ -459,9 +479,9 @@ class Budget:
             "reset_at_utc": next_reset_dt().strftime("%Y-%m-%d %H:%M UTC"),
         }
 
-    # ---------- đồng bộ số liệu thật ----------
+    # ---------- sync with real numbers ----------
     def refresh_quota(self, api_key: str) -> dict:
-        """Gọi GET /api/v1/key (không tốn request suy luận) để lấy số thật."""
+        """Call GET /api/v1/key (costs no reasoning request) to get the real number."""
         import requests
         r = requests.get(QUOTA_ENDPOINT,
                          headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
@@ -472,13 +492,13 @@ class Budget:
             self._server_limit = fr.get("limit")
         return self.snapshot()
 
-    # ---------- chặn ----------
+    # ---------- throttle ----------
     def _cooldown_left(self, model: str) -> float:
         until = self._cooldown.get(model, 0.0)
         return max(0.0, until - self._clock())
 
     def note_model_failure(self, model: str, seconds: float = 60.0):
-        """Model vừa lỗi/429 → tạm khoá nó để thử model khác, tránh đốt request."""
+        """Model just errored/429 → temporarily lock it to try another model, avoid burning requests."""
         with self._lock:
             self._cooldown[model] = self._clock() + seconds
 
@@ -493,20 +513,20 @@ class Budget:
         return out
 
     def wait_slot(self, kind: str, model: str, stage: str, role: str = "") -> None:
-        """Chờ (nếu cần) rồi mới được gửi 1 request. Bố cục trong `should_stop`
-        để người dùng bấm Dừng không phải đợi hết thời gian chờ."""
+        """Wait (if needed) before being allowed to send 1 request. The wait loop is
+        structured around `should_stop` so the user can press Stop without waiting out the whole sleep."""
         while True:
             with self._lock:
                 self._roll_day()
-                # 1) hạn mức ngày
+                # 1) day limit
                 cap = self.crew_cap if kind == "crew" else self.day_cap
                 used = max(int(self._local.get("calls", 0)),
                            self._server_used or 0)
                 if used >= cap:
                     raise BudgetExhausted(
-                        f"Hết hạn mức ngày ({used}/{cap} request). "
-                        f"Quota reset lúc {reset_countdown()}.")
-                # 2) hạn mứn phút
+                        f"Out of daily quota ({used}/{cap} requests). "
+                        f"Quota resets at {reset_countdown()}.")
+                # 2) per-minute limit
                 now = self._clock()
                 while self._recent and now - self._recent[0] >= 60:
                     self._recent.popleft()
@@ -530,7 +550,7 @@ class Budget:
             self._waited += nap
             self._sleep(min(nap, 5.0))
 
-    # ---------- ghi kết quả ----------
+    # ---------- record results ----------
     def record(self, model: str, ok: bool, tokens_in: int = 0, tokens_out: int = 0,
                stage: str = "", err: str = ""):
         with self._lock:
@@ -551,16 +571,16 @@ def _new_usage() -> dict:
             "tokens_in": 0, "tokens_out": 0, "fails": 0, "errors": {}}
 
 
-# Một instance dùng chung cho cả app (trang AI + crew).
+# One shared instance for the whole app (AI page + crew).
 BUDGET = Budget()
 
 
 def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[dict]:
-    """Cắt bớt lịch sử cho vừa context của model (lfm-2.5 chỉ 65k!).
+    """Trim history to fit the model's context (lfm-2.5 is only 65k!).
 
-    Cả hai kiểu: bỏ lượt cũ khỏi đầu, và — khi *một* lượt đơn lẻ đã dài hơn cả
-    cửa sổ — cắt bớt chính nội dung lượt đó. Không có nhánh thứ hai thì một
-    prompt khổng lồ sẽ đi trọn và provider cắt ngang giữa chừng.
+    Both kinds: drop old turns from the start, and — when a single turn is longer than
+    the whole window — trim that turn's own content. Without the second branch, a giant
+    prompt would go through whole and the provider would cut it mid-way.
     """
     info = FREE_MODELS.get(model)
     if not info:
@@ -570,14 +590,14 @@ def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[d
     total = 0
     for m in reversed(messages):
         content = str(m.get("content", ""))
-        # ước lượng ~3,5 ký tự/token (tiếng Việt nhiều ký tự nhiều byte → hơn)
+        # estimate ~3.5 characters/token (conservative for English)
         cost = int(len(content) / 3.5) + 8
         if total + cost > limit:
             if out:
                 break
             room = max(1000, limit - total)
             content = (content[:room]
-                       + "\n\n[... phần cuối đã bị cắt để vừa context của model ...]")
+                       + "\n\n[... the tail was cut to fit the model's context ...]")
         total += cost
         out.append({**m, "content": content})
     out.reverse()
@@ -585,27 +605,28 @@ def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[d
 
 
 def fit_output(model: str, want: int, headroom: int = 512) -> int:
-    """Giới hạn max_tokens theo trần thật của model (lfm-2.5 chỉ 8192)."""
+    """Cap max_tokens by the model's real ceiling (lfm-2.5 is only 8192)."""
     info = FREE_MODELS.get(model)
     cap = (info.max_out if info else 8_000)
     return max(512, min(int(want), cap - headroom))
 
 
 def estimate_prompt_tokens(messages: list[dict]) -> int:
-    """Ước lượng token của prompt. Tiếng Việt nhiều ký tự nhiều byte nên dùng
-    ~3,5 ký tự/token (thay vì 4 như tiếng Anh). Chỉ cần đủ gần để đặt ngân sách
-    trả lời hợp lý — không cần chính xác tuyệt đối."""
+    """Estimate the prompt's token count. English averages about 4 characters/token;
+    we use ~3.5 to stay conservative. Only needs to be close enough to set a sane answer
+    budget — absolute accuracy is not required."""
     n = sum(len(str(m.get("content", ""))) for m in messages or [])
     return int(n / 3.5) + 16 * len(messages or [])
 
 
 class TokenMemory:
-    """Nhớ số token mà mỗi (model, vai trò) thực sự cần, để lượt sau khỏi bị cắt.
+    """Remember how many tokens each (model, role) actually needs, so the next turn
+    does not get cut off.
 
-    Vấn đề quan sát được: cùng một vai trò "critic" nhưng prompt của critic
-    cuối lớn gấp ~3 lần critic đầu. Ngân sách cố định thì cắt ở bước này, thừa ở
-    bước kia. Ở đây lưu số token đã dùng thật của lần gần nhất rồi cộng 15% biên
-    an toàn — lượt sau khỏi phải mất một request + nửa phút chỉ để thử lại.
+    Observed problem: the same role "critic" has a final-critic prompt ~3x larger
+    than the first-critic prompt. A fixed budget cuts here and overshoots there.
+    Here we store the real token usage of the most recent turn plus a 15% safety
+    margin — so the next turn does not waste a request + half a minute just retrying.
     """
 
     KEY = "crew_token_memory"
@@ -631,7 +652,7 @@ class TokenMemory:
             return
         k = self._k(model, role)
         with self._lock:
-            # giữ nguyên giá trị lớn nhất từng thấy cho tới khi người dùng xoá cài đặt
+            # keep the largest value ever seen until the user clears settings
             if int(used_tokens) <= int(self.data.get(k, 0)):
                 return
             self.data[k] = int(used_tokens)

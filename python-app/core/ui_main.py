@@ -1,15 +1,17 @@
-"""Cửa sổ chính PySide6 — layout sidebar + QStackedWidget (thiết kế mới, nhánh design).
+"""Main PySide6 window — sidebar layout + QStackedWidget (new design, design branch).
 
-Cấu trúc:
-- Thanh điều hướng bên trái thay cho tab trên đầu
-- Trang mới "Đã lưu" tập hợp các tin đã bookmark
-- Card tin tức: badge nguồn màu + nút lưu dạng biểu tượng
-- Trang AI: nhiều cuộc trò chuyện, câu trả lời hiện theo đoạn (không in từng chữ),
-  markdown dựng bằng core/md.py nên không lộ dấu thừa
+Structure:
+- Left navigation rail instead of tabs on top
+- New "Saved" page collecting bookmarked news
+- News card: colored source badge + icon-style save button
+- AI page: multiple conversations, answers appear paragraph by paragraph (no typing
+  effect), markdown built by core/md.py so no stray markers leak
 """
 from __future__ import annotations
 import datetime as dt
 import html
+import re
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -20,12 +22,12 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QStatusBar, QTextEdit,
-    QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
+    QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from . import budget, chat, config, md, storage, services
-from .workers import CrewWorker, Worker, StreamWorker
+from .workers import CrewWorker, PolishWorker, Worker, StreamWorker
 
 SOURCE_COLORS = {
     "HackerNews": "#EF9F27",
@@ -38,18 +40,18 @@ SOURCE_COLORS = {
 }
 
 NAV_ITEMS = [
-    ("news", "Tin tức"),
+    ("news", "News"),
     ("trend", "Trending"),
     ("papers", "Papers"),
     ("ai", "AI"),
     ("crew", "Labs"),
-    ("saved", "Đã lưu"),
-    ("settings", "Cài đặt"),
+    ("saved", "Saved"),
+    ("settings", "Settings"),
 ]
 
 
 def time_ago(iso) -> str:
-    """'2026-01-02T10:00:00' hoặc mốc epoch (float) → '3 giờ trước'."""
+    """'2026-01-02T10:00:00' or an epoch value (float) → '3 hours ago'."""
     try:
         if isinstance(iso, (int, float)):
             d = dt.datetime.fromtimestamp(iso)
@@ -59,34 +61,304 @@ def time_ago(iso) -> str:
             d = d.replace(tzinfo=None)
         secs = (dt.datetime.now() - d).total_seconds()
         if secs < 60:
-            return "vừa xong"
+            return "just now"
         mins = int(secs // 60)
         if mins < 60:
-            return f"{mins} phút trước"
+            return f"{mins} min ago"
         h = mins // 60
         if h < 24:
-            return f"{h} giờ trước"
-        return f"{h // 24} ngày trước"
+            return f"{h} hours ago"
+        return f"{h // 24} days ago"
     except Exception:
         return ""
 
 
 def _as_int(v) -> int:
-    """Ép số an toàn — store.json dùng chung cho nhiều biến thể app nên cache
-    có thể chứa kiểu/string lạ; không được để crash khi render."""
+    """Safe int coercion — store.json is shared across app variants, so cache may
+    hold odd types/strings; rendering must never crash."""
     try:
         return int(str(v).replace(",", "").strip())
     except Exception:
         return 0
 
 
-def report_to_pdf(markdown_text: str, path: str) -> str:
-    """Báo cáo Markdown → file PDF, làm ngay trong app (không cài thêm gì).
+def enable_dark_title_bar(win) -> bool:
+    """Paint the Windows title bar dark so it matches the dark QSS theme.
 
-    Dùng lib `markdown` (đã có trong requirements) dựng HTML rồi in qua QPrinter
-    của PySide6. Lỗi font tiếng Việt không xảy ra vì QPrinter dùng font hệ thống.
-    Trả về đường dẫn file (raise nếu QPrinter không ghi được file).
+    The bar with minimize/maximize/close is drawn by DWM, not by Qt, so no
+    stylesheet can reach it — it follows the *system* app mode, which is light
+    unless the process opts in.  ``DWMWA_USE_IMMERSIVE_DARK_MODE`` is that opt-in.
+
+    Attribute 20 is the current name (Windows 10 2004 / build 18985+); build
+    17763-18984 only knows it as 19, so we try 20 then fall back.  Returns True
+    when DWM accepted it.
+
+    Harmless no-op on non-Windows and on Windows 7/8.
     """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = wintypes.HWND(int(win.winId()))
+        enabled = wintypes.BOOL(True)
+        dwm = ctypes.windll.dwmapi
+        # E_INVALIDARG is returned for an unknown attribute, which is how we
+        # detect that this Windows is too old for attribute 20.
+        for attr in (20, 19):
+            hr = dwm.DwmSetWindowAttribute(
+                hwnd, wintypes.DWORD(attr),
+                ctypes.byref(enabled), ctypes.sizeof(enabled))
+            if hr == 0:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _ensure_pdf_fonts(app=None) -> int:
+    """Make sure QTextDocument has at least one real TTF font available.
+
+    Why this exists: Qt's ``offscreen`` QPA platform (used by tests and the
+    headless test runs) ships with **zero** system fonts.
+    Without a font, ``QTextDocument.print_`` rasterizes every glyph as a
+    filled placeholder rectangle - the user sees a "black box" PDF with no
+    readable text.  Loading any real TTF (Arial on Windows, DejaVu/Liberation
+    on Linux, Arial/Helvetica on macOS) makes the PDF readable again.
+
+    Returns the number of font families newly loaded.  Idempotent: if Qt
+    already has fonts (the normal case for the GUI on a real desktop), this
+    is a no-op and returns 0.
+
+    Must be called after ``QApplication`` is created and before any PDF
+    rendering that goes through ``QTextDocument``.
+    """
+    try:
+        from PySide6.QtGui import QFont, QFontDatabase
+    except Exception:
+        return 0  # not in a Qt context; let the caller deal with it
+    if app is None:
+        try:
+            from PySide6.QtWidgets import QApplication
+        except Exception:
+            return 0
+        app = QApplication.instance()
+    if app is None:
+        return 0
+    # If Qt already has fonts, don't override the desktop's defaults.
+    if QFontDatabase.families():
+        return 0
+    import os
+    loaded = []
+    for path in _PDF_FONT_CANDIDATES:
+        if not path or not os.path.exists(path):
+            continue
+        fid = QFontDatabase.addApplicationFont(path)
+        if fid >= 0:
+            fams = QFontDatabase.applicationFontFamilies(fid)
+            if fams:
+                loaded.append(fams[0])
+    if loaded:
+        # Use the first loaded family as the default for new documents.
+        app.setFont(QFont(loaded[0], 10))
+    return len(loaded)
+
+
+# Cross-platform TTF candidates for PDF rendering.  Used by
+# :func:`_ensure_pdf_fonts` to load a real font in environments where Qt
+# has none (most importantly the ``offscreen`` QPA used by tests and the
+# headless runs).  Without this, QTextDocument rasterizes
+# every glyph as a filled placeholder rectangle and the user sees a
+# "black box" PDF with no readable text.
+_PDF_FONT_CANDIDATES = [
+    # Serif first: arXiv-style papers are set in Times-like faces, and the PDF is
+    # meant to look like a paper, not like a web page.  Windows.
+    r"C:\Windows\Fonts\times.ttf",
+    r"C:\Windows\Fonts\cambria.ttc",
+    r"C:\Windows\Fonts\georgia.ttf",
+    r"C:\Windows\Fonts\constan.ttf",
+    r"C:\Windows\Fonts\pala.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\calibri.ttf",
+    # macOS
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "/Library/Fonts/Times New Roman.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    # Linux (Debian/Ubuntu, Fedora, Arch, Alpine - common package paths).
+    # Liberation Serif is metrically compatible with Times New Roman.
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+]
+
+
+# Preferred serif families for the PDF, in priority order.  ``report_to_pdf``
+# asks QTextDocument for the first one Qt actually knows; if none match (an
+# offscreen QPA with only DejaVu Sans loaded) it silently keeps the default.
+_PDF_SERIF_FAMILIES = [
+    "Times New Roman", "Liberation Serif", "Nimbus Roman", "FreeSerif",
+    "DejaVu Serif", "Georgia", "Cambria", "Constantia", "Palatino",
+]
+
+
+# Free model used to translate a non-English report into English at export time.
+# Chosen from the :free pool (see core/budget.py) — no quota cost for the user.
+_TRANSLATE_MODEL = "dots-studio/dots-3-note-preview:free"
+
+
+def ensure_english_report(markdown_text: str, api_key: str | None) -> tuple[str, bool]:
+    """Guarantee an **English-only** report before it is rendered to PDF.
+
+    The user requirement: PDFs must be English, with no Vietnamese/CJK. Reports
+    normally follow the question's language, so a Vietnamese question (or a stale
+    stored report) could carry non-English text into the PDF. This guard makes the
+    PDF boundary the single source of truth:
+
+    * If the text is already English -> returns ``(text, False)`` with **no** network
+      call (so offline/test/English runs are unchanged).
+    * If it contains Vietnamese/CJK and ``api_key`` is available -> translates the
+      whole Markdown to academic English (structure, ``[n]`` citations and code
+      preserved) and returns ``(english_text, True)``.
+    * If it contains Vietnamese/CJK but **no** key is available -> raises
+      ``RuntimeError`` so the caller can tell the user to set a key or re-run with
+      an English question (we never silently ship a non-English PDF).
+
+    Returns ``(text, translated)``.
+    """
+    if not markdown_text:
+        return markdown_text, False
+    from .crew import CJK_RE, _has_vietnamese
+    has_vn = _has_vietnamese(markdown_text or "")
+    has_cjk = bool(CJK_RE.search(markdown_text or ""))
+    if not (has_vn or has_cjk):
+        return markdown_text, False
+    if not api_key:
+        raise RuntimeError(
+            "The report contains non-English text (Vietnamese/CJK), but no API key "
+            "is configured to translate it. Set an OpenRouter key in Settings, or "
+            "run the pipeline with an English question so the report is generated in "
+            "English.")
+    from . import services as SV
+    sys = (
+        "Translate the following Markdown scientific report into clear academic "
+        "English. Preserve ALL Markdown structure exactly: headings (#, ##, ###), "
+        "bulleted/numbered lists, fenced code blocks (```), tables, [n] citation "
+        "numbers, and **bold**/*italic*. Do NOT translate paper titles, author "
+        "names, or URLs. Do NOT add, remove, or reorder content. Do NOT change any "
+        "[n] citation number. Return ONLY the translated Markdown and nothing else."
+    )
+    try:
+        out = SV.chat_complete(
+            [{"role": "system", "content": sys},
+             {"role": "user", "content": (markdown_text or "")[:20000]}],
+            api_key, _TRANSLATE_MODEL, max_tokens=4000)
+    except Exception as e:  # network/quota/timeout -> never ship a half-translated PDF
+        raise RuntimeError(f"Translation to English failed ({e}). Cannot export an "
+                           f"English-only PDF.") from e
+    if not out or not out.strip():
+        raise RuntimeError("Translation to English returned empty output; cannot "
+                           "export an English-only PDF.")
+    return out, True
+
+
+def _pdf_serif_css() -> str:
+    """CSS font stack for the PDF body: arXiv-look serif, always actually usable.
+
+    Do NOT trust the ambient font database here. ``_ensure_pdf_fonts`` returns early
+    when Qt already has *any* font, so in a process that loaded e.g. Calibri first
+    the serif was never registered, a bare ``"serif"`` was emitted, and Qt silently
+    substituted a family without the glyphs — the PDF came out with dropped letters
+    and control codes (``Specula\x0cve``). So if no preferred family is known we
+    load the serif candidates ourselves before giving up.
+    """
+    try:
+        from PySide6.QtGui import QFontDatabase
+    except Exception:
+        return "serif"
+
+    def _known() -> set[str]:
+        return {str(f) for f in QFontDatabase.families()}
+
+    known = _known()
+    stack = [f for f in _PDF_SERIF_FAMILIES if f in known]
+    if not stack:
+        import os
+        for path in _PDF_FONT_CANDIDATES:
+            if not path or not os.path.exists(path):
+                continue
+            fid = QFontDatabase.addApplicationFont(path)
+            if fid >= 0 and QFontDatabase.applicationFontFamilies(fid):
+                break
+        known = _known()
+        stack = [f for f in _PDF_SERIF_FAMILIES if f in known]
+    return ", ".join(stack) if stack else "serif"
+
+
+_ABSTRACT_HEAD_RE = re.compile(
+    r"(<h([1-6])[^>]*>\s*(?:abstract|summary|tóm tắt)\s*</h\2>)"
+    r"(.*?)"
+    r"(?=<h[1-6][^>]*>|\Z)",
+    re.IGNORECASE | re.DOTALL)
+
+
+def _center_abstract_html(body_html: str) -> str:
+    """Wrap the abstract section in a centred div so it reads like an arXiv paper.
+
+    ``markdown`` turns ``## Abstract`` + its paragraphs into ``<h2>Abstract</h2>``
+    followed by sibling blocks.  Qt's rich text has no ``<section>``, so we cut
+    the HTML from the abstract heading up to the next heading of any level and
+    re-wrap it.  No match (no abstract) leaves the HTML untouched.
+    """
+    m = _ABSTRACT_HEAD_RE.search(body_html or "")
+    if not m:
+        return body_html
+    head, inner = m.group(1), m.group(3)
+    return body_html[:m.start()] + f'<div class="abstract">{head}{inner}</div>' + body_html[m.end():]
+
+
+def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> str:
+    """Markdown report -> PDF file, right inside the app (nothing else to install).
+
+    Uses the ``markdown`` lib (already in requirements) to build HTML, then prints
+    via PySide6's QPrinter. System fonts are used at print time; if no font is
+    available (e.g. Qt ``offscreen`` QPA, headless CI) we load a TTF ourselves
+    via :func:`_ensure_pdf_fonts` so the PDF stays readable.
+
+    The PDF is **always English**: any Vietnamese/CJK in the report is translated
+    via :func:`ensure_english_report` before rendering (needs an API key only when
+    the report is not already English).
+
+    Returns the file path (raises if QPrinter could not write the file).
+    """
+    from PySide6.QtWidgets import QApplication
+    # Guarantee a real font is available before printing.  No-op on a normal
+    # desktop; loads Arial/DejaVu/etc. in offscreen QPA.
+    _ensure_pdf_fonts(QApplication.instance())
+
+    # ---- English-only guarantee (PDF must be English, no Vietnamese/CJK) ----
+    if api_key is None:
+        try:
+            from . import storage as _st
+            api_key = _st.get_api_key()
+        except Exception:
+            api_key = None
+    # ensure_english_report returns the text unchanged (no network call) when the
+    # report is already English, and only raises when it is non-English AND no key
+    # is available — so this is safe to call unconditionally.
+    try:
+        markdown_text, _translated = ensure_english_report(markdown_text, api_key)
+    except RuntimeError as e:
+        raise RuntimeError(f"PDF export failed: {e}") from e
+
     import markdown as _md
     from PySide6.QtCore import QMarginsF
     from PySide6.QtGui import QPageLayout, QTextDocument
@@ -94,29 +366,37 @@ def report_to_pdf(markdown_text: str, path: str) -> str:
     body = _md.markdown(markdown_text or "", extensions=["fenced_code", "tables"])
     doc = QTextDocument()
     doc.setDefaultStyleSheet(
-        "body{font-size:11pt;line-height:1.35}"
+        f"body{{font-family:{_pdf_serif_css()};font-size:11pt;line-height:1.35}}"
         "h1{font-size:18pt}h2{font-size:14pt}h3{font-size:12pt}"
-        "pre,code{font-size:9pt}blockquote{color:#555}")
-    doc.setHtml(f"<html><body>{body}</body></html>")
+        "pre,code{font-size:9pt}blockquote{color:#555}"
+        "table{border-collapse:collapse}td,th{padding:2px 6px;border:0.5pt solid #999}"
+        # arXiv-style abstract: indented, centred block set slightly smaller
+        # than the body, with the classic rule above and below it.
+        ".abstract{text-align:center;margin:14px 8%;padding:8px 0;"
+        "border-top:0.5pt solid #999;border-bottom:0.5pt solid #999;"
+        "font-size:10.5pt;line-height:1.3}"
+        ".abstract h2{font-size:12pt;margin:0 0 6px 0}")
+    doc.setHtml(f"<html><body>{_center_abstract_html(body)}</body></html>")
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(path)
     printer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter)
     doc.print_(printer)
     if not Path(path).is_file() or Path(path).stat().st_size == 0:
-        raise RuntimeError(f"QPrinter không ghi được file: {path}")
+        raise RuntimeError(f"QPrinter could not write the file: {path}")
     return path
 
 
 class ChatInput(QTextEdit):
-    """Ô nhập nhiều dòng: Enter gửi, Shift+Enter xuống dòng (quen tay như web chat)."""
+    """Multi-line input box: Enter sends, Shift+Enter inserts a newline (web chat style)."""
 
     sendRequested = Signal()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Ẩn thanh cuộn dọc cho gọn — lăn chuột/phím vẫn cuộn được, ô tự co
-        # giãn theo nội dung (xem _fit_chat_input) nên không cần thanh kéo.
+        # Hide the vertical scrollbar for compactness — wheel/keys still scroll,
+        # and the box auto-resizes with content (see _fit_chat_input), so no
+        # scrollbar drag is needed.
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
     def keyPressEvent(self, e):
@@ -128,18 +408,19 @@ class ChatInput(QTextEdit):
 
 
 class AiAnswer:
-    """Một lượt trả lời AI: nhận khối markdown và hiện ra, mỗi khối MỘT LẦN.
+    """One AI answer turn: receives markdown blocks and renders each block ONCE.
 
-    Khác bản cũ (vẽ lại cả nhãn mỗi 90ms → AI "in từng chữ"): ở đây chỉ thêm
-    widget mới, không bao giờ sửa nội dung đã hiện. Hệ quả: không giật, không nhảy
-    layout giữa chừng, và bản sao chép/đọc lại luôn khớp đúng những gì đã thấy.
+    Unlike the old version (redrawing the whole label every 90ms → the AI
+    "typing letter by letter"), here we only append new widgets and never edit
+    already-shown content. Result: no jitter, no mid-turn layout jumps, and
+    copy/re-read always matches exactly what was seen.
     """
 
     def __init__(self, vbox: QVBoxLayout, model: str = "", on_crew=None):
         self._v = vbox
-        self.text = ""      # toàn bộ text thô AI trả về (để lưu + copy)
+        self.text = ""      # raw text the AI returned (for saving + copying)
         self.model = model
-        self.user_text = ""  # câu hỏi đã sinh ra lượt trả lời này (để đưa sang Crew)
+        self.user_text = ""  # the question that produced this answer (to pass to Crew)
         self._on_crew = on_crew
         self.n_blocks = 0
         f = QFrame()
@@ -154,15 +435,15 @@ class AiAnswer:
         head.addStretch(1)
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.setObjectName("chipbtn")
-        self.copy_btn.setToolTip("Copy câu trả lời (đã bỏ dấu markdown thừa)")
+        self.copy_btn.setToolTip("Copy the answer (stray markdown stripped)")
         self.copy_btn.clicked.connect(self.copy)
         head.addWidget(self.copy_btn)
         if on_crew is not None:
             self.crew_btn = QPushButton("→ Labs")
             self.crew_btn.setObjectName("chipbtn")
             self.crew_btn.setToolTip(
-                "Đưa lượt hỏi-đáp này sang trang Labs: câu hỏi + hội thoại + "
-                "các mục đang chọn thành ngữ cảnh nghiên cứu")
+                "Send this Q&A turn to the Labs page: the question + conversation + "
+                "currently selected items become the research context")
             self.crew_btn.clicked.connect(self._send_to_crew)
             head.addWidget(self.crew_btn)
         v.addLayout(head)
@@ -179,9 +460,9 @@ class AiAnswer:
         self._think: QLabel | None = None
         self._notes: list = []
 
-    # ---- trạng thái "đang nghĩ / đang viết" ----
+    # ---- "thinking / writing" state ----
     def set_thinking(self, text: str):
-        """Dòng trạng thái khi chưa có khối nào kịp chốt (thay cho việc in chữ tạm)."""
+        """Status line shown before any block is finalized (replaces printing temporary text)."""
         if not text:
             if self._think is not None:
                 self._think.setVisible(False)
@@ -193,14 +474,14 @@ class AiAnswer:
         self._think.setText(text)
         self._think.setVisible(True)
 
-    # ---- nội dung ----
+    # ---- content ----
     def add_block(self, b):
         self.n_blocks += 1
         self.set_thinking("")
         if b.kind == "code":
             l = QLabel()
             l.setObjectName("code")
-            l.setTextFormat(Qt.PlainText)   # code không escape, giữ nguyên khoảng trắng
+            l.setTextFormat(Qt.PlainText)   # code is not escaped, whitespace preserved
             l.setWordWrap(True)
             l.setTextInteractionFlags(Qt.TextSelectableByMouse)
             l.setText(b.text)
@@ -218,7 +499,7 @@ class AiAnswer:
 
     def add_error(self, msg: str):
         self.set_thinking("")
-        l = QLabel(md.render_inline(f"**Lỗi:** {msg}"))
+        l = QLabel(md.render_inline(f"**Error:** {msg}"))
         l.setObjectName("msgerr")
         l.setWordWrap(True)
         l.setTextFormat(Qt.RichText)
@@ -227,8 +508,8 @@ class AiAnswer:
         self._notes.append("error")
         return l
 
-    def add_note(self, msg: str, action=None, action_label: str = "Thử lại"):
-        """Ghi chú nhỏ cuối câu trả lời (đã dừng, bị cắt độ dài…) + nút hành động."""
+    def add_note(self, msg: str, action=None, action_label: str = "Retry"):
+        """Small note at the end of an answer (stopped, length-capped…) + action button."""
         self.set_thinking("")
         f = QFrame()
         h = QHBoxLayout(f)
@@ -261,11 +542,11 @@ class AiAnswer:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("NewsReports — Radar công nghệ")
+        self.setWindowTitle("AI Labs — Research Radar")
         self.resize(1180, 780)
-        # Quét model :free mới trên OpenRouter ở nền (không chặn UI, không tốn
-        # quota; lỗi mạng thì im lặng dùng list chốt). Test đặt env
-        # NEWSREPORTS_NO_AUTO_MODEL_REFRESH=1 để không chạm mạng.
+        # Scan OpenRouter for new :free models in the background (does not block the UI,
+        # does not cost quota; on network error it silently uses the pinned list). Tests
+        # set the NEWSREPORTS_NO_AUTO_MODEL_REFRESH=1 env var to avoid any network access.
         try:
             from .budget import refresh_models_async as _refresh_models
             _refresh_models()
@@ -283,19 +564,19 @@ class MainWindow(QMainWindow):
         self._workers: list = []
         self.hn_kind = "top"
         self.trange = "daily"
-        self.trend_query = ""  # rỗng = xem trending; có chữ = đang xem kết quả tìm kiếm
-        # --- trạng thái AI ---
-        self.conv_id: str = ""            # cuộc trò chuyện đang mở
-        self.conv: dict = {}              # nội dung nó (nạp từ storage)
-        self._ai_busy = False             # đang có câu trả lời chạy
-        self._stop_flag = {"stop": False} # cờ cho services.chat_stream
-        self._stats: dict = {}            # kết quả stream (đã dừng / bị cắt)
-        self._cur: "AiAnswer | None" = None   # khối trả lời đang chạy
+        self.trend_query = ""  # empty = viewing trending; non-empty = viewing search results
+        # --- AI state ---
+        self.conv_id: str = ""            # currently open conversation
+        self.conv: dict = {}              # its contents (loaded from storage)
+        self._ai_busy = False             # an answer is currently running
+        self._stop_flag = {"stop": False} # flag for services.chat_stream
+        self._stats: dict = {}            # stream result (stopped / length-capped)
+        self._cur: "AiAnswer | None" = None   # answer block currently running
         self._cur_stream: chat.BlockStream | None = None
-        self._queue: list = []            # khối đã chốt, chờ nhả ra (mỗi nhịp 1-2 khối)
-        self._pump: QTimer | None = None  # nhịp nhả khối
-        self._retry_cmd: tuple | None = None   # ("summary"/"ideas"/"chat", ...) để Thử lại
-        self._last_answer: "AiAnswer | None" = None  # lượt trả lời vừa xong
+        self._queue: list = []            # finalized blocks waiting to be emitted (1-2 per tick)
+        self._pump: QTimer | None = None  # block emission timer
+        self._retry_cmd: tuple | None = None   # ("summary"/"ideas"/"chat", ...) for Retry
+        self._last_answer: "AiAnswer | None" = None  # the answer turn that just finished
         self._cur_kind = ""
         self._cur_model = ""
 
@@ -324,18 +605,35 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
 
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage("Sẵn sàng.")
+        self.statusBar().showMessage("Ready.")
         self.lbl_model = QLabel(f"OpenRouter · {storage.get_model()}")
         self.lbl_model.setObjectName("statusright")
         self.statusBar().addPermanentWidget(self.lbl_model)
 
+        # The token HUD is not built here: it lives inside the Labs page, under
+        # the progress panel, so it scrolls with the run and needs no toggle.
+
         self._set_page("news")
         self.load_news(False)
         self.load_trending(False)
-        # lịch sử của bản cũ (1 luồng) → 1 cuộc trò chuyện, chỉ chạy 1 lần
+        # migrate legacy history (single stream) → one conversation, runs only once
         migrated = storage.migrate_legacy_history()
         self._load_conversation(migrated or storage.current_conversation_id())
         self._update_count()
+
+    def _scroll_timeline_to_end(self):
+        """Follow the newest progress line while a run is going (cheap; only called on update)."""
+        sc = getattr(self, "crew_timeline_scroll", None)
+        if sc is None:
+            return
+        bar = sc.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def showEvent(self, event):
+        # DWM owns the title bar, so it needs a per-window opt-in. Re-applied on
+        # every show because winId() changes when the window is re-created.
+        enable_dark_title_bar(self)
+        super().showEvent(event)
 
     # ---------- sidebar ----------
     def _build_sidebar(self) -> QFrame:
@@ -346,10 +644,10 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(12, 16, 12, 12)
         v.setSpacing(4)
 
-        brand = QLabel("◎ NewsReports")
+        brand = QLabel("◎ AI Labs")
         brand.setObjectName("brand")
         v.addWidget(brand)
-        sub = QLabel("Radar công nghệ")
+        sub = QLabel("Tech Radar")
         sub.setObjectName("brandsub")
         v.addWidget(sub)
         v.addSpacing(14)
@@ -364,9 +662,9 @@ class MainWindow(QMainWindow):
             v.addWidget(b)
 
         v.addStretch(1)
-        btn_refresh = QPushButton("↻ Làm mới")
+        btn_refresh = QPushButton("↻ Refresh")
         btn_refresh.setObjectName("refresh")
-        btn_refresh.setToolTip("Tải lại tin tức và trending")
+        btn_refresh.setToolTip("Reload news and trending")
         btn_refresh.clicked.connect(self.on_refresh_all)
         v.addWidget(btn_refresh)
         return side
@@ -375,7 +673,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.pages[key])
         if key == "papers" and not self._papers_loaded:
             self._papers_loaded = True
-            self.load_papers(False)  # tải lần đầu khi mở trang (lazy)
+            self.load_papers(False)  # first load when the page opens (lazy)
         for k, b in self.nav.items():
             active = (k == key)
             b.setChecked(active)
@@ -391,21 +689,21 @@ class MainWindow(QMainWindow):
     def _run(self, fn, ok, *args, modal=True, **kw):
         w = Worker(fn, *args, **kw)
         w.done.connect(ok)
-        w.failed.connect(lambda e: self.statusBar().showMessage(f"Lỗi: {e}", 6000))
+        w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
         if modal:
-            w.failed.connect(lambda e: QMessageBox.warning(self, "Lỗi", e))
+            w.failed.connect(lambda e: QMessageBox.warning(self, "Error", e))
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
         return w
 
     def _run_stream(self, gen_fn, done, on_chunk, *args, **kw):
-        """Chạy StreamWorker: on_chunk(part) khi AI trả lời dần, done(out) khi xong."""
+        """Run StreamWorker: on_chunk(part) as the AI streams its answer, done(out) when finished."""
         w = StreamWorker(gen_fn, *args, **kw)
         w.done.connect(done)
         if on_chunk:
             w.chunk.connect(on_chunk)
-        w.failed.connect(lambda e: self.statusBar().showMessage(f"Lỗi: {e}", 6000))
+        w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
@@ -414,11 +712,11 @@ class MainWindow(QMainWindow):
     def _update_count(self):
         n = len(self.sel_news) + len(self.sel_repos) + len(self.sel_papers)
         if hasattr(self, "lbl_count"):
-            self.lbl_count.setText(f"{n} đã chọn · {len(self.bookmarks)} đã lưu")
+            self.lbl_count.setText(f"{n} selected · {len(self.bookmarks)} saved")
         if hasattr(self, "btn_sum_news"):
-            self.btn_sum_news.setText(f"Tóm tắt ({n})" if n else "Tóm tắt đã chọn")
+            self.btn_sum_news.setText(f"Abstract ({n})" if n else "Abstract selected")
         if hasattr(self, "nav"):
-            self.nav["saved"].setText(f"Đã lưu · {len(self.bookmarks)}")
+            self.nav["saved"].setText(f"Saved · {len(self.bookmarks)}")
         self._render_ai_selected()
 
     def _card(self, selected: bool) -> QFrame:
@@ -438,11 +736,13 @@ class MainWindow(QMainWindow):
         l.setWordWrap(True)
         return l
     def _clear_layout(self, lay):
-        """Gỡ mọi item khỏi layout ngay (takeAt) + rời cây widget + hẹn giờ hủy.
+        """Detach every item from the layout immediately (takeAt), leave the widget tree,
+        and schedule destruction with a timer.
 
-        setParent(None) là bước quan trọng: deleteLater để yêu cầu xóa tới lúc event
-        loop quay lại, nên widget vẫn còn là con của cha → nó vẫn được vẽ đè lên chỗ
-        mới (ma quỷ) và findChildren vẫn thấy. Rời cha ngay là sạch thật sự.
+        setParent(None) is the crucial step: deleteLater only requests deletion when
+        the event loop comes back around, so the widget is still a child of its parent
+        → it keeps painting over the new spot (a ghost) and findChildren still finds
+        it. Leaving the parent right away is a real cleanup.
         """
         while lay.count():
             it = lay.takeAt(0)
@@ -460,7 +760,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(body)
         return scroll, lay
 
-    # ---------- TRANG TIN TỨC ----------
+    # ---------- NEWS PAGE ----------
     def _build_news_page(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -468,7 +768,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(10)
 
         head = QHBoxLayout()
-        t = QLabel("Tin tức")
+        t = QLabel("News")
         t.setObjectName("pagehead")
         head.addWidget(t, 1)
         self.lbl_count = QLabel("")
@@ -478,7 +778,7 @@ class MainWindow(QMainWindow):
 
         bar = QHBoxLayout()
         self.seg_news: dict[str, QPushButton] = {}
-        for key, label in [("top", "Top"), ("new", "Mới"), ("best", "Hay")]:
+        for key, label in [("top", "Top"), ("new", "New"), ("best", "Hay")]:
             b = QPushButton(label)
             b.setCheckable(True)
             b.setObjectName("seg_active" if key == "top" else "seg")
@@ -486,17 +786,17 @@ class MainWindow(QMainWindow):
             self.seg_news[key] = b
             bar.addWidget(b)
         self.cbo_source = QComboBox()
-        self.cbo_source.addItems(["Tất cả", "HackerNews", "Dev.to"])
+        self.cbo_source.addItems(["All", "HackerNews", "Dev.to"])
         self.cbo_source.currentIndexChanged.connect(lambda _: self._render_news())
         bar.addWidget(self.cbo_source)
         self.txt_search = QLineEdit()
-        self.txt_search.setPlaceholderText("Tìm kiếm… (vd: AI, Rust, React)")
-        self._search_timer = QTimer(self)  # debounce: đợi ngừng gõ 300ms mới lọc
+        self.txt_search.setPlaceholderText("Search… (e.g.: AI, Rust, React)")
+        self._search_timer = QTimer(self)  # debounce: wait 300ms after typing stops before filtering
         self._search_timer.setSingleShot(True)
         self._search_timer.timeout.connect(self._render_news)
         self.txt_search.textChanged.connect(lambda _: self._search_timer.start(300))
         bar.addWidget(self.txt_search, 1)
-        self.btn_sum_news = QPushButton("Tóm tắt đã chọn")
+        self.btn_sum_news = QPushButton("Abstract selected")
         self.btn_sum_news.setObjectName("primary")
         self.btn_sum_news.clicked.connect(self.on_summarize)
         bar.addWidget(self.btn_sum_news)
@@ -516,7 +816,7 @@ class MainWindow(QMainWindow):
         self.load_news(True)
 
     def load_news(self, force: bool):
-        # Có cache → hiện ngay lập tức, tải mới chạy ngầm bên dưới
+        # Cache exists → render instantly, fresh load runs in the background below
         cached = storage.get_cache("news_" + self.hn_kind, 30 * 60)
         if cached:
             self.news = cached
@@ -525,11 +825,11 @@ class MainWindow(QMainWindow):
                 self._refresh_news_bg()
                 return
         elif not force:
-            self.statusBar().showMessage("Đang tải tin lần đầu…")
+            self.statusBar().showMessage("Loading news for the first time…")
         else:
-            self.statusBar().showMessage("Đang tải tin…")
+            self.statusBar().showMessage("Loading news…")
 
-        kind = self.hn_kind  # chốt kind để tránh race khi bấm liên tục
+        kind = self.hn_kind  # pin the kind to avoid races on rapid clicks
 
         def job():
             hn = services.fetch_hackernews(kind, 25)
@@ -543,17 +843,17 @@ class MainWindow(QMainWindow):
 
         def ok(res):
             k, data = res
-            if k != self.hn_kind:  # user đã chuyển kind khác → bỏ kết quả cũ
+            if k != self.hn_kind:  # user switched to another kind → discard this result
                 return
             self.news = data
             self._render_news()
             self._render_saved()
-            self.statusBar().showMessage(f"Đã tải {len(data)} tin.", 4000)
+            self.statusBar().showMessage(f"Loaded {len(data)} news.", 4000)
 
         self._run(job, ok)
 
     def _refresh_news_bg(self):
-        """Tải ngầm, xong thì cập nhật lặng lẽ, không báo loading."""
+        """Background load: update quietly when done, no loading message."""
         kind = self.hn_kind
 
         def job():
@@ -581,7 +881,7 @@ class MainWindow(QMainWindow):
         q = self.txt_search.text().strip().lower()
         out = []
         for n in self.news:
-            if src != "Tất cả" and n.get("source") != src:
+            if src != "All" and n.get("source") != src:
                 continue
             if q and q not in n.get("title", "").lower() and q not in (n.get("desc") or "").lower():
                 continue
@@ -592,7 +892,7 @@ class MainWindow(QMainWindow):
         self._clear_layout(self.news_layout)
         items = self._filtered_news()
         if not items:
-            self.news_layout.addWidget(self._empty_label("Chưa có tin. Bấm “Làm mới”."))
+            self.news_layout.addWidget(self._empty_label("No news yet. Press “Refresh”."))
             return
         for n in items[:80]:
             nid = n["id"]
@@ -602,7 +902,7 @@ class MainWindow(QMainWindow):
             lay.setSpacing(10)
             chk = QCheckBox()
             chk.setChecked(nid in self.sel_news)
-            chk.setToolTip("Chọn để AI tóm tắt")
+            chk.setToolTip("Select for AI to summarize")
             chk.stateChanged.connect(lambda _=0, _id=nid: self._toggle_news(_id))
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
@@ -611,12 +911,12 @@ class MainWindow(QMainWindow):
             t.setObjectName("title")
             t.setWordWrap(True)
             t.setOpenExternalLinks(True)
-            t.setToolTip("Mở trong trình duyệt")
+            t.setToolTip("Open in browser")
             body.addWidget(t)
             mrow = QHBoxLayout()
             mrow.setSpacing(8)
             mrow.addWidget(self._badge(n["source"]))
-            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} bình luận · "
+            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} comments · "
                           f"{n.get('author', '')} · {time_ago(n.get('published', ''))}")
             meta.setObjectName("meta")
             mrow.addWidget(meta)
@@ -630,7 +930,7 @@ class MainWindow(QMainWindow):
             lay.addLayout(body, 1)
             b_mark = QPushButton("★" if nid in self.bookmarks else "☆")
             b_mark.setObjectName("iconbtn")
-            b_mark.setToolTip("Bỏ lưu" if nid in self.bookmarks else "Lưu lại")
+            b_mark.setToolTip("Remove bookmark" if nid in self.bookmarks else "Save")
             b_mark.clicked.connect(lambda _=False, _id=nid, _b=b_mark: self._toggle_mark(_id, _b))
             lay.addWidget(b_mark, 0, Qt.AlignTop)
             self.news_layout.addWidget(card)
@@ -643,11 +943,11 @@ class MainWindow(QMainWindow):
     def _toggle_mark(self, nid: str, btn: QPushButton):
         self.bookmarks = set(storage.toggle_bookmark(nid))
         btn.setText("★" if nid in self.bookmarks else "☆")
-        btn.setToolTip("Bỏ lưu" if nid in self.bookmarks else "Lưu lại")
+        btn.setToolTip("Remove bookmark" if nid in self.bookmarks else "Save")
         self._update_count()
         self._render_saved()
 
-    # ---------- TRANG TRENDING ----------
+    # ---------- TRENDING PAGE ----------
     def _build_trend_page(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -660,7 +960,7 @@ class MainWindow(QMainWindow):
 
         bar = QHBoxLayout()
         self.seg_range: dict[str, QPushButton] = {}
-        for key, label in [("daily", "Ngày"), ("weekly", "Tuần"), ("monthly", "Tháng")]:
+        for key, label in [("daily", "Day"), ("weekly", "Week"), ("monthly", "Month")]:
             b = QPushButton(label)
             b.setCheckable(True)
             b.setObjectName("seg_active" if key == "daily" else "seg")
@@ -668,16 +968,16 @@ class MainWindow(QMainWindow):
             self.seg_range[key] = b
             bar.addWidget(b)
         self.cbo_lang = QComboBox()
-        self.cbo_lang.addItems(["Mọi ngôn ngữ"] + [x for x in config.POPULAR_LANGUAGES if x])
+        self.cbo_lang.addItems(["All languages"] + [x for x in config.POPULAR_LANGUAGES if x])
         self.cbo_lang.currentIndexChanged.connect(lambda _: self.load_trending(True))
         bar.addWidget(self.cbo_lang)
-        b_sum = QPushButton("Tóm tắt")
+        b_sum = QPushButton("Abstract")
         b_sum.setObjectName("primary")
-        b_sum.setToolTip("AI tóm tắt chi tiết các repo đã chọn")
+        b_sum.setToolTip("AI summarizes the selected repos in detail")
         b_sum.clicked.connect(self.on_summarize)
         bar.addWidget(b_sum)
-        b_ideas = QPushButton("Gợi ý ý tưởng")
-        b_ideas.setToolTip("AI gợi ý ý tưởng từ các mục đã chọn")
+        b_ideas = QPushButton("Suggest ideas")
+        b_ideas.setToolTip("AI suggests ideas based on the selected items")
         b_ideas.clicked.connect(self.on_ideas)
         bar.addWidget(b_ideas)
         bar.addStretch(1)
@@ -686,23 +986,23 @@ class MainWindow(QMainWindow):
         srow = QHBoxLayout()
         srow.setSpacing(8)
         self.txt_repo_search = QLineEdit()
-        self.txt_repo_search.setPlaceholderText("Tìm repo GitHub… (vd: rag chatbot, Enter để tìm)")
+        self.txt_repo_search.setPlaceholderText("Search GitHub repos… (e.g.: rag chatbot, press Enter to search)")
         self.txt_repo_search.returnPressed.connect(self.on_search_repos)
         srow.addWidget(self.txt_repo_search, 1)
-        b_find = QPushButton("Tìm")
-        b_find.setToolTip("Tìm repo theo từ khoá (GitHub Search API)")
+        b_find = QPushButton("Search")
+        b_find.setToolTip("Find repos by keyword (GitHub Search API)")
         b_find.clicked.connect(self.on_search_repos)
         srow.addWidget(b_find)
         self.btn_repo_clear = QPushButton("✕")
         self.btn_repo_clear.setObjectName("chipbtn")
         self.btn_repo_clear.setFixedSize(26, 26)
-        self.btn_repo_clear.setToolTip("Xoá tìm kiếm, về lại Trending")
+        self.btn_repo_clear.setToolTip("Clear the search, return to Trending")
         self.btn_repo_clear.clicked.connect(self.clear_repo_search)
         self.btn_repo_clear.setVisible(False)
         srow.addWidget(self.btn_repo_clear)
         v.addLayout(srow)
 
-        self.lbl_trend_hint = QLabel("Ngày: repo phổ biến có cập nhật mới. Tuần/Tháng: repo tạo gần đây nhiều sao nhất.")
+        self.lbl_trend_hint = QLabel("Day: popular repos with recent updates. Week/Month: repos created recently with the most stars.")
         self.lbl_trend_hint.setObjectName("hint")
         self.lbl_trend_hint.setWordWrap(True)
         v.addWidget(self.lbl_trend_hint)
@@ -724,9 +1024,9 @@ class MainWindow(QMainWindow):
         if self.trend_query:
             self._load_repo_search(force)
             return
-        lang = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
-        key = f"trend_v4_{self.trange}_{lang or 'all'}"  # v4: scrape trang trending thật; v3 bị biến thể khác dùng schema lạ
-        rng, lg = self.trange, lang  # chốt để tránh race
+        lang = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
+        key = f"trend_v4_{self.trange}_{lang or 'all'}"  # v4: scrape the real trending page; v3 was broken by another variant using a different schema
+        rng, lg = self.trange, lang  # pin to avoid races
         token = storage.get_github_token()
 
         def job():
@@ -738,42 +1038,42 @@ class MainWindow(QMainWindow):
             k, l, data = res
             if k != self.trange:
                 return
-            cur = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
+            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
             if l != cur:
                 return
             self.repos = data
             self._render_trending()
-            self.statusBar().showMessage(f"Đã tải {len(data)} repo.", 4000)
+            self.statusBar().showMessage(f"Loaded {len(data)} repos.", 4000)
 
         cached = storage.get_cache(key, 60 * 60)
         if cached:
             self.repos = cached
             self._render_trending()
             if not force:
-                self._run(job, ok)  # refresh ngầm
+                self._run(job, ok)  # background refresh
                 return
         else:
-            self.statusBar().showMessage("Đang tải trending…")
+            self.statusBar().showMessage("Loading trending…")
         self._run(job, ok)
 
     def _sync_search_mode(self):
-        """Cập nhật nút ✕ + dòng hint theo đang xem trending hay kết quả tìm kiếm."""
+        """Update the ✕ button + hint line based on whether viewing trending or search results."""
         searching = bool(self.trend_query)
         self.btn_repo_clear.setVisible(searching)
         if searching:
             self.lbl_trend_hint.setText(
-                f"Kết quả tìm kiếm cho “{self.trend_query}” (sắp theo sao). "
-                "Bấm ✕ để về lại Trending.")
+                f"Search Results for “{self.trend_query}” (sorted by stars). "
+                "Press ✕ to return to Trending.")
         else:
             self.lbl_trend_hint.setText(
-                "Ngày: repo phổ biến có cập nhật mới. Tuần/Tháng: repo tạo gần đây nhiều sao nhất.")
+                "Day: popular repos with recent updates. Week/Month: repos created recently with the most stars.")
 
     def on_search_repos(self):
         q = self.txt_repo_search.text().strip()
         if not q:
             return
         if q == self.trend_query:
-            return  # đang xem đúng kết quả này rồi
+            return  # already viewing exactly these results
         self.trend_query = q
         self._sync_search_mode()
         self.load_trending(True)
@@ -787,16 +1087,16 @@ class MainWindow(QMainWindow):
         self.load_trending(True)
 
     def _trend_error(self, e: str):
-        """Lỗi hiện ngay trong danh sách (không bật dialog giữa lúc đang tìm)."""
+        """Errors show right inside the list (no dialog mid-search)."""
         self._clear_layout(self.trend_layout)
-        err = self._empty_label(f"Tìm repo lỗi: {e}\nThử từ khoá khác hoặc kiểm tra mạng.")
+        err = self._empty_label(f"Repo search failed: {e}\nTry another keyword or check your network.")
         err.setStyleSheet("color: #F09595;")
         self.trend_layout.addWidget(err)
-        self.statusBar().showMessage(f"Lỗi: {e}", 10000)
+        self.statusBar().showMessage(f"Error: {e}", 10000)
 
     def _load_repo_search(self, force: bool):
         q = self.trend_query
-        lang = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
+        lang = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
         key = f"reposearch_v1_{q.lower()}_{lang or 'all'}"
         token = storage.get_github_token()
 
@@ -807,17 +1107,17 @@ class MainWindow(QMainWindow):
 
         def ok(res):
             qq, l, data = res
-            if qq != self.trend_query:  # user đã tìm từ khác / đã thoát tìm kiếm
+            if qq != self.trend_query:  # user searched a different term / exited search
                 return
-            cur = "" if self.cbo_lang.currentText() == "Mọi ngôn ngữ" else self.cbo_lang.currentText()
+            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
             if l != cur:
                 return
             self.repos = data
             self._render_trending()
             if data:
-                self.statusBar().showMessage(f"Tìm thấy {len(data)} repo cho “{qq}”.", 4000)
+                self.statusBar().showMessage(f"Found {len(data)} repos for “{qq}”.", 4000)
             else:
-                self.statusBar().showMessage(f"Không có repo nào khớp “{qq}”.", 6000)
+                self.statusBar().showMessage(f"No repos match “{qq}”.", 6000)
 
         cached = storage.get_cache(key, 30 * 60)
         if cached:
@@ -826,7 +1126,7 @@ class MainWindow(QMainWindow):
             if not force:
                 return
         else:
-            self.statusBar().showMessage(f"Đang tìm “{q}”…")
+            self.statusBar().showMessage(f"Searching “{q}”…")
         w = self._run(job, ok, modal=False)
         w.failed.connect(lambda e: self._trend_error(str(e)))
 
@@ -835,9 +1135,9 @@ class MainWindow(QMainWindow):
         if not self.repos:
             if self.trend_query:
                 self.trend_layout.addWidget(self._empty_label(
-                    f"Không có repo nào khớp “{self.trend_query}”.\nThử từ khoá khác hoặc bỏ lọc ngôn ngữ."))
+                    f"No repos match “{self.trend_query}”.\nTry another keyword or clear the language filter."))
             else:
-                self.trend_layout.addWidget(self._empty_label("Chưa có repo. Bấm “Làm mới”."))
+                self.trend_layout.addWidget(self._empty_label("No repos yet. Press “Refresh”."))
             return
         for idx, r in enumerate(self.repos, 1):
             rid = r["id"]
@@ -847,7 +1147,7 @@ class MainWindow(QMainWindow):
             lay.setSpacing(10)
             chk = QCheckBox()
             chk.setChecked(rid in self.sel_repos)
-            chk.setToolTip("Chọn để AI gợi ý ý tưởng")
+            chk.setToolTip("Select for AI to suggest ideas")
             chk.stateChanged.connect(lambda _=0, _id=rid: self._toggle_repo(_id))
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
@@ -857,7 +1157,7 @@ class MainWindow(QMainWindow):
             t.setObjectName("title")
             t.setOpenExternalLinks(True)
             t.setWordWrap(True)
-            t.setToolTip("Mở trên GitHub")
+            t.setToolTip("Open on GitHub")
             body.addWidget(t)
             if r.get("desc"):
                 d = QLabel(r["desc"][:220])
@@ -867,11 +1167,11 @@ class MainWindow(QMainWindow):
             mrow = QHBoxLayout()
             mrow.setSpacing(8)
             mrow.addWidget(self._badge("GitHub"))
-            _period_vn = {"today": "hôm nay", "this week": "tuần này", "this month": "tháng này"}
+            _period_en = {"today": "today", "this week": "this week", "this month": "this month"}
             note = ""
             if _as_int(r.get("stars_period")):
                 note = (f" · <span style='color:#378ADD'>+{_as_int(r['stars_period']):,}</span> "
-                        f"sao {_period_vn.get(str(r.get('period')), 'hôm nay')}")
+                        f"stars {_period_en.get(str(r.get('period')), 'today')}")
             meta = QLabel(f"⭐ {_as_int(r.get('stars', 0)):,}{note} · "
                           f"⑂ {_as_int(r.get('forks', 0)):,} · {r.get('lang', '?')}")
             meta.setObjectName("meta")
@@ -886,7 +1186,7 @@ class MainWindow(QMainWindow):
         self._update_count()
         self._render_trending()
 
-    # ---------- TRANG PAPERS ----------
+    # ---------- PAPERS PAGE ----------
     def _build_papers_page(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -905,35 +1205,35 @@ class MainWindow(QMainWindow):
         bar = QHBoxLayout()
         self.cbo_psource = QComboBox()
         self._paper_sources = {
-            "arXiv — mới nhất": "arxiv",
-            "HF Daily — hot trong ngày": "hf",
-            "Semantic Scholar — nhiều trích dẫn": "semantic",
-            "OpenAlex — nhiều trích dẫn": "openalex",
+            "arXiv — latest": "arxiv",
+            "HF Daily — hot today": "hf",
+            "Semantic Scholar — most cited": "semantic",
+            "OpenAlex — most cited": "openalex",
         }
         for label in self._paper_sources:
             self.cbo_psource.addItem(label)
         bar.addWidget(self.cbo_psource)
         self.cbo_ptopic = QComboBox()
-        self.cbo_ptopic.addItem("Chủ đề gợi ý…")
+        self.cbo_ptopic.addItem("Suggested topic…")
         for label in config.RESEARCH_TOPICS:
             self.cbo_ptopic.addItem(label)
-        self.cbo_ptopic.setToolTip("Chọn chủ đề gợi ý — tự điền vào ô tìm kiếm và tải luôn")
+        self.cbo_ptopic.setToolTip("Pick a suggested topic — fills the search box and loads right away")
         self.cbo_ptopic.activated.connect(self._on_topic_pick)
         bar.addWidget(self.cbo_ptopic)
         self.txt_pquery = QLineEdit()
-        self.txt_pquery.setPlaceholderText("Chủ đề… (vd: LLM, RAG, diffusion)")
+        self.txt_pquery.setPlaceholderText("Topic… (e.g.: LLM, RAG, diffusion)")
         self.txt_pquery.returnPressed.connect(lambda: self.load_papers(True))
         bar.addWidget(self.txt_pquery, 1)
         self.cbo_pyear = QComboBox()
-        self.cbo_pyear.addItems(["Tất cả", "2026", "2025-2026", "2024-2025", "2023-2024"])
+        self.cbo_pyear.addItems(["All", "2026", "2025-2026", "2024-2025", "2023-2024"])
         bar.addWidget(self.cbo_pyear)
-        self.b_load = QPushButton("Tải papers")
+        self.b_load = QPushButton("Load papers")
         self.b_load.setObjectName("primary")
         self.b_load.clicked.connect(lambda: self.load_papers(True))
         bar.addWidget(self.b_load)
         v.addLayout(bar)
 
-        hint = QLabel("Tick chọn paper rồi sang trang AI bấm “Tóm tắt” — hoặc mở PDF trực tiếp từ thẻ.")
+        hint = QLabel("Tick to select papers, then go to the AI page and press “Abstract” — or open the PDF directly from the card.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         v.addWidget(hint)
@@ -960,11 +1260,11 @@ class MainWindow(QMainWindow):
             self._render_papers()
             if not force:
                 return
-        # feedback rõ: nút khóa + nhãn "Đang tải…" trong lúc gọi mạng (arXiv có thể chậm 5-15s)
-        self.statusBar().showMessage("Đang tải papers…")
-        self.lbl_papers_info.setText("Đang tải…")
+        # clear feedback: button locks + "Loading…" label during the network call (arXiv can take 5-15s)
+        self.statusBar().showMessage("Loading papers…")
+        self.lbl_papers_info.setText("Loading…")
         self.b_load.setEnabled(False)
-        self.b_load.setText("Đang tải…")
+        self.b_load.setText("Loading…")
 
         def job():
             data = services.fetch_research(src, query, 25, year)
@@ -973,46 +1273,46 @@ class MainWindow(QMainWindow):
 
         def done():
             self.b_load.setEnabled(True)
-            self.b_load.setText("Tải papers")
+            self.b_load.setText("Load papers")
 
         def ok(data):
             done()
             cur = (self._paper_sources.get(self.cbo_psource.currentText(), ""),
                    self.txt_pquery.text().strip(),
                    self.cbo_pyear.currentText())
-            if cur != (src, query, year):  # user đã đổi điều kiện → bỏ kết quả cũ
-                self.statusBar().showMessage("Đã bỏ kết quả (điều kiện tìm đã đổi).", 4000)
+            if cur != (src, query, year):  # user changed the filters → discard this result
+                self.statusBar().showMessage("Discarded result (search filters changed).", 4000)
                 return
             self.papers = data
             self._render_papers()
             if data:
-                self.statusBar().showMessage(f"Đã tải {len(data)} paper.", 4000)
+                self.statusBar().showMessage(f"Loaded {len(data)} papers.", 4000)
             else:
-                self.lbl_papers_info.setText("0 paper — thử chủ đề khác hoặc bỏ lọc năm")
-                self.statusBar().showMessage("Không có paper nào cho chủ đề này.", 6000)
+                self.lbl_papers_info.setText("0 papers — try another topic or clear the year filter")
+                self.statusBar().showMessage("No papers for this topic.", 6000)
 
         w = self._run(job, ok, modal=False)
         w.failed.connect(lambda e: self._papers_failed(str(e)))
 
     def _papers_failed(self, e: str):
         self.b_load.setEnabled(True)
-        self.b_load.setText("Tải papers")
-        self.lbl_papers_info.setText("Lỗi tải papers — xem thanh trạng thái")
+        self.b_load.setText("Load papers")
+        self.lbl_papers_info.setText("Failed to load papers — see the status bar")
         self._clear_layout(self.papers_layout)
-        err = self._empty_label(f"Lỗi tải papers: {e}\nThử bấm lại, đổi nguồn (arXiv/HF), hoặc kiểm tra mạng.")
+        err = self._empty_label(f"Failed to load papers: {e}\nTry pressing again, change the source (arXiv/HF), or check your network.")
         err.setStyleSheet("color: #F09595;")
         self.papers_layout.addWidget(err)
-        self.statusBar().showMessage(f"Lỗi: {e}", 10000)
+        self.statusBar().showMessage(f"Error: {e}", 10000)
 
     def _render_papers(self):
         self._clear_layout(self.papers_layout)
         if not self.papers:
-            self.papers_layout.addWidget(self._empty_label("Chưa có paper. Bấm “Tải papers” hoặc đổi chủ đề."))
+            self.papers_layout.addWidget(self._empty_label("No papers yet. Press “Load papers” or change the topic."))
             self.lbl_papers_info.setText("")
             return
         total = len(self.papers)
         n_sel = sum(1 for x in self.papers if x["id"] in self.sel_papers)
-        self.lbl_papers_info.setText(f"{total} paper · {n_sel} đã chọn")
+        self.lbl_papers_info.setText(f"{total} papers · {n_sel} selected")
         for p in self.papers[:50]:
             pid = p["id"]
             card = self._card(pid in self.sel_papers)
@@ -1021,7 +1321,7 @@ class MainWindow(QMainWindow):
             lay.setSpacing(10)
             chk = QCheckBox()
             chk.setChecked(pid in self.sel_papers)
-            chk.setToolTip("Chọn để AI tóm tắt / gợi ý ý tưởng")
+            chk.setToolTip("Select for AI to summarize / suggest ideas")
             chk.stateChanged.connect(lambda _=0, _id=pid: self._toggle_paper(_id))
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
@@ -1031,7 +1331,7 @@ class MainWindow(QMainWindow):
             if url:
                 t = QLabel(f"<a href='{url}' style='text-decoration:none;color:#F2F4F8'>{title}</a>")
                 t.setOpenExternalLinks(True)
-                t.setToolTip("Mở trang paper")
+                t.setToolTip("Open the paper page")
             else:
                 t = QLabel(title)
             t.setObjectName("title")
@@ -1042,7 +1342,7 @@ class MainWindow(QMainWindow):
             year = (p.get("published") or "")[:4]
             bits = [au, year] if au or year else []
             if _as_int(p.get("citations")):
-                bits.append(f"{_as_int(p['citations']):,} trích dẫn")
+                bits.append(f"{_as_int(p['citations']):,} citations")
             if _as_int(p.get("upvotes")):
                 bits.append(f"{_as_int(p['upvotes']):,} upvotes")
             if p.get("venue"):
@@ -1064,12 +1364,12 @@ class MainWindow(QMainWindow):
             if p.get("pdf_url"):
                 b_pdf = QPushButton("PDF ↗")
                 b_pdf.setObjectName("chipbtn")
-                b_pdf.setToolTip("Mở file PDF")
+                b_pdf.setToolTip("Open the PDF file")
                 b_pdf.clicked.connect(lambda _=False, _u=p["pdf_url"]: QDesktopServices.openUrl(QUrl(_u)))
                 lay.addWidget(b_pdf, 0, Qt.AlignTop)
             b_mark = QPushButton("★" if pid in self.bookmarks else "☆")
             b_mark.setObjectName("iconbtn")
-            b_mark.setToolTip("Bỏ lưu" if pid in self.bookmarks else "Lưu paper vào Đã lưu")
+            b_mark.setToolTip("Remove bookmark" if pid in self.bookmarks else "Save paper to Saved")
             b_mark.clicked.connect(lambda _=False, _id=pid, _b=b_mark: self._toggle_mark(_id, _b))
             lay.addWidget(b_mark, 0, Qt.AlignTop)
             self.papers_layout.addWidget(card)
@@ -1079,7 +1379,7 @@ class MainWindow(QMainWindow):
         self._update_count()
         self._render_papers()
 
-    # ---------- TRANG CREW (nghiên cứu tự động nhiều agent) ----------
+    # ---------- CREW PAGE (multi-agent automated research) ----------
     def _build_crew_page(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -1087,28 +1387,35 @@ class MainWindow(QMainWindow):
         v.setSpacing(8)
 
         head = QHBoxLayout()
-        t = QLabel("Labs · nghiên cứu khoa học")
+        t = QLabel("Labs · Scientific Research")
         t.setObjectName("pagehead")
         head.addWidget(t, 1)
         self.lbl_quota = QLabel("…")
         self.lbl_quota.setObjectName("meta")
         head.addWidget(self.lbl_quota, 0, Qt.AlignVCenter)
-        b_q = QPushButton("Làm mới hạn mức")
+        b_q = QPushButton("Refresh Quota")
         b_q.setObjectName("chipbtn")
-        b_q.setToolTip("Đọc số request còn lại thật từ OpenRouter (không tốn request)")
+        b_q.setToolTip("Read the real remaining request count from OpenRouter (does not cost a request)")
         b_q.clicked.connect(self._refresh_quota)
         head.addWidget(b_q, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
+        # ===================== RUN SETUP CARD =====================
+        setup = QFrame()
+        setup.setObjectName("card")
+        sv = QVBoxLayout(setup)
+        sv.setContentsMargins(12, 10, 12, 10)
+        sv.setSpacing(8)
+
         self.txt_question = ChatInput()
         self.txt_question.setObjectName("chatinput")
         self.txt_question.setPlaceholderText(
-            "Câu hỏi nghiên cứu khoa học, vd: “So sánh cơ chế attention cục bộ và toàn cục trong Transformer cho tài liệu dài?”")
+            "Scientific research question, e.g.: “Compare local vs global attention mechanisms in Transformers for long documents?”")
         self.txt_question.setFixedHeight(62)
         self.txt_question.sendRequested.connect(self._on_crew_start)
-        v.addWidget(self.txt_question)
+        sv.addWidget(self.txt_question)
 
-        # chỉ báo ngữ cảnh từ trang chat (ẩn khi không có)
+        # context notice from the chat page (hidden when there is none)
         ctx_row = QHBoxLayout()
         ctx_row.setSpacing(6)
         self.lbl_crew_ctx = QLabel("")
@@ -1118,13 +1425,13 @@ class MainWindow(QMainWindow):
         self.btn_crew_ctx_clear = QPushButton("✕")
         self.btn_crew_ctx_clear.setObjectName("chipx")
         self.btn_crew_ctx_clear.setFixedSize(18, 18)
-        self.btn_crew_ctx_clear.setToolTip("Bỏ ngữ cảnh từ chat")
+        self.btn_crew_ctx_clear.setToolTip("Remove the chat context")
         self.btn_crew_ctx_clear.clicked.connect(self._clear_crew_context)
         ctx_row.addWidget(self.btn_crew_ctx_clear, 0, Qt.AlignTop)
         self.crew_ctx_row = QWidget()
         self.crew_ctx_row.setLayout(ctx_row)
         self.crew_ctx_row.setVisible(False)
-        v.addWidget(self.crew_ctx_row)
+        sv.addWidget(self.crew_ctx_row)
         self._crew_pending_ctx = ""
         self._crew_pending_seeds: list = []
 
@@ -1132,14 +1439,14 @@ class MainWindow(QMainWindow):
         opts1.setSpacing(10)
 
         self.cbo_kind = QComboBox()
-        self.cbo_kind.addItems(["Bài báo khoa học", "Nghiên cứu", "Tổng quan nghiên cứu",
-                                "Dự báo tương lai"])
+        self.cbo_kind.addItems(["Scientific Paper", "Research", "Literature Survey",
+                                "Future Forecast"])
         _kind_saved = storage.get_setting("crew_task_kind", "paper")
         self.cbo_kind.setCurrentIndex(
             {"paper": 0, "research": 1, "survey": 2, "forecast": 3}.get(_kind_saved, 0))
         self.cbo_kind.setToolTip(
-            "Loại nhiệm vụ: Bài báo khoa học (khung bài báo khoa học, phân tích tài liệu) · "
-            "Nghiên cứu (phân tích đa chiều) · Tổng quan nghiên cứu · Dự báo tương lai.")
+            "Task type: Scientific Paper (paper-style report format, document analysis) · "
+            "Research (multi-angle analysis) · Literature Survey · Future Forecast.")
         self.cbo_kind.setFixedWidth(160)
         self.cbo_kind.currentIndexChanged.connect(
             lambda i: storage.set_setting(
@@ -1147,14 +1454,14 @@ class MainWindow(QMainWindow):
                 ["paper", "research", "survey", "forecast"][max(0, i) % 4]))
         opts1.addWidget(self.cbo_kind)
 
-        # Chế độ ngân sách (Eco/Balanced/Premium)
+        # Budget mode (Eco/Balanced/Premium)
         self.cbo_budget = QComboBox()
         self.cbo_budget.addItems(["Eco", "Balanced", "Premium"])
         _mode_saved = storage.get_setting("crew_budget_mode", "balanced")
         self.cbo_budget.setCurrentIndex(
             {"eco": 0, "balanced": 1, "premium": 2}.get(_mode_saved, 1))
         self.cbo_budget.setToolTip(
-            "Eco: nhanh ~55 requests, không gap/verify/ensemble. "
+            "Eco: fast ~55 requests, no gap/verify/ensemble. "
             "Balanced: ~80 requests + gap detection. "
             "Premium: ~120 requests + verify/taxonomy/ensemble/reasoning.")
         self.cbo_budget.setFixedWidth(110)
@@ -1166,46 +1473,65 @@ class MainWindow(QMainWindow):
         self.spin_papers = QComboBox()
         self.spin_papers.addItems([f"{n} paper" for n in (4, 6, 8, 12, 16)])
         self.spin_papers.setCurrentIndex(2)
-        self.spin_papers.setToolTip("Số paper tối đa giữ lại sau khi lọc")
+        self.spin_papers.setToolTip("Max papers kept after filtering")
         self.spin_papers.setFixedWidth(110)
         opts1.addWidget(self.spin_papers)
 
+        self.chk_gate = QCheckBox("Pause at gates")
+        self.chk_gate.setToolTip(
+            "Pause before evidence/planning/writing so you can approve or stop. "
+            "Three gates: literature screening, plan & synthesis, quality gate. "
+            "Unattended runs auto-approve after 15 minutes.")
+        self.chk_gate.setChecked(bool(storage.get_setting("crew_gates", False)))
+        self.chk_gate.toggled.connect(
+            lambda on: storage.set_setting("crew_gates", bool(on)))
+        opts1.addWidget(self.chk_gate)
         opts1.addStretch(1)
-        self.btn_crew_run = QPushButton("▶  Chạy Labs")
+        self.btn_crew_run = QPushButton("▶  Run Labs")
         self.btn_crew_run.setObjectName("primary")
         self.btn_crew_run.clicked.connect(self._on_crew_start)
         opts1.addWidget(self.btn_crew_run)
-        self.btn_crew_stop = QPushButton("Dừng")
+        self.btn_crew_stop = QPushButton("Stop")
         self.btn_crew_stop.setObjectName("danger")
         self.btn_crew_stop.setEnabled(False)
         self.btn_crew_stop.clicked.connect(self._on_crew_stop)
         opts1.addWidget(self.btn_crew_stop)
-        v.addLayout(opts1)
+        sv.addLayout(opts1)
 
         opts2 = QHBoxLayout()
         opts2.setSpacing(10)
         self.chk_deep = QCheckBox("Deep (pool ~150)")
         self.chk_deep.setToolTip(
-            "TẮT (mặc định): pool ~30, judge 1-2 request. BẬT: mỗi nguồn tra 18 "
-            "(pool ~150 sau khử trùng) + triage bằng mercury-decide trước vòng judge.")
+            "OFF (default): pool ~30, judge 1-2 requests. ON: each source is probed 18 "
+            "(pool ~150 after dedup) + triage with mercury-decide before the judge round.")
         self.chk_deep.setChecked(bool(storage.get_setting("crew_deep", False)))
         self.chk_deep.toggled.connect(
             lambda on: storage.set_setting("crew_deep", bool(on)))
         opts2.addWidget(self.chk_deep)
 
-        self.chk_reason = QCheckBox("Hiện suy nghĩ AI")
+        self.chk_reason = QCheckBox("Show AI thinking")
         self.chk_reason.setToolTip(
-            "TẮT (mặc định): mỗi bước chỉ hiện tiêu đề + model + token. BẬT: hiện thêm "
-            "suy nghĩ (reasoning) và câu trả lời thô của từng bước ngay khi chạy.")
+            "OFF (default): each step shows only its title + model + tokens. ON: also show "
+            "the reasoning and the raw answer of each step as it runs.")
         self.chk_reason.setChecked(bool(storage.get_setting("crew_want_reasoning", False)))
         self.chk_reason.toggled.connect(
             lambda on: storage.set_setting("crew_want_reasoning", bool(on)))
         opts2.addWidget(self.chk_reason)
 
+        self.chk_exp = QCheckBox("Experiments")
+        self.chk_exp.setToolTip(
+            "OFF (default): analysis-only paper — the write+run code branch is skipped "
+            "entirely, NO sandbox needed, saving ~3 requests. ON: runs the experiment node "
+            "(writes code then executes it in a WSL/Docker/subprocess sandbox after AST scan).")
+        self.chk_exp.setChecked(bool(storage.get_setting("crew_run_experiments", False)))
+        self.chk_exp.toggled.connect(
+            lambda on: storage.set_setting("crew_run_experiments", bool(on)))
+        opts2.addWidget(self.chk_exp)
+
         self.chk_power = QCheckBox("max")
         self.chk_power.setToolTip(
-            "Chế độ max: mọi vai trò dùng effort=high và ngân sách token tối đa. "
-            "Bộ lọc chống bịa vẫn bật.")
+            "Max mode: every role uses effort=high and the maximum token budget. "
+            "The hallucination filter stays enabled.")
         self.chk_power.setChecked(bool(storage.get_setting("crew_power", False)))
         opts2.addWidget(self.chk_power)
 
@@ -1213,17 +1539,17 @@ class MainWindow(QMainWindow):
         self.spin_pow_cap.addItems(["8k", "16k", "32k", "64k"])
         self.spin_pow_cap.setCurrentIndex(2)
         self.spin_pow_cap.setFixedWidth(80)
-        self.spin_pow_cap.setToolTip("Trần ngân sách trả lời mỗi bước khi bật max (token)")
+        self.spin_pow_cap.setToolTip("Token answer budget cap per step when max is on")
         opts2.addWidget(self.spin_pow_cap)
 
         self.spin_pow_time = QComboBox()
         self.spin_pow_time.addItems(["10", "15", "30", "60"])
         self.spin_pow_time.setCurrentIndex(1)
         self.spin_pow_time.setFixedWidth(80)
-        self.spin_pow_time.setToolTip("Trần thời gian chờ mỗi bước khi bật max (phút)")
+        self.spin_pow_time.setToolTip("Per-step timeout cap when max is on (minutes)")
         opts2.addWidget(self.spin_pow_time)
         opts2.addStretch(1)
-        v.addLayout(opts2)
+        sv.addLayout(opts2)
 
         def _toggle_pow(on: bool):
             self.spin_pow_cap.setEnabled(on)
@@ -1231,60 +1557,201 @@ class MainWindow(QMainWindow):
         self.chk_power.toggled.connect(_toggle_pow)
         _toggle_pow(self.chk_power.isChecked())
 
-        self.crew_timeline = QLabel("Chưa chạy lần nào. Labs gồm các vai trò: tìm paper → "
-                                    "tổng hợp phương pháp → phân tích dẫn chứng → phản biện → "
-                                    "viết báo cáo khoa học → bình duyệt (peer review).")
+        # sandbox status (checked on the background thread — docker info / wsl --list)
+        self.lbl_sandbox = QLabel("Sandbox: checking…")
+        self.lbl_sandbox.setObjectName("hint")
+        sv.addWidget(self.lbl_sandbox)
+        v.addWidget(setup)
+
+        # ---- HITL gate panel (hidden until a gate fires) ----
+        self.gate_panel = QFrame()
+        self.gate_panel.setObjectName("card")
+        gv = QVBoxLayout(self.gate_panel)
+        gv.setContentsMargins(12, 9, 12, 9)
+        gv.setSpacing(6)
+        gh = QHBoxLayout()
+        self.lbl_gate_title = QLabel("Gate")
+        self.lbl_gate_title.setObjectName("crewhead")
+        gh.addWidget(self.lbl_gate_title, 1)
+        self.btn_gate_ok = QPushButton("Approve && continue")
+        self.btn_gate_ok.setObjectName("primary")
+        self.btn_gate_ok.clicked.connect(lambda: self._gate_decide(True))
+        gh.addWidget(self.btn_gate_ok)
+        self.btn_gate_stop = QPushButton("Stop here")
+        self.btn_gate_stop.setObjectName("danger")
+        self.btn_gate_stop.clicked.connect(lambda: self._gate_decide(False))
+        gh.addWidget(self.btn_gate_stop)
+        gv.addLayout(gh)
+        self.lbl_gate_body = QLabel("")
+        self.lbl_gate_body.setObjectName("hint")
+        self.lbl_gate_body.setWordWrap(True)
+        self.lbl_gate_body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        gv.addWidget(self.lbl_gate_body)
+        self.gate_panel.setVisible(False)
+        v.addWidget(self.gate_panel)
+
+        # ===================== RESULTS AREA (3 TABS) =====================
+        self.crew_tabs = QTabWidget()
+        self.crew_tabs.setDocumentMode(True)
+
+        # tab 1 — progress: the timeline + a detail card per step
+        tab_prog = QWidget()
+        tv = QVBoxLayout(tab_prog)
+        tv.setContentsMargins(2, 6, 2, 2)
+        tv.setSpacing(6)
+        self.crew_timeline = QLabel("Not run yet. Labs has these roles: find papers → "
+                                    "synthesize methods → analyze evidence → critique → "
+                                    "write the scientific report → peer review.")
         self.crew_timeline.setObjectName("crewtimeline")
         self.crew_timeline.setWordWrap(True)
-        # Nhãn dài không được đẩy chiều rộng tối thiểu của trang (màn hình
-        # 1920x1080: cửa sổ mặc định 1180px phải vừa, không clip control).
+        # A long label must not push the page's minimum width (on a 1920x1080
+        # screen the default 1180px window must still fit, with no clipped controls).
         self.crew_timeline.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.crew_timeline.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        v.addWidget(self.crew_timeline)
-
+        # A run logs dozens of steps; a bare QLabel grows past the window and the
+        # newest lines land off-screen. Cap the height and scroll instead.
+        tl_scroll = QScrollArea()
+        tl_scroll.setWidgetResizable(True)
+        tl_scroll.setMaximumHeight(210)
+        tl_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tl_scroll.setFrameShape(QFrame.NoFrame)
+        tl_body = QWidget()
+        tl_lay = QVBoxLayout(tl_body)
+        tl_lay.setContentsMargins(0, 0, 6, 0)
+        tl_lay.setAlignment(Qt.AlignTop)
+        tl_lay.addWidget(self.crew_timeline)
+        tl_scroll.setWidget(tl_body)
+        self.crew_timeline_scroll = tl_scroll
+        tv.addWidget(tl_scroll)
         self.crew_scroll, self.crew_layout = self._scroll_with_layout()
-        v.addWidget(self.crew_scroll, 1)
+        tv.addWidget(self.crew_scroll, 1)
+
+        # ---- token HUD: realtime chart of this day's usage, always visible ----
+        hud_panel = QFrame()
+        hud_panel.setObjectName("card")
+        hv = QVBoxLayout(hud_panel)
+        hv.setContentsMargins(10, 6, 10, 8)
+        hv.setSpacing(4)
+        self.hud = TokenHUD(parent=hud_panel)
+        hv.addWidget(self.hud)
+        tv.addWidget(hud_panel)
+
+        self.crew_tabs.addTab(tab_prog, "Progress")
+
+        # tab 2 — report: renders 08_report.md right inside the app
+        tab_rep = QWidget()
+        rv = QVBoxLayout(tab_rep)
+        rv.setContentsMargins(2, 6, 2, 2)
+        self.crew_rep_scroll, self.crew_report_layout = self._scroll_with_layout()
+        rv.addWidget(self.crew_rep_scroll, 1)
+        self.crew_tabs.addTab(tab_rep, "Report")
+
+        # tab 3 — artifacts: every artifact of the run
+        tab_art = QWidget()
+        av = QVBoxLayout(tab_art)
+        av.setContentsMargins(2, 6, 2, 2)
+        self.crew_art_scroll, self.crew_artifacts_layout = self._scroll_with_layout()
+        av.addWidget(self.crew_art_scroll, 1)
+        self.crew_tabs.addTab(tab_art, "Artifacts")
+        v.addWidget(self.crew_tabs, 1)
+
+        # ---- QC & export toolbar (QC plan + LaTeX export) ----
+        qc_row = QHBoxLayout()
+        qc_row.setSpacing(8)
+        # "&&" is Qt's escape for a literal ampersand. A single "&" is a mnemonic
+        # marker, so "QC & Polish" rendered as "QC  Polish" with the & invisible.
+        self.btn_polish = QPushButton("QC && Polish")
+        self.btn_polish.setObjectName("primary")
+        self.btn_polish.setToolTip(
+            "Deterministic QC scans (0 requests) + controlled polish of flagged blocks "
+            "+ Crossref reference check. Never overwrites 08_report.md.")
+        self.btn_polish.clicked.connect(self._on_polish_start)
+        qc_row.addWidget(self.btn_polish)
+        self.cbo_polish_lang = QComboBox()
+        self.cbo_polish_lang.addItem("Keep language", "keep")
+        self.cbo_polish_lang.addItem("Nature-style English", "en")
+        self.cbo_polish_lang.addItem("Bilingual", "bilingual")
+        self.cbo_polish_lang.setFixedWidth(160)
+        qc_row.addWidget(self.cbo_polish_lang)
+        self.spn_polish_rounds = QComboBox()
+        self.spn_polish_rounds.addItems(["1", "2", "3", "4", "5"])
+        self.spn_polish_rounds.setCurrentIndex(4)
+        self.spn_polish_rounds.setFixedWidth(55)
+        self.spn_polish_rounds.setToolTip("Max polish rounds (stop rules may end earlier)")
+        qc_row.addWidget(self.spn_polish_rounds)
+        self.cbo_latex_tpl = QComboBox()
+        self.cbo_latex_tpl.addItem("LaTeX: plain", "plain")
+        self.cbo_latex_tpl.addItem("NeurIPS", "neurips")
+        self.cbo_latex_tpl.addItem("ICLR", "iclr")
+        self.cbo_latex_tpl.addItem("ICML", "icml")
+        self.cbo_latex_tpl.setFixedWidth(120)
+        self.cbo_latex_tpl.setToolTip("Preamble for the exported .tex (add the official "
+                                      "venue .sty for exact styling)")
+        qc_row.addWidget(self.cbo_latex_tpl)
+        self.lbl_qc = QLabel("")
+        self.lbl_qc.setObjectName("hint")
+        self.lbl_qc.setWordWrap(True)
+        qc_row.addWidget(self.lbl_qc, 1)
+        self.btn_bib = QPushButton("BibTeX")
+        self.btn_bib.setObjectName("chipbtn")
+        self.btn_bib.setEnabled(False)
+        self.btn_bib.clicked.connect(lambda: self._export_polish_file("bib_path", "BibTeX", "*.bib"))
+        qc_row.addWidget(self.btn_bib)
+        self.btn_ris = QPushButton("RIS")
+        self.btn_ris.setObjectName("chipbtn")
+        self.btn_ris.setEnabled(False)
+        self.btn_ris.clicked.connect(lambda: self._export_polish_file("ris_path", "RIS", "*.ris"))
+        qc_row.addWidget(self.btn_ris)
+        self.btn_tex = QPushButton("LaTeX")
+        self.btn_tex.setObjectName("chipbtn")
+        self.btn_tex.setToolTip("Compilable LaTeX article (sections, citations, figure) + references.bib")
+        self.btn_tex.setEnabled(False)
+        self.btn_tex.clicked.connect(lambda: self._export_polish_file("tex_path", "LaTeX", "*.tex"))
+        qc_row.addWidget(self.btn_tex)
+        v.addLayout(qc_row)
 
         foot = QHBoxLayout()
         self.lbl_crew_dir = QLabel("")
         self.lbl_crew_dir.setObjectName("hint")
         foot.addWidget(self.lbl_crew_dir, 1)
-        b_open = QPushButton("Mở thư mục kết quả")
+        b_open = QPushButton("Open Results Folder")
         b_open.setObjectName("chipbtn")
         b_open.clicked.connect(self._open_crew_dir)
         foot.addWidget(b_open, 0)
-        b_exp = QPushButton("Xuất báo cáo .md")
+        b_exp = QPushButton("Export Report .md")
         b_exp.setObjectName("chipbtn")
         b_exp.clicked.connect(lambda: self._export_crew_report())
         foot.addWidget(b_exp, 0)
-        b_pdf = QPushButton("Xuất PDF")
+        b_pdf = QPushButton("Export PDF")
         b_pdf.setObjectName("chipbtn")
-        b_pdf.setToolTip("Xuất báo cáo ra file PDF (làm ngay trong app, không cần cài thêm)")
+        b_pdf.setToolTip("Export the report to a PDF file (right inside the app, nothing to install)")
         b_pdf.clicked.connect(lambda: self._export_crew_pdf())
         foot.addWidget(b_pdf, 0)
         v.addLayout(foot)
 
         self._crew_stop_flag = {"stop": False}
         self._crew_worker = None
+        self._polish_worker = None
+        self._polish_result = {}
         self._crew_run_dir = ""
         self._crew_report = ""
         self._crew_kind = storage.get_setting("crew_task_kind", "research")
         self._render_quota_bar()
         return w
 
-    # ---------- hạn mức ----------
+    # ---------- quota ----------
     def _render_quota_bar(self):
         s = budget.BUDGET.snapshot()
         used, cap = s["calls"], s["cap"]
         left = s["crew_remaining"]
-        # Nhãn ngắn để vừa header; chi tiết đầy đủ nằm ở tooltip (hover).
-        # Nhãn ngắn để vừa header; chi tiết đầy đủ nằm ở tooltip (hover).
+        # Short label to fit the header; full details are in the tooltip (hover).
+        # Short label to fit the header; full details are in the tooltip (hover).
         self.lbl_quota.setText(f"UTC <b>{used}</b>/{cap} · labs <b>{left}</b>")
-        detail = [f"Hôm nay (UTC) {used}/{cap} request",
-                  f"còn cho labs {left}",
-                  f"phần chat giữ lại {s['chat_reserve']}"]
+        detail = [f"Today (UTC) {used}/{cap} requests",
+                  f"left for labs {left}",
+                  f"chat reserve {s['chat_reserve']}"]
         if s.get("server_remaining") is not None:
-            detail.append(f"OpenRouter báo còn {s['server_remaining']}")
+            detail.append(f"OpenRouter reports {s['server_remaining']} remaining")
         if s.get("reset_at_utc"):
             detail.append(f"reset {s['reset_at_utc']}")
         bm = s.get("by_model") or {}
@@ -1293,9 +1760,9 @@ class MainWindow(QMainWindow):
             detail.append(" · ".join(f"{k.split('/')[-1][:18]} ×{v}" for k, v in top))
         self.lbl_quota.setToolTip("\n".join(detail))
         if s.get("save_failed"):
-            # mất bộ đếm = không còn biết còn bao nhiêu request → phải báo đỏ
+            # losing the counter = no longer knowing how many requests are left → must flag red
             self.lbl_quota.setText(self.lbl_quota.text() +
-                                   f"  ⚠ KHÔNG LƯU ĐƯỢC BỘ ĐẾM ({s.get('save_error', '')})")
+                                   f"  ⚠ COUNTER NOT SAVED ({s.get('save_error', '')})")
             self.lbl_quota.setStyleSheet("color:#F09595;")
         elif left <= 30:
             self.lbl_quota.setStyleSheet("color:#F09595;")
@@ -1307,41 +1774,44 @@ class MainWindow(QMainWindow):
     def _refresh_quota(self):
         key = storage.get_api_key()
         if not key:
-            self.statusBar().showMessage("Chưa có API key — mục Cài đặt.", 5000)
+            self.statusBar().showMessage("No API key yet — see Settings.", 5000)
             return
-        self.statusBar().showMessage("Đang đọc hạn mức…")
+        self.statusBar().showMessage("Reading quota…")
         def job():
             return budget.BUDGET.refresh_quota(key)
 
         def ok(_snap):
             self._render_quota_bar()
-            self.statusBar().showMessage("Đã cập nhật hạn mức.", 4000)
+            self.statusBar().showMessage("Quota updated.", 4000)
 
         w = self._run(job, ok, modal=False)
-        w.failed.connect(lambda e: self.statusBar().showMessage(f"Không đọc được hạn mức: {e}", 6000))
+        w.failed.connect(lambda e: self.statusBar().showMessage(f"Could not read quota: {e}", 6000))
         self._render_quota_bar()
 
-    # ---------- chạy ----------
+    # ---------- run ----------
     def _on_crew_start(self):
         if self._crew_worker is not None and self._crew_worker.isRunning():
-            self.statusBar().showMessage("Labs đang chạy — bấm Dừng trước.", 4000)
+            self.statusBar().showMessage("Labs is running — press Stop first.", 4000)
             return
         q = self.txt_question.toPlainText().strip()
         if len(q) < 8:
-            QMessageBox.information(self, "Labs", "Nhập câu hỏi nghiên cứu (ít nhất vài từ).")
+            QMessageBox.information(self, "Labs", "Enter a research question (at least a few words).")
             return
         key = storage.get_api_key()
         if not key:
-            QMessageBox.information(self, "Labs", "Chưa có OpenRouter API key — vào mục Cài đặt.")
+            QMessageBox.information(self, "Labs", "No OpenRouter API key yet — go to Settings.")
             return
         if budget.BUDGET.remaining("crew") <= 0:
             QMessageBox.warning(
-                self, "Hết hạn mức",
-                f"Đã dùng {budget.BUDGET.day_used}/{budget.BUDGET.day_cap} request hôm nay.\n"
-                f"Quota reset lúc {budget.reset_countdown()} — 0h UTC là 7h sáng giờ Việt Nam.")
+                self, "Out of quota",
+                f"Used {budget.BUDGET.day_used}/{budget.BUDGET.day_cap} requests today.\n"
+                f"Quota resets at {budget.reset_countdown()} — 00:00 UTC is 7:00 AM Vietnam time.")
             return
-        allow = False
-        storage.set_setting("crew_allow_run", False)
+        # "Real experiments": on → run the experiment node (allow_run=True); off →
+        # the DAG skips the code branch (run_experiments=False), no sandbox needed.
+        run_exp = self.chk_exp.isChecked()
+        storage.set_setting("crew_run_experiments", run_exp)
+        allow = run_exp
         power = self.chk_power.isChecked()
         storage.set_setting("crew_power", power)
         timeout_s = 120
@@ -1351,75 +1821,84 @@ class MainWindow(QMainWindow):
 
         self._crew_stop_flag = {"stop": False}
         self._clear_layout(self.crew_layout)
+        self._clear_layout(self.crew_report_layout)
+        self._clear_layout(self.crew_artifacts_layout)
+        self.gate_panel.setVisible(False)
         self._crew_timeline_lines = []
-        self.crew_timeline.setText("Đang khởi động…")
+        self.crew_timeline.setText("Starting…")
         self.btn_crew_run.setEnabled(False)
         self.btn_crew_stop.setEnabled(True)
         self.txt_question.setReadOnly(True)
+        # Sample the token chart only while the crew is actually running.
+        self.hud.set_active(True)
+        self.crew_tabs.setCurrentIndex(0)
         chat_ctx = getattr(self, "_crew_pending_ctx", "") or ""
         seeds = list(getattr(self, "_crew_pending_seeds", "") or [])
         task_kind = ["paper", "research", "survey", "forecast"][
             max(0, self.cbo_kind.currentIndex()) % 4]
-        self._crew_kind = task_kind  # để đọc đúng artifact khi xong
+        self._crew_kind = task_kind  # to read the right artifact when done
         want_reasoning = self.chk_reason.isChecked()
         deep = self.chk_deep.isChecked()
         budget_mode = ["eco", "balanced", "premium"][
             max(0, self.cbo_budget.currentIndex()) % 3]
-        w = CrewWorker(q, key, self._crew_stop_flag, allow_run=False,
+        w = CrewWorker(q, key, self._crew_stop_flag, allow_run=allow,
                        timeout_s=timeout_s, max_papers=max_papers,
                        power=power, power_cap=power_cap, power_step_timeout=power_step,
                        chat_context=chat_ctx, seed_papers=seeds,
                        task_kind=task_kind, want_reasoning=want_reasoning,
-                       deep=deep, budget_mode=budget_mode)
+                       deep=deep, budget_mode=budget_mode,
+                       run_experiments=run_exp,
+                       gates_enabled=self.chk_gate.isChecked())
         if chat_ctx or seeds:
             self._crew_timeline_lines = [
-                f"Ngữ cảnh từ chat ({len(chat_ctx)} ký tự"
-                + (f", {len(seeds)} mục đã chọn" if seeds else "") + ")"]
+                f"Chat Context ({len(chat_ctx)} characters"
+                + (f", {len(seeds)} items selected" if seeds else "") + ")"]
             self.crew_timeline.setText("<br>".join(self._crew_timeline_lines))
         self._clear_crew_context()
         w.step.connect(self._on_crew_step)
+        w.gate.connect(self._on_gate)
         w.done.connect(self._on_crew_done)
         self._crew_worker = w
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
-        self.statusBar().showMessage("Labs đang chạy — theo dõi tiến độ bên dưới.")
+        self.statusBar().showMessage("Labs is running — watch the progress below.")
 
     def _on_crew_stop(self):
         if self._crew_worker is None:
             return
         self._crew_stop_flag["stop"] = True
-        self.statusBar().showMessage("Đang dừng (chờ bước hiện tại xong)…", 5000)
+        self.statusBar().showMessage("Stopping (waiting for the current step to finish)…", 5000)
         self.btn_crew_stop.setEnabled(False)
 
     def _clear_crew_context(self):
-        """Bỏ ngữ cảnh từ chat đã gắn vào trang Labs."""
+        """Remove the chat context attached to the Labs page."""
         self._crew_pending_ctx = ""
         self._crew_pending_seeds = []
         self.lbl_crew_ctx.setText("")
         self.crew_ctx_row.setVisible(False)
 
     def _send_to_crew(self, answer):
-        """Nút → Labs trên 1 câu trả lời: mang câu hỏi + hội thoại + mục đã chọn
-        sang trang Labs làm ngữ cảnh nghiên cứu (không ghi đè câu hỏi có sẵn
-        nếu người dùng đã gõ)."""
+        """The → Labs button on an answer: take the question + conversation + selected
+        items to the Labs page as research context (does not overwrite an existing
+        question if the user already typed one)."""
         if self._ai_busy:
-            self.statusBar().showMessage("AI đang trả lời — chờ xong rồi đưa sang Labs.", 4000)
+            self.statusBar().showMessage("AI is answering — wait for it to finish, then send to Labs.", 4000)
             return
         ai_text = (getattr(answer, "text", "") or "").strip()
         if not ai_text:
             return
         user_text = (getattr(answer, "user_text", "") or "").strip()
         if not user_text:
-            # mở lại từ lịch sử cũ mà cặp user/assistant lệch nhau
+            # reloaded from old history where the user/assistant pair is mismatched
             for m in reversed(self.conv.get("messages") or []):
                 if m.get("role") == "user" and (m.get("text") or "").strip():
                     user_text = m["text"].strip()
                     break
-        # ngữ cảnh: vài lượt gần nhất (cũ → mới) + câu trả lời hiện tại
+        # context: the last few turns (old → new) + the current answer
         turns = []
         for m in (self.conv.get("messages") or [])[-6:]:
-            who = "Bạn" if m.get("role") == "user" else "AI"
+            who = "You" if m.get("role") == "user" else "AI"
             t = (m.get("text") or "").strip()
             if t:
                 turns.append(f"{who}: {t[:1200]}")
@@ -1428,8 +1907,8 @@ class MainWindow(QMainWindow):
         n, r, p = self._chosen()
         seeds = list(n) + list(r) + list(p)
         if seeds:
-            lines = ["Mục đã chọn trong app lúc đưa sang:"]
-            lines += [f"- [tin] {x['title']} ({x['url']})" for x in n]
+            lines = ["Items selected in the app at send time:"]
+            lines += [f"- [news] {x['title']} ({x['url']})" for x in n]
             lines += [f"- [repo] {x['full_name']}: {x.get('desc') or ''} ({x['url']})"
                       for x in r]
             lines += [f"- [paper] {x['title']} — {(x.get('abstract') or '')[:300]} "
@@ -1439,19 +1918,159 @@ class MainWindow(QMainWindow):
         self._crew_pending_seeds = seeds
         if not self.txt_question.toPlainText().strip():
             self.txt_question.setPlainText(user_text or ai_text.splitlines()[0][: 200])
-        n_items = f" + {len(seeds)} mục đã chọn" if seeds else ""
-        title = (self.conv.get("title") or "cuộc trò chuyện").strip()[: 40]
-        self.lbl_crew_ctx.setText(f"Ngữ cảnh từ chat “{title}” ({len(turns)} đoạn{n_items})")
+        n_items = f" + {len(seeds)} items selected" if seeds else ""
+        title = (self.conv.get("title") or "conversation").strip()[: 40]
+        self.lbl_crew_ctx.setText(f"Chat Context “{title}” ({len(turns)} turns{n_items})")
         self.crew_ctx_row.setVisible(True)
         self._set_page("crew")
         self.statusBar().showMessage(
-            "Đã đưa hội thoại sang Labs — sửa câu hỏi nếu cần rồi bấm Chạy.", 6000)
+            "Sent the conversation to Labs — edit the question if needed, then press Run.", 6000)
 
     def _on_sandbox_setup(self):
         pass
 
     def _render_sandbox_status(self):
-        pass
+        """Check the sandbox backend (docker info / wsl --list) on the background
+        thread — read-only, changes nothing. Results are shown on the Labs setup card."""
+        def job():
+            try:
+                from . import sandbox as _SB
+                return _SB.detect_backends()
+            except Exception:
+                return ["subprocess"]
+
+        def ok(backends):
+            if not backends:
+                txt = "Sandbox: check unavailable"
+            elif backends == ["subprocess"]:
+                txt = ("Sandbox: subprocess only (weakest) — for real experiments, "
+                       "please set up WSL or Docker")
+            else:
+                txt = "Sandbox: " + " → ".join(backends)
+            self.lbl_sandbox.setText(txt)
+
+        try:
+            self._run(job, ok, modal=False)
+        except Exception:
+            self.lbl_sandbox.setText("Sandbox: could not be checked")
+
+    # ---------- QC & polish ----------
+    def _on_polish_start(self):
+        if not self._crew_run_dir:
+            self.statusBar().showMessage("Run Labs first — QC works on an existing run folder.", 5000)
+            return
+        if self._polish_worker is not None and self._polish_worker.isRunning():
+            return
+        key = storage.get_api_key()
+        if not key:
+            QMessageBox.information(self, "QC & Polish", "No OpenRouter API key — set it in Settings.")
+            return
+        self.btn_polish.setEnabled(False)
+        self.btn_crew_run.setEnabled(False)
+        self.hud.set_active(True)
+        self.lbl_qc.setText("QC: scanning…")
+        w = PolishWorker(self.txt_question.toPlainText().strip() or "QC",
+                         key, self._crew_run_dir, {"stop": False},
+                         task_kind=getattr(self, "_crew_kind", "research"),
+                         lang=self.cbo_polish_lang.currentData() or "keep",
+                         max_rounds=int(self.spn_polish_rounds.currentText() or 5),
+                         template=self.cbo_latex_tpl.currentData() or "plain")
+        w.step.connect(self._on_crew_step)
+        w.done.connect(self._on_polish_done)
+        self._polish_worker = w
+        self._workers.append(w)
+        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        w.start()
+
+    def _on_polish_done(self, result: dict):
+        self.btn_polish.setEnabled(True)
+        self.btn_crew_run.setEnabled(True)
+        self.hud.set_active(False)
+        self._polish_result = result or {}
+        if (result or {}).get("status") == "error":
+            self.lbl_qc.setText(f"QC error: {result.get('error') or result.get('stop_reason')}")
+            return
+        left = result.get("findings_left", 0)
+        clean = "clean" if result.get("clean") else f"{left} issue(s) left"
+        self.lbl_qc.setText(f"QC: {clean} · {result.get('rounds', 0)} round(s)")
+        for b in (self.btn_bib, self.btn_ris, self.btn_tex):
+            b.setEnabled(True)
+        self._render_polish_findings()
+        if result.get("report"):
+            self._crew_report = result["report"]
+            self._render_crew_report()
+            self.crew_tabs.setCurrentIndex(1)
+        self._read_crew_artifacts(self._crew_run_dir)
+
+    # ---------- HITL gates ----------
+    def _on_gate(self, payload):
+        if not payload:
+            return
+        stage = payload.get("stage") or ""
+        self.lbl_gate_title.setText(
+            f"Gate · {payload.get('title') or stage}")
+        lines = [payload.get("summary") or ""]
+        items = payload.get("items") or []
+        if items:
+            lines.append("")
+            lines += [f"• {x}" for x in items[:12]]
+        cost = payload.get("cost_so_far") or {}
+        if cost:
+            lines.append(f"\nspent so far: {cost.get('calls', 0)} requests · "
+                         f"{cost.get('tokens', 0):,} tokens")
+        warns = payload.get("warnings") or []
+        if warns:
+            lines += [f"⚠ {w}" for w in warns]
+        self.lbl_gate_body.setText("\n".join(lines))
+        self.gate_panel.setVisible(True)
+        self.crew_tabs.setCurrentIndex(0)
+        self.btn_gate_ok.setEnabled(True)
+        self.btn_gate_stop.setEnabled(True)
+        self.statusBar().showMessage(
+            f"Paused at gate “{payload.get('title') or stage}” — approve or stop.", 0)
+
+    def _gate_decide(self, ok: bool):
+        self.gate_panel.setVisible(False)
+        self.statusBar().showMessage(
+            "Approved — continuing." if ok else "Rejected — stopping (artifacts kept).", 6000)
+        w = self._crew_worker
+        if w is not None:
+            try:
+                w.decide(bool(ok))
+            except Exception:
+                pass
+
+    def _render_polish_findings(self):
+        path = (self._polish_result or {}).get("qc_path")
+        if not path:
+            return
+        try:
+            findings = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(findings, list):
+            return
+        order = {"high": 0, "medium": 1, "low": 2}
+        findings = sorted(findings, key=lambda f: (order.get(f.get("severity", "low"), 3),
+                                                   int(f.get("line") or 0)))
+        lines = [f"{f.get('line', '?')}: {f.get('message', '')}" for f in findings[:12]]
+        self.lbl_qc.setToolTip("\n".join(lines) if lines else "No issues")
+
+    def _export_polish_file(self, key: str, label: str, pattern: str):
+        src = (self._polish_result or {}).get(key)
+        if not src or not Path(src).exists():
+            QMessageBox.information(self, f"Export {label}", "Run QC & Polish first.")
+            return
+        default = str(config.out_path(f"crew-report-{config.stamp()}" + pattern.replace("*", "")))
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {label}", default,
+                                              f"{label} ({pattern});;All (*)")
+        if not path:
+            return
+        try:
+            Path(path).write_text(Path(src).read_text(encoding="utf-8"), encoding="utf-8")
+            self.statusBar().showMessage(f"Exported {label}: {path}", 6000)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Export error", str(e))
 
     def _on_crew_step(self, step):
         icon = "✓" if step.ok else "✗"
@@ -1472,17 +2091,18 @@ class MainWindow(QMainWindow):
         lines.append(line)
         self._crew_timeline_lines = lines
         self.crew_timeline.setText("<br>".join(lines[-24:]))
+        self._scroll_timeline_to_end()
         self._render_quota_bar()
-        # Thẻ chi tiết: suy nghĩ + câu trả lời thô của bước. Chỉ thêm khi có
-        # reasoning — output luôn có ở mọi bước thành công, thêm card theo nó thì
-        # tắt option vẫn đầy card (bug đã gặp), trái tooltip.
+        # Detail card: the step's reasoning + raw answer. Only add it when
+        # reasoning exists — every successful step has output, so adding cards by output
+        # would fill the view with cards even with the option off (a bug we hit), opposite of the tooltip.
         if getattr(step, "reasoning", ""):
             self.crew_layout.addWidget(self._crew_detail_card(step))
             sb = self.crew_scroll.verticalScrollBar()
             sb.setValue(sb.maximum())
 
     def _crew_detail_card(self, step) -> QWidget:
-        """Một thẻ xem nhanh: model nào, nghĩ gì, trả ra gì (đã cắt ngắn lúc ghi)."""
+        """A quick-view card: which model, what it thought, what it returned (truncated when saved)."""
         card = QFrame()
         card.setObjectName("card")
         v = QVBoxLayout(card)
@@ -1499,7 +2119,7 @@ class MainWindow(QMainWindow):
             r.setTextFormat(Qt.PlainText)
             r.setWordWrap(True)
             r.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            r.setText("💭 suy nghĩ:\n" + step.reasoning[:3000])
+            r.setText("💭 thinking:\n" + step.reasoning[:3000])
             v.addWidget(r)
         if step.output:
             o = QLabel()
@@ -1507,49 +2127,96 @@ class MainWindow(QMainWindow):
             o.setTextFormat(Qt.PlainText)
             o.setWordWrap(True)
             o.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            o.setText("📝 trả lời:\n" + step.output[:3000])
+            o.setText("📝 answer:\n" + step.output[:3000])
             v.addWidget(o)
         return card
 
     def _crew_section(self, title: str) -> AiAnswer:
-        """Thêm một mục kết quả (dùng lại bộ render khối markdown của trang AI)."""
+        """Append a result entry to the Artifacts tab (reuses the AI page's
+        markdown block renderer)."""
         lbl = QLabel(title)
         lbl.setObjectName("crewhead")
-        self.crew_layout.addWidget(lbl)
-        a = AiAnswer(self.crew_layout, "crew")
+        self.crew_artifacts_layout.addWidget(lbl)
+        a = AiAnswer(self.crew_artifacts_layout, "crew")
         return a
 
     def _on_crew_done(self, summary: dict):
         self.btn_crew_run.setEnabled(True)
         self.btn_crew_stop.setEnabled(False)
         self.txt_question.setReadOnly(False)
+        self.hud.set_active(False)
         self._crew_run_dir = summary.get("dir", "")
         self._crew_kind = summary.get("task_kind") or getattr(
             self, "_crew_kind", "research")
-        self.lbl_crew_dir.setText(f"Kết quả: {self._crew_run_dir}" if self._crew_run_dir else "")
+        self.lbl_crew_dir.setText(f"Results: {self._crew_run_dir}" if self._crew_run_dir else "")
         self._render_quota_bar()
         st = summary.get("status")
         c, t = summary.get("calls", 0), summary.get("tokens", 0)
         verdict = summary.get("verdict", "")
         rounds = summary.get("revise_rounds", 0)
-        tail = f" · reviewer: {verdict}" + (f" sau {rounds} vòng revise" if rounds else "") \
+        tail = f" · reviewer: {verdict}" + (f" after {rounds} revise rounds" if rounds else "") \
             if verdict else ""
-        if st == "ok":
+        if st == "rejected":
             self.crew_timeline.setText(
                 f"{self.crew_timeline.text()}<br>"
-                f"<b style='color:#97C459'>Xong trong {summary.get('seconds')}s · "
-                f"{c} request · {t:,} token{tail}</b>")
+                f"<b style='color:#EF9F27'>Rejected at a gate — artifacts kept in "
+                f"{html.escape(str(self._crew_run_dir))}</b>")
+        elif st == "ok":
+            self.crew_timeline.setText(
+                f"{self.crew_timeline.text()}<br>"
+                f"<b style='color:#97C459'>Done in {summary.get('seconds')}s · "
+                f"{c} requests · {t:,} tokens{tail}</b>")
         else:
             self.crew_timeline.setText(
                 f"{self.crew_timeline.text()}<br>"
-                f"<b style='color:#F09595'>Dừng/lỗi: {html.escape(str(summary.get('error'))[:200])}"
-                f" · {c} request</b>")
+                f"<b style='color:#F09595'>Stopped/error: {html.escape(str(summary.get('error'))[:200])}"
+                f" · {c} requests</b>")
         self._read_crew_artifacts(self._crew_run_dir)
+        self._render_crew_report()
+        if st == "ok" and (self._crew_report or "").strip():
+            self.crew_tabs.setCurrentIndex(1)   # auto-open the Report tab when there is a paper
         self.statusBar().showMessage(
-            f"Crew {st}{tail} — {c} request, {t:,} token.", 10000)
+            f"Crew {st}{tail} — {c} requests, {t:,} tokens.", 10000)
+
+    def _render_crew_report(self):
+        """Render 08_report.md into the Report tab — reuses the AI page's block
+        renderer (labels, not <pre>) so it stays consistent with chat and free of font errors."""
+        self._clear_layout(self.crew_report_layout)
+        text = (self._crew_report or "").strip()
+        if not text and self._crew_run_dir:
+            p = Path(self._crew_run_dir) / "08_report.md"
+            if p.exists():
+                try:
+                    text = p.read_text(encoding="utf-8", errors="replace").strip()
+                except Exception:
+                    text = ""
+        if not text:
+            lbl = QLabel("No report yet — run Labs or open a past run.")
+            lbl.setObjectName("hint")
+            self.crew_report_layout.addWidget(lbl)
+            return
+        for b in chat.blocks_of(text):
+            if b.kind == "code":
+                l = QLabel()
+                l.setObjectName("code")
+                l.setTextFormat(Qt.PlainText)
+                l.setWordWrap(True)
+                l.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                l.setText(b.text)
+                self.crew_report_layout.addWidget(l)
+            else:
+                l = QLabel()
+                l.setObjectName({"head": "msghead", "bullet": "msgli", "number": "msgli",
+                                 "quote": "msgquote", "hr": "msghr"}.get(b.kind, "msgtext"))
+                l.setWordWrap(True)
+                l.setTextFormat(Qt.RichText)
+                l.setOpenExternalLinks(True)
+                l.setTextInteractionFlags(Qt.TextBrowserInteraction)
+                l.setText(md.block_html(b))
+                self.crew_report_layout.addWidget(l)
 
     def _read_crew_artifacts(self, run_dir: str):
-        """Đọc các file kết quả và hiện vào trang (mở lại lần chạy cũ cũng dùng hàm này)."""
+        """Read the result files and show them on the page (reopening a past run also uses this)."""
         if not run_dir:
             return
         from . import crew_graph as _G
@@ -1596,23 +2263,23 @@ class MainWindow(QMainWindow):
                 p = Path(self._crew_run_dir) / "08_report.md"
                 text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
             except Exception as e:  # noqa: BLE001
-                QMessageBox.warning(self, "Xuất PDF", f"Không đọc được báo cáo: {e}")
+                QMessageBox.warning(self, "Export PDF", f"Could not read the report: {e}")
                 return
         if not text:
-            QMessageBox.information(self, "Xuất PDF", "Chưa có báo cáo để xuất.")
+            QMessageBox.information(self, "Export PDF", "No report to export.")
             return
         default = str(config.out_path(f"crew-report-{config.stamp()}.pdf"))
-        path, _ = QFileDialog.getSaveFileName(self, "Xuất báo cáo PDF", default,
-                                              "PDF (*.pdf);;Tất cả (*)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export report PDF", default,
+                                              "PDF (*.pdf);;All (*)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
         try:
             report_to_pdf(text, path)
-            self.statusBar().showMessage(f"Đã xuất PDF: {path}", 6000)
+            self.statusBar().showMessage(f"PDF exported: {path}", 6000)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Xuất lỗi", str(e))
+            QMessageBox.warning(self, "Export error", str(e))
         d = self._crew_run_dir or str(config.data_dir() / "crew")
         QDesktopServices.openUrl(QUrl.fromLocalFile(d))
 
@@ -1622,20 +2289,20 @@ class MainWindow(QMainWindow):
             p = Path(self._crew_run_dir) / "08_report.md"
             text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
         if not text:
-            QMessageBox.information(self, "Xuất báo cáo", "Chưa có báo cáo để xuất.")
+            QMessageBox.information(self, "Export report", "No report to export.")
             return
         default = str(config.out_path(f"crew-report-{config.stamp()}.md"))
-        path, _ = QFileDialog.getSaveFileName(self, "Xuất báo cáo", default,
-                                              "Markdown (*.md);;Tất cả (*)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export report", default,
+                                              "Markdown (*.md);;All (*)")
         if not path:
             return
         try:
             Path(path).write_text(text, encoding="utf-8")
-            self.statusBar().showMessage(f"Đã xuất: {path}", 6000)
+            self.statusBar().showMessage(f"Exported: {path}", 6000)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Xuất lỗi", str(e))
+            QMessageBox.warning(self, "Export error", str(e))
 
-    # ---------- TRANG ĐÃ LƯU ----------
+    # ---------- SAVED PAGE ----------
     def _build_saved_page(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -1643,17 +2310,17 @@ class MainWindow(QMainWindow):
         v.setSpacing(10)
 
         head = QHBoxLayout()
-        t = QLabel("Đã lưu")
+        t = QLabel("Saved")
         t.setObjectName("pagehead")
         head.addWidget(t, 1)
-        b = QPushButton("↻ Làm mới")
-        b.setToolTip("Tải lại dữ liệu rồi hiển thị lại danh sách")
+        b = QPushButton("↻ Refresh")
+        b.setToolTip("Reload the data, then re-render the list")
         b.clicked.connect(self.on_refresh_all)
         head.addWidget(b, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        hint = QLabel("Các tin bạn lưu (☆ trên card) sẽ tập hợp ở đây. "
-                      "Danh sách lấy từ dữ liệu đã tải trong phiên — bấm “Làm mới” nếu thiếu.")
+        hint = QLabel("News you save (☆ on a card) are collected here. "
+                      "The list comes from data loaded in this session — press “Refresh” if something is missing.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         v.addWidget(hint)
@@ -1670,7 +2337,7 @@ class MainWindow(QMainWindow):
         papers = [p for p in self.papers if p.get("id") in self.bookmarks]
         if not items and not papers:
             self.saved_layout.addWidget(self._empty_label(
-                "Chưa lưu mục nào. Bấm ☆ trên một tin hoặc paper để lưu lại."))
+                "Nothing saved yet. Press ☆ on a news article or paper to save it."))
             return
         for n in items:
             nid = n["id"]
@@ -1684,12 +2351,12 @@ class MainWindow(QMainWindow):
             t.setObjectName("title")
             t.setWordWrap(True)
             t.setOpenExternalLinks(True)
-            t.setToolTip("Mở trong trình duyệt")
+            t.setToolTip("Open in browser")
             body.addWidget(t)
             mrow = QHBoxLayout()
             mrow.setSpacing(8)
             mrow.addWidget(self._badge(n["source"]))
-            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} bình luận · "
+            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} comments · "
                           f"{time_ago(n.get('published', ''))}")
             meta.setObjectName("meta")
             mrow.addWidget(meta)
@@ -1703,7 +2370,7 @@ class MainWindow(QMainWindow):
             lay.addLayout(body, 1)
             b = QPushButton("★")
             b.setObjectName("iconbtn")
-            b.setToolTip("Bỏ lưu")
+            b.setToolTip("Remove bookmark")
             b.clicked.connect(lambda _=False, _id=nid: self._unmark(_id))
             lay.addWidget(b, 0, Qt.AlignTop)
             self.saved_layout.addWidget(card)
@@ -1744,7 +2411,7 @@ class MainWindow(QMainWindow):
             lay.addLayout(body, 1)
             b = QPushButton("★")
             b.setObjectName("iconbtn")
-            b.setToolTip("Bỏ lưu")
+            b.setToolTip("Remove bookmark")
             b.clicked.connect(lambda _=False, _id=pid: self._unmark(_id))
             lay.addWidget(b, 0, Qt.AlignTop)
             self.saved_layout.addWidget(card)
@@ -1756,17 +2423,18 @@ class MainWindow(QMainWindow):
         self._render_news()
         self._render_papers()
 
-    # ================= TRANG AI: nhiều cuộc trò chuyện =================
-    # Ba điểm đã sửa so với bản cũ:
-    #  1. Câu trả lời hiện THEO ĐOẠN — mỗi đoạn một lần, không in từng chữ. Mạng
-    #     vẫn stream (để biết AI còn sống, bấm Dừng được), nhưng phần hiển thị chỉ
-    #     nhận khối đã chốt (chat.BlockStream) và chỉ thêm, không vẽ lại cái cũ.
-    #  2. Markdown do md.py dựng, chỉ render dấu đã cân bằng → hết `**` lơ lửng,
-    #     hết cả đoạn sau bị nuốt mất vì một dấu mở quên đóng.
-    #  3. Lịch sử là NHIỀU CUỘC TRÒ CHUYỆN: tạo mới / đổi tên / xuất .md / xóa /
-    #     tìm kiếm; ngữ cảnh hỏi tiếp lấy từ chính các lượt của cuộc trò chuyện đó.
+    # ================= AI PAGE: MULTIPLE CONVERSATIONS =================
+    # Three fixes compared to the old version:
+    #  1. Answers appear PARAGRAPH BY PARAGRAPH — each paragraph once, no letter-by-letter
+    #     typing. The network still streams (so we know the AI is alive and Stop works),
+    #     but the display only receives finalized blocks (chat.BlockStream) and only
+    #     appends, never redraws old content.
+    #  2. Markdown is built by md.py, rendering only balanced markers → no dangling
+    #     `**`, no entire following paragraph swallowed by an unclosed marker.
+    #  3. History is MULTIPLE CONVERSATIONS: create / rename / export .md / delete /
+    #     search; follow-up context comes from the very turns of that conversation.
 
-    # ---------- dựng trang ----------
+    # ---------- build the page ----------
     def _build_ai_page(self) -> QWidget:
         w = QWidget()
         outer = QHBoxLayout(w)
@@ -1782,20 +2450,20 @@ class MainWindow(QMainWindow):
         head = QHBoxLayout()
         self.lbl_conv_title = QLabel("")
         self.lbl_conv_title.setObjectName("pagehead")
-        self.lbl_conv_title.setToolTip("Cuộc trò chuyện đang mở")
+        self.lbl_conv_title.setToolTip("Currently open conversation")
         head.addWidget(self.lbl_conv_title, 1)
-        b_ren = QPushButton("Đổi tên")
+        b_ren = QPushButton("Rename")
         b_ren.setObjectName("chipbtn")
         b_ren.clicked.connect(self._rename_current)
         head.addWidget(b_ren, 0, Qt.AlignVCenter)
-        b_del = QPushButton("Xóa")
+        b_del = QPushButton("Delete")
         b_del.setObjectName("chipbtn")
-        b_del.setToolTip("Xóa cuộc trò chuyện đang mở")
+        b_del.setToolTip("Delete the currently open conversation")
         b_del.clicked.connect(self._delete_current)
         head.addWidget(b_del, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        # model + độ dài
+        # model + length
         row2 = QHBoxLayout()
         row2.setSpacing(8)
         self.cbo_model = QComboBox()
@@ -1808,7 +2476,7 @@ class MainWindow(QMainWindow):
             self.cbo_model.addItem(m)
         self.cbo_model.setCurrentText(cur)
         self.cbo_model.setMinimumWidth(230)
-        self.cbo_model.setToolTip("Model AI — chọn từ danh sách hoặc gõ ID model OpenRouter")
+        self.cbo_model.setToolTip("AI model — pick from the list or type an OpenRouter model ID")
         self.cbo_model.activated.connect(lambda _i: self._on_model_changed(self.cbo_model.currentText()))
         le = self.cbo_model.lineEdit()
         if le:
@@ -1817,15 +2485,15 @@ class MainWindow(QMainWindow):
         self.cbo_len = QComboBox()
         self.cbo_len.addItems(list(services.LENGTH_CHOICES))
         self.cbo_len.setCurrentText(storage.get_setting("ai_length", services.DEFAULT_LENGTH))
-        self.cbo_len.setToolTip("Giới hạn độ dài câu trả lời (token) — model free hay kéo dài không dứt")
+        self.cbo_len.setToolTip("Limits the answer length (tokens) — free models tend to ramble on without stopping")
         self.cbo_len.setFixedWidth(96)
         self.cbo_len.currentTextChanged.connect(self._on_length_changed)
         row2.addWidget(self.cbo_len, 0)
         row2.addStretch(1)
         v.addLayout(row2)
 
-        # hàng chip "Đã chọn" — cuộn ngang để không làm vỡ bề rộng khung chat.
-        # Cao 46px = chip 26 + thanh cuộn ngang 10, để thanh không đè lên chip.
+        # the "Selected" chip row — scrolls horizontally so it never breaks the chat frame width.
+        # Height 46px = chip 26 + horizontal scrollbar 10, so the bar never overlaps the chips.
         chips_holder = QScrollArea()
         chips_holder.setWidgetResizable(True)
         chips_holder.setFixedHeight(46)
@@ -1839,14 +2507,15 @@ class MainWindow(QMainWindow):
         chips_holder.setWidget(chips_body)
         v.addWidget(chips_holder)
 
-        # luồng chat
+        # chat flow
+
         self.chat_scroll = QScrollArea()
         self.chat_scroll.setObjectName("chatscroll")
         self.chat_scroll.setWidgetResizable(True)
-        # Giữ chỗ sẵn cho thanh cuộn. Nếu để nó tự ẩn/hiện thì đúng lúc nội dung vượt
-        # khung, bề rộng vùng nội dung hụt đi 10px → toàn bộ lịch sử chat wrap lại →
-        # nội dung cao thêm cả chục dòng trong một khung hình (giật rất mạnh khi AI
-        # đang trả lời). Giữ chỗ thì bề rộng không bao giờ đổi giữa lúc streaming.
+        # Reserve space for the scrollbar. If it auto-hides, the moment content overflows
+        # the frame the content area loses 10px of width → the whole chat history re-wraps →
+        # the content gains dozens of lines of height in one frame (very jarring while the AI
+        # is answering). Reserving the space means the width never changes during streaming.
         self.chat_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.chat_body = QWidget()
         self.chat_layout = QVBoxLayout(self.chat_body)
@@ -1854,17 +2523,17 @@ class MainWindow(QMainWindow):
         self.chat_layout.setSpacing(10)
         self.chat_scroll.setWidget(self.chat_body)
         v.addWidget(self.chat_scroll, 1)
-        # Bám đáy: nội dung cao lên (khối mới chốt) → trượt xuống đáy trong khoảng
-        # chờ nhịp kế tiếp, thay vì nhảy một cú cả chục dòng.
+        # Stick to bottom: content grows (a new block is finalized) → slide to the bottom
+        # within the wait for the next tick, instead of jumping dozens of lines at once.
         sb = self.chat_scroll.verticalScrollBar()
         sb.rangeChanged.connect(self._on_chat_range)
-        # Người dùng tự cuộn (lăn chuột / kéo thanh / PageUp) → nhường quyền cho họ.
+        # The user scrolls on their own (wheel / bar drag / PageUp) → yield control to them.
         sb.actionTriggered.connect(self._on_chat_user)
         sb.sliderPressed.connect(self._on_chat_user)
         self._follow_bottom = True
-        # Chạy tiến độ 0→1 chứ không setStart/EndValue mỗi nhịp: setEndValue() phát ra
-        # một giá trị nhảy cóc rồi start() kéo ngược về đầu → màn hình giật xuống rồi
-        # bật lên trong cùng một khung hình.
+        # Animate 0→1 instead of calling setStart/EndValue every tick: setEndValue() emits
+        # a start value jump, then start() pulls it back to the beginning → the screen jerks
+        # down then up within the same frame.
         self._follow_from = 0
         self._follow_to = 0
         self._follow_anim = QVariantAnimation(self)
@@ -1877,18 +2546,18 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         actions.setSpacing(6)
-        self.btn_sum = QPushButton("Tóm tắt đã chọn")
+        self.btn_sum = QPushButton("Abstract selected")
         self.btn_sum.setObjectName("chipbtn")
-        self.btn_sum.setToolTip("AI tóm tắt chi tiết các mục đang chọn")
+        self.btn_sum.setToolTip("AI summarizes the currently selected items in detail")
         self.btn_sum.clicked.connect(self.on_summarize)
         actions.addWidget(self.btn_sum)
-        self.btn_ideas = QPushButton("Gợi ý ý tưởng")
+        self.btn_ideas = QPushButton("Suggest ideas")
         self.btn_ideas.setObjectName("chipbtn")
-        self.btn_ideas.setToolTip("AI gợi ý dự án khả thi từ các mục đang chọn")
+        self.btn_ideas.setToolTip("AI suggests feasible projects based on the selected items")
         self.btn_ideas.clicked.connect(self.on_ideas)
         actions.addWidget(self.btn_ideas)
         actions.addStretch(1)
-        hint = QLabel("Enter gửi · Shift+Enter xuống dòng")
+        hint = QLabel("Enter sends · Shift+Enter for a new line")
         hint.setObjectName("selhint")
         actions.addWidget(hint)
         v.addLayout(actions)
@@ -1897,14 +2566,14 @@ class MainWindow(QMainWindow):
         bar.setSpacing(8)
         self.txt_chat = ChatInput()
         self.txt_chat.setObjectName("chatinput")
-        self.txt_chat.setPlaceholderText("Hỏi thêm về các mục đã chọn…")
+        self.txt_chat.setPlaceholderText("Ask more about the selected items…")
         self.txt_chat.setMinimumHeight(34)
         self.txt_chat.setMaximumHeight(96)
         self.txt_chat.sendRequested.connect(self.on_chat)
-        # QTextDocument.sizeChanged không được PySide6 expose → dùng signal của layout
+        # QTextDocument.sizeChanged is not exposed by PySide6 → use the layout's signal
         self.txt_chat.document().documentLayout().documentSizeChanged.connect(self._fit_chat_input)
         bar.addWidget(self.txt_chat, 1)
-        self.b_send = QPushButton("Gửi")
+        self.b_send = QPushButton("Send")
         self.b_send.setObjectName("primary")
         self.b_send.setMinimumHeight(34)
         self.b_send.clicked.connect(self.on_chat)
@@ -1917,12 +2586,12 @@ class MainWindow(QMainWindow):
         return w
 
     def _fit_chat_input(self):
-        """Ô nhận cao theo nội dung, tối đa 96px (~5 dòng)."""
+        """The input box grows with content, max 96px (~5 lines)."""
         h = self.txt_chat.document().size().height() + 14
         self.txt_chat.setFixedHeight(int(max(34, min(96, h))))
 
     def _build_conv_panel(self) -> QFrame:
-        """Cột trái: danh sách cuộc trò chuyện + ô tìm kiếm + nút chat mới."""
+        """Left column: conversation list + search box + new chat button."""
         side = QFrame()
         side.setObjectName("convpanel")
         side.setFixedWidth(248)
@@ -1930,14 +2599,14 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(10, 14, 10, 10)
         v.setSpacing(8)
 
-        b_new = QPushButton("+  Chat mới")
+        b_new = QPushButton("+  New Chat")
         b_new.setObjectName("primary")
-        b_new.setToolTip("Bắt đầu cuộc trò chuyện mới (tách biệt lịch sử)")
+        b_new.setToolTip("Start a new conversation (separate history)")
         b_new.clicked.connect(self._new_conversation)
         v.addWidget(b_new)
 
         self.txt_conv_search = QLineEdit()
-        self.txt_conv_search.setPlaceholderText("Tìm trong lịch sử…")
+        self.txt_conv_search.setPlaceholderText("Search history…")
         self.txt_conv_search.setClearButtonEnabled(True)
         self.txt_conv_search.textChanged.connect(self._render_conv_list)
         v.addWidget(self.txt_conv_search)
@@ -1959,26 +2628,26 @@ class MainWindow(QMainWindow):
         v.addWidget(self.lbl_conv_empty)
         return side
 
-    # ---------- quản lý cuộc trò chuyện ----------
+    # ---------- conversation management ----------
     @staticmethod
     def _fold(s: str) -> str:
-        """Bỏ dấu + hạ chữ thường: tìm "nghien cuu" ra được "Nghiên cứu"."""
+        """Strip diacritics + lowercase so unaccented search matches accented text."""
         s = unicodedata.normalize("NFD", str(s or "").lower())
         s = "".join(c for c in s if not unicodedata.combining(c))
         return s.replace("đ", "d")
 
     def _load_conversation(self, cid: str):
-        """Mở cuộc trò chuyện cid (rỗng = màn trống, chưa tạo gì trong store)."""
+        """Open conversation cid (empty = blank screen, nothing created in store yet)."""
         conv = storage.get_conversation(cid) if cid else None
         self.conv_id = conv["id"] if conv else ""
-        self.conv = conv or {"id": "", "title": "Cuộc trò chuyện mới", "messages": []}
+        self.conv = conv or {"id": "", "title": "New conversation", "messages": []}
         if conv:
             storage.set_current_conversation_id(conv["id"])
         self._render_conv_list()
         self._render_conversation()
 
     def _ensure_conversation(self) -> dict:
-        """Lấy cuộc trò chuyện đang mở, tạo mới nếu chưa có (chỉ khi cần gửi tin)."""
+        """Get the open conversation, create a new one if none exists (only when a message needs sending)."""
         if not self.conv.get("id"):
             self.conv = storage.new_conversation(model=storage.get_model())
             self.conv_id = self.conv["id"]
@@ -1991,24 +2660,24 @@ class MainWindow(QMainWindow):
         self._update_conv_title()
 
     def _update_conv_title(self):
-        title = self.conv.get("title") or "Cuộc trò chuyện mới"
+        title = self.conv.get("title") or "New conversation"
         n = len(self.conv.get("messages") or [])
-        self.lbl_conv_title.setText(f"{title}  ·  {n} lượt" if n else title)
+        self.lbl_conv_title.setText(f"{title}  ·  {n} turns" if n else title)
         self.lbl_conv_title.setToolTip(self.lbl_conv_title.text())
 
     def _new_conversation(self):
         if self._ai_busy:
-            self.statusBar().showMessage("Đang có câu trả lời chạy — dừng hoặc chờ xong rồi tạo chat mới.", 5000)
+            self.statusBar().showMessage("An answer is running — stop it or wait until it finishes, then start a new chat.", 5000)
             return
         self._load_conversation("")
         self.txt_chat.setFocus()
-        self.statusBar().showMessage("Đã mở cuộc trò chuyện mới (chưa lưu cho tới lượt đầu).", 4000)
+        self.statusBar().showMessage("Opened a new conversation (not saved until the first turn).", 4000)
 
     def _select_conversation(self, cid: str):
         if cid == self.conv_id:
             return
         if self._ai_busy:
-            self.statusBar().showMessage("AI đang trả lời — dừng hoặc chờ xong rồi chuyển chat.", 5000)
+            self.statusBar().showMessage("AI is answering — stop it or wait until it finishes, then switch chats.", 5000)
             return
         self._save_conv()
         self._load_conversation(cid)
@@ -2025,48 +2694,48 @@ class MainWindow(QMainWindow):
         conv = storage.get_conversation(cid) or {}
         title = conv.get("title", "")
         n = len(conv.get("messages") or [])
-        if QMessageBox.question(self, "Xóa cuộc trò chuyện",
-                                f"Xóa “{title}” ({n} lượt)?\nKhông thể hoàn tác.",
+        if QMessageBox.question(self, "Delete conversation",
+                                f"Delete “{title}” ({n} turns)?\nThis cannot be undone.",
                                 QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
             return
         was_current = (cid == self.conv_id)
         storage.delete_conversation(cid)
-        if was_current:                     # đang mở chat bị xóa → mở chat mới nhất
+        if was_current:                     # the open chat was deleted → open the newest chat
             nxt = storage.get_conversations()
             self._load_conversation(nxt[0]["id"] if nxt else "")
         else:
             self._render_conv_list()
-        self.statusBar().showMessage("Đã xóa cuộc trò chuyện.", 4000)
+        self.statusBar().showMessage("Conversation deleted.", 4000)
 
     def _export_conversation(self, cid: str, path: str = ""):
-        """Xuất ra file .md. Truyền `path` rỗng thì mở hộp thoại chọn nơi lưu."""
+        """Export to a .md file. An empty `path` opens the save dialog."""
         conv = storage.get_conversation(cid)
         if not conv:
             return
         if not path:
             name = "".join(c for c in (conv.get("title") or "chat")
                            if c not in '\\/:*?"<>|').strip()[:60] or "chat"
-            path, _ = QFileDialog.getSaveFileName(self, "Xuất cuộc trò chuyện",
+            path, _ = QFileDialog.getSaveFileName(self, "Export conversation",
                                                   str(config.out_path(f"{name}.md")),
-                                                  "Markdown (*.md);;Tất cả (*)")
+                                                  "Markdown (*.md);;All (*)")
             if not path:
                 return
         try:
-            head = [f"# {conv.get('title') or 'Cuộc trò chuyện'}",
-                    f"_{len(conv.get('messages') or [])} lượt · "
+            head = [f"# {conv.get('title') or 'Conversation'}",
+                    f"_{len(conv.get('messages') or [])} turns · "
                     f"{dt.datetime.fromtimestamp(conv.get('created') or 0):%d/%m/%Y %H:%M}"
                     f" · model {conv.get('model') or storage.get_model()}_\n"]
             body = []
             for m in conv.get("messages") or []:
-                who = "Bạn" if m.get("role") == "user" else "AI"
+                who = "You" if m.get("role") == "user" else "AI"
                 body.append(f"## {who} · {dt.datetime.fromtimestamp(m.get('ts') or 0):%H:%M:%S}\n\n"
                             f"{m.get('text') or ''}\n")
             Path(path).write_text("\n".join(head + body), encoding="utf-8")
-            self.statusBar().showMessage(f"Đã xuất: {path}", 6000)
+            self.statusBar().showMessage(f"Exported: {path}", 6000)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "Xuất lỗi", str(e))
+            QMessageBox.warning(self, "Export error", str(e))
 
-    # ---------- danh sách cuộc trò chuyện ----------
+    # ---------- conversation list ----------
     def _render_conv_list(self):
         if not hasattr(self, "conv_layout"):
             return
@@ -2075,7 +2744,7 @@ class MainWindow(QMainWindow):
         items = storage.get_conversations()
         shown = 0
         for c in items:
-            title = c.get("title") or "Cuộc trò chuyện"
+            title = c.get("title") or "Conversation"
             if q and q not in self._fold(title) and q not in self._fold(
                     " ".join(m.get("text", "")[:200] for m in c.get("messages") or [])):
                 continue
@@ -2084,8 +2753,8 @@ class MainWindow(QMainWindow):
         self.conv_layout.addStretch(1)
         if not shown:
             self.lbl_conv_empty.setText(
-                "Chưa có cuộc trò chuyện nào khớp tìm kiếm." if q and items
-                else "Chưa có cuộc trò chuyện nào.\nHỏi AI hoặc bấm “Tóm tắt đã chọn” để bắt đầu.")
+                "No conversation matches the search." if q and items
+                else "No conversations yet.\nAsk the AI or press “Abstract selected” to start.")
             self.lbl_conv_empty.setVisible(True)
         else:
             self.lbl_conv_empty.setVisible(False)
@@ -2100,12 +2769,12 @@ class MainWindow(QMainWindow):
         h.setSpacing(4)
         left = QVBoxLayout()
         left.setSpacing(1)
-        title = c.get("title") or "Cuộc trò chuyện"
+        title = c.get("title") or "Conversation"
         t = QLabel(self.fontMetrics().elidedText(title, Qt.ElideRight, 150))
         t.setObjectName("convtitle_active" if active else "convtitle")
         t.setToolTip(title)
         n = len(c.get("messages") or [])
-        m = QLabel(f"{n} lượt · {time_ago(c.get('updated') or c.get('created') or '')}")
+        m = QLabel(f"{n} turns · {time_ago(c.get('updated') or c.get('created') or '')}")
         m.setObjectName("convmeta")
         left.addWidget(t)
         left.addWidget(m)
@@ -2113,7 +2782,7 @@ class MainWindow(QMainWindow):
         menu = QPushButton("⋯")
         menu.setObjectName("chipx")
         menu.setFixedSize(20, 20)
-        menu.setToolTip("Đổi tên / xuất / xóa")
+        menu.setToolTip("Rename / export / delete")
         menu.clicked.connect(lambda _=False, cc=c: self._conv_menu(cc, menu))
         h.addWidget(menu, 0, Qt.AlignTop)
         for w in (f, t, m):
@@ -2124,7 +2793,7 @@ class MainWindow(QMainWindow):
         return f
 
     def eventFilter(self, obj, event):
-        """Bấm vào dòng cuộc trò chuyện (hoặc nhãn bên trong) → mở cuộc trò chuyện đó."""
+        """Click a conversation row (or the labels inside it) → open that conversation."""
         if event.type() == QEvent.MouseButtonPress:
             cid = obj.property("cid")
             if cid:
@@ -2134,18 +2803,18 @@ class MainWindow(QMainWindow):
 
     def _conv_menu(self, c: dict, btn: QPushButton):
         m = QMenu(self)
-        m.addAction("Đổi tên…", lambda: self._rename_conversation(c["id"]))
-        m.addAction("Xuất ra .md", lambda: self._export_conversation(c["id"]))
+        m.addAction("Rename…", lambda: self._rename_conversation(c["id"]))
+        m.addAction("Export to .md", lambda: self._export_conversation(c["id"]))
         m.addSeparator()
-        m.addAction("Xóa cuộc trò chuyện", lambda: self._delete_conversation(c["id"]))
+        m.addAction("Delete conversation", lambda: self._delete_conversation(c["id"]))
         m.exec(btn.mapToGlobal(QPoint(0, btn.height())))
 
     def _rename_conversation(self, cid: str):
-        """Hộp thoại đổi tên; trả về tên mới hoặc None nếu hủy."""
+        """Rename dialog; returns the new name or None if cancelled."""
         conv = storage.get_conversation(cid)
         if not conv:
             return None
-        title, ok = QInputDialog.getText(self, "Đổi tên", "Tên cuộc trò chuyện:",
+        title, ok = QInputDialog.getText(self, "Rename", "Conversation name:",
                                         text=conv.get("title", ""))
         if not ok or not title.strip():
             return None
@@ -2157,7 +2826,7 @@ class MainWindow(QMainWindow):
         self._render_conv_list()
         return title
 
-    # ---------- vẽ lại luồng chat ----------
+    # ---------- redraw the chat flow ----------
     def _render_conversation(self):
         self._stop_pump()
         self._cur = None
@@ -2183,55 +2852,55 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self._scroll_chat_bottom(True))
 
     def _drop_welcome(self):
-        """Có tin nhắn đầu tiên → gỡ màn chào (nó nằm trong cùng chat_layout)."""
+        """The first message arrives → remove the welcome screen (it lives in the same chat_layout)."""
         if getattr(self, "_welcome", None) is not None:
             self._clear_layout(self.chat_layout)
             self._welcome = None
 
     def _build_welcome(self) -> QWidget:
-        """Màn trống: giải thích + câu gợi ý bấm một cái là chạy."""
+        """Blank screen: explanation + one-click suggestion prompts."""
         f = QFrame()
         f.setObjectName("msg_ai")
         v = QVBoxLayout(f)
         v.setContentsMargins(16, 14, 16, 14)
         v.setSpacing(8)
-        t = QLabel("Hỏi AI về tin tức, repo trending và paper đang theo dõi")
+        t = QLabel("Ask the AI about news, trending repos, and papers you are following")
         t.setObjectName("pagehead")
         t.setWordWrap(True)
         v.addWidget(t)
-        d = QLabel("Tick chọn mục ở trang Tin tức / Trending / Papers để AI có ngữ cảnh, "
-                   "rồi bấm một câu gợi ý bên dưới hoặc tự gõ câu hỏi. "
-                   "Mỗi cuộc trò chuyện độc lập — tạo chat mới ở cột trái bất cứ lúc nào.")
+        d = QLabel("Tick to select items on the News / Trending / Papers pages to give the AI context, "
+                   "then press one of the suggestions below or type your own question. "
+                   "Each conversation is independent — start a new chat in the left column anytime.")
         d.setObjectName("hint")
         d.setWordWrap(True)
         v.addWidget(d)
         n, r, p = self._chosen()
         has_items, has_papers = bool(n or r or p), bool(p)
-        desc = self._sel_desc(n, r, p) if has_items else "các mục"
+        desc = self._sel_desc(n, r, p) if has_items else "items"
         for label, need, fn in (
-            (f"Tóm tắt chi tiết {desc} đã chọn", "items", self.on_summarize),
-            ("Gợi ý dự án khả thi 2–4 tuần từ các mục đã chọn", "items", self.on_ideas),
-            ("So sánh các paper đã chọn: khác biệt, điểm yếu chung, hướng mở rộng", "papers",
+            (f"Summarize in detail {desc} selected", "items", self.on_summarize),
+            ("Suggest feasible 2–4 week projects based on the selected items", "items", self.on_ideas),
+            ("Compare the selected papers: differences, common weaknesses, directions to extend", "papers",
              lambda: self._ask(
-                 "So sánh các paper đã chọn: điểm chung, khác biệt về phương pháp, "
-                 "điểm yếu của từng bài, và hướng nghiên cứu còn trống.")),
-            ("Hôm nay có gì đáng chú ý trong tin công nghệ?", "any",
+                 "Compare the selected papers: common ground, methodological differences, "
+                 "each paper's weaknesses, and research directions still unexplored.")),
+            ("Anything noteworthy in today's tech news?", "any",
              lambda: self._ask(
-                 "Dựa trên các tin tức/trending bạn đang xem, hôm nay có gì đáng chú ý "
-                 "và vì sao?")),
+                 "Based on the news/trending I am viewing, what is noteworthy today "
+                 "and why?")),
         ):
             b = QPushButton(label)
             b.setObjectName("suggest")
             b.setCursor(Qt.PointingHandCursor)
             if (need == "items" and not has_items) or (need == "papers" and not has_papers):
                 b.setEnabled(False)
-                b.setToolTip("Cần tick chọn ở trang Tin tức / Trending / Papers trước")
+                b.setToolTip("Tick to select items on the News / Trending / Papers pages first")
             else:
                 b.clicked.connect(lambda _=False, ff=fn: ff())
             v.addWidget(b)
         return f
 
-    # ---------- tin nhắn ----------
+    # ---------- messages ----------
     def _append_user_msg(self, text: str):
         self._drop_welcome()
         f = QFrame()
@@ -2254,16 +2923,16 @@ class MainWindow(QMainWindow):
         return f
 
     def _add_ai_msg(self, model: str = "", user_text: str = "") -> AiAnswer:
-        """Tạo khung trả lời AI mới ở đáy luồng và trả về để nhận khối."""
+        """Create a new AI answer frame at the bottom of the flow and return it to receive blocks."""
         self._drop_welcome()
         a = AiAnswer(self.chat_layout, model, on_crew=self._send_to_crew)
         a.user_text = user_text or ""
         self._scroll_chat_bottom()
         return a
 
-    # ---------- cuộn luồng chat ----------
+    # ---------- chat scrolling ----------
     def _on_follow_tick(self, p):
-        """Nhịp trượt: nội suy giữa vị trí bắt đầu và đích của lần bám đáy hiện tại."""
+        """Slide tick: interpolates between the start and target of the current stick-to-bottom run."""
         v = self._follow_from + (self._follow_to - self._follow_from) * float(p)
         self.chat_scroll.verticalScrollBar().setValue(int(v))
 
@@ -2271,8 +2940,8 @@ class MainWindow(QMainWindow):
         self._follow_anim.stop()
 
     def _update_chat_sb_quiet(self, _max):
-        """Thanh cuộn luôn được giữ chỗ (xem _build_ai_page); khi chưa có gì để cuộn
-        thì giấu tay nắm đi cho gọn (QSS: QScrollBar[quiet="yes"])."""
+        """The scrollbar always has reserved space (see _build_ai_page); when there is nothing
+        to scroll yet, hide the handle for compactness (QSS: QScrollBar[quiet="yes"])."""
         sb = self.chat_scroll.verticalScrollBar()
         quiet = "yes" if _max <= 0 else "no"
         if sb.property("quiet") != quiet:
@@ -2281,11 +2950,12 @@ class MainWindow(QMainWindow):
             sb.style().polish(sb)
 
     def _on_chat_range(self, _min, _max):
-        """Nội dung cao lên (khối mới được thêm) → trượt xuống đáy.
+        """Content grows (a new block was added) → slide to the bottom.
 
-        AI trả nhanh thì một nhịp có thể thêm nhiều đoạn; nhảy thẳng xuống đáy
-        ngay lúc đó là thấy màn hình bị 'kéo' từng cú. Trượt đều trong khoảng chờ
-        nhịp kế tiếp thì mắt thấy liền mạch. Nhảy xa (mở lại luồng cũ) thì đi thẳng.
+        If the AI answers fast, one tick may add several paragraphs; snapping
+        straight to the bottom right then looks like the screen is 'yanked'
+        each time. Sliding evenly across the wait for the next tick looks smooth.
+        Long jumps (reopening an old flow) go straight there.
         """
         self._update_chat_sb_quiet(_max)
         if not self._follow_bottom:
@@ -2307,13 +2977,13 @@ class MainWindow(QMainWindow):
         self._follow_anim.start()
 
     def _on_chat_user(self, *_a):
-        """Người dùng tự cuộn: dừng trượt tự động ngay; cuộn về sát đáy thì bám lại."""
+        """User scrolls themselves: stop the auto-slide immediately; they scroll near the bottom then re-stick."""
         self._stop_follow_anim()
         sb = self.chat_scroll.verticalScrollBar()
         self._follow_bottom = sb.value() >= sb.maximum() - 16
 
     def _scroll_chat_bottom(self, force: bool = True):
-        """Đưa luồng xuống đáy ngay (vừa thêm tin nhắn mới) — không trượt lê thê."""
+        """Bring the flow to the bottom now (a new message was just added) — no slow slide."""
         def go():
             if force or self._follow_bottom:
                 self._stop_follow_anim()
@@ -2323,10 +2993,10 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, go)
 
-    # ---------- nhả khối (thay cho "in từng chữ") ----------
-    PUMP_MS = 70          # nhịp nhả khối (~14 lần/giây)
-    PUMP_MAX = 2          # khối mỗi nhịp → khoảng 28 khối/giây
-    PUMP_BURST = 4        # nếu tồn đọng nhiều thì nhả nhanh hơn
+    # ---------- emit blocks (replaces "typing letter by letter") ----------
+    PUMP_MS = 70          # block emission tick (~14 times/second)
+    PUMP_MAX = 2          # blocks per tick → about 28 blocks/second
+    PUMP_BURST = 4        # if many are queued up, emit faster
 
     def _start_pump(self, answer: AiAnswer):
         self._stop_pump()
@@ -2347,10 +3017,10 @@ class MainWindow(QMainWindow):
             self._pump = None
 
     def _pump_tick(self):
-        """Nhịp 70ms: lấy khối mới (nếu AI im lặng đủ lâu) rồi nhả ra 1-2 khối.
+        """70ms tick: grab new blocks (once the AI has been quiet long enough), then emit 1-2 blocks.
 
-        Khối chỉ được nhả khi BlockStream đã chốt (đủ dòng + không còn dấu md mở),
-        nên màn hình hiện TỪNG ĐOẠN một lần, không bao giờ hiện nửa chữ.
+        A block is only emitted when BlockStream has finalized it (enough lines + no
+        open md markers), so the screen shows ONE PARAGRAPH at a time, never half a word.
         """
         if self._cur is None or self._cur_stream is None:
             self._stop_pump()
@@ -2368,14 +3038,14 @@ class MainWindow(QMainWindow):
         if self._queue or not self._cur_stream.is_idle():
             self._think_phase += 1
             dots = "." * (self._think_phase % 4)
-            self._cur.set_thinking(f"AI đang viết{dots}" if self._cur.n_blocks else f"AI đang nghĩ{dots}")
+            self._cur.set_thinking(f"AI is writing{dots}" if self._cur.n_blocks else f"AI is thinking{dots}")
 
     def _flush_pump(self, final_text: str = ""):
-        """Kết thúc: nạp nốt text cuối, chốt phần còn lại, dừng nhịp.
+        """Finish: feed the last text, finalize the remainder, stop the tick.
 
-        Phải feed `final_text` TRƯỚC rồi flush: tín hiệu chunk và tín hiệu done
-        cùng đến từ worker, nếu chỉ flush thì đoạn cuối (thường là dấu chấm
-        hoặc nội dung nằm trong chunk cuối) chưa kịp vào bộ chặn → mất.
+        `final_text` must be fed BEFORE flushing: chunk and done signals arrive
+        from the worker together, so flushing alone would leave the last paragraph
+        (often a period or content in the final chunk) out of the blocker → lost.
         """
         if self._cur is not None and self._cur_stream is not None:
             if final_text:
@@ -2388,7 +3058,7 @@ class MainWindow(QMainWindow):
             self._cur.set_thinking("")
         self._stop_pump()
 
-    # ---------- ngữ cảnh ----------
+    # ---------- context ----------
     def _chosen(self):
         n = [x for x in self.news if x["id"] in self.sel_news]
         r = [x for x in self.repos if x["id"] in self.sel_repos]
@@ -2399,9 +3069,9 @@ class MainWindow(QMainWindow):
     def _sel_desc(n, r, p) -> str:
         parts = []
         if n:
-            parts.append(f"{len(n)} tin")
+            parts.append(f"{len(n)} news")
         if r:
-            parts.append(f"{len(r)} repo")
+            parts.append(f"{len(r)} repos")
         if p:
             parts.append(f"{len(p)} paper")
         return " + ".join(parts)
@@ -2409,7 +3079,7 @@ class MainWindow(QMainWindow):
     def _build_ctx(self, n, r, p) -> str:
         return services.context_lines(n, r, p)
 
-    # ----- chip đã chọn -----
+    # ----- selected chips -----
     def _render_ai_selected(self):
         if not hasattr(self, "sel_row"):
             return
@@ -2417,12 +3087,12 @@ class MainWindow(QMainWindow):
             it = self.sel_row.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        lbl = QLabel("Đã chọn:")
+        lbl = QLabel("Selected:")
         lbl.setObjectName("selhint")
         self.sel_row.addWidget(lbl)
         n, r, p = self._chosen()
         if not n and not r and not p:
-            hint = QLabel("chưa có mục nào — tick chọn ở trang Tin tức / Trending / Papers")
+            hint = QLabel("nothing yet — tick to select on the News / Trending / Papers pages")
             hint.setObjectName("selhint")
             self.sel_row.addWidget(hint)
             self.sel_row.addStretch(1)
@@ -2452,7 +3122,7 @@ class MainWindow(QMainWindow):
         x = QPushButton("✕")
         x.setObjectName("chipx")
         x.setFixedSize(18, 18)
-        x.setToolTip("Bỏ chọn")
+        x.setToolTip("Deselect")
         x.clicked.connect(lambda _=False, i=item_id: self._unselect(i))
         h.addWidget(x)
         return f
@@ -2466,7 +3136,7 @@ class MainWindow(QMainWindow):
         self._render_trending()
         self._render_papers()
 
-    # ---------- gửi lượt ----------
+    # ---------- send a turn ----------
     def _creds(self):
         return storage.get_api_key(), storage.get_model()
 
@@ -2481,11 +3151,11 @@ class MainWindow(QMainWindow):
         self.txt_chat.setReadOnly(busy)
         if busy:
             self.b_send.setObjectName("danger")
-            self.b_send.setText("Dừng")
-            self.b_send.setToolTip("Dừng câu trả lời đang chạy")
+            self.b_send.setText("Stop")
+            self.b_send.setToolTip("Stop the running answer")
         else:
             self.b_send.setObjectName("primary")
-            self.b_send.setText("Gửi")
+            self.b_send.setText("Send")
             self.b_send.setToolTip("")
         self.b_send.setEnabled(True)
         self.b_send.style().unpolish(self.b_send)
@@ -2495,22 +3165,22 @@ class MainWindow(QMainWindow):
         if not self._ai_busy:
             return
         self._stop_flag["stop"] = True
-        self.statusBar().showMessage("Đang dừng…", 3000)
+        self.statusBar().showMessage("Stopping…", 3000)
 
     def _ask(self, question: str, label: str = ""):
-        """Câu hỏi tự do (dùng cho màn chào và thử lại)."""
+        """Free-form question (used by the welcome screen and retry)."""
         self._send("chat", label or question, question)
 
     def on_summarize(self):
         n, r, p = self._chosen()
         if not n and not r and not p:
-            QMessageBox.information(self, "AI", "Tick chọn ít nhất 1 tin, repo hoặc paper trước.")
+            QMessageBox.information(self, "AI", "Select at least 1 news item, repo, or paper first.")
             return
-        self._send("summary", f"Tóm tắt {self._sel_desc(n, r, p)} đã chọn")
+        self._send("summary", f"Abstract of the selected {self._sel_desc(n, r, p)}")
 
     def on_ideas(self):
         n, r, p = self._chosen()
-        self._send("ideas", f"Gợi ý ý tưởng từ {self._sel_desc(n, r, p) or 'tin công nghệ'}")
+        self._send("ideas", f"Suggest ideas from {self._sel_desc(n, r, p) or 'tech news'}")
 
     def on_chat(self):
         q = self.txt_chat.toPlainText().strip()
@@ -2521,9 +3191,9 @@ class MainWindow(QMainWindow):
         self._send("chat", q, q)
 
     def _send(self, kind: str, user_text: str, question: str = ""):
-        """Điểm vào duy nhất cho mọi lượt: lưu tin nhắn user, dựng prompt, chạy stream."""
+        """Single entry point for every turn: save the user message, build the prompt, run the stream."""
         if self._ai_busy:
-            self.statusBar().showMessage("AI đang trả lời — bấm Dừng hoặc chờ xong.", 4000)
+            self.statusBar().showMessage("AI is replying — press Stop or wait.", 4000)
             return
         key, model = self._creds()
         n, r, p = self._chosen()
@@ -2551,19 +3221,19 @@ class MainWindow(QMainWindow):
         self._stats = {}
         self._cur_kind = kind
         self._cur_model = model
-        self._last_answer = answer          # giữ lại cho test / đổi câu hỏi
-        answer.set_thinking("AI đang nghĩ…")
+        self._last_answer = answer          # keep for tests / follow-up questions
+        answer.set_thinking("AI is thinking…")
         self._start_pump(answer)
         length = storage.get_setting("ai_length", services.DEFAULT_LENGTH)
         max_tokens = services.LENGTH_CHOICES.get(length, 3000)
-        self.statusBar().showMessage("AI đang trả lời…")
+        self.statusBar().showMessage("AI is replying…")
         w = self._run_stream(services.chat_stream, self._on_chat_done, self._on_chat_chunk,
                              messages, key, model, max_tokens,
                              lambda: self._stop_flag["stop"], self._stats)
         w.failed.connect(lambda e: self._on_chat_failed(answer, str(e)))
 
     def _on_chat_chunk(self, part: str):
-        """Chunk mạng chỉ lưu vào biến — không vẽ. Việc hiện do _pump_tick lo."""
+        """Network chunks are only stored — not drawn. _pump_tick handles display."""
         self._cur_text = part
 
     def _on_chat_done(self, out: str):
@@ -2572,12 +3242,12 @@ class MainWindow(QMainWindow):
         answer = self._cur
         if answer is not None and text:
             answer.text = text
-            if not answer.n_blocks:            # stream quá ngắn, chưa kịp nhịp nhả
+            if not answer.n_blocks:            # stream too short, no pump tick yet
                 for b in chat.blocks_of(text):
                     answer.add_block(b)
         if answer is not None and not text:
-            answer.add_error("AI trả về nội dung rỗng.")
-            answer.add_note("Chưa có câu trả lời cho lượt này.", self._retry_last, "Thử lại")
+            answer.add_error("AI returned empty content.")
+            answer.add_note("No answer for this turn yet.", self._retry_last, "Retry")
         if text and self.conv.get("id"):
             self.conv["messages"].append({"role": "assistant", "text": text, "ts": time.time(),
                                           "kind": self._cur_kind, "model": self._cur_model})
@@ -2585,12 +3255,12 @@ class MainWindow(QMainWindow):
         if answer is not None:
             st = self._stats or {}
             if st.get("stopped"):
-                answer.add_note("Bạn đã dừng giữa chừng.", self._retry_last, "Thử lại")
+                answer.add_note("You stopped mid-answer.", self._retry_last, "Retry")
             elif st.get("finish") == "length":
                 answer.add_note(
-                    "Câu trả lời bị cắt do giới hạn độ dài — tăng độ dài ở combo phía trên "
-                    "hoặc hỏi tiếp cho phần còn lại.",
-                    lambda: self._prefill("Nói tiếp phần còn lại, bắt đầu từ: "), "Hỏi tiếp")
+                    "The answer was cut off by the length limit — increase the length combo above "
+                    "or ask for the rest.",
+                    lambda: self._prefill("Continue from: "), "Continue")
         self._cur = None
         self._cur_stream = None
         self._set_busy(False)
@@ -2600,17 +3270,17 @@ class MainWindow(QMainWindow):
     def _on_chat_failed(self, answer: AiAnswer, err: str):
         self._flush_pump(self._cur_text)
         answer.add_error(err)
-        answer.add_note("Chưa có câu trả lời cho lượt này.", self._retry_last, "Thử lại")
+        answer.add_note("No answer for this turn yet.", self._retry_last, "Retry")
         self._cur = None
         self._cur_stream = None
         self._set_busy(False)
-        self.statusBar().showMessage(f"Lỗi: {err}", 8000)
+        self.statusBar().showMessage(f"Error: {err}", 8000)
 
     def _retry_last(self):
-        """Thử lại: bỏ lượt trả lời hỏng/lỗi rồi gửi lại đúng câu lệnh đó.
+        """Retry: drop the broken/failed answer and resend the same request.
 
-        Gỡ cả tin nhắn user ở đuôi: nếu để lại, nó vừa nằm trong lịch sử gửi lên
-        vừa được thêm lại → model thấy cùng một câu hỏi hai lần.
+        Also remove the trailing user message: otherwise it is both in the sent history
+        and re-added → the model sees the same question twice.
         """
         if self._ai_busy or not self._retry_cmd:
             return
@@ -2629,14 +3299,14 @@ class MainWindow(QMainWindow):
         self._fit_chat_input()
 
     def _on_model_changed(self, text: str):
-        """Đổi model nhanh ngay trên trang AI — lưu ngay, không cần vào Cài đặt."""
+        """Quick model switch on the AI page — saved immediately, no Settings trip."""
         m = (text or "").strip()
         if not m or m == storage.get_model():
             return
         storage.set_setting("openrouter_model", m)
         if hasattr(self, "lbl_model"):
             self.lbl_model.setText(f"OpenRouter · {m}")
-        self.statusBar().showMessage(f"Đã chuyển model: {m}", 3000)
+        self.statusBar().showMessage(f"Model switched: {m}", 3000)
 
     # ---------- TRANG CÀI ĐẶT ----------
     def _build_settings_page(self) -> QWidget:
@@ -2646,7 +3316,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(8)
         v.setAlignment(Qt.AlignTop)
 
-        t = QLabel("Cài đặt")
+        t = QLabel("Settings")
         t.setObjectName("pagehead")
         v.addWidget(t)
         v.addSpacing(6)
@@ -2654,7 +3324,7 @@ class MainWindow(QMainWindow):
         h1 = QLabel("OpenRouter")
         h1.setObjectName("sectionhead")
         v.addWidget(h1)
-        l1 = QLabel("API Key (chỉ lưu trên máy bạn):")
+        l1 = QLabel("API Key (stored on your machine only):")
         l1.setObjectName("meta")
         v.addWidget(l1)
         self.txt_key = QLineEdit()
@@ -2673,32 +3343,32 @@ class MainWindow(QMainWindow):
         h2 = QLabel("GitHub")
         h2.setObjectName("sectionhead")
         v.addWidget(h2)
-        l3 = QLabel("Token (không bắt buộc — chỉ khi bị rate limit):")
+        l3 = QLabel("Token (optional — only if rate-limited):")
         l3.setObjectName("meta")
         v.addWidget(l3)
         self.txt_gh = QLineEdit()
         self.txt_gh.setEchoMode(QLineEdit.Password)
         self.txt_gh.setText(storage.get_github_token())
-        self.txt_gh.setPlaceholderText("ghp_... (lấy tại github.com/settings/tokens)")
+        self.txt_gh.setPlaceholderText("ghp_... (from github.com/settings/tokens)")
         v.addWidget(self.txt_gh)
 
         v.addSpacing(8)
         h3 = QLabel("Model free")
         h3.setObjectName("sectionhead")
         v.addWidget(h3)
-        self.chk_model_refresh = QCheckBox("Tự quét model :free mới mỗi lần mở app")
+        self.chk_model_refresh = QCheckBox("Auto-scan for new :free models on every launch")
         self.chk_model_refresh.setToolTip(
-            "Bật: app gọi GET /api/v1/models lúc mở (không tốn quota suy luận), "
-            "model free mới (giá 0/0) tự vào cuối hàng dự phòng từng vai trò. "
-            "Danh sách chốt trong app luôn là fallback khi offline.")
+            "On: the app calls GET /api/v1/models at launch (no inference quota used); "
+            "new free models (price 0/0) are appended to each role's fallback list. "
+            "The bundled list always remains the offline fallback.")
         self.chk_model_refresh.setChecked(bool(storage.get_setting("models_auto_refresh", True)))
         self.chk_model_refresh.toggled.connect(
             lambda on: storage.set_setting("models_auto_refresh", bool(on)))
         v.addWidget(self.chk_model_refresh)
         mrow = QHBoxLayout()
-        self.btn_model_refresh = QPushButton("Quét model mới ngay")
+        self.btn_model_refresh = QPushButton("Scan for new models")
         self.btn_model_refresh.setObjectName("chipbtn")
-        self.btn_model_refresh.setToolTip("Quét /models ngay và báo có model nào mới (không tốn quota)")
+        self.btn_model_refresh.setToolTip("Scan /models now and report new models (no quota used)")
         self.btn_model_refresh.clicked.connect(self._on_model_refresh)
         mrow.addWidget(self.btn_model_refresh)
         self.lbl_models = QLabel("")
@@ -2708,20 +3378,20 @@ class MainWindow(QMainWindow):
         v.addLayout(mrow)
 
         v.addSpacing(8)
-        h4 = QLabel("Thử model nhanh")
+        h4 = QLabel("Quick model test")
         h4.setObjectName("sectionhead")
         v.addWidget(h4)
         prow = QHBoxLayout()
         self.txt_probe = QLineEdit()
         self.txt_probe.setText("respan/span-01-lite:free")
-        self.txt_probe.setPlaceholderText("model id, vd: google/gemma-4-26b-a4b-it:free")
-        self.txt_probe.setToolTip("Nhập đúng model id trên openrouter.ai rồi bấm Gọi thử")
+        self.txt_probe.setPlaceholderText("model id, vd: nvidia/nemotron-3.5-super-vl:free")
+        self.txt_probe.setToolTip("Enter the exact model id from openrouter.ai, then click Test")
         prow.addWidget(self.txt_probe, 1)
-        self.btn_probe = QPushButton("Gọi thử (tốn 1-2 request)")
+        self.btn_probe = QPushButton("Test (costs 1-2 requests)")
         self.btn_probe.setObjectName("chipbtn")
-        self.btn_probe.setToolTip("Gọi thử request ngắn: biết model sống hay chết "
-                                  "(404 = không tồn tại, 403 = key bị chặn, 429 = quá tải). "
-                                  "Decisions-model tốn 2 request (chat thử + decisions).")
+        self.btn_probe.setToolTip("Send a short test request: tells you if the model is alive "
+                                  "(404 = not found, 403 = key blocked, 429 = overloaded). "
+                                  "Decision models cost 2 requests (test chat + decisions).")
         self.btn_probe.clicked.connect(self._on_probe_model)
         prow.addWidget(self.btn_probe)
         v.addLayout(prow)
@@ -2732,7 +3402,7 @@ class MainWindow(QMainWindow):
         v.addWidget(self.lbl_probe)
 
         v.addSpacing(8)
-        b = QPushButton("Lưu")
+        b = QPushButton("Save")
         b.setObjectName("primary")
         b.clicked.connect(self._save_settings)
         v.addWidget(b)
@@ -2740,10 +3410,10 @@ class MainWindow(QMainWindow):
         self.lbl_saved.setObjectName("ok")
         v.addWidget(self.lbl_saved)
 
-        hint = QLabel("1. Lấy key miễn phí tại openrouter.ai/keys<br>"
-                      "2. Dán vào ô trên → Lưu (hoặc điền vào file <b>.env</b> cạnh app.py).<br>"
-                      "3. Model mặc định: <b>cohere/north-mini-code:free</b><br>"
-                      "4. Giá trị đã Lưu trong app sẽ ưu tiên hơn .env.")
+        hint = QLabel("1. Get a free key at openrouter.ai/keys<br>"
+                      "2. Paste it above → Save (or fill in the <b>.env</b> file next to app.py).<br>"
+                      "3. Default model: <b>cohere/north-mini-code:free</b><br>"
+                      "4. Values saved in the app take priority over .env.")
         hint.setTextFormat(Qt.RichText)
         hint.setOpenExternalLinks(True)
         hint.setObjectName("hint")
@@ -2752,8 +3422,8 @@ class MainWindow(QMainWindow):
         return w
 
     def _on_model_refresh(self):
-        """Quét /models ngay (worker nền để không treo UI), báo model mới."""
-        self.lbl_models.setText("Đang quét…")
+        """Scan /models now (background worker so the UI does not freeze), report new models."""
+        self.lbl_models.setText("Scanning…")
         self.btn_model_refresh.setEnabled(False)
 
         def job():
@@ -2762,16 +3432,16 @@ class MainWindow(QMainWindow):
 
         def ok(added: list):
             if added:
-                self.lbl_models.setText(f"Mới thêm {len(added)} model: " + ", ".join(
+                self.lbl_models.setText(f"Added {len(added)} new model(s): " + ", ".join(
                     a.split("/")[-1] for a in added[:6]))
             else:
                 from . import budget as _B
                 self.lbl_models.setText(
-                    f"Không có model mới ({len(_B.FREE_MODELS)} model trong pool).")
+                    f"No new models ({len(_B.FREE_MODELS)} in the pool).")
 
         w = Worker(job)
         w.done.connect(ok)
-        w.failed.connect(lambda e: self.lbl_models.setText(f"Quét lỗi (dùng list chốt): {e}"))
+        w.failed.connect(lambda e: self.lbl_models.setText(f"Scan failed (using bundled list): {e}"))
 
         def _cleanup():
             try:
@@ -2785,26 +3455,26 @@ class MainWindow(QMainWindow):
         w.start()
 
     def _on_probe_model(self):
-        """Gọi thử model trong worker nền (khỏi treo UI), hiện OK/FAIL + ms."""
+        """Test a model in a background worker (no UI freeze), show OK/FAIL + ms."""
         from . import services as _S
         mid = self.txt_probe.text().strip()
         if not mid:
-            self.lbl_probe.setText("Nhập model id trước.")
+            self.lbl_probe.setText("Enter a model id first.")
             return
         key = storage.get_api_key()
         if not key:
-            self.lbl_probe.setText("Chưa có API key — dán key ở trên rồi Lưu trước.")
+            self.lbl_probe.setText("No API key yet — paste it above and Save first.")
             return
-        self.lbl_probe.setText(f"Đang gọi {mid}…")
+        self.lbl_probe.setText(f"Testing {mid}…")
         self.btn_probe.setEnabled(False)
 
         def job():
             r = _S.probe_model(mid, key)
-            # Model ra quyết định (decisions) không chơi chat endpoint — tự thử
-            # decisions endpoint luôn để khỏi bắt người dùng đoán.
+            # Decision models do not use the chat endpoint — automatically try
+            # the decisions endpoint too so the user does not have to guess.
             if not r.get("ok") and "decisions" in (r.get("text") or "").lower():
                 d = _S.probe_decisions(mid, key)
-                d["text"] = "chat: không chơi (decisions model). decisions: " + d["text"]
+                d["text"] = "chat: not supported (decision model). decisions: " + d["text"]
                 return d
             return r
 
@@ -2817,7 +3487,7 @@ class MainWindow(QMainWindow):
 
         w = Worker(job)
         w.done.connect(ok)
-        w.failed.connect(lambda e: self.lbl_probe.setText(f"Probe lỗi: {e}"))
+        w.failed.connect(lambda e: self.lbl_probe.setText(f"Probe failed: {e}"))
 
         def _cleanup():
             try:
@@ -2836,9 +3506,192 @@ class MainWindow(QMainWindow):
         storage.set_setting("openrouter_model", model)
         storage.set_setting("github_token", self.txt_gh.text().strip())
         import os as _os
-        _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # áp dụng ngay, khỏi restart
+        _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # apply immediately, no restart needed
         if hasattr(self, "cbo_model"):
-            self.cbo_model.setCurrentText(model)  # đồng bộ combo trên trang AI
+            self.cbo_model.setCurrentText(model)  # sync the AI page combo
         self.lbl_model.setText(f"OpenRouter · {model}")
-        self.lbl_saved.setText("Đã lưu!")
-        self.statusBar().showMessage("Đã lưu cài đặt.", 3000)
+        self.lbl_saved.setText("Saved!")
+        self.statusBar().showMessage("Settings saved.", 3000)
+
+
+class TokenHUD(QWidget):
+    """Realtime OpenRouter token chart, embedded under the Labs progress panel.
+
+    Always on (no toggle): it reads the live Budget snapshot on a timer and
+    draws three things in one figure — cumulative tokens over time, the
+    per-model request split, and the day-cap usage.  This is the panel that
+    answers "how many tokens have I actually burned on free models today?".
+    """
+
+    BG = "#12141A"
+    GRID = "#2A2F3A"
+    FG = "#C8CDD6"
+    C_IN = "#FAC775"
+    C_OUT = "#85B7EB"
+    C_CALL = "#97C459"
+    C_MODEL = "#C9A9EC"
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._history: list[dict] = []
+        self._build_ui()
+        # Idle by default: the chart only samples while a Labs run is going, so a
+        # finished run does not keep waking Qt to redraw an unchanged figure.
+        self._timer = QTimer(self)
+        self._timer.setInterval(1500)
+        self._timer.timeout.connect(self.refresh)
+        self.set_active(False)
+
+    def set_active(self, on: bool) -> None:
+        """Start/stop realtime sampling. Called by the Labs run lifecycle."""
+        if on:
+            self._history.clear()
+            if not self._timer.isActive():
+                self._timer.start()
+            self.refresh()
+        else:
+            self._timer.stop()
+            self._draw(budget.BUDGET.snapshot())   # keep the final frame visible
+
+    # ---------- ui ----------
+    def _build_ui(self):
+        v = QVBoxLayout(self)
+        v.setContentsMargins(2, 2, 2, 2)
+        v.setSpacing(4)
+
+        head = QHBoxLayout()
+        title = QLabel("Token usage — today (UTC)")
+        title.setObjectName("crewhead")
+        head.addWidget(title, 1)
+        self.lbl_summary = QLabel("—")
+        self.lbl_summary.setObjectName("meta")
+        head.addWidget(self.lbl_summary, 0, Qt.AlignVCenter)
+        v.addLayout(head)
+
+        try:
+            from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+            from matplotlib.figure import Figure
+            self._fig = Figure(figsize=(7.2, 2.6), dpi=100, facecolor=self.BG)
+            self._canvas = FigureCanvasQTAgg(self._fig)
+            self._canvas.setMinimumHeight(190)
+            self._canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            v.addWidget(self._canvas, 1)
+        except Exception:
+            self._fig = None
+            self._canvas = None
+            lbl = QLabel("Chart unavailable (matplotlib missing)")
+            lbl.setObjectName("hint")
+            v.addWidget(lbl)
+
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        self.lbl_tokens = self._stat(row, "Tokens", self.C_OUT)
+        self.lbl_cost = self._stat(row, "Est. cost", self.C_IN)
+        self.lbl_left = self._stat(row, "Quota left", self.C_CALL)
+        v.addLayout(row)
+
+    def _stat(self, row: QHBoxLayout, caption: str, color: str) -> QLabel:
+        box = QVBoxLayout()
+        box.setSpacing(0)
+        cap = QLabel(caption)
+        cap.setObjectName("meta")
+        val = QLabel("—")
+        val.setStyleSheet(f"color:{color};font-size:14px;font-weight:bold;")
+        box.addWidget(cap)
+        box.addWidget(val)
+        row.addLayout(box)
+        return val
+
+    # ---------- data ----------
+    def refresh(self):
+        try:
+            snap = budget.BUDGET.snapshot()
+            ti = int(snap.get("tokens_in", 0))
+            to = int(snap.get("tokens_out", 0))
+            calls = int(snap.get("calls", 0))
+            self._history.append({"calls": calls, "in": ti, "out": to})
+            if len(self._history) > 120:
+                self._history = self._history[-120:]
+            left = int(snap.get("crew_remaining", 0))
+            self.lbl_summary.setText(
+                f"{calls} requests · {snap.get('used_pct', 0)}% of day cap")
+            self.lbl_tokens.setText(f"{ti:,} in / {to:,} out")
+            # Every model in the pool is a `:free` variant, so the real cost is
+            # $0. Showing an invented $/token rate here printed nonsense like
+            # "$2.38" for a run that cost nothing.
+            self.lbl_cost.setText("$0.00")
+            self.lbl_left.setText(f"{left} left")
+            self.lbl_left.setStyleSheet(
+                f"color:{self.C_CALL if left > 30 else '#F09595'};"
+                f"font-size:14px;font-weight:bold;")
+            self._draw(snap)
+        except Exception:
+            pass
+
+    def _draw(self, snap: dict):
+        if self._fig is None:
+            return
+        self._fig.clear()
+        gs = self._fig.add_gridspec(
+            1, 2, width_ratios=[2.1, 1.0], wspace=0.30,
+            left=0.07, right=0.985, top=0.87, bottom=0.17)
+        self._style_axes(self._fig.add_subplot(gs[0]))
+        self._style_axes(self._fig.add_subplot(gs[1]))
+
+        # --- left: cumulative tokens + requests over time ---
+        ax = self._fig.axes[0]
+        x = list(range(len(self._history)))
+        if len(self._history) > 1:
+            ax.fill_between(x, [h["out"] for h in self._history],
+                            color=self.C_OUT, alpha=0.18)
+            ax.plot(x, [h["out"] for h in self._history], color=self.C_OUT,
+                    linewidth=1.8, label="output")
+            ax.plot(x, [h["in"] for h in self._history], color=self.C_IN,
+                    linewidth=1.4, label="input")
+            ax.plot(x, [h["calls"] for h in self._history], color=self.C_CALL,
+                    linewidth=1.4, linestyle="--", label="requests")
+            ax.legend(loc="upper left", fontsize=7, frameon=True,
+                      facecolor="#1A1D24", edgecolor=self.GRID,
+                      labelcolor=self.FG, ncols=3)
+        else:
+            ax.text(0.5, 0.5, "waiting for data…", color=self.FG,
+                    fontsize=8, ha="center", va="center", transform=ax.transAxes)
+        ax.set_title("cumulative per tick (1.5s)", color=self.FG,
+                     fontsize=8, loc="left")
+        ax.set_ylabel("count", color=self.FG, fontsize=7)
+
+        # --- right: per-model request split ---
+        ax2 = self._fig.axes[1]
+        by_model = snap.get("by_model") or {}
+        # store.json keeps today's per-model counters, so a model deleted from the
+        # pool earlier still shows up. Only chart models that are still pinned.
+        by_model = {k: v for k, v in by_model.items() if k in budget.FREE_MODELS}
+        if by_model:
+            top = sorted(by_model.items(), key=lambda kv: -kv[1])[:6]
+            names = [k.split("/")[-1][:12] for k, _ in top][::-1]
+            vals = [v for _, v in top][::-1]
+            ax2.barh(names, vals, color=self.C_MODEL, alpha=0.75, height=0.6)
+            for i, v in enumerate(vals):
+                ax2.text(v, i, f" {v}", va="center", color=self.FG, fontsize=7)
+            ax2.set_xlim(0, max(vals) * 1.20)
+        else:
+            ax2.text(0.5, 0.5, "no requests yet", color=self.FG, fontsize=8,
+                     ha="center", va="center", transform=ax2.transAxes)
+        cap = int(snap.get("cap", 0) or 0)
+        used = int(snap.get("calls", 0))
+        title = (f"requests by model · day {used}/{cap}" if cap
+                 else "requests by model")
+        ax2.set_title(title, color=self.FG, fontsize=8, loc="left")
+        self._canvas.draw_idle()
+
+    def _style_axes(self, ax):
+        ax.set_facecolor(self.BG)
+        ax.tick_params(colors=self.FG, labelsize=7, length=2)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color(self.GRID)
+        ax.grid(True, color=self.GRID, alpha=0.5, linewidth=0.5)
+        ax.set_axisbelow(True)
+
+

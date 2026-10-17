@@ -1,4 +1,4 @@
-/* NewsReports — theme "Slate" (nhánh design)
+/* AI Labs — theme "Slate" (nhánh design)
    Tối giản: nền than trung tính + duy nhất 1 màu nhấn xanh, ít lớp màu. */
 
 QMainWindow { background: #0F1013; }
@@ -153,3 +153,18 @@ QPushButton#chipbtn { background: transparent; border: 1px solid #26282E; border
 QPushButton#chipbtn:hover { color: #E8EAED; border-color: #3A3D45; }
 QPushButton#chipx { background: transparent; border: 0; color: #606572; font-size: 11px; padding: 0; }
 QPushButton#chipx:hover { color: #F09595; }
+
+/* ---- Tab vùng kết quả trang Labs ---- */
+QTabWidget::pane {
+  border: 1px solid #26282E; border-radius: 10px; background: #0F1013; top: -1px;
+}
+QTabBar::tab {
+  background: transparent; color: #8B909A; padding: 6px 16px;
+  border: 1px solid transparent; border-bottom: none;
+  border-top-left-radius: 8px; border-top-right-radius: 8px; margin-right: 2px;
+}
+QTabBar::tab:hover { color: #E8EAED; }
+QTabBar::tab:selected {
+  color: #F2F4F8; background: #16181C;
+  border: 1px solid #26282E; border-bottom: 1px solid #16181C;
+}

@@ -1,15 +1,15 @@
-"""Multi-strategy search (M1) — sinh 5-6 truy vấn bổ trợ nhau từ 1 câu hỏi.
+"""Multi-strategy search (M1) — generate 5-6 complementary queries from 1 question.
 
-Pure code, 0 request LLM: từ điển đồng nghĩa built-in + quy tắc domain +
-2 truy vấn thời gian. Mọi query đều là chuỗi từ khoá thuần để 8 nguồn
-(`tool_search_papers`) xử lý tốt; nguồn kén dấu tự lọc ở tầng gọi.
+Pure code, 0 LLM requests: built-in synonym dictionary + domain rules +
+2 temporal queries. Every query is a pure keyword string so the 8 sources
+(`tool_search_papers`) handle it well; sources picky about non-ASCII filter at the caller layer.
 """
 from __future__ import annotations
 
 import re
 
-# Từ điển đồng nghĩa kỹ thuật (key lowercase, match substring). Không gọi LLM
-# để mở rộng: 1000 quota/ngày không cho phép đốt request cho việc này.
+# Technical synonym dictionary (lowercase keys, substring match). No LLM
+# for expansion: 1000 quota/day does not allow burning requests on this.
 SYNONYMS: dict[str, list[str]] = {
     # ---- AI / CS ----
     "llm": ["large language model", "transformer", "foundation model"],
@@ -46,7 +46,7 @@ SYNONYMS: dict[str, list[str]] = {
     "segmentation": ["semantic segmentation", "unet", "mask r-cnn"],
     "tts": ["text to speech", "speech synthesis", "vocoder"],
     "asr": ["speech recognition", "whisper", "acoustic model"],
-    # ---- Y tế ----
+    # ---- Healthcare ----
     "cancer": ["tumor", "neoplasm", "oncology"],
     "tumor": ["neoplasm", "oncology", "cancer"],
     "diabetes": ["glycemic control", "insulin", "hba1c"],
@@ -61,7 +61,7 @@ SYNONYMS: dict[str, list[str]] = {
     "genomics": ["genome sequencing", "variant calling", "precision medicine"],
     "clinical": ["clinical trial", "randomized controlled", "cohort study"],
     "drug": ["pharmacology", "drug discovery", "clinical efficacy"],
-    # ---- Kinh tế ----
+    # ---- Economics ----
     "inflation": ["cpi", "price level", "monetary policy"],
     "gdp": ["economic growth", "national accounts", "productivity"],
     "unemployment": ["labor market", "job search", "wage rigidity"],
@@ -86,8 +86,9 @@ _ECON_RE = re.compile(
 
 
 def detect_domain(text: str) -> str:
-    """'medical' | 'econ' | 'cs'. Y tế ưu tiên trước (từ 'cell/market' đa nghĩa
-    nên medical check trước, econ sau, còn lại mặc định cs để khỏi nhiễu."""
+    """'medical' | 'econ' | 'cs'. Healthcare takes priority (the word 'cell/market' is
+    ambiguous so medical is checked first, econ second, everything else defaults to cs
+    to stay uncontaminated)."""
     t = (text or "").lower()
     if _MEDICAL_RE.search(t):
         return "medical"
@@ -97,14 +98,14 @@ def detect_domain(text: str) -> str:
 
 
 class SearchStrategy:
-    """Base: mỗi strategy sinh ≥0 query từ câu hỏi (+ roadmap sau này)."""
+    """Base: each strategy generates ≥0 queries from the question (+ roadmap in the future)."""
 
     def generate_queries(self, question: str, roadmap: dict) -> list[str]:
         raise NotImplementedError
 
 
 class KeywordStrategy(SearchStrategy):
-    """Truy vấn gốc: từ khoá thuần + bản survey. Giữ y hệt hành vi cũ."""
+    """Original query: pure keywords + survey variant. Keeps the old behavior exactly."""
 
     def generate_queries(self, question: str, roadmap: dict) -> list[str]:
         from . import crew as _C
@@ -112,11 +113,11 @@ class KeywordStrategy(SearchStrategy):
 
 
 class SemanticExpandStrategy(SearchStrategy):
-    """Mở rộng bằng từ điển đồng nghĩa (tối đa 2 queries).
+    """Expand via the synonym dictionary (at most 2 queries).
 
-    Thứ tự ưu tiên = vị trí xuất hiện trong câu hỏi (thuật ngữ mở đầu thường
-    là chủ đề chính). Bỏ key bị key đã chọn bao hàm ("rerank" khi đã có
-    "reranker") để 2 suất không trùng nhau."""
+    Priority order = position of appearance in the question (the opening term is
+    usually the main topic). Skip keys contained in an already-chosen key ("rerank"
+    when "reranker" is already picked) so the 2 slots do not overlap."""
 
     def generate_queries(self, question: str, roadmap: dict) -> list[str]:
         text = (question or "").lower()
@@ -138,7 +139,7 @@ class SemanticExpandStrategy(SearchStrategy):
 
 
 class DomainStrategy(SearchStrategy):
-    """Hậu tố domain (tối đa 1 query). cs → [] để khỏi nhiễu."""
+    """Domain suffix (at most 1 query). cs → [] to stay uncontaminated."""
 
     def generate_queries(self, question: str, roadmap: dict) -> list[str]:
         from . import crew as _C
@@ -153,8 +154,8 @@ class DomainStrategy(SearchStrategy):
 
 
 class TemporalStrategy(SearchStrategy):
-    """2 queries thời gian: bài mới + paper gốc (survey thiếu paper gốc thì
-    không gọi là survey được)."""
+    """2 temporal queries: recent work + foundational papers (a survey without
+    foundational papers does not deserve the name)."""
 
     def generate_queries(self, question: str, roadmap: dict) -> list[str]:
         from . import crew as _C
@@ -173,9 +174,9 @@ _STRATEGIES: tuple[SearchStrategy, ...] = (
 
 def build_queries(question: str, roadmap: dict | None = None,
                   max_queries: int = 6) -> list[str]:
-    """Gộp 4 strategies theo thứ tự ưu tiên, khử trùng, chặn trần.
-    Rỗng → fallback `search_queries()` cũ (không bao giờ trả rỗng khi câu hỏi
-    có chữ). `roadmap` giữ cho interface ổn định (dùng ở phase sau)."""
+    """Merge 4 strategies by priority order, dedupe, cap at the maximum.
+    Empty → fall back to the old `search_queries()` (never returns empty when the
+    question has text). `roadmap` keeps the interface stable (used in a later phase)."""
     roadmap = roadmap or {}
     out: list[str] = []
     for st in _STRATEGIES:

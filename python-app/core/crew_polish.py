@@ -1,0 +1,565 @@
+"""QC & polish post-processing for `08_report.md`.
+
+Chain (runs OUTSIDE the crew DAG, on an existing run folder):
+    scan (0 requests) -> reference verify (Crossref, only for cited papers)
+    -> controlled polish loop (LLM proposes, CODE decides clean)
+    -> BibTeX / RIS / LaTeX export.
+
+Rules kept from the design spec (docs/superpowers/plans/2026-10-15-qc-polish-report.md):
+- A report with 0 findings costs 0 requests and stops immediately.
+- `polish` never rewrites the whole report: only blocks around findings, with
+  `@@@BLOCK n` markers. A malformed reply means "keep the previous version".
+- `08_report.md` is NEVER overwritten — the original must stay for comparison.
+- Crossref failure (429/timeout) means "unverified", never "match".
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# reference verification
+# ---------------------------------------------------------------------------
+
+
+def _first_author(p: dict) -> str:
+    a = (p.get("authors") or [])
+    if isinstance(a, str):
+        return a.strip().split(",")[0].strip()
+    if a and isinstance(a[0], str):
+        return a[0].strip()
+    return ""
+
+
+def ref_verify(papers: list[dict], cited: list[int], stop=None) -> tuple[list[dict], str]:
+    """Check cited references against Crossref metadata.
+
+    Returns (findings, markdown table). Only CONFIRMED mismatches become
+    findings; anything unverifiable is recorded in the table as "unverified".
+    Papers without a `doi` key (OpenAlex shape) are skipped, not crashed on.
+    """
+    from . import services as SV
+
+    findings: list[dict] = []
+    rows = ["| # | Title | Year | Status |", "|---|---|---|---|"]
+    papers = papers or []
+    for i in cited:
+        if stop is not None and stop():
+            break
+        if not (1 <= int(i) <= len(papers)):
+            continue
+        p = papers[int(i) - 1] or {}
+        title = (p.get("title") or "").strip()
+        doi = (p.get("doi") or "").strip()
+        year = str(p.get("published") or "")[:4]
+        short = title[:70].replace("|", "/")
+        if not doi:
+            rows.append(f"| {i} | {short} | {year} | no DOI |")
+            continue
+        try:
+            meta = SV.crossref_lookup(doi)
+        except Exception:
+            rows.append(f"| {i} | {short} | {year} | unverified (Crossref error) |")
+            time.sleep(0.2)
+            continue
+        if not meta:
+            rows.append(f"| {i} | {short} | {year} | unverified (not found) |")
+            time.sleep(0.2)
+            continue
+        problems = []
+        ct = (meta.get("title") or "").strip().lower()
+        if ct and title and ct[:60] not in title.lower() and title.lower()[:60] not in ct:
+            problems.append("title")
+        my = str(meta.get("year") or "")
+        if my and year and my != year:
+            problems.append("year")
+        ma = (meta.get("authors") or [])
+        fa = _first_author(p)
+        if ma and fa and fa.split()[-1].lower() not in " ".join(ma).lower():
+            problems.append("author")
+        if problems:
+            rows.append(f"| {i} | {short} | {year} | mismatch ({', '.join(problems)}) |")
+            findings.append({
+                "line": 1, "col": 1, "kind": "ref_mismatch",
+                "excerpt": f"[{i}] {title[:60]}",
+                "message": f"Reference [{i}] does not match Crossref metadata ({', '.join(problems)})",
+                "severity": "medium",
+                "fix_hint": "fix the citation from the DOI record or remove it",
+            })
+        else:
+            rows.append(f"| {i} | {short} | {year} | match |")
+        time.sleep(1.0)  # Crossref polite pool
+    return findings, "\n".join(rows)
+
+
+# ---------------------------------------------------------------------------
+# library exports
+# ---------------------------------------------------------------------------
+
+_BIB_ESC = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "&": r"\&",
+            "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "~": r"\textasciitilde{}"}
+
+
+def _bib_escape(s: str) -> str:
+    return "".join(_BIB_ESC.get(ch, ch) for ch in str(s or ""))
+
+
+def _bib_key(p: dict, idx: int) -> str:
+    fa = _first_author(p).split()[-1] if _first_author(p) else "anon"
+    yr = str(p.get("published") or "")[:4] or "n.d."
+    key = f"{fa}-{yr}-{idx}".lower()
+    return re.sub(r"[^a-z0-9\-]+", "-", key).strip("-")
+
+
+def to_bibtex(papers: list[dict], cited: list[int]) -> str:
+    """BibTeX for CITED papers only (1-based indices)."""
+    out = []
+    papers = papers or []
+    for i in cited:
+        if not (1 <= int(i) <= len(papers)):
+            continue
+        p = papers[int(i) - 1] or {}
+        title = _bib_escape(p.get("title") or "Untitled")
+        authors = p.get("authors") or []
+        if isinstance(authors, str):
+            authors = [authors]
+        au = " and ".join(_bib_escape(a) for a in authors) or "Unknown"
+        yr = str(p.get("published") or "")[:4]
+        venue = _bib_escape(p.get("venue") or "")
+        url = (p.get("url") or "").strip()
+        doi = (p.get("doi") or "").strip()
+        out.append("@article{%s,\n  title = {%s},\n  author = {%s},\n  year = {%s},\n"
+                   "  journal = {%s},\n  doi = {%s},\n  url = {%s}\n}"
+                   % (_bib_key(p, i), title, au, yr, venue, doi, url))
+    return "\n\n".join(out) + ("\n" if out else "")
+
+
+def to_ris(papers: list[dict], cited: list[int]) -> str:
+    """RIS for CITED papers only (1-based indices)."""
+    out = []
+    papers = papers or []
+    for i in cited:
+        if not (1 <= int(i) <= len(papers)):
+            continue
+        p = papers[int(i) - 1] or {}
+        authors = p.get("authors") or []
+        if isinstance(authors, str):
+            authors = [authors]
+        lines = ["TY  - JOUR"]
+        lines += [f"AU  - {a}" for a in authors]
+        lines.append(f"TI  - {p.get('title') or 'Untitled'}")
+        yr = str(p.get("published") or "")[:4]
+        if yr:
+            lines.append(f"PY  - {yr}")
+        if p.get("venue"):
+            lines.append(f"JO  - {p.get('venue')}")
+        if p.get("doi"):
+            lines.append(f"DO  - {p.get('doi')}")
+        if p.get("url"):
+            lines.append(f"UR  - {p.get('url')}")
+        lines += ["ER  - ", ""]
+        out.append("\n".join(lines))
+    return "\n".join(out)
+
+
+LATEX_TEMPLATES = {
+    "plain": "Plain article (arXiv-style)",
+    "neurips": "NeurIPS 2025 — add the official neurips_2025.sty for exact styling",
+    "iclr": "ICLR 2026 — add the official iclr2026_conference.sty for exact styling",
+    "icml": "ICML 2026 — add the official icml2026.sty for exact styling",
+}
+
+
+def to_latex(report_md: str, papers: list[dict], cited: list[int],
+             template: str = "plain") -> str:
+    """Markdown report -> a compilable LaTeX article (arXiv-style).
+
+    Sections from `## N. Title` headings; `[n]` citations become \\cite{key}
+    entries pointing at the generated .bib; figures referenced as
+    `![alt](figure.png)` become figure environments.
+    """
+    papers = papers or []
+    keys = {}
+    for i in cited:
+        if 1 <= int(i) <= len(papers):
+            keys[i] = _bib_key(papers[int(i) - 1] or {}, i)
+
+    def cite_sub(m):
+        nums = [int(x) for x in re.findall(r"\d+", m.group(0))]
+        ks = [keys[n] for n in nums if n in keys]
+        return r"\cite{%s}" % ",".join(ks) if ks else ""
+
+    lines = report_md.split("\n")
+    body: list[str] = []
+    title = "Research Report"
+    in_code = False
+    code_buf: list[str] = []
+    for ln in lines:
+        if ln.strip().startswith("```"):
+            if in_code:
+                body.append("\\begin{verbatim}\n" + "\n".join(code_buf) + "\n\\end{verbatim}")
+                code_buf, in_code = [], False
+            else:
+                in_code = True
+            continue
+        if in_code:
+            code_buf.append(ln)
+            continue
+        if ln.startswith(">"):
+            continue  # blockquote banners (quality gate) do not belong in the paper body
+        if ln.startswith("# ") and title == "Research Report":
+            title = ln[2:].strip()
+            continue
+        m = re.match(r"^(#{2,4})\s+(.*)$", ln)
+        if m:
+            lvl = len(m.group(1))
+            txt = m.group(2).strip()
+            cmd = {2: "section", 3: "subsection", 4: "subsubsection"}[lvl]
+            body.append(f"\\{cmd}{{{_tex_escape(txt)}}}")
+            continue
+        im = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$", ln.strip())
+        if im:
+            body.append("\\begin{figure}[h]\n\\centering\n"
+                        f"\\includegraphics[width=0.8\\linewidth]{{{im.group(2)}}}\n"
+                        f"\\caption{{{_tex_escape(im.group(1) or 'Figure')}}}\n\\end{figure}")
+            continue
+        if ln.strip().startswith("|"):
+            body.append("\\begin{verbatim}\n" + ln + "\n\\end{verbatim}")
+            continue
+        t = re.sub(r"\[(\d+(?:\s*,\s*\d+)*)\]", cite_sub, ln)
+        body.append(_tex_escape_preserve(t))
+
+    bib = ", ".join(f"{k}" for k in keys.values())
+    tpl = (template or "plain").lower()
+    if tpl not in LATEX_TEMPLATES:
+        tpl = "plain"
+    head = ("% " + LATEX_TEMPLATES[tpl] + "\n"
+            "\\documentclass[11pt]{article}\n"
+            "\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n"
+            "\\usepackage[margin=1in]{geometry}\n"
+            "\\usepackage{graphicx}\n\\usepackage{hyperref}\n\\usepackage{amsmath}\n"
+            "\\usepackage{booktabs}\n"
+            "\\title{%s}\n\\author{NewsReports Labs}\n\\date{\\today}\n"
+            "\\begin{document}\n\\maketitle\n" % _tex_escape(title))
+    tail = ("\n\\bibliographystyle{plain}\n\\bibliography{references}\n\\end{document}\n")
+    return head + "\n".join(body) + tail
+
+
+def word_count(md: str) -> int:
+    """Words in the prose (code fences and markdown markers stripped)."""
+    text = re.sub(r"```.*?```", " ", md or "", flags=re.S)
+    text = re.sub(r"[#*_`>|\-]+", " ", text)
+    return len(re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", text))
+
+
+_SLOP_PHRASES = (
+    "it is important to note", "it is worth noting", "in this paper, we",
+    "in conclusion", "delve into", "rich landscape", "rapidly evolving landscape",
+    "plays a crucial role", "paves the way", "sheds light on", "game changer",
+    "paradigm shift", "cutting-edge", "state-of-the-art solution",
+)
+
+
+def anti_slop(md: str) -> list[str]:
+    """Conservative AI-slop scan: repeated sentences + boilerplate phrases."""
+    import difflib
+    text = re.sub(r"```.*?```", " ", md or "", flags=re.S)
+    warnings: list[str] = []
+    low = text.lower()
+    for phrase in _SLOP_PHRASES:
+        n = low.count(phrase)
+        if n >= 2:
+            warnings.append(f"boilerplate phrase repeated {n}x: '{phrase}'")
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text)
+                 if len(x.split()) >= 6]
+    seen: list[str] = []
+    for snt in sentences:
+        for prev in seen[-40:]:
+            if difflib.SequenceMatcher(None, snt.lower(), prev.lower()).ratio() > 0.92:
+                warnings.append(f"near-duplicate sentence: '{snt[:80]}...'")
+                break
+        seen.append(snt)
+        if len(warnings) >= 8:
+            break
+    return warnings[:8]
+
+
+_TEX_MAP = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$",
+            "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}",
+            "^": r"\textasciicircum{}"}
+
+
+def _tex_escape(s: str) -> str:
+    return "".join(_TEX_MAP.get(ch, ch) for ch in str(s or ""))
+
+
+def _tex_escape_preserve(s: str) -> str:
+    """Escape text but keep LaTeX commands already inserted by cite_sub."""
+    parts = re.split(r"(\\cite\{[^}]*\})", s)
+    return "".join(p if p.startswith("\\cite{") else _tex_escape(p) for p in parts)
+
+
+# ---------------------------------------------------------------------------
+# controlled polish
+# ---------------------------------------------------------------------------
+
+
+def build_blocks(text: str, findings: list[dict]) -> list[tuple[int, int, str]]:
+    """Merge finding neighbourhoods into (start, end, content) blocks (1-based)."""
+    lines = (text or "").split("\n")
+    n = len(lines)
+    spans: list[tuple[int, int]] = []
+    for f in findings or []:
+        try:
+            ln = int(f.get("line") or 1)
+        except Exception:
+            ln = 1
+        spans.append((max(1, ln - 3), min(n, ln + 3)))
+    spans.sort()
+    merged: list[list[int]] = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(a, b, "\n".join(lines[a - 1:b])) for a, b in merged]
+
+
+_POLISH_SYS = (
+    "You fix specific issues in a scientific report WITHOUT rewriting it. "
+    "You receive numbered blocks and a list of issues per block. For each block, "
+    "return the FULL corrected block between markers:\n"
+    "@@@BLOCK <n>\n<corrected text>\n@@@END <n>\n"
+    "Rules: change only what the listed issues require; keep every other sentence "
+    "verbatim; keep markdown structure; never add new numbers, citations or claims; "
+    "never drop citations. If a block needs no change, return it unchanged."
+)
+
+
+def polish(crew, text: str, findings: list[dict], lang: str = "keep") -> str | None:
+    """Ask the model to fix only the flagged blocks. Returns None on malformed reply."""
+    blocks = build_blocks(text, findings)
+    if not blocks:
+        return None
+    lines = text.split("\n")
+    parts = []
+    for bi, (a, b, content) in enumerate(blocks, 1):
+        issues = [f for f in findings or [] if a <= int(f.get("line") or 1) <= b]
+        issue_txt = "\n".join(f"- [{f.get('kind')}] {f.get('message')} "
+                              f"(fix: {f.get('fix_hint') or '-'})" for f in issues)
+        parts.append(f"@@@BLOCK {bi}\n{content}\n@@@END {bi}\nISSUES for block {bi}:\n{issue_txt}")
+    lang_rule = ""
+    if lang == "en":
+        lang_rule = "\nRewrite the text in Nature-style academic English."
+    elif lang == "bilingual":
+        lang_rule = "\nKeep the text in its language but make terminology consistent."
+    msgs = [
+        {"role": "system", "content": _POLISH_SYS + lang_rule},
+        {"role": "user", "content": "\n\n".join(parts)[:20000]},
+    ]
+    out = crew.ask("polish", "cham-sua", msgs, want_tokens=4000)
+    found = re.findall(r"@@@BLOCK (\d+)\n(.*?)\n@@@END \1", out or "", re.S)
+    if not found or len(found) != len(blocks):
+        return None
+    new_lines = list(lines)
+    for (num, new_text), (a, b, _old) in sorted(zip(found, blocks),
+                                                key=lambda x: -int(x[0][0])):
+        new_lines[a - 1:b] = new_text.split("\n")
+    return "\n".join(new_lines)
+
+
+_REVIEW_SYS = (
+    "You are a quality reviewer for a scientific report. Return JSON only:\n"
+    '{"score": 0-20, "criteria": {"spelling": 0-5, "content": 0-5, '
+    '"formatting": 0-5, "consistency": 0-5}, "verdict": "Clean|Revise", '
+    '"remaining": [], "must_fix": ["..."]}\n'
+    "Clean is only allowed when remaining is empty. Score strictly."
+)
+
+
+def review(crew, text: str, prev: list[dict]) -> dict:
+    """Score the polished report. Broken JSON -> Revise + keep previous findings."""
+    prev_txt = "\n".join(f"- [{f.get('kind')}] {f.get('message')}" for f in prev or [])
+    out = crew.ask("polish_reviewer", "cham-sua", [
+        {"role": "system", "content": _REVIEW_SYS},
+        {"role": "user", "content": f"Report:\n{(text or '')[:12000]}\n\n"
+                                    f"Issues from the previous round:\n{prev_txt or '(none)'}"},
+    ], want_tokens=1500)
+    try:
+        data = json.loads((out or "").strip().strip("`"))
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        crit = data.get("criteria") or {}
+        data["criteria"] = {k: int(crit.get(k) or 0)
+                            for k in ("spelling", "content", "formatting", "consistency")}
+        data["score"] = int(data.get("score") or sum(data["criteria"].values()))
+        data["verdict"] = "Clean" if str(data.get("verdict", "")).lower() == "clean" else "Revise"
+        data["remaining"] = data.get("remaining") or []
+        data["must_fix"] = data.get("must_fix") or []
+        if data["verdict"] == "Clean" and data["remaining"]:
+            data["verdict"] = "Revise"
+        return data
+    except Exception:
+        return {"score": 0, "criteria": {"spelling": 0, "content": 0,
+                                         "formatting": 0, "consistency": 0},
+                "verdict": "Revise", "remaining": list(prev or []),
+                "must_fix": ["reviewer returned invalid JSON"]}
+
+
+# ---------------------------------------------------------------------------
+# orchestrator
+# ---------------------------------------------------------------------------
+
+
+def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
+               lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
+               crew=None, template: str = "plain") -> dict:
+    """Run the whole QC -> polish -> export chain on an existing run folder."""
+    from . import crew_qc as QC
+
+    run_dir = Path(run_dir)
+    report_path = run_dir / "08_report.md"
+    if not report_path.exists() or not report_path.read_text(encoding="utf-8",
+                                                             errors="replace").strip():
+        return {"status": "error", "stop_reason": "missing_08_report",
+                "clean": False, "rounds": 0, "findings_left": 0,
+                "report": "", "warnings": []}
+
+    if crew is None:
+        from .crew import Crew
+        crew = Crew(question, api_key, out_dir=run_dir, log=log)
+
+    report = report_path.read_text(encoding="utf-8", errors="replace")
+    papers_path = run_dir / "01_papers.json"
+    papers: list[dict] = []
+    if papers_path.exists():
+        try:
+            papers = json.loads(papers_path.read_text(encoding="utf-8"))
+            if not isinstance(papers, list):
+                papers = []
+        except Exception:
+            papers = []
+    crew.papers = papers
+    crew.report = report
+
+    findings = QC.scan(report, papers)
+    crew._write("08_qc.json", json.dumps(findings, ensure_ascii=False, indent=2))
+
+    # cited indices (for reference verification + exports)
+    try:
+        from .crew import coverage_gaps
+        cited = sorted({int(x) for x in (coverage_gaps(report, papers).get("cited") or [])})
+    except Exception:
+        cited = []
+
+    warnings: list[str] = []
+    if cited:
+        ref_f, ref_md = ref_verify(papers, cited, stop=stop)
+        crew._write("08_refcheck.md", ref_md)
+        findings = findings + ref_f
+        if ref_f:
+            crew._write("08_qc.json", json.dumps(findings, ensure_ascii=False, indent=2))
+
+    # ---- 4-layer citation audit (arXiv -> DOI -> title -> source) ----
+    audit_res: dict = {}
+    try:
+        from . import crew_citations as CIT
+        audit_res = CIT.audit(papers, cited, stop=stop)
+        crew._write("08_citation_audit.json",
+                    json.dumps(audit_res, ensure_ascii=False, indent=2))
+        crew._write("08_citation_audit.md", CIT.to_markdown(audit_res))
+        for r in audit_res.get("unverified") or []:
+            findings.append({
+                "line": 1, "col": 1, "kind": "ref_mismatch",
+                "excerpt": f"[{r['index']}] {r['title'][:60]}",
+                "message": f"Reference [{r['index']}] could not be verified by any layer "
+                           f"(arXiv/DOI/title/source)",
+                "severity": "medium",
+                "fix_hint": "remove it or replace it with a verified source",
+            })
+        report, removed = CIT.strip_unverified(report, audit_res)
+        if removed:
+            crew._log("cham-sua", f"Removed {len(removed)} unverifiable references", ok=True,
+                      note=f"refs {removed}")
+            crew._write("08_report_polished.md", report)
+        if audit_res.get("cited_unverified"):
+            warnings.append("Cited but unverified references kept: "
+                            + ", ".join(f"[{i}]" for i in audit_res["cited_unverified"]))
+    except Exception as e:  # noqa: BLE001
+        warnings.append(f"Citation audit skipped: {e}")
+
+    # 0 findings -> no LLM call at all
+    rounds = 0
+    if findings:
+        prev_sig, prev_weight = None, QC.severity_weight(findings)
+        while rounds < max_rounds:
+            if stop is not None and stop():
+                break
+            rounds += 1
+            prev_report = report
+            new_text = polish(crew, report, findings, lang=lang)
+            if new_text is None:
+                crew._log("cham-sua", "Polish reply malformed — keeping previous version", ok=False)
+                break
+            report = new_text
+            # re-run the hard gates after every polish round
+            try:
+                report, hw = crew.harden_report(report, crew.results or {}, papers,
+                                                question, task_kind)
+                warnings.extend(hw)
+            except Exception:
+                pass
+            if (coverage_gaps(report, papers).get("bad") or []):
+                report = prev_report
+                findings.append({"line": 1, "col": 1, "kind": "citation",
+                                 "excerpt": "[n]", "severity": "high",
+                                 "message": "Polish introduced an out-of-range citation — reverted",
+                                 "fix_hint": "keep only existing [n]"})
+                crew._log("cham-sua", "Out-of-range citation — reverted this round", ok=False)
+                break
+            rv = review(crew, report, findings)
+            crew._write("08_review_polish.json", json.dumps(rv, ensure_ascii=False, indent=2))
+            findings = QC.scan(report, papers)
+            weight = QC.severity_weight(findings)
+            sig = QC.signature(findings)
+            if not findings or rv.get("verdict") == "Clean":
+                break
+            if prev_sig is not None and sig == prev_sig:
+                crew._log("cham-sua", "Stop: findings unchanged after a round", ok=True)
+                break
+            if prev_weight and weight > prev_weight * 0.7:
+                crew._log("cham-sua", "Stop: issues not decreasing", ok=True)
+                break
+            prev_sig, prev_weight = sig, weight
+        if rounds > 0:
+            crew._write("08_report_polished.md", report)
+
+    clean = len(findings) == 0
+    crew._write("09_bibliography.bib", to_bibtex(papers, cited))
+    crew._write("09_bibliography.ris", to_ris(papers, cited))
+    words = word_count(report)
+    slop = anti_slop(report)
+    if task_kind == "paper" and (words < 2500 or words > 9000):
+        warnings.append(f"Paper length {words} words is outside the 2,500-9,000 target")
+    if slop:
+        warnings.append("Anti-slop: " + "; ".join(slop[:4]))
+        crew._write("09_slop.txt", "\n".join(slop) + "\n")
+    if cited:
+        try:
+            crew._write("09_paper.tex", to_latex(report, papers, cited, template=template))
+        except Exception:
+            pass
+    return {"status": "ok", "clean": clean, "rounds": rounds,
+            "stop_reason": "clean" if clean else "max_rounds",
+            "findings_left": len(findings), "report": report,
+            "qc_path": str(run_dir / "08_qc.json"),
+            "refs_path": str(run_dir / "08_refcheck.md"),
+            "audit_path": str(run_dir / "08_citation_audit.md"),
+            "audit": audit_res,
+            "bib_path": str(run_dir / "09_bibliography.bib"),
+            "ris_path": str(run_dir / "09_bibliography.ris"),
+            "tex_path": str(run_dir / "09_paper.tex"),
+            "words": words, "template": template,
+            "warnings": warnings}

@@ -1,18 +1,18 @@
-"""Lightweight analysis (M3) — metadata batch + timeline + cross-validation
-+ deep read top core. 5 requests/paper-set tối đa; parse hỏng → rỗng, caller
-viết literature từ abstract như cũ."""
+"""Lightweight analysis (M3) — batch metadata + timeline + cross-validation
++ deep read of the top core. At most 5 requests per paper-set; broken parse → empty,
+the caller writes the literature from abstracts as before."""
 from __future__ import annotations
 
 import json as _json
 import re
 
 ANALYZER_SYS = (
-    "Bạn trích xuất metadata có cấu trúc cho từng paper. CHỈ trả JSON:\n"
-    '{"papers": [{"idx": <số thứ tự>, "type": "survey|empirical|theoretical", '
-    '"contribution": "1 câu", "methods": ["dataset/metric nào được dùng"], '
-    '"key_claims": ["tối đa 3 khẳng định chính"], '
-    '"limitations": ["điểm yếu paper tự nhận"]}]}\n'
-    "Không chắc thì để chuỗi rỗng/mảng rỗng, KHÔNG bịa số. ")
+    "You extract structured metadata for each paper. Return JSON only:\n"
+    '{"papers": [{"idx": <ordinal number>, "type": "survey|empirical|theoretical", '
+    '"contribution": "1 sentence", "methods": ["which dataset/metric was used"], '
+    '"key_claims": ["at most 3 main claims"], '
+    '"limitations": ["weaknesses the paper itself admits"]}]}\n'
+    "When unsure use an empty string/array, do NOT invent numbers. ")
 
 
 def _brief_for_meta(papers: list[dict]) -> list[dict]:
@@ -31,10 +31,10 @@ def _brief_for_meta(papers: list[dict]) -> list[dict]:
 
 
 def extract_metadata_batch(papers: list[dict], crew) -> list[dict]:
-    """1 request cho tối đa 20 papers. Trả list {idx, id, type, contribution,
-    methods, key_claims, limitations}. Parse hỏng / rỗng → [].
-    Bỏ paper không abstract lẫn extended: trích từ mỗi title trần là mời LLM
-    bịa contribution."""
+    """1 request for at most 20 papers. Returns list {idx, id, type, contribution,
+    methods, key_claims, limitations}. Broken parse / empty → [].
+    Skip papers with neither abstract nor extended: extracting from a bare title is
+    inviting the LLM to invent contributions."""
     from . import crew as _C
     items = [p for p in (papers or []) if isinstance(p, dict)
              and ((p.get("abstract") or "").strip()
@@ -46,7 +46,7 @@ def extract_metadata_batch(papers: list[dict], crew) -> list[dict]:
         ans = crew.ask("analyzer", "tim-paper", [
             {"role": "system", "content": ANALYZER_SYS + _C.JSON_RULES},
             {"role": "user", "content":
-                f"Trích xuất metadata cho {len(brief)} papers:\n"
+                f"Extract metadata for {len(brief)} papers:\n"
                 f"{_json.dumps(brief, ensure_ascii=False)}"},
         ], want_tokens=3000 if len(brief) <= 8 else 5000)
         data = _C.extract_json(ans, {}) or {}
@@ -82,7 +82,7 @@ def extract_metadata_batch(papers: list[dict], crew) -> list[dict]:
 
 
 def build_timeline(papers: list[dict]) -> dict:
-    """Pure code: group id theo năm → narrative early/maturity/recent."""
+    """Pure code: group ids by year → narrative early/maturity/recent."""
     years: dict[str, list] = {}
     for p in papers or []:
         if not isinstance(p, dict):
@@ -102,15 +102,15 @@ def build_timeline(papers: list[dict]) -> dict:
 
 
 VALIDATE_SYS = (
-    "Bạn đối chiếu các khẳng định từ nhiều papers. CHỈ trả JSON:\n"
-    '{"consensus": ["khẳng định ≥2 papers cùng ủng hộ"], '
-    '"controversial": ["khẳng định các papers mâu thuẫn nhau"], '
-    '"single_source": ["khẳng định chỉ 1 paper nhắc"]}\n'
-    "Mỗi mục ≤200 ký tự, tối đa 8 mục mỗi loại. ")
+    "You cross-check claims from multiple papers. Return JSON only:\n"
+    '{"consensus": ["claims ≥2 papers support"], '
+    '"controversial": ["claims papers contradict each other on"], '
+    '"single_source": ["claims only 1 paper mentions"]}\n'
+    "Each item ≤200 characters, at most 8 items per kind. ")
 
 
 def cross_validate_claims(metadata: list[dict], crew) -> dict:
-    """1 request. Parse hỏng / rỗng → 3 list rỗng."""
+    """1 request. Broken parse / empty → 3 empty lists."""
     from . import crew as _C
     empty = {"consensus": [], "controversial": [], "single_source": []}
     claims = []
@@ -123,8 +123,8 @@ def cross_validate_claims(metadata: list[dict], crew) -> dict:
         ans = crew.ask("analyzer", "tim-paper", [
             {"role": "system", "content": VALIDATE_SYS + _C.JSON_RULES},
             {"role": "user", "content":
-                f"Đối chiếu {len(claims)} khẳng định sau, ghi rõ afferm nào "
-                f"đồng thuận/mâu thuẫn/đơn lẻ:\n"
+                f"Cross-check the following {len(claims)} claims, marking which "
+                f"are in consensus / contradictory / single-source:\n"
                 + "\n".join(f"- {c}" for c in claims[:24])},
         ], want_tokens=2500)
         data = _C.extract_json(ans, {}) or {}
@@ -142,10 +142,10 @@ def cross_validate_claims(metadata: list[dict], crew) -> dict:
 
 def deep_read_tops(papers: list[dict], roles_or_taxonomy, crew,
                    top_n: int = 3) -> list[dict]:
-    """Deep read top papers theo (-score, -citations). Bỏ paper không có
-    abstract lẫn extended (đọc sâu cần chữ). `roles_or_taxonomy` giữ cho
-    interface ổn định (phase sau ưu tiên core), hiện chưa dùng để lọc.
-    Từng paper hỏng → bỏ qua, không raise."""
+    """Deep read the top papers by (-score, -citations). Skip papers with neither
+    abstract nor extended (deep reading needs text). `roles_or_taxonomy` keeps the
+    interface stable (a later phase prioritizes core); currently unused for filtering.
+    A broken paper → skipped, no raise."""
     from . import crew_taxonomy as _TAX
     ranked = sorted([p for p in (papers or []) if isinstance(p, dict)],
                     key=lambda p: (-int(p.get("score") or 0),

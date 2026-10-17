@@ -1,11 +1,11 @@
-"""Self-Consistency Voting (Ý tưởng 7) - Phase 2.
+"""Self-Consistency Voting (Idea 7) - Phase 2.
 
-Chạy N model cho cùng 1 prompt ở stage quan trọng (manager/reviewer),
-rồi vote chọn output tốt nhất. Giảm failed runs do model free bất ổn
-(429 / empty / JSON lệch kiểu).
+Run N models on the same prompt at important stages (manager/reviewer),
+then vote to pick the best output. Reduces failed runs caused by unstable free models
+(429 / empty / wrong-shaped JSON).
 
-Chỉ bật ở premium mode (enable_ensemble=True). eco/balanced giữ nguyên
-hành vi cũ: 1 lần gọi duy nhất qua Crew.ask.
+Only enabled in premium mode (enable_ensemble=True). eco/balanced keep the
+old behavior: a single call via Crew.ask.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _jaccard(a: set, b: set) -> float:
 
 
 def _json_keys(obj: Any, prefix: str = "") -> set:
-    """Tập key phẳng của JSON (đệ quy 1 mức dict/list) để so độ giống."""
+    """The flat key set of a JSON (recurse one level of dict/list) to compare similarity."""
     keys: set = set()
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -37,10 +37,10 @@ def _json_keys(obj: Any, prefix: str = "") -> set:
 
 
 def pick_majority_json(candidates: list[dict]) -> dict | None:
-    """Chọn JSON có độ giống trung bình cao nhất với các ứng viên còn lại.
+    """Pick the JSON with the highest average similarity to the other candidates.
 
-    candidates: [{"model": id, "json": {...}}, ...] — cần >= 2 phần tử.
-    Trả về dict json của người thắng, hoặc None nếu không chọn được.
+    candidates: [{"model": id, "json": {...}}, ...] — needs >= 2 entries.
+    Returns the winning json dict, or None if no choice can be made.
     """
     valid = [c for c in candidates if isinstance(c.get("json"), (dict, list))]
     if not valid:
@@ -67,16 +67,16 @@ def ask_ensemble(
     voters: int = 3,
     vote_method: str = "majority",
 ) -> tuple[str, dict]:
-    """Chạy ensemble N model rồi vote.
+    """Run the N-model ensemble then vote.
 
-    Trả (raw_text_thắng, meta) với meta = {"voters": [...], "winner": model_id}.
-    - vote_method="majority": parse JSON từng output, vote theo Jaccard keys.
-      Dùng cho manager (roadmap JSON), reviewer JSON.
-    - vote_method="judge": dùng role reviewer chấm chọn output prose hay nhất.
-      (Dự phòng — hiện tại manager/reviewer đều JSON nên mặc định majority.)
+    Returns (winning_raw_text, meta) with meta = {"voters": [...], "winner": model_id}.
+    - vote_method="majority": parse each output's JSON, vote by Jaccard keys.
+      Used for the manager (roadmap JSON) and reviewer JSON.
+    - vote_method="judge": use the reviewer role to pick the best prose output.
+      (Backup — currently both manager and reviewer are JSON so majority is the default.)
 
-    Model hỏng (exception / rỗng) bị loại im lặng; tất cả hỏng → raise CrewError
-    để caller fallback về hành vi cũ (roadmap mặc định / Accept).
+    Broken models (exception / empty) are silently dropped; if all break → raise CrewError
+    so the caller falls back to the old behavior (default roadmap / Accept).
     """
     from . import budget as B
     from . import crew as C
@@ -85,10 +85,10 @@ def ask_ensemble(
     outputs: list[dict] = []
     for m in models:
         try:
-            # Ép model cụ thể bằng cách tạm đảo thứ tự ROLE_MODELS?
-            # Crew.ask không có force_model — mô phỏng bằng cách thử model đầu
-            # danh sách rút gọn. Cách đơn giản, không đụng core: gọi ask với
-            # max_try=1 sau khi tạm hoán đổi slot 0.
+            # Force a specific model by temporarily reordering ROLE_MODELS?
+            # Crew.ask has no force_model — simulate it by trying the model at the head
+            # of the shortened list. A simple approach that does not touch the core: call ask
+            # with max_try=1 after temporarily swapping slot 0.
             lst = B.ROLE_MODELS.get(role) or []
             old_order = list(lst)
             try:
@@ -105,7 +105,7 @@ def ask_ensemble(
             continue
 
     if not outputs:
-        raise C.CrewError(f"ensemble {role}: tất cả {len(models)} voters hỏng")
+        raise C.CrewError(f"ensemble {role}: all {len(models)} voters failed")
 
     meta = {"voters": [o["model"] for o in outputs], "winner": outputs[0]["model"]}
 
@@ -126,18 +126,18 @@ def ask_ensemble(
             win_raw = next((o["output"] for o in outputs if o["model"] == win_model),
                            outputs[0]["output"])
             return win_raw, meta
-        # Không parse được JSON nào → trả output đầu (caller sẽ fallback mặc định)
+        # No JSON could be parsed → return the first output (the caller falls back to the default)
         return outputs[0]["output"], meta
 
-    # vote_method == "judge": nhờ reviewer chọn index hay nhất
+    # vote_method == "judge": have the reviewer pick the best index
     try:
         listing = "\n\n".join(
             f"--- OUTPUT {i} (model {o['model']}) ---\n{o['output'][:4000]}"
             for i, o in enumerate(outputs))
         verdict_txt = crew.ask("reviewer", stage, [
             {"role": "system", "content":
-                "Chọn output tốt nhất cho nghiên cứu (đúng schema JSON, "
-                "đầy đủ trường, không bịa). CHỈ trả JSON: "
+                "Pick the best output for research (correct JSON schema, "
+                "all fields present, no invention). Return JSON only: "
                 '{"best_index": N, "reason": "..."}. ' + C.JSON_RULES},
             {"role": "user", "content": listing},
         ], want_tokens=800)

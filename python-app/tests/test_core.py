@@ -7,10 +7,10 @@ Yêu cầu: PySide6 (chạy offscreen tự động qua biến môi trường).
 Nhóm test:
   1. Markdown (core/md.py) — dấu thừa, escape, code, link
   2. Chặn khối (core/chat.py) — chỉ chốt khối hoàn chỉnh, không phụ thuộc cách chia chunk
-  3. Chat: không in từng chữ, dừng được, lỗi, nhập nhiều dòng
+  3. Chat: không in từng chữ, stop được, lỗi, nhập nhiều dòng
   4. Lịch sử: nhiều cuộc trò chuyện — tạo/đổi tên/xuất/xóa/tìm/lưu-xem lại
   5. Dữ liệu dị biệt: trending, papers, đã lưu, focus ring
-  6. Mạng: SSE tiếng Việt, cờ dừng, giới hạn độ dài
+  6. Mạng: SSE Vietnamese, cờ stop, giới hạn độ dài
   7. Cuộn luồng chat
 """
 import os
@@ -23,7 +23,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-try:  # console Windows mặc định cp1252 → in tiếng Việt sẽ crash
+try:  # console Windows mặc định cp1252 → in Vietnamese sẽ crash
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
@@ -63,7 +63,7 @@ DIRTY_TREND = [{"id": "x", "full_name": "sponsors/rohitg00", "url": "", "desc": 
 
 ANSWER = """## Tin 1 — Rocket 6.2 đã phát hành
 
-- **Bối cảnh:** đây là bản vá bảo mật lớn nhất năm nay.
+- **Context:** đây là bản vá bảo mật lớn nhất năm nay.
 - Nội dung chính: vá 14 lỗ hổng, trong đó 3 lỗi RCE.
 - Số liệu đáng chú ý: 1,2 triệu lượt tải trong 48 giờ đầu.
 - **Điểm yếu:** bản cũ vẫn chạy được, hãy nâng cấp ngay.
@@ -92,7 +92,7 @@ captured = {"messages": [], "max_tokens": None, "stop_calls": 0, "delay": 0.0}
 
 
 def fake_stream(messages, key, model, max_tokens=3000, should_stop=None, stats=None):
-    """Giả lập SSE: chuỗi tích lũy, tôn trọng cờ dừng."""
+    """Giả lập SSE: chuỗi tích lũy, tôn trọng cờ stop."""
     captured["messages"].append(messages)
     captured["max_tokens"] = max_tokens
     acc = ""
@@ -172,8 +172,8 @@ assert md.render_inline("`<script>`") == "<code>&lt;script&gt;</code>"
 assert "&lt;script&gt;" in md.render_inline("<script>alert(1)</script>")
 ok("nội tuyến: đậm/nghiêng/code, dấu thừa bỏ, escape HTML")
 
-assert md.open_markup("**Bối cảnh:") is True                     # đang mở dấu
-assert md.open_markup("**Bối cảnh:** xong") is False             # đã đóng
+assert md.open_markup("**Context:") is True                     # đang mở dấu
+assert md.open_markup("**Context:** xong") is False             # đã đóng
 assert md.open_markup("3 * 4") is False                          # không phải dấu
 assert md.open_markup("a `code") is True
 assert md.open_markup("x ```py") is True
@@ -264,7 +264,7 @@ ok("không lần nào hiện đoạn dở (không in từng chữ)")
 answer = win._last_answer
 assert answer.n_blocks == len(blocks), f"{answer.n_blocks} vs {len(blocks)}"
 assert win._ai_busy is False
-assert "AI đang nghĩ" not in " ".join(t for t in (l.text() for l in win.chat_body.findChildren(QLabel)))
+assert "AI is thinking" not in " ".join(t for t in (l.text() for l in win.chat_body.findChildren(QLabel)))
 ok("trạng thái 'đang nghĩ' tắt khi có khối đầu tiên")
 
 # copy: dọn dấu thừa
@@ -272,7 +272,7 @@ answer.text = ANSWER
 answer.copy()
 clip = QApplication.clipboard().text()
 assert "```" not in clip, clip[:200]
-assert "Bối cảnh: đây là bản vá bảo mật lớn nhất năm nay." in clip
+assert "Context: đây là bản vá bảo mật lớn nhất năm nay." in clip
 assert "x ** 2" in clip, "dấu trong code phải giữ nguyên"
 assert clip.count("**") == 1, f"chỉ được giữ ** trong code: {clip.count('**')}"
 ok("Copy ra bản sạch dấu, giữ nguyên dấu bên trong code")
@@ -285,16 +285,16 @@ spin()
 msgs = captured["messages"][-1]
 roles = [m["role"] for m in msgs]
 assert roles == ["system", "user", "assistant", "user"], roles
-assert "Tin 1" in msgs[-1]["content"], "thiếu ngữ cảnh mục đã chọn"
+assert "Tin 1" in msgs[-1]["content"], "thiếu ngữ cảnh mục selected"
 assert "Rocket 6.2" in msgs[-2]["content"], "thiếu lượt trả lời trước trong ngữ cảnh"
-ok("lượt hỏi tiếp mang theo lịch sử chat + ngữ cảnh mục đã chọn")
+ok("lượt hỏi tiếp mang theo lịch sử chat + ngữ cảnh mục selected")
 assert captured["max_tokens"] == services.LENGTH_CHOICES[
     storage.get_setting("ai_length", services.DEFAULT_LENGTH)]
 ok("độ dài câu trả lời lấy từ combo (chặn model free kéo dài)")
 
-# nút Dừng
+# nút Stop
 def stop_stream(messages, key, model, max_tokens=3000, should_stop=None, stats=None):
-    """Luồng chậm, chỉ dừng được khi bấm nút Dừng (nếu không thì chạy ~4s)."""
+    """Luồng chậm, chỉ stop được khi bấm nút Stop (nếu không thì chạy ~4s)."""
     acc = ""
     for _ in range(400):
         if should_stop and should_stop():
@@ -307,42 +307,42 @@ def stop_stream(messages, key, model, max_tokens=3000, should_stop=None, stats=N
 
 
 services.chat_stream = stop_stream
-win.txt_chat.setPlainText("Dừng thử")
+win.txt_chat.setPlainText("Stop thử")
 win.on_chat()
 spin(120)
 win._stop()
 spin(1500)
-assert win._ai_busy is False, "bấm Dừng phải kết thúc luồng"
+assert win._ai_busy is False, "bấm Stop phải kết thúc luồng"
 notes = [l.text() for l in win.chat_body.findChildren(QLabel) if l.objectName() == "msgnote"]
-assert any("dừng" in t.lower() for t in notes), notes
-ok("bấm Dừng → dừng luồng và ghi chú 'đã dừng'")
+assert any("stop" in t.lower() for t in notes), notes
+ok("bấm Stop → stop luồng và ghi chú 'đã stop'")
 services.chat_stream = fake_stream
 
 
 def boom(*a, **k):
-    raise RuntimeError("AI không trả về nội dung.")
+    raise RuntimeError("AI returned nothing nội dung.")
 
 
 services.chat_stream = boom
-win.txt_chat.setPlainText("Hỏi để thử lỗi")
+win.txt_chat.setPlainText("Ask to test errors")
 win.on_chat()
 spin()
 errs = [l.text() for l in win.chat_body.findChildren(QLabel) if l.objectName() == "msgerr"]
-assert errs and "không trả về" in errs[-1], errs
+assert errs and "returned nothing" in errs[-1], errs
 assert win._ai_busy is False
 ok("lỗi AI hiện ngay trong khung trả lời, không treo nút gửi")
 
-# Thử lại: gỡ lượt hỏng + tin nhắn user, gửi lại, không lặp câu hỏi
+# Retry: gỡ lượt hỏng + tin nhắn user, gửi lại, không lặp câu hỏi
 services.chat_stream = fake_stream
 win._retry_last()
 spin()
 msgs = storage.get_conversation(win.conv_id)["messages"]
 assert [m["role"] for m in msgs[-2:]] == ["user", "assistant"], [m["role"] for m in msgs]
 last = captured["messages"][-1]
-n_q = sum(m["content"].count("Hỏi để thử lỗi") for m in last)
+n_q = sum(m["content"].count("Ask to test errors") for m in last)
 assert n_q == 1, f"câu hỏi thử lại phải xuất hiện đúng 1 lần, đang {n_q}"
-assert last[-1]["role"] == "user" and "Hỏi để thử lỗi" in last[-1]["content"]
-ok("Thử lại: thay lượt hỏng, không lặp câu hỏi trong prompt")
+assert last[-1]["role"] == "user" and "Ask to test errors" in last[-1]["content"]
+ok("Retry: thay lượt hỏng, không lặp câu hỏi trong prompt")
 
 # chuyển chat khi đang trả lời thì bị chặn (không lẫn nội dung vào chat khác)
 services.chat_stream = stop_stream
@@ -379,7 +379,7 @@ print("[5] lịch sử chat")
 convs = storage.get_conversations()
 assert len(convs) == 1 and len(convs[0]["messages"]) >= 6, len(convs[0]["messages"])
 first_id = convs[0]["id"]
-assert convs[0]["title"] == "Tóm tắt 1 tin đã chọn", convs[0]["title"]
+assert convs[0]["title"] == "Abstract of the selected 1 news", convs[0]["title"]
 ok("lượt đầu đặt tên cuộc trò chuyện theo câu hỏi")
 
 win._new_conversation()
@@ -400,11 +400,11 @@ n_first = len(win.conv["messages"])
 assert block_labels(), "mở lại cuộc trò chuyện cũ phải dựng lại luồng"
 ok(f"chuyển lại cuộc trò chuyện cũ ({n_first} lượt được vẽ lại)")
 
-storage.rename_conversation(second_id, "Nghiên cứu RAG")
+storage.rename_conversation(second_id, "RAG Research")
 win._render_conv_list()
-assert storage.get_conversation(second_id)["title"] == "Nghiên cứu RAG"
+assert storage.get_conversation(second_id)["title"] == "RAG Research"
 tips = [l.toolTip() for l in win.conv_body.findChildren(QLabel) if l.objectName() == "convtitle"]
-assert "Nghiên cứu RAG" in tips, tips
+assert "RAG Research" in tips, tips
 ok("đổi tên xong hiện ngay trong danh sách")
 
 win.txt_conv_search.setText("rag")           # không dấu, vẫn ra
@@ -425,7 +425,7 @@ ok("tìm kiếm lịch sử: theo tên (không cần dấu) và theo nội dung 
 out_md = Path(tempfile.mkdtemp()) / "xuat.md"
 win._export_conversation(second_id, str(out_md))
 body = out_md.read_text(encoding="utf-8")
-assert body.startswith("# ") and "## Bạn" in body and "## AI" in body and "Rocket" in body
+assert body.startswith("# ") and "## You" in body and "## AI" in body and "Rocket" in body
 ok("xuất cuộc trò chuyện ra .md")
 
 # xóa: tự xác nhận (không bấm) rồi xóa cuộc trò chuyện đang mở → mở chat còn lại
@@ -455,7 +455,7 @@ print("[6] dữ liệu dị biệt")
 # lịch sử của bản cũ (1 luồng trong ai_history) phải được chuyển sang 1 cuộc trò chuyện
 old_store = json.loads((TMP_DIR / "store.json").read_text(encoding="utf-8"))
 old_store["ai_history"] = [
-    {"type": "summary", "input": "Tóm tắt 3 mục", "output": "Kết quả cũ", "ts": time.time()},
+    {"type": "summary", "input": "Abstract 3 mục", "output": "Results cũ", "ts": time.time()},
     {"type": "chat", "input": "Hỏi cũ", "output": "Trả lời cũ", "ts": time.time()},
 ]
 old_store.pop("chat_migrated_v1", None)
@@ -542,7 +542,7 @@ except RuntimeError as e:
     assert "GITHUB_TOKEN" in str(e), e
 finally:
     services.requests.get = _real_get
-ok("429 GitHub → báo lỗi tiếng Việt gợi ý thêm token")
+ok("429 GitHub → báo lỗi Vietnamese gợi ý thêm token")
 
 # ---------- 2c. tìm repo GitHub (UI) ----------
 print("[2c] UI tìm repo")
@@ -577,7 +577,7 @@ services.fetch_trending = lambda rng, lang, n, t: REPOS
 win.clear_repo_search()
 spin()
 assert win.trend_query == "" and not win.btn_repo_clear.isVisible()
-assert "Ngày:" in win.lbl_trend_hint.text()
+assert "Day:" in win.lbl_trend_hint.text()
 assert win.repos == REPOS
 ok("bấm ✕ → về lại trending, hint khôi phục")
 
@@ -623,13 +623,13 @@ win._set_page("saved")
 app.processEvents()
 cards = [w for i in range(win.saved_layout.count()) if (w := win.saved_layout.itemAt(i).widget())
          and w.objectName() in ("card", "card_selected")]
-assert len(cards) == 2, f"Đã lưu thiếu card: {len(cards)}"
+assert len(cards) == 2, f"Saved thiếu card: {len(cards)}"
 win._unmark("arxiv-1")
 app.processEvents()
 cards = [w for i in range(win.saved_layout.count()) if (w := win.saved_layout.itemAt(i).widget())
          and w.objectName() in ("card", "card_selected")]
 assert len(cards) == 1
-ok("Đã lưu gộp tin + paper, bỏ lưu được")
+ok("Saved gộp tin + paper, bỏ lưu được")
 
 # focus ring
 b = QPushButton("Tải papers")
@@ -664,7 +664,7 @@ class FakeSSE:
         pass
 
 
-VI = "Chào bạn! Lập trình tiếng Việt có dấu: ạ ế ỗ ứ"
+VI = "Chào bạn! Lập trình Vietnamese có dấu: ạ ế ỗ ứ"
 payload = ('data: {"choices":[{"delta":{"content":"' + VI + '"}}]}\n\n'
            'data: [DONE]\n\n').encode("utf-8")
 _real_post = services.requests.post
@@ -675,7 +675,7 @@ try:
         got = part
 finally:
     services.requests.post = _real_post
-assert got == VI, f"mojibake tiếng Việt: {got!r}"
+assert got == VI, f"mojibake Vietnamese: {got!r}"
 ok("SSE UTF-8 sạch dù byte bị cắt giữa ký tự")
 
 # content dạng list + finish_reason=length
@@ -773,21 +773,21 @@ def new_budget(day_cap=100, reserve=10, clock=None):
 b = new_budget(day_cap=100, reserve=10)
 assert b.crew_cap == 90 and b.remaining("crew") == 90
 for _ in range(90):
-    b.wait_slot("crew", "google/gemma-4-26b-a4b-it:free", "test")
+    b.wait_slot("crew", "nvidia/nemotron-3.5-super-vl:free", "test")
 assert b.day_used == 90
 try:
-    b.wait_slot("crew", "google/gemma-4-26b-a4b-it:free", "test")
+    b.wait_slot("crew", "nvidia/nemotron-3.5-super-vl:free", "test")
     raise AssertionError("phải chặn khi hết hạn mức ngày")
 except B.BudgetExhausted as e:
     assert "reset" in str(e).lower() or "giờ" in str(e).lower(), str(e)
-ok("hết hạn mức ngày → dừng hẳn, có nói rõ lúc reset")
+ok("hết hạn mức ngày → stop hẳn, có nói rõ lúc reset")
 
 # chat vẫn còn dự phòng (đây là lý do tách quota)
 b2 = new_budget(day_cap=100, reserve=10)
 b2._local["calls"] = 95          # ví dụ: đã dùng 95 (ngoài trần crew 90)
 assert b2.remaining("crew") == 0, "crew phải hết trước"
 assert b2.remaining("chat") == 5, "chat vẫn còn 5 request dự phòng"
-b2.wait_slot("chat", "google/gemma-4-26b-a4b-it:free", "test")
+b2.wait_slot("chat", "nvidia/nemotron-3.5-super-vl:free", "test")
 ok("crew hết trước, chat còn dự phòng (không bị 'hết quota' giữa lúc hỏi bài)")
 
 # 9b. trần/phút: không vượt 20 RPM (thực tế chặn 18 để chừa)
@@ -795,7 +795,7 @@ fc = FakeClock()
 b3 = new_budget(day_cap=1000, clock=fc)
 stamps = []
 for i in range(40):
-    b3.wait_slot("crew", "google/gemma-4-26b-a4b-it:free", "test")
+    b3.wait_slot("crew", "nvidia/nemotron-3.5-super-vl:free", "test")
     stamps.append(fc.now())
 worst = max(sum(1 for t in stamps if t0 <= t < t0 + 60) for t0 in stamps)
 assert worst <= B.FREE_RPM - B.RPM_MARGIN, f"vượt trần/phút: {worst}"
@@ -835,11 +835,11 @@ def broken_save(*a, **k):
 
 storage.save_usage = broken_save
 try:
-    b7.wait_slot("crew", "google/gemma-4-26b-a4b-it:free", "test")
+    b7.wait_slot("crew", "nvidia/nemotron-3.5-super-vl:free", "test")
     snap = b7.snapshot()
     assert snap["save_failed"] is True, "phải đánh dấu ghi thất bại"
     assert "OSError" in snap["save_error"], snap["save_error"]
-    b7.wait_slot("crew", "google/gemma-4-26b-a4b-it:free", "test")
+    b7.wait_slot("crew", "nvidia/nemotron-3.5-super-vl:free", "test")
     assert b7.day_used == 2, "vẫn phải đếm trong bộ nhớ dù ghi hỏng"
 finally:
     storage.save_usage = _real_save
@@ -847,17 +847,17 @@ ok("store.json ghi hỏng → báo lỗi thay vì nuốt mất (không mất b�
 
 # 9e. model lỗi bị khoá tạm, không đốt thêm request
 b7 = new_budget(day_cap=1000)
-b7.note_model_failure("google/gemma-4-26b-a4b-it:free", 60)
-assert "google/gemma-4-26b-a4b-it:free" not in b7._usable_models("search", set())
+b7.note_model_failure("nvidia/nemotron-3.5-super-vl:free", 60)
+assert "nvidia/nemotron-3.5-super-vl:free" not in b7._usable_models("search", set())
 assert b7._usable_models("search", set()), "vẫn phải còn model khác dùng được"
 ok("model vừa lỗi bị khoá tạm, tự chuyển sang model khác")
 
 # 9f. giới hạn theo từng model (lfm-2.5 chỉ trả được 8192 token)
-# 2026-10-15: ling-3.1-flash đã bị gỡ (model trả phí). Dùng
-# ling-3.0-flash-sante:free — trùng trần output 32768 nên test giữ nguyên ý.
+# 2026-10-17: gemma-4-31b đã bị gỡ khỏi catalog (429 lặp lại), dùng
+# nemotron-3.5-super-vl thay — cùng trần output 32768 nên test giữ nguyên ý.
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 20_000) <= 8192
-assert B.fit_output("inclusionai/ling-3.0-flash-sante:free", 20_000) == 20_000
-assert B.fit_output("inclusionai/ling-3.0-flash-sante:free", 100_000) == 32768 - 512
+assert B.fit_output("nvidia/nemotron-3.5-super-vl:free", 20_000) == 20_000
+assert B.fit_output("nvidia/nemotron-3.5-super-vl:free", 100_000) == 32768 - 512
 assert B.fit_output("nvidia/nemotron-3-ultra-550b-a55b:free", 100_000) == 65536 - 512
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 1000) == 1000
 # ước lượng ~3,5 ký tự/token → cửa sổ của lfm-2.5 (65k ctx) chỉ chứa ~200k ký tự
@@ -887,16 +887,23 @@ for _banned in ("thinkingmachines/inkling:free", "inclusionai/ling-3.1-flash",
 for _r, _ms in B.ROLE_MODELS.items():
     for _m in _ms:
         assert _m.endswith(":free"), f"{_r} -> {_m} KHÔNG phải model free"
-for _new in ("apodex/apodex-1.1-mini:free", "google/gemma-4-26b-a4b-it:free",
-             "google/gemma-4-31b-it:free", "poolside/laguna-xs-2.1:free"):
+for _new in ("xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free",
+             "nvidia/nemotron-3-ultra-550b-a55b:free", "poolside/laguna-xs-2.1:free"):
     assert _new in B.FREE_MODELS, f"thiếu model free mới {_new}"
+# 2026-10-17: gemma-4 bị gỡ khỏi catalog (provider 429 lặp lại) — phải gỡ khỏi
+# MỌI vai trò và không được tự quay lại qua auto-discovery.
+for _g in ("google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free"):
+    assert _g not in B.FREE_MODELS, f"{_g} đã bị gỡ, không được đưa lại"
+    for _r, _ms in B.ROLE_MODELS.items():
+        assert _g not in _ms, f"{_r} vẫn còn trỏ tới {_g}"
+assert B.auto_refresh_models() == [], "auto-discovery tu them model lai vao pool"
 for role, models in B.ROLE_MODELS.items():
     assert len(models) >= 2, f"vai trò {role} cần ít nhất 2 model dự phòng (free model hay 429)"
     for m in models:
         assert m in B.FREE_MODELS, f"{role} -> {m} không có trong catalog"
 for role, eff in B.ROLE_EFFORT.items():
     assert role in B.ROLE_MODELS and eff in ("none", "low")
-ok("catalog 10 model (đã loại inkling + dòng nemotron + space-bunny + glm chết), "
+ok(f"catalog {len(B.FREE_MODELS)} model (đã loại inkling + dòng nemotron + space-bunny + glm chết), "
    f"{len(B.ROLE_MODELS)} vai trò, mỗi vai trò ≥2 model")
 
 # 9g2. tự phát hiện model free: chỉ nhận :free giá 0, loại trả phí + blocklist
@@ -938,13 +945,13 @@ assert B.estimate_prompt_tokens([{"content": "x" * 3500},
 assert B.estimate_prompt_tokens([]) == 0
 
 mem = B.TokenMemory()
-mem.remember("google/gemma-4-26b-a4b-it:free", "critic", 9000)
-assert mem.hint("google/gemma-4-26b-a4b-it:free", "critic") > 9000, "phải chừa biên an toàn"
-assert mem.hint("google/gemma-4-26b-a4b-it:free", "planner") == 0
-assert B.TokenMemory().hint("google/gemma-4-26b-a4b-it:free", "critic") > 9000, \
+mem.remember("nvidia/nemotron-3.5-super-vl:free", "critic", 9000)
+assert mem.hint("nvidia/nemotron-3.5-super-vl:free", "critic") > 9000, "phải chừa biên an toàn"
+assert mem.hint("nvidia/nemotron-3.5-super-vl:free", "planner") == 0
+assert B.TokenMemory().hint("nvidia/nemotron-3.5-super-vl:free", "critic") > 9000, \
     "phải sống sót qua lần khởi động app"
-mem.remember("google/gemma-4-26b-a4b-it:free", "critic", 100)      # số nhỏ hơn → giữ số cũ
-assert mem.hint("google/gemma-4-26b-a4b-it:free", "critic") > 9000
+mem.remember("nvidia/nemotron-3.5-super-vl:free", "critic", 100)      # số nhỏ hơn → giữ số cũ
+assert mem.hint("nvidia/nemotron-3.5-super-vl:free", "critic") > 9000
 ok("ngân sách token: nhớ được số token thực tế của mỗi model/vai trò")
 
 # 9h. reasoning tốn max_tokens: content rỗng phải tự thử lại, không được sập luôn
@@ -980,7 +987,7 @@ stats_seen = {}
 services._post = post_empty_then_ok
 try:
     got = services.chat_complete([{"role": "user", "content": "x"}], "k",
-                                 "google/gemma-4-26b-a4b-it:free", max_tokens=700, stats=stats_seen)
+                                 "nvidia/nemotron-3.5-super-vl:free", max_tokens=700, stats=stats_seen)
     assert got == "câu trả lời ok", got
     assert stats_seen.get("retried") is True, "phải ghi nhận đã thử lại"
     assert calls_seen["n"] == 2
@@ -1100,7 +1107,7 @@ assert CR.extract_json("không có json nào", {"d": 0}) == {"d": 0}
 assert CR.extract_json("```\n[1,2]\n```") == [1, 2]
 # JSON thừa dấu đóng ở cuối — gặp thật ở node manager (nhìn hoàn hảo, parse hỏng)
 assert CR.extract_json('{"a": {"b": [1, {"c}": 2}]}}') == {"a": {"b": [1, {"c}": 2}]}}
-assert CR.extract_json('Kết quả: {"x": 1} xong.') == {"x": 1}
+assert CR.extract_json('Results: {"x": 1} xong.') == {"x": 1}
 assert CR.extract_json('{"a": 1} {"b": 2}') == {"a": 1}
 assert CR.extract_json('dấu { trong "chuỗi { không tính" rồi {"k": 5}') == {"k": 5}
 assert CR.extract_json('{"chưa đóng') is None
@@ -1149,7 +1156,7 @@ assert "research" not in kw.split(), kw          # từ báo, không phải ch�
 assert "gpt-1" in kw.lower() and "llms" in kw.lower(), kw   # giữ số nhiều "LLMs"
 assert "GPT-1" in kw, kw                          # giữ acronym nguyên văn
 assert len(kw.split()) <= 7, kw
-# tiếng Việt có dấu phải được giữ (regex ASCII-only từng âm thầm vứt hết)
+# Vietnamese có dấu phải được giữ (regex ASCII-only từng âm thầm vứt hết)
 kw_vi = CR.keyword_query("Hiệu quả của SMOTE trên dữ liệu mất cân bằng năm 2024")
 assert "hiệu" in kw_vi and "quả" in kw_vi and "dữ" in kw_vi, kw_vi
 assert "của" not in kw_vi.split() and "năm" not in kw_vi.split(), kw_vi
@@ -1157,7 +1164,7 @@ qs = CR.search_queries("Research the evolution from GPT-1 to GPT-5 and open-sour
 assert len(qs) == 2 and all(q.strip() for q in qs), qs
 assert "survey" in qs[1] and qs[0] in qs[1], qs
 assert all("Research the evolution" not in q for q in qs), "không được gửi nguyên văn câu hỏi"
-# câu hỏi song ngữ: từ khoá tiếng Anh (arXiv lập chỉ mục tiếng Anh) phải còn lại
+# câu hỏi song ngữ: từ khoá English (arXiv lập chỉ mục English) phải còn lại
 kw_mix = CR.keyword_query("Nghiên cứu sự phát triển từ GPT-1 đến GPT-5 và mô hình "
                          "mã nguồn mở. Research the evolution from GPT-1 to GPT-5 and "
                          "open-source LLMs.")
@@ -1192,14 +1199,14 @@ def _extract_by_state(messages, api_key, model, max_tokens=3000, should_stop=Non
 
 
 services.chat_complete = _extract_by_state
-Q_THIN = "Cross-encoder reranker có cải thiện RAG tiếng Việt không"
+Q_THIN = "Cross-encoder reranker có cải thiện RAG Vietnamese không"
 c_thin = CR.Crew(Q_THIN, "k", out_dir=Path(tempfile.mkdtemp()) / "run-thin", max_papers=8)
 c_thin.stage1_papers()
 assert len(c_thin.papers) == 2, f"phải giữ đúng 2: {len(c_thin.papers)}"
 assert c_thin.warnings, (
     f"giữ 2/12 ứng viên thì phải cảnh báo tài liệu mỏng; "
     f"steps={[(s.title, (s.note or '')[:70]) for s in c_thin.steps]}")
-assert "Cơ sở tài liệu mỏng" in c_thin.warnings[0]
+assert "Thin evidence base" in c_thin.warnings[0]
 # pool thô phải được lưu (để biết nguồn nào đóng góp)
 pool = json.loads((c_thin.dir / "01b_pool.json").read_text(encoding="utf-8"))
 assert pool["per_source"] == {"arXiv": 12}, pool["per_source"]
@@ -1211,40 +1218,40 @@ assert not c_ok.warnings, f"giữ đủ thì không được cảnh báo: {c_ok.
 ok("cơ sở tài liệu mỏng → cảnh báo; giữ đủ thì không cảnh báo")
 
 # --- chặn bịa: đây là lỗi nguy hiểm nhất, phải có test riêng ---
-BOGUS = """# Báo cáo
+BOGUS = """# Report
 
-## Tóm tắt điều hành
+## Abstract
 Reranker tăng nDCG@10 từ 68,1 lên 72,3 (p<0,01).
 
-## 4. Kết quả
+## 4. Results
 | Pipeline | nDCG@10 |
 |---|---|
 | A | 68.1 |
 | B | 72.3 |
-Kết luận: cải thiện rõ rệt, độ trễ p95 tăng 3,8 lần.
+Conclusion: cải thiện rõ rệt, độ trễ p95 tăng 3,8 lần.
 
-## 7. Hướng tiếp theo
-Làm thêm cho tiếng Việt.
+## 7. Future Work
+Làm thêm cho Vietnamese.
 
-## Tài liệu tham khảo
+## References
 [1] Smith, J. et al. "LLaMA as Reranker", arXiv:2310.12345, 2023.
 [2] Nguyen, T.H. et al. "Compute-Aware Reranking", ACL 2024.
 """
 out, warns = CR.harden_report(BOGUS, {"ran": False}, [
     {"title": "Reranking for Vietnamese RAG", "authors": ["Tran A", "Le B"],
      "published": "2025-03-01", "venue": "cs.CL", "url": "https://arxiv.org/abs/2501.99999"}],
-    question="Reranker có cải thiện RAG tiếng Việt không?")
+    question="Reranker có cải thiện RAG Vietnamese không?")
 assert "68,1" not in out and "72,3" not in out, "số liệu bịa vẫn còn trong báo cáo!"
 assert "p<0,01" not in out and "3,8 lần" not in out, "số liệu suy đoán vẫn còn"
-assert "CHƯA CÓ SỐ LIỆU" in out, "phải có cảnh báo thiếu số liệu"
-assert "CHƯA CÓ SỐ LIỆU THỰC NGHIỆM" in out, "phải có cảnh báo ngay đầu báo cáo"
+assert "NO EXPERIMENTAL METRICS" in out, "must warn about missing metrics"
+assert "NO EXPERIMENTAL METRICS" in out, "must warn at the top of the report"
 assert "arXiv:2310.12345" not in out, "trích dẫn bịa vẫn còn"
 assert "Compute-Aware" not in out
 assert "https://arxiv.org/abs/2501.99999" in out, "phải thay bằng paper tra thật"
-assert any("Kết quả" in w for w in warns) and any("tham khảo" in w for w in warns), warns
-assert any("Tóm tắt" in w for w in warns), f"phải thay cả tóm tắt điều hành: {warns}"
-assert "## 7. Hướng tiếp theo" in out, "phải giữ nguyên các mục khác"
-ok("chưa chạy thí nghiệm → xoá số liệu bịa ở CẢ tóm tắt lẫn mục Kết quả, "
+assert any("Results" in w for w in warns) and any("References" in w for w in warns), warns
+assert any("Abstract" in w for w in warns), f"phải thay cả tóm tắt điều hành: {warns}"
+assert "## 7. Future Work" in out, "phải giữ nguyên các mục khác"
+ok("chưa chạy thí nghiệm → xoá số liệu bịa ở CẢ tóm tắt lẫn mục Results, "
    "thay trích dẫn bịa, thêm cảnh báo đầu báo cáo")
 
 # đã chạy thật: phần kết quả phải lấy từ metrics thật, không phải do model viết
@@ -1252,41 +1259,41 @@ out2, warns2 = CR.harden_report(
     BOGUS, {"ran": True, "exit": 0, "metrics": {"ACC": "0.812"},
             "result_json": {"delta": 0.03}}, [])
 assert "ACC`" in out2 and "0.812" in out2, out2
-assert "## 7. Hướng tiếp theo" in out2
-assert any("Kết quả" in w for w in warns2), warns2
-ok("đã chạy thật → mục Kết quả lấy từ số đo, không để model tự viết")
+assert "## 7. Future Work" in out2
+assert any("Results" in w for w in warns2), warns2
+ok("đã chạy thật → mục Results lấy từ số đo, không để model tự viết")
 
 # không có mục nào đúng tên → nội dung gốc phải được giữ nguyên (chỉ thêm cảnh báo)
 n, w = CR.harden_report("## A\n\nx", {"ran": False}, [])
 assert "## A\n\nx" in n, n
-assert "CHƯA CÓ SỐ LIỆU" in n
+assert "NO EXPERIMENTAL METRICS" in n
 
-# --- harden bao hết: số bịa trong mục con ### và mục Thảo luận/Kết luận ---
+# --- harden bao hết: số bịa trong mục con ### và mục Discussion/Conclusion ---
 # (gặp thật: metrics chỉ có ERROR nhưng 4.2/6/8 vẫn viết SFT 45% / PPO 71%)
-LIVE_LIKE = """# Báo cáo
+LIVE_LIKE = """# Report
 
-## Tóm tắt
+## Abstract
 Mọi thứ đều tốt.
 
-## 4. Thí nghiệm
+## 4. Experiments
 
-### 4.2. Quá trình thực thi và Kết quả
+### 4.2. Quá trình thực thi và Results
 - SFT Baseline: 45%
 - PPO-Diff: 71%
 
-## 5. Kết quả
+## 5. Results
 Chưa có gì.
 
-## 6. Thảo luận
+## 6. Discussion
 Các kết quả thực tế đã khẳng định hai giả thuyết chính.
 
-## 8. Kết luận
-Kết quả cho thấy phương pháp mới hiệu quả vượt trội.
+## 8. Conclusion
+Results cho thấy phương pháp mới hiệu quả vượt trội.
 
-**Hướng tiếp theo:**
+**Next steps:**
 1. Thu thập thêm dữ liệu.
 
-## Tài liệu tham khảo
+## References
 [1] Bài A. Tác giả A. 2025. http://x/1
 """
 out3, warns3 = CR.harden_report(
@@ -1296,21 +1303,21 @@ out3, warns3 = CR.harden_report(
 assert "45%" not in out3 and "71%" not in out3, "số bịa trong 4.2 còn sót!"
 assert "đã khẳng định hai giả thuyết" not in out3, "thảo luận về số liệu ảo còn sót!"
 assert "hiệu quả vượt trội" not in out3, "kết luận về số liệu ảo còn sót!"
-assert "## 8. Kết luận" in out3, "phải giữ khung mục, chỉ thay thân"
+assert "## 8. Conclusion" in out3, "phải giữ khung mục, chỉ thay thân"
 assert "Thu thập thêm dữ liệu" in out3, "phải giữ phần hướng tiếp theo"
-assert "## 4. Thí nghiệm" in out3
+assert "## 4. Experiments" in out3
 assert "http://x/1" in out3, "tham khảo thật phải giữ"
-assert any("mục con" in w for w in warns3), warns3
-assert any("Thảo luận" in w for w in warns3), warns3
-assert any("Kết luận" in w for w in warns3), warns3
-ok("harden bao hết: ### kết quả + Thảo luận + Kết luận khi metrics chỉ có ERROR")
+assert any("subsection" in w for w in warns3), warns3
+assert any("Discussion" in w for w in warns3), warns3
+assert any("Conclusion" in w for w in warns3), warns3
+ok("harden bao hết: ### kết quả + Discussion + Conclusion khi metrics chỉ có ERROR")
 
-# metrics thật thì KHÔNG đụng tới Thảo luận/Kết luận (chỉ thay mục Kết quả)
+# metrics thật thì KHÔNG đụng tới Discussion/Conclusion (chỉ thay mục Results)
 out4, _ = CR.harden_report(
     LIVE_LIKE, {"ran": True, "exit": 0, "metrics": {"ACC": "0.81"}}, [])
 assert "đã khẳng định hai giả thuyết" in out4, "có số thật thì để yên thảo luận"
 assert "ACC" in out4
-ok("có số liệu thật thì harden chỉ thay mục Kết quả")
+ok("có số liệu thật thì harden chỉ thay mục Results")
 
 # --- replace_subsection: chỉ thay mục con khớp, giữ phần còn lại ---
 t, ok5 = CR.replace_subsection("## A\n\n### B kết quả\nsố 1\n\n### C khác\nx",
@@ -1352,54 +1359,63 @@ def fake_complete(messages, api_key, model, max_tokens=3000, should_stop=None, s
     calls["models"].append(model)
     blob = str(messages).lower()          # trigger không phân biệt hoa/thường
     last = str(messages[-1]["content"]).lower()
-    if "giữ tối đa" in last or "giữ lại đúng các paper" in last:
+    if "keep at most" in last or "keep exactly the papers" in last:
         # cố tình trả kiểu "list thuần" — đúng kiểu model free hay trả thật
         text = '[{"idx": 1, "why": "sát câu hỏi", "claim": "reranker tốt hơn dense thuần"}]'
-    elif "bạn là research manager" in blob:
+    elif "you are a research manager" in blob:
         text = ('{"title":"Reranker cho RAG","subquestions":["reranker có hơn dense không?",'
                 '"chi phí tăng bao nhiêu?"],"literature_focus":"so sánh reranker với dense",'
                 '"data_needs":["tin tức về RAG"],"experiment_spec":{"hypothesis":"Reranker tốt hơn",'
                 '"method":"chạy benchmark","metric":"nDCG","baseline":"dense thuần",'
                 '"data":"sklearn","success":"nDCG tăng"},"constraints":["chỉ dùng CPU"]}')
-    elif "bạn tổng hợp dữ liệu thực tế" in blob:
-        text = "## Dữ kiện thu thập được\n- chưa có dữ liệu nào.\n## Hạn chế dữ liệu\nThiếu."
-    elif "bạn kiểm chứng dẫn chứng" in blob:
+    elif "you synthesize real-world data" in blob:
+        text = "## Dữ kiện thu thập được\n- chưa có dữ liệu nào.\n## Limitations dữ liệu\nThiếu."
+    elif "you verify evidence" in blob:
         text = ('{"checks":[{"claim":"reranker tốt hơn dense thuần","paper_idx":1,'
                 '"quote":"cross-encoder rerankers","verdict":"supported"}]}')
-    elif "bạn tổng hợp tri thức nghiên cứu" in blob:
-        text = "## 1. Bức tranh chung\nReranker đang lên.\n## 4. Khoảng trống\nTiếng Việt."
-    elif "bạn đề xuất hướng nghiên cứu mới" in blob:
+    elif "you synthesize research knowledge" in blob:
+        text = "## 1. Bức tranh chung\nReranker đang lên.\n## 4. Gaps\nTiếng Việt."
+    elif "you propose new research directions" in blob:
         text = "## Giả thuyết 1\nReranker đa ngôn ngữ.\n## Cách kiểm chứng\nCPU."
-    elif "bạn là reviewer hội nghị" in blob:
+    elif "you are a scientific peer reviewer" in blob:
         text = reviewer_state["text"]
-    elif "viết một file python" in blob:
+    elif "you write a single python file" in blob:
         text = ("Đây là code:\n```python\nprint('ACC: 0.812')\n"
                 "print('RESULT_JSON: {\"delta\": 0.03}')\nprint('DONE: ok')\n```")
-    elif "reviewer nghiêm khắc" in blob:
+    elif "you are a strict reviewer" in blob:
         text = "## Điểm mạnh\nRõ ràng.\n## Vấn đề nghiêm trọng\nChưa có kết quả thật."
-    elif "sửa kế hoạch nghiên cứu" in blob:
+    elif "revise the research plan" in blob:
         text = '{"hypothesis":"Reranker tốt hơn (đã sửa)","method":"chạy benchmark"}'
-    elif "chấm kế hoạch nghiên cứu" in blob:
+    elif "you are a strict critic" in blob:
         text = ('{"scores":{"specific":4,"falsifiable":4,"cost":4,"novel":3},'
                 '"total":15,"verdict":"OK","must_fix":[],"note":"Ổn"}')
-    elif "bạn phân tích kết quả" in blob:
-        text = "Kết quả ủng hộ giả thuyết: ACC 0.812."
-    elif "viết báo cáo nghiên cứu" in blob:
-        text = "# Báo cáo\n## Tóm tắt điều hành\nKết luận ngắn [1]."
-    elif "viết bài tổng quan nghiên cứu" in blob:
-        text = ("# Tổng quan\n## Tóm tắt\nCâu hỏi RAG [1].\n"
-                "## 1. Giới thiệu\nBối cảnh.\n"
-                "## 2. Tổng quan tài liệu\nDense retrieval [1].\n"
-                "## 3. Phân tích và so sánh\nĐồng thuận và mâu thuẫn [1].\n"
-                "## 4. Khoảng trống và hướng tiếp theo\nChưa thử tiếng Việt [1].\n"
-                "## 5. Hạn chế\nThiếu abstract.\n## 6. Kết luận\nTóm lại.\n"
-                "## Tài liệu tham khảo\n[x]\n")
-    elif "reviewer bài tổng quan" in blob:
+    elif "you analyze experiment results" in blob:
+        text = "Results ủng hộ giả thuyết: ACC 0.812."
+    elif "write the final research report" in blob:
+        text = "# Report\n## Executive Summary\nConclusion ngắn [1]."
+    elif "write a research survey" in blob:
+        text = ("# Tổng quan\n## Abstract\nCâu hỏi RAG [1].\n"
+                "## 1. Introduction\nBối cảnh.\n"
+                "## 2. Literature Overview\nDense retrieval [1].\n"
+                "## 3. Analysis and Comparison\nĐồng thuận và mâu thuẫn [1].\n"
+                "## 4. Gaps and Future Work\nChưa thử Vietnamese [1].\n"
+                "## 5. Limitations\nThiếu abstract.\n## 6. Conclusion\nTóm lại.\n"
+                "## References\n[x]\n")
+    elif "you are a survey reviewer" in blob:
         text = ('{"scores":{"novelty":18,"method":18,"clarity":20,"honesty":20},'
-                '"total":76,"verdict":"Accept","must_fix":[],"note":"Tong quan '
-                '"bao quat."}')
+                '"total":76,"verdict":"Accept","must_fix":[],"note":"Survey is '
+                'comprehensive."}')
+    elif "write a complete scientific paper" in blob:
+        text = ("# Paper\n## Abstract\nShort conclusion [1].\n"
+                "## 1. Introduction\nContext [1].\n## 2. Literature Overview\nWork [1].\n"
+                "## 3. Methodology\nPlan.\n## 4. Results and Discussion\nNo metrics.\n"
+                "## 5. Limitations\nThin.\n## 6. Conclusion\nDone.\n## References\n[x]\n")
+    elif "write a literature survey" in blob:
+        text = ("## 1. Research question\nRAG.\n## 2. Existing approaches\nDense [1].\n"
+                "## 3. Comparison of methods\nMixed [1].\n## 4. Research gaps\nVietnamese.\n"
+                "## 5. Open research questions, recommendations\nTry Vietnamese.\n")
     else:
-        text = ("## 1. Câu hỏi\nRAG reranker.\n## 3. Khoảng trống\nChưa thử tiếng Việt [1].")
+        text = ("## 1. Câu hỏi\nRAG reranker.\n## 3. Gaps\nChưa thử Vietnamese [1].")
     if stats is not None:
         stats["usage"] = {"prompt": 900, "completion": 400, "model": model}
     return text
@@ -1410,7 +1426,7 @@ _real_budget = B.BUDGET
 B.BUDGET = new_budget(day_cap=1000)
 
 run_dir = Path(tempfile.mkdtemp()) / "run-test"
-c = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=run_dir,
+c = CR.Crew("Reranker cho RAG Vietnamese", "k", out_dir=run_dir,
             allow_run=True, timeout_s=30, max_papers=4)
 summary = c.run()
 print("     -> status:", summary["status"], "| calls:", summary["calls"],
@@ -1431,7 +1447,18 @@ assert summary["revise_rounds"] == 0
 ok(f"chạy trọn DAG 11 node: {summary['calls']} request, {summary['tokens']:,} token, "
    f"verdict {summary['verdict']}, đủ {len(list(run_dir.glob('*')))} artifact")
 res = json.loads((run_dir / "05_results.json").read_text(encoding="utf-8"))
-assert res["ran"] is False and "nghiên cứu" in res.get("note", "").lower(), res
+# Hợp đồng mới: chạy thật khi allow_run=True VÀ run_experiments=True (mặc định).
+# Test ở đây bật allow_run → code chạy trong sandbox thật (tầng subprocess,
+# code giả vô hại), metrics được parse từ stdout.
+assert res["ran"] is True, res
+assert res["backend"] in ("subprocess", "wsl", "docker"), res
+assert isinstance(res["metrics"], dict) and res["metrics"], res
+# tắt "Experiments thật" (run_experiments=False) → bỏ qua, giữ đúng note cũ
+c_skip = CR.Crew("q", "k", out_dir=Path(tempfile.mkdtemp()) / "run-skip",
+                 allow_run=True, run_experiments=False, timeout_s=10, max_papers=2)
+c_skip.code = "print('x')"
+r_skip = c_skip.stage5_run()
+assert r_skip["ran"] is False and "research" in r_skip.get("note", "").lower(), r_skip
 
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
@@ -1440,7 +1467,7 @@ assert roles["coder"][0] == "cohere/north-mini-code:free"
 # các vai trò reasoning chuyển về dots-3-note, đúng theo số đo 7/7 ghi ở budget.py.
 assert roles["planner"][0] == "dots-studio/dots-3-note-preview:free"
 assert roles["critic"][0] == "dots-studio/dots-3-note-preview:free"
-assert "apodex/apodex-1.1-mini:free" in roles["manager"]
+assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["manager"]
 assert roles["reporter"][0] == "dots-studio/dots-3-note-preview:free"
 # mọi vai trò vẫn phải có dự phòng
 for _r, _ms in roles.items():
@@ -1451,23 +1478,23 @@ ok("xếp model theo đo thật (coder→north-mini, planner/critic→ling-3.1-f
 # ================= 10a2. LOẠI NHIỆM VỤ =================
 print("[10a2] loại nhiệm vụ crew")
 from core import crew_graph as _G  # noqa: E402
-assert CR.TASK_KINDS == {"research": "Nghiên cứu", "paper": "Bài báo khoa học",
-                         "forecast": "Dự báo tương lai",
-                         "survey": "Tổng quan nghiên cứu"}
-assert CR.detect_lang("Phân tích tương lai của AI engineer trong 5 năm tới") == "tiếng Việt"
-assert CR.detect_lang("Future of AI engineers in 5 years") == "tiếng Anh"
-assert CR.detect_lang("Báo cáo tổng quan") == "tiếng Việt", "á/ỗ phải bắt được"
-assert CR.detect_lang("Dự báo thời tiết") == "tiếng Việt", "ự phải bắt được"
+assert CR.TASK_KINDS == {"research": "Research", "paper": "Scientific Paper",
+                         "forecast": "Future Forecast",
+                         "survey": "Literature Survey"}
+assert CR.detect_lang("Phân tích tương lai của AI engineer trong 5 năm tới") == "Vietnamese"
+assert CR.detect_lang("Future of AI engineers in 5 years") == "English"
+assert CR.detect_lang("Report tổng quan") == "Vietnamese", "á/ỗ phải bắt được"
+assert CR.detect_lang("Dự báo thời tiết") == "Vietnamese", "ự phải bắt được"
 for _bad in ("", "thesis", None):
     _ck = CR.Crew("q", "k", out_dir=Path(tempfile.mkdtemp()) / "run-kind-bad",
                   task_kind=_bad)
     assert _ck.task_kind == "research", _bad
 assert CR.Crew("Phân tích tương lai AI engineer", "k",
                out_dir=Path(tempfile.mkdtemp()) / "run-kind-fc",
-               task_kind="forecast").output_lang == "tiếng Việt"
-assert "Kịch bản" in CR.report_structure_text("forecast")
-assert "Tổng quan tài liệu" in CR.report_structure_text("paper")
-assert "Thí nghiệm" in CR.report_structure_text(), "research mặc định không đổi"
+               task_kind="forecast").output_lang == "Vietnamese"
+assert "Scenarios" in CR.report_structure_text("forecast")
+assert "Literature Overview" in CR.report_structure_text("paper")
+assert "Experiments" in CR.report_structure_text(), "research mặc định không đổi"
 _fn = _G.nodes_for_kind("forecast")
 assert "experiment" not in [n.name for n in _fn]
 _ev = next(n for n in _fn if n.name == "evidence")
@@ -1477,7 +1504,18 @@ assert len(_G.nodes_for_kind("research")) == len(_G.NODES) == 11, \
 _arts = [n for _, n in _G.artifacts_for_kind("forecast")]
 assert "04_experiment.py" not in _arts and "08_report.md" in _arts
 assert len(_G.artifacts_for_kind("paper")) == len(_G.GRAPH_ARTIFACTS)
-# survey: bỏ node code như forecast + khung mục riêng không có Thí nghiệm/Kết quả
+# tắt "Experiments thật": research/paper bỏ node experiment như forecast
+# (bài báo thuần phân tích tài liệu — không cần sandbox, tiết kiệm ~3 request)
+_nc = _G.nodes_for_kind("research", allow_code=False)
+assert "experiment" not in [n.name for n in _nc], _nc
+assert len(_nc) == len(_G.NODES) - 1, _nc
+assert len(_G.nodes_for_kind("paper", allow_code=False)) == len(_nc)
+_evnc = next(n for n in _nc if n.name == "evidence")
+assert "experiment" not in _evnc.deps
+# mặc định allow_code=True: giữ nguyên DAG 11 node
+assert len(_G.nodes_for_kind("research", allow_code=True)) == len(_G.NODES)
+assert len(_G.nodes_for_kind("paper")) == len(_G.NODES)
+# survey: bỏ node code như forecast + khung mục riêng không có Experiments/Results
 _sn = _G.nodes_for_kind("survey")
 assert "experiment" not in [n.name for n in _sn]
 assert "data" not in [n.name for n in _sn], "survey bo data node (tranh nhieu)"
@@ -1494,22 +1532,22 @@ assert "02b_data.md" in [n for _, n in _G.artifacts_for_kind("forecast")], \
 _sarts = [n for _, n in _G.artifacts_for_kind("survey")]
 assert "04_experiment.py" not in _sarts and "08_report.md" in _sarts
 _sstruct = CR.report_structure_text("survey")
-assert "Thí nghiệm" not in _sstruct and "Phân tích và so sánh" in _sstruct
-assert "khoảng trống" in _sstruct.lower()
+assert "Experiments" not in _sstruct and "Analysis and Comparison" in _sstruct
+assert "gaps" in _sstruct.lower()
 ok("task_kind + ngôn ngữ theo câu hỏi + khung mục + forecast/survey bỏ node code")
 
 _fr, _fw = CR.harden_report(
-    "## Nguồn tham khảo\n[1] Smith, J. — Paper Bịa, 2020.\n", {},
+    "## Sources\n[1] Smith, J. — Paper Bịa, 2020.\n", {},
     [{"title": "P Thật", "authors": ["A"], "venue": "V",
       "published": "2026-01-01", "url": "https://x/p"}],
     question="", task_kind="forecast")
-assert "[1] P Thật." in _fr and "ƯỚC TÍNH" in _fr and "Smith" not in _fr
-assert not any("Thí nghiệm" in w for w in _fw), _fw
+assert "[1] P Thật." in _fr and "ESTIMATE" in _fr and "Smith" not in _fr
+assert not any("Experiments" in w for w in _fw), _fw
 ok("harden forecast: thay tham khảo thật + nhãn ước tính, không stub số liệu")
 
-# paper đã chạy thí nghiệm: số bịa trong Kết quả phải bị thay bằng số đo thật
+# paper đã chạy thí nghiệm: số bịa trong Results phải bị thay bằng số đo thật
 _hrp, _hwp = CR.harden_report(
-    "## 4. Kết quả và Thảo luận\nĐộ chính xác bịa 99%.\n\n## Tài liệu tham khảo\n[x]\n",
+    "## 4. Results and Discussion\nĐộ chính xác bịa 99%.\n\n## References\n[x]\n",
     {"ran": True, "metrics": {"ACC": "0.9"}}, [], question="", task_kind="paper")
 assert "99%" not in _hrp and "0.9" in _hrp, _hrp
 ok("harden paper ran=True: thay số bịa bằng số đo thật")
@@ -1523,23 +1561,23 @@ assert sfc["status"] == "ok", sfc.get("error")
 assert sfc["task_kind"] == "forecast"
 assert not (run_fc / "04_experiment.py").exists(), "forecast không được sinh code"
 _repfc = (run_fc / "08_report.md").read_text(encoding="utf-8")
-assert "ƯỚC TÍNH" in _repfc, _repfc[:300]
+assert "ESTIMATE" in _repfc, _repfc[:300]
 assert sfc["calls"] <= summary["calls"], \
     f"forecast ({sfc['calls']}) khong duoc dat hon research ({summary['calls']}) vi bo nhanh code"
 ok(f"chạy forecast trọn DAG: {sfc['calls']} request, không sinh code, có nhãn ước tính")
 
 # survey: tổng quan thuần túy — không code, không sandbox, khung mục riêng
 run_sv = Path(tempfile.mkdtemp()) / "run-survey"
-csv = CR.Crew("Tổng quan các phương pháp reranker cho RAG tiếng Việt", "k",
+csv = CR.Crew("Tổng quan các phương pháp reranker cho RAG Vietnamese", "k",
               out_dir=run_sv, allow_run=False, timeout_s=30, max_papers=4,
               task_kind="survey")
 ssv = csv.run()
 assert ssv["status"] == "ok" and ssv["task_kind"] == "survey", ssv.get("error")
 assert not (run_sv / "04_experiment.py").exists(), "survey không được sinh code"
 _repsv = (run_sv / "08_report.md").read_text(encoding="utf-8")
-assert "Phân tích và so sánh" in _repsv, _repsv[:400]
-assert "## 4. Thí nghiệm" not in _repsv and "## 5. Kết quả" not in _repsv, \
-    "survey không được có mục Thí nghiệm/Kết quả"
+assert "Analysis and Comparison" in _repsv, _repsv[:400]
+assert "## 4. Experiments" not in _repsv and "## 5. Results" not in _repsv, \
+    "survey không được có mục Experiments/Results"
 assert "[1]" in _repsv and "[x]" not in _repsv, "refs phải thay bằng paper thật"
 assert ssv["calls"] < summary["calls"], \
     f"survey ({ssv['calls']}) phải rẻ hơn research ({summary['calls']}) vì bỏ nhánh code"
@@ -1585,7 +1623,7 @@ try:
                G.Node("b", "x", "B", ["a"], lambda c, x: {})])
     raise AssertionError("phải phát hiện vòng phụ thuộc")
 except ValueError as e:
-    assert "vòng phụ thuộc" in str(e)
+    assert "dependency cycle" in str(e)
 ok(f"DAG {len(G.NODES)} node xếp thành {len(layers)} tầng, node độc lập cùng tầng")
 
 # tool của Data Agent không tốn quota và không crash khi mạng hỏng
@@ -1633,10 +1671,10 @@ ok("evidence: quote khớp nguyên văn abstract → supported")
 # reviewer trả rác → Accept kèm cảnh báo, không chặn
 services.chat_complete = lambda *a, **k: "bản thảo hay lắm, duyệt!"
 c_rv = CR.Crew("Test reviewer hỏng", "k", out_dir=Path(tempfile.mkdtemp()) / "run-rv")
-c_rv.report = "# Báo cáo\nNội dung."
+c_rv.report = "# Report\nNội dung."
 out_rv = G.node_reviewer(c_rv, {})
 assert out_rv["verdict"] == "Accept", out_rv
-assert any("parse hỏng" in (s.title or "") for s in c_rv.steps)
+assert any("parse failed" in (s.title or "") for s in c_rv.steps)
 ok("reviewer parse hỏng → mặc định Accept kèm cảnh báo")
 
 # vòng revise: Revise lần 1 → writer chạy lại → Accept, đúng 1 vòng
@@ -1645,7 +1683,7 @@ rev_state = {"n": 0}
 
 def reviewer_revise_once(messages, api_key, model, max_tokens=3000, should_stop=None,
                          stats=None, **kw):
-    if "bạn là reviewer hội nghị" in str(messages).lower():
+    if "you are a scientific peer reviewer" in str(messages).lower():
         rev_state["n"] += 1
         if rev_state["n"] == 1:
             if stats is not None:
@@ -1715,11 +1753,11 @@ _gdir.mkdir(parents=True, exist_ok=True)
 (_gdir / "08_report.md").write_text("# Bao cao\n\n## Ket qua\nok\n", encoding="utf-8")
 _cgate = CR.Crew("Test gate", "k", out_dir=_gdir)
 assert G.apply_quality_gate(_cgate, 80) is False
-assert "CHƯA ĐẠT" not in (_gdir / "08_report.md").read_text(encoding="utf-8")
+assert "REPORT BELOW PUBLICATION STANDARD" not in (_gdir / "08_report.md").read_text(encoding="utf-8")
 assert G.apply_quality_gate(_cgate, 0) is False
 assert G.apply_quality_gate(_cgate, 55) is True
 _gated = (_gdir / "08_report.md").read_text(encoding="utf-8")
-assert "CHƯA ĐẠT CHUẨN XUẤT BẢN" in _gated and "55/100" in _gated, _gated[:200]
+assert "REPORT BELOW PUBLICATION STANDARD" in _gated and "55/100" in _gated, _gated[:200]
 assert G.apply_quality_gate(_cgate, 40) is False, "gắn 1 lần, không gắn chồng"
 ok("reviewer gate: <60 gắn banner, >=60 và 0 thì thôi")
 
@@ -1734,21 +1772,32 @@ _full = CR.report_structure_text()
 for _s in CR.REPORT_SECTIONS:
     assert f"## {_s['title']}" in _full, f"thiếu mục {_s['title']} trong prompt writer"
 ok("tên mục báo cáo single-source: prompt và harden không thể lệch nhau")
+# bật "Experiments thật" → chạy thật, figure.png được copy về thư mục run
 _cfig = CR.Crew("Test figure", "k", out_dir=Path(tempfile.mkdtemp()) / "run-fig",
-                allow_run=True, timeout_s=30)
+                allow_run=True, run_experiments=True, timeout_s=30)
 _cfig.code = ("open('figure.png', 'wb').write(bytes.fromhex('89504e470d0a1a0a'))\n"
               "print('ACC: 0.5')\nprint('DONE: ok')\n")
 B.BUDGET = new_budget(day_cap=1000)
 _rfig = _cfig.stage5_run()
-assert _rfig["ran"] is False and "has_figure" not in _rfig, _rfig
-assert not (_cfig.dir / "work" / "figure.png").exists(), \
-    "che do nghien cuu khong chay code nen khong sinh figure"
+assert _rfig["ran"] is True and _rfig["has_figure"] is True, _rfig
+assert (_cfig.dir / "figure.png").exists(), "figure.png phải copy về thư mục run"
+# tắt "Experiments thật" → không chạy, không sinh figure
+_cfig_skip = CR.Crew("Test figure skip", "k",
+                      out_dir=Path(tempfile.mkdtemp()) / "run-fig-skip",
+                      allow_run=True, run_experiments=False, timeout_s=30)
+_cfig_skip.code = _cfig.code
+_rfig_skip = _cfig_skip.stage5_run()
+assert _rfig_skip["ran"] is False and "has_figure" not in _rfig_skip, _rfig_skip
+assert not (_cfig_skip.dir / "work" / "figure.png").exists(), \
+    "tat thi nghiem thi khong chay code, khong sinh figure"
+# chạy thật nhưng không vẽ figure → metrics vẫn parse được
 _cfig2 = CR.Crew("Test nofig", "k", out_dir=Path(tempfile.mkdtemp()) / "run-nofig",
-                 allow_run=True, timeout_s=30)
+                 allow_run=True, run_experiments=True, timeout_s=30)
 _cfig2.code = "print('ACC: 0.5')\nprint('DONE: ok')\n"
 _rfig2 = _cfig2.stage5_run()
-assert _rfig2["ran"] is False
-ok("stage5 che do nghien cuu: khong chay code, khong sinh figure")
+assert _rfig2["ran"] is True and _rfig2["has_figure"] is False, _rfig2
+assert _rfig2["metrics"].get("ACC") == 0.5, _rfig2["metrics"]
+ok("stage5: bat thi nghiem -> chay that + copy figure; tat -> bo qua em")
 
 # ================= 10c. BỐN NGUỒN PAPER =================
 print("[10c] bon nguon paper")
@@ -1885,7 +1934,7 @@ services.fetch_doaj = lambda *a, **k: []
 ps, errs = T.tool_search_papers("blended rag", per_source=6)
 assert len(ps) == 1, ps
 assert any("semantic" in e for e in errs), errs
-assert T.tool_search_papers("", 6) == ([], ["truy vấn rỗng"])
+assert T.tool_search_papers("", 6) == ([], ["empty query"])
 ok("tool_search_papers: 8 nguồn, lỗi 1 nguồn vẫn ra kết quả + báo lỗi, crossref trùng DOI thì gộp")
 
 # parser 4 nguồn mới (dữ liệu giả, không chạm mạng)
@@ -2248,7 +2297,7 @@ assert _cov["cited"] == [1, 2] and _cov["bad"] == [9] and _cov["uncited"] == [],
 _cov2 = CR.coverage_gaps("chỉ [2]", [{"title": "A"}, {"title": "B"}])
 assert _cov2["uncited"] == ["A"], _cov2
 ok("coverage_gaps: bắt trích dẫn bịa + paper chưa trích lần nào")
-_cov3 = CR.coverage_gaps("thân chỉ [1]\n\n## Tài liệu tham khảo\n[1] A.\n[2] B.\n",
+_cov3 = CR.coverage_gaps("thân chỉ [1]\n\n## References\n[1] A.\n[2] B.\n",
                          [{"title": "A"}, {"title": "B"}])
 assert _cov3["cited"] == [1] and _cov3["uncited"] == ["B"], _cov3
 ok("coverage_gaps: không đếm số trong mục tham khảo")
@@ -2285,7 +2334,7 @@ def _judge2(messages, api_key, model, max_tokens=3000, should_stop=None,
         stats["usage"] = {"prompt": 100, "total": 50}
         stats["finish"] = "stop"
     blob = str(messages[-1].get("content", ""))
-    if "mở rộng đợt 2" in blob:
+    if "expansion round 2" in blob:
         # đợt 2: cho paper mới điểm cao
         import re as _re2
         idxs = sorted({int(m) for m in _re2.findall(r'"idx": (\d+)', blob)})
@@ -2325,12 +2374,12 @@ ok("critic parse hỏng (list thay object) → bỏ qua, lượt chạy tiếp t
 # chữ lạ (chữ Hán do model glitch): harden thay marker + reviewer bắt viết lại
 assert CR.scrub_cjk("Tieng Viet sach")[1] == 0
 _scr, _n = CR.scrub_cjk("làm\u5267\u5267\u672c chệch")
-assert _scr == "làm[lỗi font] chệch" and _n == 1, repr(_scr)
-_hr, _hw = CR.harden_report("## Rủi ro\nlàm\u5267\u5267\u672c chệch\n", {}, [],
+assert _scr == "làm[font-error] chệch" and _n == 1, repr(_scr)
+_hr, _hw = CR.harden_report("## Risks\nlàm\u5267\u5267\u672c chệch\n", {}, [],
                             question="", task_kind="forecast")
-assert "[lỗi font]" in _hr and "\u5267" not in _hr
-assert any("CHỮ LẠ" in w for w in _hw), _hw
-ok("harden thay chữ Hán bằng [lỗi font] + cảnh báo CHỮ LẠ")
+assert "[font-error]" in _hr and "\u5267" not in _hr
+assert any("FOREIGN CHARACTERS" in w for w in _hw), _hw
+ok("harden thay chữ Hán bằng [font-error] + cảnh báo CHỮ LẠ")
 
 # reviewer thấy cờ cjk_found thì prompt phải có lệnh bắt viết lại
 import json as _json_cjk  # noqa: E402
@@ -2348,15 +2397,15 @@ services.chat_complete = _cap_complete
 try:
     from core import crew_graph as _Gcjk  # noqa: E402
     c_cjk = CR.Crew("Test cjk", "k", out_dir=Path(tempfile.mkdtemp()) / "run-cjk")
-    c_cjk.report = "bản thảo có [lỗi font]"
+    c_cjk.report = "bản thảo có [font-error]"
     c_cjk.cjk_found = True
     _Gcjk.node_reviewer(c_cjk, {})
-    assert "lỗi font" in _seen_sys.get("sys", ""), _seen_sys.get("sys", "")[:200]
+    assert "font-error" in _seen_sys.get("sys", ""), _seen_sys.get("sys", "")[:200]
 finally:
     services.chat_complete = _prev_cc
-ok("reviewer bị ép Revise khi còn câu lỗi font")
+ok("reviewer bị ép Revise khi còn câu font-error")
 
-# S2 kén tiếng Việt (trả rỗng im lặng): bản thuần latin phải giữ từ khoá kỹ thuật
+# S2 kén Vietnamese (trả rỗng im lặng): bản thuần latin phải giữ từ khoá kỹ thuật
 assert T._ascii_keywords("cross-encoder reranker RAG dense retrieval sao") == \
     "cross-encoder reranker RAG dense retrieval sao"   # "sao" không dấu thì giữ
 assert T._ascii_keywords("reranker c\u1ea3i RAG") == "reranker RAG"
@@ -2389,7 +2438,7 @@ c2 = CR.Crew("Test dry run", "k", out_dir=run_dir2, allow_run=False)
 s2 = c2.run()
 assert s2["status"] == "ok"
 res2 = json.loads((run_dir2 / "05_results.json").read_text(encoding="utf-8"))
-assert res2["ran"] is False and "nghiên cứu" in res2["note"].lower()
+assert res2["ran"] is False and "research" in res2["note"].lower()
 ok("mặc định KHÔNG chạy code do AI viết (chỉ-đọc)")
 
 # ================= 10d. SANDBOX =================
@@ -2476,7 +2525,7 @@ c_sb.code = SAFE
 B.BUDGET = new_budget(day_cap=1000)
 res_sb = c_sb.stage5_run()
 assert res_sb["ran"] is False, res_sb
-assert "nghiên cứu" in res_sb.get("note", "").lower()
+assert "research" in res_sb.get("note", "").lower()
 ok("stage5: không chạy code, bảo đảm an toàn ở chế độ nghiên cứu")
 
 # --- self-repair: che do nghien cuu khong chay code nen khong sua gi ca ---
@@ -2493,7 +2542,7 @@ def _spy_sbrun(*a, **k):
 
 SB.run = _spy_sbrun
 c_miss = CR.Crew("Test thieu goi", "k", out_dir=Path(tempfile.mkdtemp()) / "run-miss",
-                 allow_run=True, timeout_s=30)
+                 allow_run=True, run_experiments=False, timeout_s=30)
 c_miss.code = "import pandas\nprint('ACC: 0.5')\nprint('DONE: ok')\n"
 B.BUDGET = new_budget(day_cap=1000)
 try:
@@ -2507,7 +2556,7 @@ ok("thieu goi cung khong sua: stage5 khong chay code, khong goi SB.run")
 
 # loi logic (NameError) cung khong sua — khong chay thi khong co loi de sua
 c_fix = CR.Crew("Test tu sua", "k", out_dir=Path(tempfile.mkdtemp()) / "run-fix",
-                allow_run=True, timeout_s=30)
+                allow_run=True, run_experiments=False, timeout_s=30)
 c_fix.code = "print(ACC_UNDEFINED_VAR)\nprint('DONE: ok')\n"
 _calls = {"n": 0}
 
@@ -2531,9 +2580,9 @@ finally:
     services.chat_complete = _real_cc
 ok("loi logic cung khong sua: khong chay code thi khong ton request")
 
-# --- bấm Dừng ---
+# --- bấm Stop ---
 stop = {"v": False}
-c3 = CR.Crew("Test dừng", "k", out_dir=Path(tempfile.mkdtemp()) / "run-stop",
+c3 = CR.Crew("Test stop", "k", out_dir=Path(tempfile.mkdtemp()) / "run-stop",
              should_stop=lambda: stop["v"])
 
 def stop_after_first(messages, api_key, model, max_tokens=3000, should_stop=None, stats=None,
@@ -2545,9 +2594,9 @@ def stop_after_first(messages, api_key, model, max_tokens=3000, should_stop=None
 services.chat_complete = stop_after_first
 s3 = c3.run()
 assert s3["status"] == "stopped", s3
-ok("bấm Dừng → dừng giữa chừng, vẫn lưu được artifact đã có")
+ok("bấm Stop → stop giữa chừng, vẫn lưu được artifact đã có")
 
-# --- hết quota: dừng cả run, không đốt thêm ---
+# --- hết quota: stop cả run, không đốt thêm ---
 services.chat_complete = fake_complete
 b_quota = new_budget(day_cap=1000, reserve=10)
 b_quota._local["calls"] = 990
@@ -2555,8 +2604,8 @@ B.BUDGET = b_quota
 run_dir4 = Path(tempfile.mkdtemp()) / "run-quota"
 c4 = CR.Crew("Hết quota", "k", out_dir=run_dir4)
 s4 = c4.run()
-assert s4["status"] == "error" and "Hết hạn mức" in s4["error"], s4["error"]
-ok("hết quota → dừng ngay, không đốt thêm request nào")
+assert s4["status"] == "error" and "Out of daily quota" in s4["error"], s4["error"]
+ok("hết quota → stop ngay, không đốt thêm request nào")
 
 # --- suy giảm: model lỗi → thử model tiếp theo trong vai trò ---
 # (gán lại từng khoá, KHÔNG clear() — clear() xoá cả khoá nên flaky() sẽ KeyError)
@@ -2587,7 +2636,7 @@ calls["models"] = []
 def _ling403(messages, api_key, model, max_tokens=3000, should_stop=None,
              stats=None, **kw):
     calls["models"].append(model)
-    if model == "inclusionai/ling-3.0-flash-sante:free":
+    if model == "xingchen-agi/xing4.0-29b-a4b:free":
         raise RuntimeError('OpenRouter lỗi 403: {"error":{"message":'
                            '"Key limit exceeded (total limit)."}}')
     return fake_complete(messages, api_key, model, max_tokens, should_stop, stats)
@@ -2596,7 +2645,7 @@ def _ling403(messages, api_key, model, max_tokens=3000, should_stop=None,
 services.chat_complete = _ling403
 B.BUDGET = new_budget(day_cap=1000)
 _saved_analyst = list(B.ROLE_MODELS["analyst"])
-B.ROLE_MODELS["analyst"] = ["inclusionai/ling-3.0-flash-sante:free",
+B.ROLE_MODELS["analyst"] = ["xingchen-agi/xing4.0-29b-a4b:free",
                             "dots-studio/dots-3-note-preview:free"]
 try:
     c_ling = CR.Crew("Test 403 fallback", "k",
@@ -2604,7 +2653,7 @@ try:
     out_ling = c_ling.ask("analyst", "test-403",
                           [{"role": "user", "content": "x" * 100}], want_tokens=500)
     assert out_ling, "phải có câu trả lời từ model dự phòng"
-    assert calls["models"].count("inclusionai/ling-3.0-flash-sante:free") == 1, \
+    assert calls["models"].count("xingchen-agi/xing4.0-29b-a4b:free") == 1, \
         f"403 chỉ được tốn đúng 1 request, không thử lại: {calls['models']}"
     assert calls["models"][-1] == "dots-studio/dots-3-note-preview:free"
 finally:
@@ -2630,7 +2679,7 @@ c6 = CR.Crew("Test cắt", "k", out_dir=Path(tempfile.mkdtemp()) / "run-cut")
 out6 = c6.ask("planner", "de-xuat", [{"role": "user", "content": "x"}], want_tokens=3000)
 assert out6 == "nội dung đầy đủ", out6
 assert cut_seen["n"] == 2, f"phải thử lại đúng 1 lần, đang {cut_seen['n']}"
-assert any("nới" in (s.note or "") for s in c6.steps), [s.note for s in c6.steps]
+assert any("widened" in (s.note or "") for s in c6.steps), [s.note for s in c6.steps]
 ok("câu trả lời bị cắt → tự thử lại với ngân sách lớn hơn (1 request)")
 
 cut_seen["n"] = 0
@@ -2677,7 +2726,7 @@ assert power_seen["max_tokens"][0] >= 17_000, power_seen["max_tokens"]
 assert power_seen["max_tokens"][0] <= 32768, power_seen["max_tokens"]
 assert power_seen["exclude"] == [False], "chế độ hết sức phải trả reasoning về để đo"
 assert c8.reasoning_tokens == 4000, c8.reasoning_tokens
-assert any("suy nghĩ 4,000tok" in (s.note or "") for s in c8.steps), \
+assert any("thinking 4,000tok" in (s.note or "") for s in c8.steps), \
     [s.note for s in c8.steps]
 ok("chế độ hết sức: effort=high, ngân sách theo trần model, đo được token suy nghĩ")
 
@@ -2707,11 +2756,11 @@ app.processEvents()
 assert _hit == [_a1]
 ok("nút → Labs chỉ hiện khi có callback, bấm gọi đúng answer")
 
-# 2. dựng hội thoại + mục đã chọn; mỗi câu trả lời nhớ đúng câu hỏi sinh ra nó
+# 2. dựng hội thoại + mục selected; mỗi câu trả lời nhớ đúng câu hỏi sinh ra nó
 win._new_conversation()
 win.conv["messages"] = [
     {"role": "user", "text": "Reranker có hơn dense không?", "ts": 1.0},
-    {"role": "assistant", "text": "## Kết quả\n- Reranker hơn dense 5 điểm.", "ts": 2.0},
+    {"role": "assistant", "text": "## Results\n- Reranker hơn dense 5 điểm.", "ts": 2.0},
     {"role": "user", "text": "Còn chi phí thì sao?", "ts": 3.0},
     {"role": "assistant", "text": "Tốn gấp 3 lần thời gian.", "ts": 4.0},
 ]
@@ -2738,7 +2787,7 @@ assert [a.user_text for a in _made] == ["Reranker có hơn dense không?",
 assert _made[-1].text == "Tốn gấp 3 lần thời gian."
 ok("mở lại hội thoại: mỗi câu trả lời nhớ đúng câu hỏi + text của nó")
 
-# 3. bấm → Crew: câu hỏi + hội thoại + mục đã chọn thành ngữ cảnh, chuyển trang
+# 3. bấm → Crew: câu hỏi + hội thoại + mục selected thành ngữ cảnh, chuyển trang
 win.txt_question.clear()
 _a2 = _made[-1]
 win._send_to_crew(_a2)
@@ -2748,7 +2797,7 @@ assert "Reranker có hơn dense không?" in win._crew_pending_ctx
 assert "Tin RAG" in win._crew_pending_ctx and "Paper Rerank" in win._crew_pending_ctx
 assert {p["id"] for p in win._crew_pending_seeds} == {"n1", "p1"}
 assert win.crew_ctx_row.isVisible()
-ok("→ Crew: câu hỏi + hội thoại + mục đã chọn thành ngữ cảnh, chuyển trang")
+ok("→ Crew: câu hỏi + hội thoại + mục selected thành ngữ cảnh, chuyển trang")
 
 # 4. không ghi đè câu hỏi đã gõ + nút ✕ xoá ngữ cảnh
 win.txt_question.setPlainText("Câu hỏi tự gõ")
@@ -2776,7 +2825,7 @@ _seen_mgr = {}
 def _cap_mgr(messages, api_key, model, max_tokens=3000, should_stop=None, stats=None,
              effort="none", retry_on_empty=True, exclude_reasoning=True,
              timeout=(20, 300)):
-    if "bạn là research manager" in str(messages).lower():
+    if "you are a research manager" in str(messages).lower():
         _seen_mgr["msg"] = str(messages[-1]["content"])
     return fake_complete(messages, api_key, model, max_tokens, should_stop, stats,
                          effort, retry_on_empty, exclude_reasoning, timeout)
@@ -2795,7 +2844,7 @@ _s = _cc.run()
 assert _s["status"] == "ok", _s.get("error")
 _p = _cdir / "00_chat_context.md"
 assert _p.exists() and "Reranker có hơn dense không?" in _p.read_text(encoding="utf-8")
-assert "NGỮ CẢNH TỪ CUỘC TRÒ CHUYỆN" in _seen_mgr.get("msg", ""), \
+assert "CONTEXT FROM PREVIOUS CONVERSATION" in _seen_mgr.get("msg", ""), \
     _seen_mgr.get("msg", "")[: 200]
 assert "Reranker có hơn dense không?" in _seen_mgr.get("msg", "")
 _pool = json.loads((_cdir / "01b_pool.json").read_text(encoding="utf-8"))
@@ -2844,6 +2893,18 @@ assert row1 is not None and row2 is not None and row1 is not row2, \
 assert _hbox_cua(win.cbo_kind) is row1
 assert _hbox_cua(win.chk_deep) is row2
 assert _hbox_cua(win.spin_pow_cap) is row2
+assert _hbox_cua(win.chk_exp) is row2
+# checkbox "Experiments thật (sandbox)" — mặc định TẮT
+assert win.chk_exp.text() == "Experiments"
+assert not win.chk_exp.isChecked(), "mặc định TẮT: bài báo không cần sandbox"
+assert "sandbox" in win.chk_exp.toolTip().lower()
+# vùng kết quả 3 tab: Progress / Report / Results
+assert win.crew_tabs.count() == 3, win.crew_tabs.count()
+assert [win.crew_tabs.tabText(i) for i in range(3)] == ["Progress", "Report", "Artifacts"]
+assert hasattr(win, "lbl_sandbox")
+assert win.cbo_latex_tpl.count() == 4 and win.cbo_latex_tpl.currentData() == "plain"
+assert [win.cbo_latex_tpl.itemData(i) for i in range(4)] == \
+    ["plain", "neurips", "iclr", "icml"]
 assert not hasattr(win, "cbo_sandbox"), "đã bỏ cbo_sandbox"
 assert not hasattr(win, "chk_run"), "đã bỏ chk_run"
 ok("hàng tùy chọn tách 2 dòng khoa học, đã loại bỏ sandbox & chk_run")
@@ -2863,35 +2924,76 @@ ok("quota bar gọn trên header, chi tiết trong tooltip")
 
 # combo loại nhiệm vụ + checkbox reasoning (mặc định tắt) + thẻ chi tiết bước
 # 4 options: "Tổng quan" append cuối để index cũ không lệch
-assert win.cbo_kind.count() == 4 and win.cbo_kind.itemText(0) == "Bài báo khoa học"
-assert win.cbo_kind.itemText(1) == "Nghiên cứu"
-assert win.cbo_kind.itemText(2) == "Tổng quan nghiên cứu"
-assert win.cbo_kind.itemText(3) == "Dự báo tương lai"
+assert win.cbo_kind.count() == 4 and win.cbo_kind.itemText(0) == "Scientific Paper"
+assert win.cbo_kind.itemText(1) == "Research"
+assert win.cbo_kind.itemText(2) == "Literature Survey"
+assert win.cbo_kind.itemText(3) == "Future Forecast"
 assert not win.chk_reason.isChecked(), "mặc định tắt để đỡ tốn token"
 _n0 = win.crew_layout.count()
-win._on_crew_step(CR.Step(stage="bao-cao", title="Viết báo cáo", ok=True,
+win._on_crew_step(CR.Step(stage="bao-cao", title="Report Writing", ok=True,
                           model="m/x", reasoning="nghĩ...", output="trả lời..."))
 assert win.crew_layout.count() == _n0 + 1
 _card = win.crew_layout.itemAt(win.crew_layout.count() - 1).widget()
 _txt = " ".join(l.text() for l in _card.findChildren(QLabel))
-assert "nghĩ" in _txt and "trả lời" in _txt, _txt
+assert "thinking" in _txt and "answer" in _txt, _txt
 win._on_crew_step(CR.Step(stage="x", title="Bước thường", ok=True))
 assert win.crew_layout.count() == _n0 + 1, "step không reasoning thì không thêm thẻ"
 win._clear_layout(win.crew_layout)
 ok("combo loại nhiệm vụ + reasoning mặc định tắt + thẻ chi tiết bước")
 
-# xuất PDF: markdown tiếng Việt → file %PDF đọc được, không cần cài thêm
+# PDF export: markdown (English) -> readable %PDF, no extra deps
+#
+# 2026-10-17: hai thứ đã đổi ở đây.
+# 1) Markdown PHẢI thuần tiếng Anh. Trước đây câu "nặng hạ" nằm trong _pdf_md và
+#    test assert nó còn trong PDF — nhưng ensure_english_report() đã cấm tiếng Việt
+#    trong PDF, nên khi storage.get_api_key() bị monkeypatch thành 'k' (giả) và
+#    services.chat_complete cũng bị patch, hàm dịch gọi đúng hàm giả đó và render
+#    ra nội dung rác của test trước → test rơi vào lỗi 60 ký tự. Test này phải
+#    gọi đường render một cách tất định, không phụ thuộc patch của test khác.
+# 2) Thêm assert font serif (Times) để khóa lại diện mạo kiểu arXiv.
 _pdf = str(Path(tempfile.mkdtemp()) / "r.pdf")
-ui_main.report_to_pdf("# Báo cáo\n\nTiếng Việt có dấu: nặng hạ.\n\n- a\n- b\n", _pdf)
+_pdf_md = ("# Report\n\n"
+           "Speculative decoding reduces LLM inference latency.\n\n"
+           "## Findings\n"
+           "- acceptance rate matters\n"
+           "- draft model is the bottleneck\n")
+ui_main.report_to_pdf(_pdf_md, _pdf)
 _raw = Path(_pdf).read_bytes()
 assert _raw[:5] == b"%PDF-" and len(_raw) > 2000, len(_raw)
-ok("xuất PDF trực tiếp trong app (QPrinter, không cài thêm)")
+# Also assert the PDF actually contains readable text.  In Qt's offscreen QPA
+# (which the test runner uses) the font database starts empty, so without
+# _ensure_pdf_fonts every glyph renders as a filled rectangle and PyMuPDF
+# extracts zero text - exactly the "black box" bug the user reported.
+try:
+    import fitz as _fitz  # type: ignore
+    _doc = _fitz.open(_pdf)
+    _text = "".join(p.get_text() for p in _doc)
+    assert "Report" in _text, f"PDF text missing heading: {len(_text)} chars"
+    assert "Speculative decoding" in _text, f"PDF text missing body: {_text[:200]!r}"
+    assert "acceptance rate" in _text, f"PDF text missing bullet: {_text[:200]!r}"
+    # font nhúng phải là serif kiểu arXiv, không phải sans/mặc định
+    _fams = [f[3] for f in _doc[0].get_fonts()]
+    assert any("Times" in f or "Liberation" in f or "Serif" in f for f in _fams), _fams
+    _ok_pdf = "PDF export: readable serif text in offscreen QPA (font pre-load)"
+except ImportError:
+    _ok_pdf = "PDF export: header + size only (pymupdf not installed)"
+ok(_ok_pdf)
 
-# mục thử model ở Cài đặt: có ô nhập + nút gọi thử
+# Dấu tiếng Việt vẫn phải VẼ ĐƯỢC (font phủ đủ glyph). Kiểm tra thẳng lớp render,
+# cố ý KHÔNG đi qua ensure_english_report: ở đường PDF, tiếng Việt phải bị dịch
+# hết, nên không thể dùng PDF làm chỗ đo độ phủ glyph.
+_uiapp = QApplication.instance() or QApplication([])
+ui_main._ensure_pdf_fonts(_uiapp)
+_ui_serif = ui_main._pdf_serif_css()
+assert _ui_serif and _ui_serif != "serif", \
+    f"khong tim thay font serif nao de ve dau tieng Viet (css={_ui_serif!r})"
+ok(f"font serif cho PDF da san sang ({_ui_serif.split(',')[0]})")
+
+# mục thử model ở Settings: có ô nhập + nút gọi thử
 assert win.txt_probe.text() == "respan/span-01-lite:free", win.txt_probe.text()
 assert win.btn_probe.isEnabled()
 assert "request" in win.btn_probe.text()
-ok("Cài đặt có mục thử model nhanh (nhập id bất kỳ, gọi thử 1 request)")
+ok("Settings có mục thử model nhanh (nhập id bất kỳ, gọi thử 1 request)")
 
 # deep mode mặc định tắt (đỡ tốn request), bật thì nhớ
 assert win.chk_deep.isEnabled() and not win.chk_deep.isChecked()
@@ -3109,7 +3211,7 @@ _ccap.ask = _cap_ask
 _ccap.proposal = "spec"
 G.node_critic(_ccap, {"roadmap": {}, "synthesis": "syn"})
 assert len(_cap.get("critic") or []) >= 2, "plan critic + stage7 deu phai chay"
-assert all("không tự đưa ra mã" in s for s in _cap["critic"]), \
+assert all("must ABSOLUTELY NOT offer a replacement" in s for s in _cap["critic"]), \
     "critic khong duoc tu dien ma arXiv thay the tu tri nho"
 _cw = CR.Crew("Test writer guard", "k",
               out_dir=Path(tempfile.mkdtemp()) / "run-guard-w",
@@ -3121,18 +3223,18 @@ _cw.literature = "Rà soát [1]."
 
 def _cap_wask(role, stage, messages, want_tokens=3000, max_try=4):
     _cap.setdefault("writer_sys", []).append(str(messages[0].get("content", "")))
-    return "# T\n## Tóm tắt\nNội dung [1].\n\n## Tài liệu tham khảo\n[1] P."
+    return "# T\n## Abstract\nNội dung [1].\n\n## References\n[1] P."
 
 
 _cw.ask = _cap_wask
 _cw.stage8_report()
-assert any("thuật ngữ chuyên môn" in s for s in _cap.get("writer_sys") or []), \
+assert any("professional terms" in s for s in _cap.get("writer_sys") or []), \
     "writer phai co quy tac thuan ngon ngu"
 # P2: model viet dinh chu la thi cho nghi de revise doi model
 _cg = CR.Crew("Test glitch cooldown", "k",
               out_dir=Path(tempfile.mkdtemp()) / "run-guard-g")
 _cg.cjk_found = True
-_cg.steps.append(CR.Step(stage="bao-cao", title="Viết báo cáo", ok=True, model="m/A"))
+_cg.steps.append(CR.Step(stage="bao-cao", title="Report Writing", ok=True, model="m/A"))
 B.BUDGET = new_budget(day_cap=1000)
 assert G._cooldown_glitch_model(_cg) is True
 assert "m/A" in B.BUDGET._cooldown, "model glitch phai bi khoa tam"
@@ -3140,7 +3242,7 @@ _cg2 = CR.Crew("Test no glitch", "k", out_dir=Path(tempfile.mkdtemp()) / "run-gu
 assert G._cooldown_glitch_model(_cg2) is False
 # P5: canh bao theo paper manh, khong theo ty le giu/pool
 _w = CR.assess_depth([{"score": 4}, {"score": 4}], 8)
-assert _w and _w.startswith("Cơ sở tài liệu mỏng"), _w
+assert _w and _w.startswith("Thin evidence base"), _w
 assert CR.assess_depth([{"score": 4}] * 5, 8) is None
 assert CR.assess_depth([{"score": 2}] * 8, 8) is not None, \
     "8 paper diem 2 van la mong du ty le cao"
@@ -3196,20 +3298,20 @@ def _t6_complete(messages, api_key, model, max_tokens=3000, should_stop=None,
     if stats is not None:
         stats["usage"] = {"prompt": 100, "total": 50}
         stats["finish"] = "stop"
-    if "trích xuất metadata" in blob:
+    if "extract metadata" in blob:
         idxs = sorted({int(m) for m in _re6.findall(r'"idx":\s*(\d+)', last)})
         return '{"papers": [%s]}' % ", ".join(
             '{"idx": %d, "type": "%s", "contribution": "nghien cuu reranker", '
             '"methods": ["BEIR"], "key_claims": ["reranker hon dense"], '
             '"limitations": []}' % (i, "survey" if i % 3 == 0 else "empirical")
             for i in idxs)
-    if "đối chiếu" in blob:
+    if "cross-check" in blob:
         return ('{"consensus": ["reranker hon dense"], '
                 '"controversial": [], "single_source": []}')
-    if "đọc sâu 1 paper" in blob:
+    if "deep-read 1 research paper" in blob:
         return ('{"claims": [{"text": "reranker hon dense", "confidence": 0.8}], '
                 '"methods": [], "results": [], "limitations": []}')
-    if "giữ tối đa" in last.lower():
+    if "keep at most" in last.lower():
         idxs = sorted({int(m) for m in _re6.findall(r'"idx":\s*(\d+)', last)})
         return '{"scored": [%s]}' % ", ".join(
             '{"idx": %d, "score": 4, "why": "sat", "claim": "tot", '
@@ -3273,7 +3375,7 @@ _dirty = ("# Ket qua\n\n"
           "Mô hình tăng 15% hiệu năng.\n"
           "Mô hình tăng 15.0% hiệu năng.\n"
           "Muc 5 ug, sau do 5 μg.\n"
-          "AI thay cho trí tuệ nhân tạo.\n")
+          "AI is used instead of artificial intelligence.\n")
 _p = QC.scan_numbers(_dirty)
 _kinds = {f["kind"] for f in _p}
 assert "precision" in _kinds, _p
@@ -3286,7 +3388,7 @@ assert all(f["col"] >= 1 for f in _p), _p
 _clean = ("# Ket qua\n\n"
           "Mô hình tăng 15% hiệu năng.\n"
           "Dung lượng 5 μg.\n"
-          "AI đạt điểm cao.\n")
+          "AI achieves a high score.\n")
 assert QC.scan_numbers(_clean) == [], QC.scan_numbers(_clean)
 
 # số trong bảng nhiều chữ số là chủ đích → không báo precision
@@ -3295,7 +3397,7 @@ assert QC.scan_numbers(_table) == [], QC.scan_numbers(_table)
 
 # jargon miễn cảnh báo cho cả 3 loại: miễn cách viết thay thế thì khái niệm đó
 # coi như đã thống nhất
-assert QC.scan_numbers(_dirty, jargon={"15.0%", "ug", "trí tuệ nhân tạo"}) == []
+assert QC.scan_numbers(_dirty, jargon={"15.0%", "ug", "artificial intelligence"}) == []
 
 # claim drift: cùng một claim, hai cách viết
 _drift = ("Ket luan: mo hinh nay co hieu qua cao.\n\n"
@@ -3330,25 +3432,25 @@ assert _dd[0]["line"] == 5, ("claim_drift phải trỏ về dòng THẬT của c
                             % _dd[0]["line"])
 
 # (2) "mô hình ngôn ngữ lớn (LLM)" là convention viết tắt lần đầu → KHÔNG báo.
-_def = ("# T\n\nViệc phát triển của mô hình ngôn ngữ lớn (LLM) đã thay đổi cách "
-        "tiếp cận với bài toán này theo hướng hoàn toàn khác so với trước đây.\n")
+_def = ("# T\n\nThe development of large language model (LLM) has changed the "
+        "approach to this problem in a completely different way than before.\n")
 assert QC.scan_numbers(_def) == [], QC.scan_numbers(_def)
 # nhưng nếu cả tên đầy đủ lẫn viết tắt đều dùng RỜI rạc (không phải định nghĩa)
 # thì vẫn phải báo
-_loose = ("# T\n\nMô hình ngôn ngữ lớn đạt kết quả tốt, và LLM cũng vậy, cả hai "
-          "đều cần cải thiện thêm rất nhiều việc nữa để đạt chất lượng cao.\n")
+_loose = ("# T\n\nLarge language model achieves good results, and LLM too, both "
+          "need much more improvement work to reach high quality.\n")
 assert any(f["kind"] == "terminology" for f in QC.scan_numbers(_loose)), "bo loi loose"
 
 # (3) danh mục tham khảo là danh sách TIÊU ĐỀ, không phải văn xuôi — hai paper
 # cùng venue có tiêu đề gần trùng rất dễ. Không được báo.
 _refs = ("# T\n\nKet luan rat ro rang va day du ve phuong phap deu la quan trong.\n\n"
-         "## Tài liệu tham khảo\n\n"
+         "## References\n\n"
          "[1] Measuring the practice of shared decision making in clinical teams.\n"
          "[2] Measuring the practice of shared decision making in surgical teams.\n")
 assert QC.scan_claim_drift(_refs) == [], QC.scan_claim_drift(_refs)
 # ...nhưng phần thân TRƯỚC mục tham khảo vẫn phải bắt (body_only không cắt quá)
 _body_then_refs = (_dl_text +
-                   "## Tài liệu tham khảo\n\n[1] Một tài liệu tham khảo khá dài và "
+                   "## References\n\n[1] Một tài liệu tham khảo khá dài và "
                    "chi tiết về chủ đề này được trích dẫn ở đây.\n")
 assert QC.scan_claim_drift(_body_then_refs), "bo loi o phan than truoc muc tham khao"
 
@@ -3363,10 +3465,10 @@ _b = QC.scan_text(_bad)
 _kf = {f["kind"] for f in _b}
 assert "formatting" in _kf, _kf
 _msgs = " | ".join(f["message"] for f in _b)
-assert "nhảy bậc" in _msgs, _msgs       # h1 -> h3 la nhay bac
+assert "Heading level skip" in _msgs, _msgs       # h1 -> h3 la nhay bac
 assert "$" in _msgs, _msgs                 # cong thuc khong dong
-assert "không tồn tại" in _msgs, _msgs     # anh tro file khong ton tai
-assert "Bảng lệch số cột" in _msgs, _msgs  # bang lech so cot
+assert "missing file" in _msgs, _msgs     # anh tro file khong ton tai
+assert "Table column mismatch" in _msgs, _msgs  # bang lech so cot
 
 # spelling: lỗi THẬT có dấu. Test trong plan viết "khoa hoc ky thuat" — không
 # dấu hết, mà bảng chính tả chỉ so được dấu; test đó bắt bộ quét làm điều
@@ -3385,7 +3487,7 @@ assert QC.scan_citation("Ket luan tot [1] va [2].", _papers) == []
 
 assert set(QC.KINDS) == {"terminology", "unit", "precision", "claim_drift",
                          "citation", "spelling", "formatting", "ref_mismatch"}
-_m = QC.scan("Kết luận [9] cho hiệu sất cao.", _papers)
+_m = QC.scan("Conclusion [9] cho hiệu sất cao.", _papers)
 assert {f["kind"] for f in _m} >= {"spelling", "citation"}, _m
 assert QC.severity_weight([{"severity": "high"}, {"severity": "low"}]) == 1
 
@@ -3400,21 +3502,41 @@ assert B.FREE_MODELS[_nm].max_out == 65_536, B.FREE_MODELS[_nm].max_out
 assert B.FREE_MODELS[_nm].context == 1_000_000, B.FREE_MODELS[_nm].context
 
 # đăng ký tay phải MIỄN block list (budget.py kiem tra FREE_MODELS TRƯỚC block)
-assert "nvidia/nemotron-3" in B.BLOCKED_MODEL_PREFIXES, "van phai chan auto-discovery"
+# 2026-10-17: prefix đổi "nvidia/nemotron-3-" (có dấu gạch) thay vì
+# "nvidia/nemotron-3" — bản cũ chặn luôn nemotron-3.5-super-vl mà người dùng
+# vừa thêm. Dấu gạch vẫn chặn nano/super, và vẫn cho qua 3.5.
+assert any(p.startswith("nvidia/nemotron-3") for p in B.BLOCKED_MODEL_PREFIXES), \
+    B.BLOCKED_MODEL_PREFIXES
 _found = B.discover_free_models(fetcher=lambda: {"data": [
     {"id": _nm, "name": "N", "context_length": 1_000_000, "pricing": {"prompt": "0", "completion": "0"}},
     {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "name": "N2",
      "context_length": 256000, "pricing": {"prompt": "0", "completion": "0"}},
+    # biến thể người dùng CHỌN thì phải tìm lại được (đã có sẵn trong catalog
+    # nên bị bỏ qua, nhưng prefix không được chặn nó)
+    {"id": "nvidia/nemotron-3.9-brand-new:free", "name": "N3",
+     "context_length": 256000, "pricing": {"prompt": "0", "completion": "0"}},
 ]})
 assert _nm not in _found, "nemotron ultra da dang ky tay -> khong phai tim lai"
-assert not any(k.startswith("nvidia/nemotron-3") for k in _found), \
-    "cau hinh fetch da o trong block nen khong thay gi: %s" % sorted(_found)
+assert "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" not in _found, \
+    "nemotron nano van phai bi chan"
+# gemma-4 đã gỡ: auto-discovery cũng không được trả lại nó
+_found2 = B.discover_free_models(fetcher=lambda: {"data": [
+    {"id": "google/gemma-4-31b-it:free", "name": "G", "context_length": 262144,
+     "pricing": {"prompt": "0", "completion": "0"}},
+    {"id": "google/gemma-4-26b-a4b-it:free", "name": "G2", "context_length": 262144,
+     "pricing": {"prompt": "0", "completion": "0"}},
+]})
+assert not _found2, f"gemma-4 da bi xoa, khong duoc tim lai: {list(_found2)}"
+# Chỉ dòng nemotron-3-<suffix> (nano/super cũ) bị chặn; các bản "nemotron-3.<số>"
+# như 3.5-super-vl mà người dùng chọn thì KHÔNG chặn.
+assert not any(k.startswith("nvidia/nemotron-3-") for k in _found), \
+    "dong nemotron-3- cu phai bi chan: %s" % sorted(_found)
 
 # nemotron phai co mat o vai tro viet/phan bien (context 1M doc duoc bao cao dai)
 for _r in ("writer", "reviewer", "synthesizer"):
     assert _nm in B.ROLE_MODELS[_r], "%s chua co nemotron" % _r
     assert len(B.ROLE_MODELS[_r]) >= 2, _r
-# Chỉ nemotron phải free. Lưu ý: các vai trò này VẪN còn ling-3.1-flash —
+# Chỉ nemotron phải free. Save ý: các vai trò này VẪN còn ling-3.1-flash —
 # model TRẢ PHÍ (budget.py ghi: id thiếu :free nên đi cổng trả phí, key đã nâng
 # limit $0.5). App không thật sự "chỉ dùng model free" như nguyên tắc ghi.
 assert _nm.endswith(":free"), _nm
@@ -3470,4 +3592,591 @@ assert not hasattr(_sys, "_MEIPASS") or _cfg.storage_dir() != Path(_sys._MEIPASS
 
 assert len(_cfg.stamp()) == 15 and _cfg.stamp()[8] == "-", _cfg.stamp()
 
+# ================= 12e. ĐỔI TÊN APP + CHỈ DÙNG MODEL FREE =================
+print("[12e] ten app + chi model free")
+
+# 2026-10-17: đổi tên NewsReports -> AI Labs. data_dir() phải tự nhận lại
+# thư mục cũ, nếu không quota counter + lịch sử chat của user biến mất.
+assert _cfg.APP_NAME == "AILabs", _cfg.APP_NAME
+assert "NewsReports" in _cfg.LEGACY_APP_NAMES, _cfg.LEGACY_APP_NAMES
+_dd = _cfg.data_dir()
+assert _dd.name == "AILabs", _dd
+
+# Combo model của trang AI KHÔNG được chứa model trả phí. Trước đây có
+# "meta-llama/llama-3.3-70b-instruct" (KHÔNG có hậu tố :free) → chat có thể
+# tốn tiền thật mà người dùng tưởng đang chạy miễn phí.
+for _m in _cfg.COMMON_MODELS:
+    assert _m.endswith(":free"), f"{_m} khong phai model free"
+    assert _m in B.FREE_MODELS, f"{_m} khong nam trong catalog free"
+assert not [m for m in _cfg.COMMON_MODELS if "gemma" in m], _cfg.COMMON_MODELS
+ok(f"COMMON_MODELS {len(_cfg.COMMON_MODELS)} model, tat ca deu la :free trong catalog")
+
+# Tên hiển thị của app
+import core.ui_main as _UIm  # noqa: E402
+_win_consts = " ".join(str(c) for c in _UIm.MainWindow.__init__.__code__.co_consts)
+assert "AI Labs" in _win_consts, f"thieu ten AI Labs trong cua so: {_win_consts[:120]!r}"
+assert "NewsReports" not in _win_consts, "ten cu con sot trong cua so"
+
+
+# ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================
+print("[13] QC & polish + latex export")
+from core import crew_polish as CP  # noqa: E402
+
+_pp = [{"id": "a", "title": "Deep learning for X", "authors": ["Jane Roe"],
+        "published": "2023-05-02", "venue": "Nature", "doi": "10.1/abc", "citations": 3},
+       {"id": "b", "title": "No DOI", "authors": ["B"], "published": "2020-01-01",
+        "venue": "ICML", "citations": 0}]
+_bib = CP.to_bibtex(_pp, [1])
+assert "@article" in _bib and "10.1/abc" in _bib and "No DOI" not in _bib, _bib
+_ris = CP.to_ris(_pp, [1])
+assert "TY" in _ris and "ER" in _ris and "10.1/abc" in _ris, _ris
+# BibTeX escapes braces/percent/dollar
+_br = CP.to_bibtex([{"title": "T {x} 100% $y$", "authors": ["Nguyen Van A"],
+                     "published": "2020-01-01"}], [1])
+assert r"\{" in _br and r"\}" in _br and r"\%" in _br and r"\$" in _br, _br
+# LaTeX export: sections + cite keys
+_tex = CP.to_latex("# T\n\n## 1. Introduction\nText [1].\n", _pp, [1])
+assert "\\documentclass" in _tex and "\\cite{" in _tex and "\\begin{document}" in _tex, _tex[:200]
+# build_blocks merges neighbours, keeps far ones apart
+_ln = "\n".join(f"line {i}" for i in range(1, 21))
+_b = CP.build_blocks(_ln, [{"line": 5}, {"line": 6}, {"line": 7}])
+assert len(_b) == 1 and _b[0][0] == 2 and _b[0][1] == 10, _b
+_b2 = CP.build_blocks(_ln, [{"line": 3}, {"line": 18}])
+assert len(_b2) == 2, _b2
+# malformed polish reply -> None (caller keeps previous version)
+class _BadCrew:
+    def ask(self, *a, **k):
+        return "no markers here"
+assert CP.polish(_BadCrew(), "a\nb\nc",
+                 [{"line": 2, "kind": "unit", "message": "m"}]) is None
+# review: broken JSON -> Revise + keep previous findings
+_rv = CP.review(_BadCrew(), "report", [{"line": 1, "kind": "unit", "message": "m"}])
+assert _rv["verdict"] == "Revise" and _rv["remaining"], _rv
+# run_polish: missing report -> error BEFORE any request
+_d0 = tempfile.mkdtemp()
+_r0 = CP.run_polish("q", "k", Path(_d0))
+assert _r0["status"] == "error" and _r0["stop_reason"] == "missing_08_report", _r0
+# clean report -> 0 requests, exports produced, original untouched
+_d1 = tempfile.mkdtemp()
+Path(_d1, "08_report.md").write_text("# T\n\nShort conclusion.\n", encoding="utf-8")
+_calls = []
+class _CleanCrew:
+    def ask(self, *a, **k):
+        _calls.append(a)
+        return "@@@BLOCK 1\nx\n@@@END 1"
+    def _log(self, *a, **k):
+        pass
+    def harden_report(self, report, results, papers, question="", task_kind="research"):
+        return report, []
+    def _write(self, n, t):
+        Path(_d1, n).write_text(t, encoding="utf-8")
+        return Path(_d1, n)
+_cc = _CleanCrew()
+_cc.papers = []
+_cc.report = ""
+_cc.results = {}
+_r1 = CP.run_polish("q", "k", Path(_d1), crew=_cc)
+assert _r1["status"] == "ok" and _r1["clean"] is True, _r1
+assert _calls == [], f"clean report must cost 0 requests, got {len(_calls)}"
+assert Path(_d1, "08_qc.json").exists() and Path(_d1, "09_bibliography.bib").exists()
+assert Path(_d1, "08_report.md").read_text(encoding="utf-8") == "# T\n\nShort conclusion.\n", \
+    "must never overwrite the original report"
+# budget roles exist with >=2 free models
+for _r in ("polish", "polish_reviewer"):
+    assert _r in B.ROLE_MODELS and len(B.ROLE_MODELS[_r]) >= 2, _r
+    assert all(m.endswith(":free") for m in B.ROLE_MODELS[_r]), B.ROLE_MODELS[_r]
+    assert B.ROLE_MODELS[_r][0] == "dots-studio/dots-3-note-preview:free", _r
+ok("QC & polish: BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten")
+
+
+# ================= 14. HITL GATES =================
+print("[14] HITL gates")
+services.chat_complete = fake_complete
+services.fetch_arxiv = lambda *a, **k: FAKE_PAPERS
+services.fetch_semantic_scholar_hot = lambda *a, **k: FAKE_PAPERS[::-1]
+services.fetch_openalex_hot = lambda *a, **k: []
+services.fetch_hf_search = lambda *a, **k: []
+services.fetch_crossref = lambda *a, **k: []
+services.fetch_pubmed = lambda *a, **k: []
+services.fetch_europepmc = lambda *a, **k: []
+services.fetch_doaj = lambda *a, **k: []
+B.BUDGET = new_budget(day_cap=1000)
+
+_gseen = []
+_gpayloads = []
+
+
+def _gate_ok(stage, payload):
+    _gseen.append(stage)
+    _gpayloads.append((stage, payload))
+    return True
+
+
+_gdir = Path(tempfile.mkdtemp()) / "run-gates"
+_cg = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=_gdir,
+              allow_run=False, timeout_s=30, max_papers=4, gate=_gate_ok)
+_sg = _cg.run()
+assert _sg["status"] == "ok", _sg.get("error")
+assert _gseen == ["literature", "plan", "quality"], _gseen
+_lit = dict(_gpayloads)["literature"]
+assert _lit["title"] and _lit["summary"], _lit
+assert isinstance(_lit["items"], list) and _lit["items"], _lit
+assert "calls" in (_lit.get("cost_so_far") or {}), _lit
+_plan = dict(_gpayloads)["plan"]
+assert any("critic:" in x for x in _plan["items"]), _plan
+assert not any(x.startswith("critic: ? (0/100)") for x in _plan["items"]), \
+    f"plan gate must use plan_verdict/plan_total: {_plan['items']}"
+ok("gates fire in order: literature -> plan -> quality, payloads complete")
+
+# reject at the first gate -> status rejected, writer never runs
+_gseen2 = []
+
+
+def _gate_no(stage, payload):
+    _gseen2.append(stage)
+    return stage != "literature"
+
+
+_gdir2 = Path(tempfile.mkdtemp()) / "run-gates-reject"
+_cg2 = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=_gdir2,
+               allow_run=False, timeout_s=30, max_papers=4, gate=_gate_no)
+_sg2 = _cg2.run()
+assert _sg2["status"] == "rejected", _sg2
+assert _gseen2 == ["literature"], _gseen2
+assert not (_gdir2 / "08_report.md").exists(), "reject must stop before the writer"
+assert (_gdir2 / "01_papers.json").exists(), "artifacts produced before the gate must stay"
+ok("reject at gate -> status rejected, artifacts kept, no report")
+
+# no gate callback -> old behavior (auto-approve, no gate steps)
+_gdir3 = Path(tempfile.mkdtemp()) / "run-nogate"
+_cg3 = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=_gdir3,
+               allow_run=False, timeout_s=30, max_papers=4)
+_sg3 = _cg3.run()
+assert _sg3["status"] == "ok", _sg3.get("error")
+assert not [x for x in _cg3.steps if x.stage == "gate"], "no gate without callback"
+
+# UI: checkbox + panel + decide
+assert hasattr(win, "chk_gate") and not win.chk_gate.isChecked(), "gates default OFF"
+assert not win.gate_panel.isVisible()
+win._on_gate({"stage": "literature", "title": "Literature screening",
+              "summary": "8 papers kept", "items": ["[1] X"],
+              "cost_so_far": {"calls": 3, "tokens": 1200}})
+assert win.gate_panel.isVisible()
+assert "Literature screening" in win.lbl_gate_title.text()
+assert "8 papers kept" in win.lbl_gate_body.text()
+win._gate_decide(True)
+assert not win.gate_panel.isVisible()
+ok("Labs UI: gate checkbox + approval panel (approve hides it)")
+
+
+# ================= 15. SELF-HEALING EXPERIMENTS =================
+print("[15] self-healing experiments")
+from core import crew_repair as RP  # noqa: E402
+from core import sandbox as SB2  # noqa: E402
+
+assert RP.missing_module("ModuleNotFoundError: No module named 'pandas'") == "pandas"
+assert RP.missing_module("ERROR: No module named 'torch'") == "torch"
+assert RP.failure_kind({"ok": True}) == "ok"
+assert RP.failure_kind({"ok": False, "backend": "blocked",
+                        "blocked": ["os.system"]}) == "blocked"
+assert RP.failure_kind({"ok": False, "timed_out": True, "stdout": ""}) == "timeout"
+assert RP.failure_kind({"ok": False, "stdout": "ERROR: No module named 'torch'"})     == "missing_module"
+assert RP.failure_kind({"ok": False, "stdout": "NameError: x"}) == "error"
+
+_runs = {"n": 0}
+
+
+def _fake_run(code, workdir=None, timeout_s=120, **kw):
+    _runs["n"] += 1
+    if _runs["n"] == 1:
+        return SB2.SandboxResult(ok=False, backend="subprocess", exit=1, seconds=0.1,
+                                 stdout="NameError: ACC_UNDEFINED", note="")
+    return SB2.SandboxResult(ok=True, backend="subprocess", exit=0, seconds=0.1,
+                             stdout="ACC: 0.81\nDONE: ok", note="")
+
+
+class _RC:
+    question = "q"
+
+    def __init__(self):
+        self.written = {}
+
+    def ask(self, role, stage, messages, want_tokens=0):
+        return "```python\nprint('ACC: 0.81')\nprint('DONE: ok')\n```"
+
+    def _write(self, n, t):
+        self.written[n] = t
+
+    def _log(self, *a, **k):
+        pass
+
+    def _check_stop(self):
+        pass
+
+
+_real_sbrun = SB2.run
+SB2.run = _fake_run
+try:
+    _rc = _RC()
+    _code2, _res2, _hist2 = RP.run_with_repair(
+        _rc, "print(ACC_UNDEFINED)", Path(tempfile.mkdtemp()), 10)
+    assert _res2["ok"] and len(_hist2) == 2, _hist2
+    assert "ACC: 0.81" in _code2
+    assert "04b_fix_1.py" in _rc.written, _rc.written.keys()
+finally:
+    SB2.run = _real_sbrun
+ok("repair: one fixable failure -> patched + rerun (2 attempts)")
+
+# missing package -> stop immediately, no LLM repair request
+_repair_calls = {"n": 0}
+
+
+def _fake_missing(*a, **k):
+    return SB2.SandboxResult(ok=False, backend="subprocess", exit=1, seconds=0.1,
+                             stdout="ModuleNotFoundError: No module named 'torch'", note="")
+
+
+class _RC2(_RC):
+    def ask(self, *a, **k):
+        _repair_calls["n"] += 1
+        return "```python\nprint(1)\n```"
+
+
+SB2.run = _fake_missing
+try:
+    _code3, _res3, _hist3 = RP.run_with_repair(
+        _RC2(), "import torch", Path(tempfile.mkdtemp()), 10)
+    assert not _res3["ok"] and len(_hist3) == 1, _hist3
+    assert _repair_calls["n"] == 0, "missing package must not trigger an LLM repair"
+finally:
+    SB2.run = _real_sbrun
+ok("missing package -> stop immediately (no network in the sandbox)")
+
+# stage5 integration: repaired code is saved + results carry attempts
+_runs["n"] = 0
+SB2.run = _fake_run
+try:
+    _rdir = Path(tempfile.mkdtemp()) / "run-repair"
+    _cr = CR.Crew("Repair integration", "k", out_dir=_rdir, allow_run=True,
+                  run_experiments=True, timeout_s=10)
+    _cr.code = "print(ACC_UNDEFINED)"
+    _cr.ask = lambda *a, **k: "```python\nprint('ACC: 0.81')\nprint('DONE: ok')\n```"
+    _rr = _cr.stage5_run()
+    assert _rr["ran"] is True and _rr["attempts"] == 2 and _rr["repaired"] is True, _rr
+    assert _rr["metrics"].get("ACC") == 0.81, _rr["metrics"]
+    assert (_rdir / "04b_fixed.md").exists(), "repaired code must be saved"
+    assert "ACC: 0.81" in (_rdir / "04_experiment.py").read_text(encoding="utf-8")
+finally:
+    SB2.run = _real_sbrun
+ok("stage5: repair loop wired in — fixed code saved, metrics from the successful run")
+
+
+# ================= 16. STATISTICAL ANALYSIS =================
+print("[16] statistical analysis")
+from core import crew_stats as ST  # noqa: E402
+import importlib.util as _ilu  # noqa: E402
+
+assert ST.normalize_metric(0.5) == {"mean": 0.5, "std": 0.0, "n": 1}
+_l = ST.normalize_metric([1.0, 2.0, 3.0])
+assert _l["mean"] == 2.0 and _l["std"] > 0.9 and _l["n"] == 3, _l
+assert ST.normalize_metric({"mean": 0.8, "std": 0.02, "n": 5}) == \
+    {"mean": 0.8, "std": 0.02, "n": 5}
+assert ST.normalize_metric("0.812")["mean"] == 0.812
+assert ST.normalize_metric("abc") is None
+
+_m = ST.parse_metrics({"metrics": {"ACC": 0.81,
+                                   "nDCG": {"mean": 0.7, "std": 0.02, "n": 5},
+                                   "ERROR": "boom"}})
+assert set(_m) == {"ACC", "nDCG"}, _m
+_lo, _hi = ST.ci95(0.8, 0.02, 5)
+assert abs(_lo - (0.8 - 1.96 * 0.02 / (5 ** 0.5))) < 1e-9 and _hi > _lo
+_rows = ST.summarize(_m)
+assert any(r["name"] == "ACC" and r["n"] == 1 for r in _rows), _rows
+_tbl = ST.to_markdown_table(_rows)
+assert "95% CI" in _tbl and "| `ACC` |" in _tbl, _tbl
+
+_sd = Path(tempfile.mkdtemp())
+_b = ST.build({"metrics": {"ACC": [0.80, 0.81, 0.82], "F1": [0.70, 0.72]}}, _sd)
+assert _b["rows"] and _b["table"], _b
+assert (_sd / "05b_stats.md").exists()
+if _ilu.find_spec("matplotlib"):
+    assert _b["chart"] and Path(_b["chart"]).exists(), "matplotlib should draw stats.png"
+
+_bad = ST.unverified_numbers("ACC reached 0.81 but a fake 99.9% jump appears.",
+                             _b["rows"])
+assert "99.9" in _bad and "0.81" not in _bad, _bad
+
+_hrep, _hwarn = CR.harden_report(
+    "## 5. Results\nFake 99.9% claim.\n\n## References\n[1] X\n",
+    {"ran": True, "exit": 0, "metrics": {"ACC": [0.80, 0.81, 0.82]},
+     "stats": {"rows": _b["rows"], "chart": "stats.png"}}, [])
+assert "95% CI" in _hrep and "stats.png" in _hrep, _hrep
+assert "99.9" in _hrep and "unverified" in _hrep.lower(), _hrep
+ok("stats: shapes, CI, table, chart, unverified-number guard, harden table")
+
+
+# ================= 17. CITATION AUDIT (4 LAYERS) =================
+print("[17] citation audit (4 layers)")
+from core import crew_citations as CIT  # noqa: E402
+from core import services as SV2  # noqa: E402
+
+assert CIT.title_similarity("Deep Learning for X", "deep learning for x") == 1.0
+assert CIT.title_similarity("Alpha", "Beta") < 0.5
+
+# layer 1: arXiv id
+_p1 = {"title": "Scaling Laws for Neural Language Models", "arxiv_id": "2001.08361",
+       "source": "arXiv", "url": "https://arxiv.org/abs/2001.08361"}
+_old_arx = SV2.arxiv_lookup
+SV2.arxiv_lookup = lambda aid: {"id": aid,
+                                "title": "Scaling Laws for Neural Language Models"}
+try:
+    _r1 = CIT.verify_paper(_p1)
+    assert _r1["status"] == "verified" and _r1["layer"] == "arxiv", _r1
+finally:
+    SV2.arxiv_lookup = _old_arx
+
+# layer 2: DOI via Crossref
+_p2 = {"title": "Attention Is All You Need", "doi": "10.1/abc", "source": "Crossref"}
+_old_cr = SV2.crossref_lookup
+SV2.crossref_lookup = lambda doi: {"doi": doi, "title": "Attention Is All You Need",
+                                   "year": "2017", "authors": ["Vaswani"]}
+try:
+    _r2 = CIT.verify_paper(_p2)
+    assert _r2["status"] == "verified" and _r2["layer"] == "doi", _r2
+finally:
+    SV2.crossref_lookup = _old_cr
+
+# layer 3: title via Semantic Scholar
+_p3 = {"title": "Retrieval Augmented Generation for Knowledge Intensive Tasks",
+       "source": "OpenAlex"}
+_old_s2 = SV2.s2_title_lookup
+SV2.s2_title_lookup = lambda t: {"title": t, "year": "2021", "authors": []}
+try:
+    _r3 = CIT.verify_paper(_p3)
+    assert _r3["status"] == "verified" and _r3["layer"] == "title", _r3
+finally:
+    SV2.s2_title_lookup = _old_s2
+
+# layer 4: trusted source URL; then unverified
+_p4 = {"title": "A Paper With No Identifiers At All", "source": "arXiv",
+       "url": "https://arxiv.org/abs/2401.00001"}
+SV2.arxiv_lookup = lambda aid: None
+SV2.s2_title_lookup = lambda t: None
+try:
+    _r4 = CIT.verify_paper(_p4)
+    assert _r4["status"] == "verified" and _r4["layer"] == "source", _r4
+    _p5 = {"title": "Ghost Paper From Nowhere", "source": "Unknown", "url": ""}
+    _r5 = CIT.verify_paper(_p5)
+    assert _r5["status"] == "unverified", _r5
+finally:
+    SV2.arxiv_lookup = _old_arx
+    SV2.s2_title_lookup = _old_s2
+
+# strip unverified + uncited references, keep cited ones
+_audit = {"unverified": [{"index": 2, "title": "B"}, {"index": 3, "title": "C"}],
+          "cited_unverified": [3]}
+_rep = "## 5. Results\nUses [3].\n\n## References\n[1] A\n[2] B\n[3] C\n"
+_new, _removed = CIT.strip_unverified(_rep, _audit)
+assert _removed == [2], _removed
+assert "[2] B" not in _new and "[3] C" in _new and "[1] A" in _new, _new
+
+# run_polish writes the audit files + a finding for an unverifiable paper
+_d = tempfile.mkdtemp()
+Path(_d, "08_report.md").write_text("# T\n\nShort conclusion.\n", encoding="utf-8")
+Path(_d, "01_papers.json").write_text(json.dumps([
+    {"title": "Ghost Paper From Nowhere", "source": "Unknown", "url": ""}]), encoding="utf-8")
+SV2.s2_title_lookup = lambda t: None
+try:
+    class _AC:
+        def ask(self, *a, **k):
+            return "@@@BLOCK 1\nx\n@@@END 1"
+        def _log(self, *a, **k):
+            pass
+        def harden_report(self, report, results, papers, question="", task_kind="research"):
+            return report, []
+        def _write(self, n, t):
+            Path(_d, n).write_text(t, encoding="utf-8")
+            return Path(_d, n)
+    _ac = _AC()
+    _ac.papers = []
+    _ac.report = ""
+    _ac.results = {}
+    _ar = CP.run_polish("q", "k", Path(_d), crew=_ac)
+    assert _ar["status"] == "ok" and _ar["audit"]["checked"] == 1, _ar
+    assert Path(_d, "08_citation_audit.md").exists()
+    assert Path(_d, "08_citation_audit.json").exists()
+    assert "Ghost Paper" in Path(_d, "08_citation_audit.md").read_text(encoding="utf-8")
+finally:
+    SV2.s2_title_lookup = _old_s2
+ok("citation audit: arXiv/DOI/title/source layers, strip uncited, audit files")
+
+
+# ================= 18. TEMPLATES + WORD COUNT + ANTI-SLOP =================
+print("[18] templates + word count + anti-slop")
+from core import crew_polish as CP2  # noqa: E402
+
+_tpl_p = [{"title": "X", "authors": ["A"], "published": "2024-01-01"}]
+_tn = CP2.to_latex("# T\n\n## 1. Introduction\nText [1].\n", _tpl_p, [1],
+                   template="neurips")
+_ti = CP2.to_latex("# T\n\n## 1. Introduction\nText [1].\n", _tpl_p, [1],
+                   template="iclr")
+_tp = CP2.to_latex("# T\n\n## 1. Introduction\nText [1].\n", _tpl_p, [1])
+assert "NeurIPS 2025" in _tn and "ICLR 2026" in _ti, (_tn[:80], _ti[:80])
+assert "\\documentclass" in _tp and "\\begin{document}" in _tp
+assert "\\cite{" in _tn, _tn[:300]
+# unknown template falls back to plain
+assert "Plain article" in CP2.to_latex("# T\n", [], [], template="nope")
+
+# word count strips code fences and markdown markers
+assert CP2.word_count("# Title\n\nHello world, this is prose.") == 6
+assert CP2.word_count("```python\nprint(1)\n```\n\nTwo words") == 2
+
+# anti-slop: repeated boilerplate + near-duplicate sentences
+_slop = CP2.anti_slop(
+    "In this paper, we propose a new method for retrieval. "
+    "In this paper, we propose a new method for ranking. "
+    "The results show a clear improvement over the baseline system.")
+assert any("in this paper, we" in w for w in _slop), _slop
+assert not CP2.anti_slop("Short text."), "clean text must not trigger"
+
+# run_polish: word count + template recorded, slop warning written
+_d = tempfile.mkdtemp()
+Path(_d, "08_report.md").write_text(
+    "# T\n\n## 1. Introduction\n" + ("word " * 60) + " [1].\n", encoding="utf-8")
+Path(_d, "01_papers.json").write_text(json.dumps([
+    {"title": "P", "authors": ["A"], "published": "2024-01-01",
+     "url": "https://arxiv.org/abs/2401.00001", "source": "arXiv"}]), encoding="utf-8")
+
+
+class _WC:
+    def ask(self, *a, **k):
+        return "@@@BLOCK 1\nx\n@@@END 1"
+    def _log(self, *a, **k):
+        pass
+    def harden_report(self, report, results, papers, question="", task_kind="research"):
+        return report, []
+    def _write(self, n, t):
+        Path(_d, n).write_text(t, encoding="utf-8")
+        return Path(_d, n)
+
+
+SV2.arxiv_lookup = lambda aid: {"id": aid, "title": "P"}
+try:
+    _wc = _WC()
+    _wc.papers = []
+    _wc.report = ""
+    _wc.results = {}
+    _wr = CP2.run_polish("q", "k", Path(_d), crew=_wc, template="iclr")
+    assert _wr["status"] == "ok" and _wr["template"] == "iclr", _wr
+    assert _wr["words"] > 50, _wr["words"]
+    assert Path(_d, "09_paper.tex").exists()
+    assert "ICLR 2026" in Path(_d, "09_paper.tex").read_text(encoding="utf-8")
+finally:
+    SV2.arxiv_lookup = _old_arx
+ok("templates (plain/neurips/iclr/icml), word count, anti-slop, run_polish wiring")
+
+
+# ================= 19. CROSS-RUN LESSONS =================
+print("[19] cross-run lessons")
+from core import crew_lessons as LES  # noqa: E402
+
+_lp = Path(tempfile.mkdtemp()) / "lessons.json"
+assert LES.load(_lp) == []
+_l = LES.extract({"status": "error", "error": "quota exhausted",
+                  "warnings": ["Thin evidence base: only 2/8 strongly relevant papers"],
+                  "steps": [{"title": "Literature Agent", "ok": False,
+                             "note": "arXiv timeout after 25s", "stage": "tim-paper"}]})
+assert len(_l) >= 2, _l
+assert LES.record(_l, _lp) >= 2
+LES.record(_l, _lp)
+_rows = LES.load(_lp)
+assert len(_rows) == len(_l), (_rows, _l)
+assert any(int(r["count"]) == 2 for r in _rows), _rows
+_blk = LES.prompt_block(3, _lp)
+assert "LESSONS FROM PREVIOUS RUNS" in _blk and "- " in _blk, _blk
+assert LES.prompt_block(3, Path(tempfile.mkdtemp()) / "none.json") == ""
+
+# injection: manager prompt must carry the lessons block when any exist
+_seen = {}
+_orig_pb = LES.prompt_block
+LES.prompt_block = lambda k=5, path=None: ("\nLESSONS FROM PREVIOUS RUNS "
+                                           "(avoid repeating these mistakes):\n- test lesson\n")
+
+
+class _MC:
+    question = "q"
+    chat_context = ""
+    task_kind = "research"
+
+    def _check_stop(self):
+        pass
+
+    def _write(self, *a, **k):
+        pass
+
+    def _log(self, *a, **k):
+        pass
+
+    def ask(self, role, stage, messages, want_tokens=0):
+        _seen["sys"] = messages[0]["content"]
+        return "{}"
+
+
+try:
+    G.node_manager(_MC(), {})
+finally:
+    LES.prompt_block = _orig_pb
+assert "test lesson" in _seen.get("sys", ""), _seen.get("sys", "")[:300]
+
+# record_run: a finished run writes lessons to the store
+class _RLC:
+    steps = [CR.Step(stage="code", title="Run Experiment", ok=False,
+                     note="sandbox timeout after 120s")]
+
+
+_rs = Path(tempfile.mkdtemp()) / "run-lessons.json"
+_n = LES.record_run(_RLC(), {"status": "ok", "warnings": ["Thin evidence base: 2/9"]}, _rs)
+assert _n >= 2 and LES.load(_rs), LES.load(_rs)
+ok("lessons: extract, dedup+count, prompt block, manager injection, record_run")
+
+
+# ================= 20. BENCHMARK SCORING =================
+print("[20] benchmark scoring")
+from core import crew_bench as BENCH  # noqa: E402
+
+_full = BENCH.score_run(
+    {"status": "ok", "papers": 8, "cited": 8, "review_score": 100, "ran": True},
+    qc=[], audit={"checked": 8, "verified": 8}, report="", words=5000)
+assert _full["score"] == 100.0, _full
+_zero = BENCH.score_run({"status": "error", "papers": 0}, qc=[{}] * 5,
+                        audit={}, report="", words=10)
+assert _zero["score"] == 0.0, _zero
+_part = BENCH.score_run(
+    {"status": "ok", "papers": 8, "cited": 4, "review_score": 50, "ran": False},
+    qc=[{"a": 1}, {"b": 2}], audit={"checked": 8, "verified": 4},
+    report="", words=100)
+assert 30 < _part["score"] < 70, _part
+assert _part["components"]["coverage"] == 7.5, _part["components"]
+assert _part["components"]["qc_clean"] == 6.0, _part["components"]
+
+_agg = BENCH.aggregate([{"score": 80}, {"score": 60}, {"score": 100}])
+assert _agg == {"n": 3, "mean": 80.0, "min": 60.0, "max": 100.0}, _agg
+assert BENCH.aggregate([])["n"] == 0
+_md = BENCH.to_markdown([{"topic": "T", "score": 70,
+                          "components": {"completed": 15}, "words": 3000}], _agg)
+assert "| 1 | T | **70** |" in _md and "mean 80.0" in _md, _md
+
+_topics = BENCH.load_topics(Path("experiments/bench/topics.json"))
+assert len(_topics) == 10 and all(t["question"] for t in _topics), len(_topics)
+assert _topics[0]["kind"] == "paper" and _topics[-1]["kind"] == "survey"
+ok("bench: score components, zero/full cases, aggregate, markdown, 10 topics")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
+
+
+
+
+
+
+
+

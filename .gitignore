@@ -29,5 +29,14 @@ python-app/storage/
 python-app/data/
 
 # scratch của công cụ (tái tạo được, không thuộc mã nguồn)
-.archify/          # sơ đồ workflow sinh ra, ~764KB HTML
-.superpowers/      # ledger tiến độ của plan (scratch, git đã là bản ghi)
+# LƯU Ý: comment phải nằm trên dòng riêng. Pattern có `#` trong cùng dòng sẽ
+# không bao giờ khớp, khiến thư mục này lọt vào commit.
+# .archify/ — sơ đồ workflow sinh ra (~764KB HTML)
+.archify/
+# .superpowers/ — ledger tiến độ của plan (scratch)
+.superpowers/
+# .workbuddy-ai/ — memory của phiên làm việc
+.workbuddy-ai/
+
+# kết quả benchmark sinh ra lúc chạy (tái chạy lại được bằng run_bench.py)
+python-app/experiments/bench/results/

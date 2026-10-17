@@ -1,9 +1,9 @@
-"""Citation Verifier (Ý tưởng 1) - Phase 2.
+"""Citation Verifier (Idea 1) - Phase 2.
 
-Multi-hop citation verification: kiểm tra xem claims có [n] trong literature
-có được support bởi paper [n] thực sự không.
+Multi-hop citation verification: check whether claims with [n] in the literature
+are actually supported by paper [n].
 
-Giảm hallucination: "Paper [3] shows nDCG 68.1→72.3" khi paper [3] không nói điều đó.
+Reduces hallucination: "Paper [3] shows nDCG 68.1→72.3" when paper [3] says no such thing.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 
 
 def extract_claims(literature_md: str) -> list[dict[str, Any]]:
-    """Rút tất cả claims có citation [n] từ literature markdown.
+    """Extract all claims with a citation [n] from the literature markdown.
     
     Args:
         literature_md: Literature review markdown text
@@ -28,7 +28,7 @@ def extract_claims(literature_md: str) -> list[dict[str, Any]]:
     """
     claims = []
     
-    # Pattern: văn bản có [n] hoặc [n, m] hoặc [n-m]
+    # Pattern: text with [n] or [n, m] or [n-m]
     # Examples: "Paper [3] shows..." or "Studies [1, 5, 7] demonstrate..." or "Recent work [2-4]"
     citation_pattern = re.compile(r'\[(\d+(?:[,\-]\s*\d+)*)\]')
     
@@ -91,7 +91,7 @@ def verify_claim_batch(
     crew,
     role: str = "verifier"
 ) -> list[dict[str, Any]]:
-    """Verify một batch claims với LLM judge.
+    """Verify one batch of claims with an LLM judge.
     
     Args:
         claims_batch: List of claims to verify (max 5 per batch)
@@ -177,7 +177,7 @@ def verify_all_claims(
     crew,
     batch_size: int = 5
 ) -> dict[str, Any]:
-    """Verify tất cả claims trong literature.
+    """Verify all claims in the literature.
     
     Args:
         literature_md: Literature review markdown
@@ -244,7 +244,7 @@ def verify_all_claims(
 
 
 def format_verification_report(verif_result: dict) -> str:
-    """Format verification result thành markdown report."""
+    """Format the verification result as a markdown report."""
     lines = [
         "# Citation Verification Report",
         "",

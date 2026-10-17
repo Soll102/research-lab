@@ -1,7 +1,7 @@
-"""Smart rerank (M2) — cụm chủ đề + prefilter có bonus phủ + judge gộp role
-+ chọn phân tầng. Pure code ngoại trừ `judge_with_roles` (LLM).
+"""Smart rerank (M2) — topic clustering + coverage-bonus prefilter + judge merged
+with roles + stratified selection. Pure code except `judge_with_roles` (LLM).
 
-Mọi hàm đều có fallback rỗng, không bao giờ raise lên caller.
+Every function has an empty fallback and never raises to the caller.
 """
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ CLUSTER_BONUS = 1.5
 
 
 def cluster_papers(papers: list[dict], n_clusters: int = 5) -> dict:
-    """Cụm paper theo chủ đề (TF-IDF title+abstract + KMeans).
-    Trả {"labels": [...], "names": [...], "members": {cid: [pos]}}.
-    Thiếu sklearn / papers < 3 / lỗi → labels rỗng, caller bỏ bonus."""
+    """Cluster papers by topic (TF-IDF title+abstract + KMeans).
+    Returns {"labels": [...], "names": [...], "members": {cid: [pos]}}.
+    Missing sklearn / papers < 3 / error → empty labels, caller skips the bonus."""
     empty = {"labels": [], "names": [], "members": {}}
     items = [p for p in (papers or []) if isinstance(p, dict)]
     if len(items) < 3:
@@ -49,14 +49,14 @@ def cluster_papers(papers: list[dict], n_clusters: int = 5) -> dict:
 
 def coverage_prefilter(papers: list[dict], keywords: str = "", top_n: int = 16,
                        pin_ids=()) -> list[dict]:
-    """Prefilter cũ + bonus phủ cụm: paper đầu tiên của mỗi cluster chưa có
-    đại diện trong top được +CLUSTER_BONUS rồi xếp lại, cắt top_n.
-    Mỗi mục ra có thêm `cluster_id` (-1 khi không cụm được)."""
+    """Old prefilter + cluster coverage bonus: the first paper of each cluster not yet
+    represented in the top gets +CLUSTER_BONUS, then re-ranked and cut to top_n.
+    Every output item gains `cluster_id` (-1 when clustering was not possible)."""
     from . import crew as _C
     items = [p for p in (papers or []) if isinstance(p, dict)]
     if not items:
         return []
-    # chấm rộng hơn rồi mới cộng bonus — cắt trước thì bonus vô nghĩa
+    # score wider before adding the bonus — cutting first makes the bonus meaningless
     wide = _C.prefilter_candidates(items, keywords,
                                    top_n=max(int(top_n), len(items)),
                                    pin_ids=pin_ids)
@@ -80,7 +80,7 @@ def coverage_prefilter(papers: list[dict], keywords: str = "", top_n: int = 16,
                 p["pre_score"] = round(float(p.get("pre_score") or 0) + CLUSTER_BONUS, 2)
             except Exception:
                 pass
-    # pin (seed người dùng) đứng đầu, còn lại theo pre_score giảm dần
+    # pins (user seeds) go first, the rest by descending pre_score
     pins = {str(i) for i in (pin_ids or ()) if str(i) not in ("", "None")}
     head = [p for p in wide if str(p.get("id")) in pins]
     rest = sorted([p for p in wide if str(p.get("id")) not in pins],
@@ -89,8 +89,8 @@ def coverage_prefilter(papers: list[dict], keywords: str = "", top_n: int = 16,
 
 
 def extract_concepts_v2(roadmap: dict) -> list[str]:
-    """Concepts bản cũ (viết hoa) + cụm danh từ thường 2-3 từ từ
-    subquestions/literature_focus (bỏ stopwords, dài ≥ 6 ký tự)."""
+    """Old concepts (capitalized) + lowercase 2-3 word noun phrases from
+    subquestions/literature_focus (stopwords removed, length ≥ 6 characters)."""
     from . import crew_gap as _GAP
     try:
         base = list(_GAP.extract_concepts(roadmap or {}))
@@ -118,7 +118,7 @@ def extract_concepts_v2(roadmap: dict) -> list[str]:
                 phrase = " ".join(gram)
                 if len(phrase) < 6 or phrase in seen:
                     continue
-                # bỏ cụm toàn từ ngắn vô nghĩa
+                # skip phrases made entirely of short meaningless words
                 if not any(len(w) > 3 for w in gram):
                     continue
                 seen.add(phrase)
@@ -127,8 +127,8 @@ def extract_concepts_v2(roadmap: dict) -> list[str]:
 
 
 def _resolve_scored(scored: list[dict], cand: list[dict]) -> list[dict]:
-    """Khớp mục chấm (idx 1-based theo thứ tự cand, hoặc id) thành paper đầy đủ
-    kèm score/why/claim/role. idx lạ / không khớp → bỏ (không đoán mò)."""
+    """Match scored entries (1-based idx in cand order, or id) to full papers with
+    score/why/claim/role attached. Unknown idx / no match → dropped (no guessing)."""
     out: list[dict] = []
     by_id = {}
     for p in cand:
@@ -171,9 +171,9 @@ def _resolve_scored(scored: list[dict], cand: list[dict]) -> list[dict]:
 def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
                       clusters: dict | None = None,
                       pin_ids=()) -> tuple[list[dict], list[dict]]:
-    """Chọn phân tầng: trần mỗi nguồn (reuse) + mỗi role ≤ ceil(max/2) +
-    mỗi cluster ≥ 1 suất (khi labels khớp độ dài cand). Trả (kept, dropped)
-    cùng schema `scored_keep`."""
+    """Stratified selection: cap per source (reuse) + per role ≤ ceil(max/2) +
+    per cluster ≥ 1 slot (when labels match the cand length). Returns (kept, dropped)
+    in the same `scored_keep` schema."""
     from . import crew as _C
     max_papers = max(1, int(max_papers))
     resolved = _resolve_scored(scored, cand)
@@ -185,17 +185,17 @@ def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
          "why": p.get("why", ""), "claim": p.get("claim", ""),
          "role": p.get("role", "empirical"), "_ptr": i}
         for i, p in enumerate(resolved)]}, max_papers, max_per_source=cap)
-    # trỏ lại paper đầy đủ
+    # point back to the full papers
     kept_p = [resolved[it["_ptr"]] for it in kept
               if isinstance(it.get("_ptr"), int) and 0 <= it["_ptr"] < len(resolved)]
     drop_p = [resolved[it["_ptr"]] for it in dropped
               if isinstance(it.get("_ptr"), int) and 0 <= it["_ptr"] < len(resolved)]
     for p in kept_p + drop_p:
         p.pop("_ptr", None)
-    # ép đa dạng role: role nào vượt trần thì đổi suất thừa cho role thiếu.
-    # Trần mềm: khi pool lệch hẳn (vd 11/12 empirical) mà cắt cứng ceil(max/2)
-    # thì không bao giờ đủ suất — nới trần đúng bằng số suất còn lại sau khi
-    # trừ mọi paper không thuộc role đông nhất (pool cân bằng → vẫn là ceil).
+    # enforce role diversity: any role over the cap must give its extra slot to a missing role.
+    # Soft cap: when the pool is skewed (e.g. 11/12 empirical), a hard ceil(max/2) cut
+    # would never have enough slots — widen the cap by exactly the slots left after
+    # subtracting every paper not in the most common role (balanced pool → still ceil).
     from collections import Counter as _RC
     _rc = _RC(str(p.get("role") or "empirical") for p in resolved)
     _dom = max(_rc.values()) if _rc else 0
@@ -203,18 +203,18 @@ def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
                    max_papers - (len(resolved) - _dom), 1)
     kept_p, drop_p = _enforce_role_cap(kept_p, drop_p, role_cap, max_papers)
     kept_p, drop_p = _enforce_role_cover(kept_p, drop_p, resolved)
-    # ép phủ cluster (chỉ khi labels khớp đúng thứ tự cand)
+    # enforce cluster coverage (only when labels match the cand order)
     kept_p, drop_p = _enforce_cluster_cover(kept_p, drop_p, cand, clusters)
-    # trần nguồn CUỐI (role refill có thể phá trần của scored_keep — vd pool
-    # toàn arXiv: refill lên 4/4 cùng nguồn, vừa mất đa dạng vừa tắt nhầm cơ
-    # chế mở rộng khi mỏng). Công thức trần giống scored_keep.
+    # FINAL source cap (role refill can break scored_keep's cap — e.g. an all-arXiv
+    # pool: refilling up to 4/4 from the same source both loses diversity and wrongly
+    # disables the expansion mechanism when thin). The cap formula matches scored_keep.
     from . import crew as _C2
     try:
         kept_p, drop_p = _C2._apply_source_cap(
             kept_p, drop_p, max(2, (max_papers + 1) // 2), max_papers)
     except Exception:
         pass
-    # pin cuối cùng: seed không bao giờ rớt, kể cả khi kept đã đầy
+    # final pin pass: seeds never drop, even when kept is already full
     kept_p, drop_p = _enforce_pins(kept_p, drop_p, pin_ids, max_papers)
     kept_p.sort(key=lambda p: -(p.get("score") or 0))
     return kept_p, drop_p
@@ -222,8 +222,8 @@ def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
 
 def _enforce_pins(kept: list[dict], dropped: list[dict], pin_ids,
                   max_papers: int) -> tuple[list[dict], list[dict]]:
-    """Seed (pin) không bao giờ rớt: pin nào còn ở dropped thì đưa vào kept,
-    hy sinh paper điểm thấp nhất KHÔNG phải pin khi đã đầy. Hết pin thì thôi."""
+    """Seeds (pins) never drop: any pin still in dropped is moved into kept,
+    sacrificing the lowest-scoring NON-pin paper when full. Out of pins → done."""
     pins = {str(i) for i in (pin_ids or ()) if str(i) not in ("", "None")}
     if not pins:
         return kept, dropped
@@ -271,9 +271,9 @@ def _enforce_role_cap(kept: list[dict], dropped: list[dict], cap: int,
 
 def _enforce_role_cover(kept: list[dict], dropped: list[dict],
                         resolved: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Role nào có trong pool mà vắng trong kept thì đưa paper điểm cao nhất
-    của role đó vào, hy sinh paper điểm thấp nhất của role đang thừa (≥2 suất).
-    Không có donor thì thôi (giữ số lượng, không cố)."""
+    """Any role present in the pool but missing from kept gets its highest-scoring
+    paper added, sacrificing the lowest-scoring paper of the over-represented role
+    (≥2 slots). If there is no donor, stop there (keep the count, do not force)."""
     from collections import Counter as _Counter
     have = {str(p.get("role") or "empirical") for p in kept}
     want = {str(p.get("role") or "empirical") for p in resolved} - have
@@ -300,16 +300,16 @@ def _enforce_role_cover(kept: list[dict], dropped: list[dict],
 def _enforce_cluster_cover(kept: list[dict], dropped: list[dict],
                            cand: list[dict],
                            clusters: dict | None) -> tuple[list[dict], list[dict]]:
-    """Mỗi cluster ≥ 1 suất: đổi paper điểm thấp nhất của cluster đã có ≥2 suất
-    lấy paper điểm cao nhất của cluster chưa có suất. Labels phải khớp độ dài
-    và thứ tự cand — không thì bỏ qua (không đoán)."""
+    """Every cluster ≥ 1 slot: swap the lowest-scoring paper of a cluster that already
+    has ≥2 slots for the highest-scoring paper of a cluster with none. Labels must
+    match the cand length and order — otherwise skip (no guessing)."""
     try:
         labels = (clusters or {}).get("labels") or []
     except Exception:
         labels = []
     if len(labels) != len(cand) or not kept:
         return kept, dropped
-    # ánh xạ kept/dropped về cluster qua id paper (labels khớp thứ tự cand)
+    # map kept/dropped back to clusters via paper id (labels match the cand order)
     by_key: dict[str, int] = {}
     for i, p in enumerate(cand):
         if isinstance(p, dict) and str(p.get("id") or ""):
@@ -327,7 +327,7 @@ def _enforce_cluster_cover(kept: list[dict], dropped: list[dict],
                           key=lambda p: -p.get("score", 0))
         if not cands_in:
             continue
-        # paper hy sinh: điểm thấp nhất của cluster đang thừa (≥2 suất)
+        # paper to sacrifice: lowest score from the over-represented cluster (≥2 slots)
         donor = None
         for p in sorted(kept, key=lambda p: p.get("score", 0)):
             if cnt.get(_cid(p), 0) >= 2:
@@ -346,32 +346,32 @@ def _enforce_cluster_cover(kept: list[dict], dropped: list[dict],
 JUDGE_BATCH = 12
 
 JUDGE_SYS = (
-    "Bạn lọc tài liệu nghiên cứu. CHẤM ĐIỂM từng paper 0-5 theo "
-    "mức liên quan TRỰC TIẾP tới câu hỏi (không phải lĩnh vực rộng):\n"
-    "5 = trả lời đúng câu hỏi; 4 = phương pháp/kết quả dùng được ngay; "
-    "3 = liên quan một phần (bối cảnh/kỹ thuật lân cận); "
-    "2 = gián tiếp (chỉ chung từ khoá); 1 = cùng lĩnh vực rộng; "
-    "0 = lạc đề hoàn toàn.\n"
-    "Đồng thời GẮN ROLE cho từng paper: foundation (khái niệm/method gốc), "
-    "survey (tổng quan), empirical (thí nghiệm/số liệu), theoretical "
-    "(phân tích toán), critique (chỉ ra hạn chế).\n"
-    "Ngang điểm thì ưu tiên bài MỚI (2023+) và bài có venue/journal "
-    "rõ ràng hơn preprint không nguồn. Mỗi mục giữ lại BẮT BUỘC "
-    "có \"why\" 1 câu.\n"
-    "Chấm HẾT mọi mục trong danh sách, kể cả khi bạn nghĩ không cái "
-    "nào đạt — hệ thống tự lấy top điểm cao nếu thiếu.\n"
-    "CHỈ trả về JSON: {\"scored\":[{\"idx\":<số thứ tự>,"
-    "\"score\":0-5,\"why\":\"lý do, 1 câu\","
-    "\"claim\":\"phát hiện chính, 1 câu\",\"role\":\"foundation|survey|"
+    "You filter research documents. SCORE each paper 0-5 by "
+    "DIRECT relevance to the question (not the broad field):\n"
+    "5 = answers the exact question; 4 = method/results immediately usable; "
+    "3 = partially related (background/adjacent technique); "
+    "2 = indirect (only shares keywords); 1 = same broad field; "
+    "0 = completely off-topic.\n"
+    "Also ASSIGN A ROLE to each paper: foundation (original concept/method), "
+    "survey (overview), empirical (experiments/numbers), theoretical "
+    "(mathematical analysis), critique (points out limitations).\n"
+    "On score ties prefer NEWER papers (2023+) and papers with a clear venue/journal "
+    "over preprints with no source. Every kept item MUST have "
+    "a one-sentence \"why\".\n"
+    "Score ALL items in the list, even when you think none qualify — the system "
+    "takes the top scores itself if there are not enough.\n"
+    "Return JSON only: {\"scored\":[{\"idx\":<ordinal number>,"
+    "\"score\":0-5,\"why\":\"reason, 1 sentence\","
+    "\"claim\":\"main finding, 1 sentence\",\"role\":\"foundation|survey|"
     "empirical|theoretical|critique\"}]}")
 
 
 def judge_with_roles(brief: list[dict], question: str, max_papers: int,
                      crew) -> list[dict]:
-    """Judge chấm điểm + gắn role cùng 1 prompt, batch 12 (0-5 + role).
-    Brief mang idx toàn cục (như `brief_papers`) nên nối batch là xong, không
-    offset. Role thiếu/lạ → "empirical". Lỗi batch nào thì batch đó rỗng
-    (caller fallback prefilter), không raise."""
+    """Judge scores + assigns roles in one prompt, batch 12 (0-5 + role).
+    The brief carries global idx (like `brief_papers`) so batches simply concatenate,
+    no offset. Missing/unknown role → "empirical". A failing batch yields an empty
+    batch (caller falls back to prefilter), no raise."""
     from . import crew as _C
     import json as _json
     items = [b for b in (brief or []) if isinstance(b, dict)]
@@ -385,9 +385,9 @@ def judge_with_roles(brief: list[dict], question: str, max_papers: int,
             ans = crew.ask("extract", "tim-paper", [
                 {"role": "system", "content": JUDGE_SYS + "\n" + _C.JSON_RULES},
                 {"role": "user", "content":
-                    f"Câu hỏi nghiên cứu: {question}\n\n"
-                    f"Danh sách paper (đợt {bi // n + 1} — chấm hết {len(chunk)} mục, "
-                    f"giữ tối đa {max_papers}):\n"
+                    f"Research question: {question}\n\n"
+                    f"Paper list (batch {bi // n + 1} — score all {len(chunk)} items, "
+                    f"keep at most {max_papers}):\n"
                     f"{_json.dumps(chunk, ensure_ascii=False)}"},
             ], want_tokens=2500)
             picks = _C.norm_keep(_C.extract_json(ans, {}) or {})

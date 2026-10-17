@@ -1,34 +1,34 @@
-"""Chạy crew theo sơ đồ DAG: Manager → 3 nhánh song song → Evidence → Synthesizer
-→ Critic + Idea → Writer → Reviewer (Accept / Revise ≤ 2 vòng).
+"""Run the crew following the DAG diagram: Manager → 3 parallel branches → Evidence → Synthesizer
+→ Critic + Idea → Writer → Reviewer (Accept / Revise ≤ 2 rounds).
 
-Nguyên tắc giữ từ bản tuyến tính (đã đo thật, không làm lại):
+Principles carried over from the linear version (measured in practice, do not redo):
 
-1. Mọi lệnh gọi LLM đều qua `Crew.ask()` — tức là qua `budget.wait_slot`
-   (18 request/phút, chặn theo 1000 request/ngày UTC), fallback model khi 429,
-   tự thử lại khi bị cắt, cooldown model hỏng. Không node nào được gọi
-   OpenRouter lẻ.
-2. Node độc lập về dữ liệu thì chạy thật song song (thread pool nhỏ). Khoá viết
-   của `Budget` đã thread-safe; state của `Crew` được khoá bằng `crew._lock`;
-   mỗi node trả về dict kết quả, runner gộp vào `ctx` sau khi xong — không ghi
-   chung vào `ctx` giữa chừng.
-3. Mọi output cần máy đọc (roadmap, evidence, verdict) là JSON có **mặc định an
-   toàn khi parse hỏng**: roadmap hỏng → roadmap mặc định; evidence hỏng → coi
-   như chưa kiểm chứng được (không chặn chạy tiếp); reviewer hỏng → Accept kèm
-   cảnh báo (không bao giờ để một câu JSON lỗi làm hỏng cả lượt chạy).
-4. Vòng Revise bị khoá cứng ở 2: với model free, revise có thể không bao giờ hội
-   tụ; mỗi vòng tốn 2 request mà chất lượng không tăng thêm.
-5. `harden_report` (xác định, 0 request) vẫn chạy cuối — Evidence Agent thông
-   minh hơn nhưng chính nó cũng là LLM nên cũng ảo giác; code thay mục Kết quả
-   và Tài liệu tham khảo là lưới an toàn cuối cùng.
+1. Every LLM call goes through `Crew.ask()` — that is, through `budget.wait_slot`
+   (18 requests/minute, blocked at 1000 requests/UTC day), model fallback on 429,
+   automatic retry when truncated, cooldown for broken models. No node may call
+   OpenRouter on its own.
+2. Nodes that are data-independent run truly in parallel (small thread pool). `Budget`'s write
+   lock is thread-safe; `Crew` state is locked with `crew._lock`;
+   each node returns a result dict, and the runner merges it into `ctx` when done — no shared
+   writes into `ctx` midway.
+3. Every machine-readable output (roadmap, evidence, verdict) is JSON with a **safe default when
+   parsing fails**: broken roadmap → default roadmap; broken evidence → treated
+   as unverified (does not block the run); broken reviewer → Accept with a
+   warning (never let a single failed JSON sentence break the whole run).
+4. The Revise round is hard-capped at 2: with free models, revise may never
+   converge; each round costs 2 requests without adding quality.
+5. `harden_report` (deterministic, 0 requests) still runs last — the Evidence Agent is
+   smarter, but it too is an LLM, so it hallucinates too; the code that replaces the Results
+   and References sections is the final safety net.
 
-Thứ tự tầng (deps):
+Layer order (deps):
   L0 manager
-  L1 literature + data + experiment (chỉ cần roadmap) — SONG SONG
-  L2 evidence (cần literature; đọc thêm roadmap/data/code/results)
-  L3 synthesizer (cần roadmap + literature + data + evidence)
-  L4 critic + idea (cần synthesizer) — SONG SONG
-  L5 writer (cần tất cả)
-  L6 reviewer → vòng revise (writer + reviewer, tối đa 2)
+  L1 literature + data + experiment (needs only the roadmap) — PARALLEL
+  L2 evidence (needs literature; also reads roadmap/data/code/results)
+  L3 synthesizer (needs roadmap + literature + data + evidence)
+  L4 critic + idea (needs synthesizer) — PARALLEL
+  L5 writer (needs everything)
+  L6 reviewer → revise round (writer + reviewer, max 2)
 """
 from __future__ import annotations
 
@@ -50,40 +50,40 @@ from . import crew_search as SR
 from . import crew_rerank as RR
 from . import crew_analysis as AN
 
-MAX_REVISE = 2          # vòng sửa báo cáo tối đa — revise free model khó hội tụ
-REVIEWER_PASS_SCORE = 70  # điểm reviewer < ngưỡng này mới đề nghị revise (tham khảo)
+MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
+REVIEWER_PASS_SCORE = 70  # reviewer score below this threshold is only advisory for revise (reference)
 
-# Danh sách artifact hiện lên trang Crew, đúng thứ tự đọc của một báo cáo.
+# List of artifacts shown on the Crew page, in the exact reading order of a report.
 GRAPH_ARTIFACTS: list[tuple[str, str]] = [
-    ("Roadmap nghiên cứu", "roadmap.json"),
-    ("Ngữ cảnh từ chat", "00_chat_context.md"),
-    ("Tài liệu rà soát", "02_literature.md"),
-    ("Cụm chủ đề", "01e_clusters.json"),
-    ("Đối chiếu khẳng định", "01g_validation.json"),
-    ("Phân loại + đọc sâu", "02c_taxonomy.md"),
-    ("Phân tích gap", "01d_gap_analysis.md"),
-    ("Dữ liệu thực tế", "02b_data.md"),
-    ("Tài nguyên thí nghiệm", "03c_resources.json"),
-    ("Kế hoạch thí nghiệm (đã qua critic)", "03_proposal.md"),
-    ("Code thí nghiệm", "04_experiment.py"),
-    ("Kết quả chạy", "05_results.json"),
-    ("Phân tích", "06_analysis.md"),
-    ("Kiểm chứng dẫn chứng", "evidence.json"),
-    ("Verify trích dẫn", "evidence_verify.md"),
-    ("Reasoning có cấu trúc", "synthesis_reasoning.json"),
-    ("Tổng hợp tri thức", "synthesis.md"),
+    ("Research Roadmap", "roadmap.json"),
+    ("Chat Context", "00_chat_context.md"),
+    ("Literature Review", "02_literature.md"),
+    ("Topic Clusters", "01e_clusters.json"),
+    ("Claim Cross-Check", "01g_validation.json"),
+    ("Taxonomy and Deep Reads", "02c_taxonomy.md"),
+    ("Gap Analysis", "01d_gap_analysis.md"),
+    ("Real-World Data", "02b_data.md"),
+    ("Experiment Resources", "03c_resources.json"),
+    ("Experiment Plan (critic-approved)", "03_proposal.md"),
+    ("Experiment Code", "04_experiment.py"),
+    ("Run Results", "05_results.json"),
+    ("Analysis", "06_analysis.md"),
+    ("Evidence Verification", "evidence.json"),
+    ("Citation Verification", "evidence_verify.md"),
+    ("Structured Reasoning", "synthesis_reasoning.json"),
+    ("Knowledge Synthesis", "synthesis.md"),
     ("Critic", "07_review.md"),
-    ("Ý tưởng / giả thuyết", "ideas.md"),
-    ("BÁO CÁO", "08_report.md"),
+    ("Ideas and Hypotheses", "ideas.md"),
+    ("REPORT", "08_report.md"),
     ("Peer review", "peer_review.json"),
 ]
 
-# forecast/survey không chạy code → ẩn 3 artifact thí nghiệm cho đỡ rối.
+# forecast/survey do not run code → hide the 3 experiment artifacts to reduce clutter.
 _FORECAST_HIDDEN = {"04_experiment.py", "05_results.json", "06_analysis.md"}
 _NO_CODE_KINDS = ("forecast", "survey")
-# survey tổng quan thuần túy: bỏ luôn data node (tin HN/trending không liên quan
-# mà còn kéo lệch synthesizer/idea — gặp thật ở lượt attention live: ideas toàn
-# về coding-agent tools). forecast giữ data (dự báo cần tin tức mới).
+# pure overview survey: drop the data node entirely (irrelevant news/trending items only
+# skew synthesizer/idea — seen in a live attention run: ideas all about
+# coding-agent tools). forecast keeps data (forecasting needs fresh news).
 _NO_DATA_KINDS = ("survey",)
 _SURVEY_HIDDEN = _FORECAST_HIDDEN | {"02b_data.md"}
 
@@ -96,11 +96,15 @@ def artifacts_for_kind(kind: str) -> list[tuple[str, str]]:
     return list(GRAPH_ARTIFACTS)
 
 
-def nodes_for_kind(kind: str) -> list["Node"]:
-    """Node theo loại nhiệm vụ. forecast/survey bỏ nhánh thí nghiệm (không code,
-    tiết kiệm ~3 request); survey bỏ thêm node data (tiết kiệm 1 request, tránh
-    nhiễu); research/paper giữ nguyên DAG 11 node."""
-    if kind not in _NO_CODE_KINDS:
+def nodes_for_kind(kind: str, allow_code: bool = True) -> list["Node"]:
+    """Nodes per task type. forecast/survey drop the experiment branch (no code,
+    saves ~3 requests); survey additionally drops the data node (saves 1 request, avoids
+    noise); research/paper keep the full 11-node DAG.
+
+    `allow_code=False` (user turns off "Real Experiments" on the Labs page) drops
+    the experiment node for EVERY type — a pure document-analysis paper needs no
+    sandbox. Defaults to True so tests and existing callers keep their behavior."""
+    if kind not in _NO_CODE_KINDS and allow_code:
         return list(NODES)
     no_data = kind in _NO_DATA_KINDS
     out: list[Node] = []
@@ -116,7 +120,7 @@ def nodes_for_kind(kind: str) -> list["Node"]:
         out.append(n)
     return out
 
-# ============================ roadmap mặc định ============================
+# ============================ default roadmap ============================
 
 DEFAULT_ROADMAP = {
     "title": "",
@@ -131,7 +135,7 @@ DEFAULT_ROADMAP = {
         "data": "",
         "success": "",
     },
-    "constraints": ["chỉ dùng CPU", "không tải dữ liệu ngoài", "không cần GPU"],
+    "constraints": ["CPU only", "no external data downloads", "no GPU needed"],
 }
 
 
@@ -143,70 +147,80 @@ def default_roadmap(question: str) -> dict:
 
 
 def spec_text(roadmap: dict) -> str:
-    """Spec thí nghiệm thành văn bản cho các node đọc (code, critic, writer)."""
+    """Experiment spec as plain text for other nodes to read (code, critic, writer)."""
     sp = (roadmap or {}).get("experiment_spec") or {}
-    lines = [f"Tiêu đề: {(roadmap or {}).get('title', '')}"]
+    lines = [f"Title: {(roadmap or {}).get('title', '')}"]
     for k in ("hypothesis", "method", "metric", "baseline", "data", "success"):
         v = str(sp.get(k) or "").strip()
         if v:
             lines.append(f"- {k}: {v[:600]}")
     sq = (roadmap or {}).get("subquestions") or []
     if sq:
-        lines.append("Câu hỏi con: " + " | ".join(str(x)[: 200] for x in sq[: 5]))
+        lines.append("Subquestion: " + " | ".join(str(x)[: 200] for x in sq[: 5]))
     return "\n".join(lines)
 
 
-# ============================ các node ============================
+# ============================ nodes ============================
+
+def _lessons_block(k: int = 5) -> str:
+    """Lessons from previous runs, injected into manager/critic prompts."""
+    try:
+        from . import crew_lessons as LES
+        return LES.prompt_block(k)
+    except Exception:
+        return ""
+
 
 def node_manager(crew, ctx: dict) -> dict:
-    """Research Manager: chia nhỏ câu hỏi, lập roadmap máy-đọc-được."""
+    """Research Manager: breaks the question down and builds a machine-readable roadmap."""
     crew._check_stop()
     raw = ""
     chat_ctx = (crew.chat_context or "").strip()
-    user_content = f"Câu hỏi nghiên cứu: {crew.question}"
+    user_content = f"Research question: {crew.question}"
     if chat_ctx:
         user_content += (
-            "\n\n[NGỮ CẢNH TỪ CUỘC TRÒ CHUYỆN TRƯỚC — dùng để hiểu người dùng "
-            "đang quan tâm gì, KHÔNG phải nguồn trích dẫn]:\n" + chat_ctx)
+            "\n\n[CONTEXT FROM PREVIOUS CONVERSATION — only to understand what the user "
+            "is interested in, NOT a citation source]:\n" + chat_ctx)
     kind = getattr(crew, "task_kind", "research")
     kind_line = {
-        "paper": "Loại nhiệm vụ: BÀI BÁO KHOA HỌC — trọng tâm literature phải đủ "
-                 "rộng để viết tổng quan, experiment_spec mô tả thí nghiệm/case "
-                 "minh hoạ cho bài báo.\n",
-        "forecast": "Loại nhiệm vụ: DỰ BÁO TƯƠNG LAI 5–10 NĂM — trọng tâm literature "
-                    "là xu hướng + số liệu hiện tại; data_needs ưu tiên tin tức/dữ liệu "
-                    "thực tế mới nhất; experiment_spec mô tả CÁCH KIỂM CHỨNG ĐỊNH "
-                    "LƯỢNG NHẸ (số liệu công khai nào dùng được — nếu không có thì "
-                    "method ghi 'không áp dụng, phân tích định tính'), KHÔNG yêu cầu "
-                    "code phức tạp.\n",
-        "survey": "Loại nhiệm vụ: TỔNG QUAN NGHIÊN CỨU (không thí nghiệm, không code) "
-                  "— trọng tâm literature phải RỘNG và CÓ CẤU TRÚC theo chủ đề để "
-                  "viết tổng quan; data_needs ưu tiên tin tức/bối cảnh thực tế; "
-                  "experiment_spec ghi method 'không áp dụng — tổng quan thuần túy', "
-                  "KHÔNG yêu cầu code hay số liệu đo mới.\n",
+        "paper": "Task type: SCIENTIFIC PAPER — the literature focus must be "
+                 "broad enough to write a review; experiment_spec describes an experiment/case "
+                 "study for the paper.\n",
+        "forecast": "Task type: 5–10 YEAR FORECAST — the literature focus "
+                    "is trends + current figures; data_needs prioritize the latest news/data "
+                    "from the real world; experiment_spec describes LIGHT QUANTITATIVE "
+                    "VERIFICATION (which public figures can be used — if there are none, "
+                    "method should say 'not applicable, qualitative analysis'), NOT complex "
+                    "code.\n",
+        "survey": "Task type: RESEARCH SURVEY (no experiment, no code) "
+                  "— the literature focus must be BROAD and STRUCTURED by topic to "
+                  "write an overview; data_needs prioritize real-world news/context; "
+                  "experiment_spec should record method 'not applicable — pure overview', "
+                  "and must NOT require code or newly measured figures.\n",
     }.get(kind, "")
     sys_msg = (
-        "Bạn là research manager. Đọc câu hỏi nghiên cứu rồi lập ROADMAP.\n"
+        "You are a research manager. Read the research question and build a ROADMAP.\n"
         + kind_line +
-        "Nhiệm vụ: (1) tách thành 2-4 câu hỏi con có thể tra cứu độc lập, "
-        "(2) nêu trọng tâm cho bước rà soát tài liệu, "
-        "(3) liệt kê dữ liệu thực tế CẦN THU THẬP (chỉ những gì lấy được từ "
-        "tin tức công nghệ, GitHub trending, hoặc bộ dữ liệu có sẵn của "
-        "sklearn — KHÔNG yêu cầu thứ phải tải ngoài), "
-        "(4) phác thảo spec thí nghiệm chạy được trên máy cá nhân CPU-only.\n"
-        "TRẢ VỀ JSON ĐÚNG SCHEMA, không thêm chữ nào ngoài JSON:\n"
+        "Tasks: (1) split it into 2-4 subquestions that can be looked up independently, "
+        "(2) state the focus for the literature review step, "
+        "(3) list the real-world data that MUST BE COLLECTED (only what is obtainable from "
+        "tech news, GitHub trending, or sklearn's built-in "
+        "datasets — do NOT require anything that must be downloaded externally), "
+        "(4) outline an experiment spec that can run on a CPU-only personal machine.\n"
+        + _lessons_block(5) +
+        "RETURN JSON MATCHING THE SCHEMA EXACTLY, with no text outside the JSON:\n"
         '{"title":"...","subquestions":["..."],"literature_focus":"...",'
         '"data_needs":["..."],"experiment_spec":{"hypothesis":"...",'
         '"method":"...","metric":"...","baseline":"...","data":"...",'
-        '"success":"..."},"constraints":["chỉ dùng CPU",'
-        '"không tải dữ liệu ngoài"]}\n' + C.JSON_RULES)
+        '"success":"..."},"constraints":["CPU only",'
+        '"no external data downloads"]}\n' + C.JSON_RULES)
     msgs = [
         {"role": "system", "content": sys_msg},
         {"role": "user", "content": user_content},
     ]
     try:
-        # Self-consistency ensemble (Phase 2 - Ý tưởng 7): premium mode vote 3
-        # model cho roadmap — nền tảng của cả lượt chạy nên đáng +2 requests.
+        # Self-consistency ensemble (Phase 2 - Idea 7): premium mode votes across 3
+        # models for the roadmap — the foundation of the whole run, so it is worth +2 requests.
         from . import config as _cfg
         _mode = _cfg.CREW_BUDGET_MODES.get(
             getattr(crew, "budget_mode", "balanced"), {})
@@ -218,28 +232,28 @@ def node_manager(crew, ctx: dict) -> dict:
                 crew._log("quan-ly", "Manager ensemble vote", ok=True,
                           note=f"voters={meta.get('voters')} winner={meta.get('winner')}"[: 200])
             except Exception as e:  # noqa: BLE001
-                crew._log("quan-ly", "Ensemble hỏng → fallback 1 model", ok=True,
+                crew._log("quan-ly", "Ensemble failed → fallback to 1 model", ok=True,
                           note=str(e)[: 120])
                 raw = crew.ask("manager", "quan-ly", msgs, want_tokens=2500)
         else:
             raw = crew.ask("manager", "quan-ly", msgs, want_tokens=2500)
         roadmap = C.extract_json(raw, {}) or {}
         if not isinstance(roadmap, dict) or not roadmap.get("experiment_spec"):
-            raise ValueError("roadmap thiếu experiment_spec")
+            raise ValueError("roadmap missing experiment_spec")
     except (ValueError, C.CrewError) as e:
-        crew._log("quan-ly", "Roadmap mặc định (manager parse hỏng)", ok=True,
+        crew._log("quan-ly", "Default roadmap (manager parse failed)", ok=True,
                   note=str(e)[: 120])
         roadmap = default_roadmap(crew.question)
-    # Lưu output thô để chẩn đoán vì sao parse hỏng (gặp thật: model trả thiếu key)
+    # Save raw output to diagnose why parsing failed (seen in practice: model missing a key)
     crew._write("00b_manager_raw.md", raw)
-    crew.proposal = spec_text(roadmap)   # để stage4/stage7/stage8 đọc được như cũ
+    crew.proposal = spec_text(roadmap)   # so stage4/stage7/stage8 can read it as before
     crew._write("roadmap.json", json.dumps(roadmap, ensure_ascii=False, indent=2))
     return {"roadmap": roadmap}
 
 def _restore_triage_pins(pref: list[dict], triaged: list[dict],
                          pin_ids: set[str]) -> list[dict]:
-    """Seed bị triage chấm thấp loại mất thì giữ lại, đứng đầu để judge thấy
-    trước. Seed là ý người dùng — triage rẻ không được loại."""
+    """Seeds dropped by low triage scores are kept and pinned at the front so the judge sees
+    them first. Seeds are the user's ideas — cheap triage must not drop them."""
     tri_ids = {str(p.get("id")) for p in (triaged or []) if isinstance(p, dict)}
     pins = set(pin_ids or ())
     return [p for p in (pref or []) if isinstance(p, dict)
@@ -247,11 +261,11 @@ def _restore_triage_pins(pref: list[dict], triaged: list[dict],
 
 
 def node_literature(crew, ctx: dict) -> dict:
-    """Literature Agent: tra paper + rà soát, hướng theo roadmap.
+    """Literature Agent: searches papers + reviews them, guided by the roadmap.
 
-    Eco (enable_smart_search=False): flow cũ — stage1_papers + stage2.
-    Balanced/Premium: pipeline M1→M2→M3 (multi-strategy search, smart rerank,
-    lightweight analysis). Chữ ký và giá trị trả giữ nguyên để runner không đổi.
+    Eco (enable_smart_search=False): the old flow — stage1_papers + stage2.
+    Balanced/Premium: the M1→M2→M3 pipeline (multi-strategy search, smart rerank,
+    lightweight analysis). Signature and return values unchanged so the runner is unaffected.
     """
     from . import config
 
@@ -262,7 +276,7 @@ def node_literature(crew, ctx: dict) -> dict:
         focus = (((ctx.get("roadmap") or {}).get("literature_focus") or ""))
         subs = (ctx.get("roadmap") or {}).get("subquestions") or []
         if subs:
-            focus = (focus + "\nCâu hỏi con: "
+            focus = (focus + "\nSubquestion: "
                      + " | ".join(str(s)[:160] for s in subs[:4])).strip()
         crew.stage2_literature(focus=focus)
         return {"papers": len(crew.papers)}
@@ -270,7 +284,7 @@ def node_literature(crew, ctx: dict) -> dict:
 
 
 def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
-    """Pipeline M1→M2→M3. Mọi tầng lỗi đều fallback về tầng trước, không sập run."""
+    """Pipeline M1→M2→M3. Every layer that fails falls back to the previous layer; the run never crashes."""
     import json as _json
     import re as _re
 
@@ -341,10 +355,10 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
             pass
 
     _write_pool()
-    crew._log("tim-paper", f"M1: {len(queries)} truy vấn → {full_n} ứng viên",
+    crew._log("tim-paper", f"M1: {len(queries)} queries → {full_n} candidates",
               ok=True, note="; ".join(queries)[:200])
 
-    # ---------- M2: prefilter + triage + judge gộp role + stratified ----------
+    # ---------- M2: prefilter + triage + combined-role judge + stratified ----------
     kw_all = " ".join(queries)
     pre_wide = 60 if len(cand) > 40 else max(crew.max_papers * C.PREFILTER_TOPN,
                                              crew.max_papers)
@@ -364,15 +378,15 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
         except Exception:
             tri = []
         if tri:
-            # triage chấm điểm thấp có thể loại seed — giữ lại pin (đứng đầu
-            # để judge thấy trước), vì seed là ý người dùng, không được rớt
+            # low triage scores can drop seeds — keep pins back (at the front
+            # so the judge sees them first), because seeds are the user's ideas and must not fall out
             pins_back = _restore_triage_pins(pref, tri, pin_ids)
             if pins_back:
-                errors.append(f"triage giữ lại {len(pins_back)} seed")
+                errors.append(f"triage kept back {len(pins_back)} seeds")
             errors.append(f"triage: {len(pref)} → {len(tri)}")
             judge_pool = pins_back + list(tri)
         else:
-            errors.append("triage hỏng → judge thẳng kết quả prefilter")
+            errors.append("triage failed → judge the prefilter results directly")
 
     def _judge(pool: list[dict], idx_off: int = 0) -> list[dict]:
         brief = T.brief_papers(pool, 400, max(len(pool), 1))
@@ -412,14 +426,14 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
             pass
         kept0, drop0 = RR.stratified_select(scored, pool, crew.max_papers,
                                             clusters, pin_ids)
-        # stratified đã ép trần nguồn ở cuối; chỉ giữ lại pin phòng khi
-        # caller sau này thêm bước lọc mới (idempotent, không tốn gì)
+        # stratified already caps sources at the end; pins are kept only in case
+        # a future caller adds another filtering step (idempotent, costs nothing)
         kept0, drop0 = RR._enforce_pins(kept0, drop0, pin_ids, crew.max_papers)
         return kept0, drop0
 
     kept, dropped = _select(judge_pool, scored_all)
 
-    # ---------- M2b: mở rộng khi mỏng (tối đa 1 đợt, HTTP + 1 judge) ----------
+    # ---------- M2b: expand when thin (max 1 batch, HTTP + 1 judge) ----------
     if full_n and len(kept) * 3 < full_n:
         try:
             concepts = RR.extract_concepts_v2(roadmap)
@@ -439,10 +453,10 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
                 try:
                     ps2, errs2 = T.tool_search_papers(qq, per_source=4)
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"mở rộng: {e}")
+                    errors.append(f"expand: {e}")
                     continue
                 new_lists.append(ps2)
-                errors += [f"mở rộng: {e}" for e in errs2]
+                errors += [f"expand: {e}" for e in errs2]
             expand_queries_used.extend(extra_q[:2])
             judged_ids = {str(p.get("id")) for p in judge_pool}
             full2 = T.merge_papers([judge_pool, *new_lists])
@@ -458,26 +472,26 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
                 scored_all = list(scored_all) + _judge(cand2, idx_off=len(judge_pool))
                 judge_pool = list(full2)
                 kept, dropped = _select(judge_pool, scored_all)
-                errors.append(f"mở rộng đợt 2: chấm thêm {len(cand2)}")
+                errors.append(f"expand batch 2: scored {len(cand2)} more")
             _write_pool()
 
     n_low = sum(1 for p in kept if p.get("below_bar"))
     if n_low:
-        errors.append(f"{n_low} bài dưới ngưỡng, giữ cho đủ sàn {C.MIN_KEEP}")
+        errors.append(f"{n_low} below the bar, kept to meet the floor {C.MIN_KEEP}")
     if not kept:
-        errors.append("model lọc rỗng → giữ theo năm gần + trích dẫn")
+        errors.append("filter model empty → keep by recent year + citations")
         kept = sorted(judge_pool or cand,
                       key=lambda p: (-C._as_year(p.get("published", "")),
                                      -int(p.get("citations") or 0))
                       )[:crew.max_papers]
         for p in kept:
-            p["why"] = "(chọn theo năm gần + số trích dẫn, chưa qua lọc LLM)"
+            p["why"] = "(chosen by recent year + citation count, not yet LLM-filtered)"
             p["claim"] = ""
             p.setdefault("role", "empirical")
             p.setdefault("score", 0)
     crew.papers = list(kept)
 
-    # full-text top papers (reuse logic stage1: abstract chỉ ~5% nội dung)
+    # full-text top papers (reuse logic stage1: abstract is only ~5% of the content)
     if kept:
         ranked = sorted(kept, key=lambda p: -int(p.get("score") or 0))
         for i, p in enumerate(ranked[:5]):
@@ -496,7 +510,7 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
                             f"# {p.get('title', '')}\n# {p.get('url', '')}\n\n{ext}")
         n_ext = sum(1 for p in kept if p.get("extended"))
         if n_ext:
-            errors.append(f"đọc full-text {n_ext}/{len(kept)} paper")
+            errors.append(f"read full-text {n_ext}/{len(kept)} papers")
     if cand:
         _thin = C.assess_depth(kept, crew.max_papers)
         if _thin:
@@ -544,25 +558,25 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
         if deep_reads:
             crew._write("01_papers.json", _json.dumps(
                 kept, ensure_ascii=False, indent=2))
-            errors.append(f"đọc sâu {len(deep_reads)} paper core")
+            errors.append(f"deep read {len(deep_reads)} core papers")
     except (C.CrewError, B.BudgetExhausted):
         raise
     except Exception as e:  # noqa: BLE001
         errors.append(f"deep read: {e}")
 
-    note = "không cần request suy luận cho phần tra"
+    note = "no reasoning request needed for the search part"
     if crew.warnings:
         note = crew.warnings[-1]
     if errors:
-        note += f" · lỗi: {'; '.join(errors[:2])}"
-    crew._log("tim-paper", f"Smart search {full_n} → giữ {len(kept)} paper",
+        note += f" · errors: {'; '.join(errors[:2])}"
+    crew._log("tim-paper", f"Smart search {full_n} → kept {len(kept)} papers",
               ok=True, seconds=round(time.time() - t0, 1), note=note)
 
-    # ---------- rà soát với metadata + timeline ----------
+    # ---------- review with metadata + timeline ----------
     focus = ((roadmap.get("literature_focus") or ""))
     subs = roadmap.get("subquestions") or []
     if subs:
-        focus = (focus + "\nCâu hỏi con: "
+        focus = (focus + "\nSubquestion: "
                  + " | ".join(str(s)[:160] for s in subs[:4])).strip()
     crew.stage2_literature(focus=focus, metadata=metadata or None,
                            timeline=timeline or None)
@@ -570,7 +584,7 @@ def _node_literature_smart(crew, ctx: dict, mode_cfg: dict) -> dict:
 
 
 def node_data(crew, ctx: dict) -> dict:
-    """Data Agent: gom dữ liệu thực tế từ tool miễn phí, rồi tổng hợp 1 lần."""
+    """Data Agent: gathers real-world data from free tools, then synthesizes once."""
     crew._check_stop()
     roadmap = ctx.get("roadmap") or {}
     needs: list[str] = list((roadmap.get("data_needs") or [])[: 4]) or [crew.question[: 120]]
@@ -582,19 +596,19 @@ def node_data(crew, ctx: dict) -> dict:
     for r in T.tool_trending("weekly", 8):
         parts.append(f"[repo] {r.get('full_name', '')}: {(r.get('desc') or '')[: 120]} "
                      f"⭐{r.get('stars', 0)}")
-    data_raw = "\n".join(parts[: 40]) or "(không thu thập được dữ liệu nào)"
+    data_raw = "\n".join(parts[: 40]) or "(no data collected)"
     out = crew.ask("data", "du-lieu", [
         {"role": "system", "content":
-            "Bạn tổng hợp dữ liệu thực tế cho nghiên cứu. Đầu vào là danh sách tin "
-            "tức và repo trending thu thập sẵn. Nhiệm vụ:\n"
-            "- Chỉ dùng đúng dữ kiện trong danh sách; KHÔNG tự thêm số liệu, ngày "
-            "tháng, benchmark nào không có trong đó. Thiếu thì ghi rõ 'chưa có dữ liệu'.\n"
-            "- Trả về Markdown: ## Dữ kiện thu thập được / ## Hạn chế dữ liệu "
-            "(nêu rõ cái gì KHÔNG đo được với dữ liệu này) / "
-            "## Gợi ý kiểm chứng (cần dữ liệu gì thêm, lấy ở đâu).\n"
-            "Không dùng bảng Markdown."},
+            "You synthesize real-world data for research. The input is a pre-collected list of news "
+            "and trending repositories. Tasks:\n"
+            "- Use only the facts in the list; do NOT add any figures, dates, "
+            "or benchmarks that are not in it. If something is missing, state 'no data yet' clearly.\n"
+            "- Return Markdown: ## Facts Collected / ## Data Limitations "
+            "(state clearly what CANNOT be measured with this data) / "
+            "## Verification Suggestions (what additional data is needed, where to get it).\n"
+            "Do not use Markdown tables."},
         {"role": "user", "content":
-            f"Câu hỏi: {crew.question}\n\nDữ liệu thu thập được:\n{data_raw}"},
+            f"Question: {crew.question}\n\nCollected data:\n{data_raw}"},
     ], want_tokens=2500)
     crew.data_text = out
     crew._write("02b_data.md", out)
@@ -602,17 +616,17 @@ def node_data(crew, ctx: dict) -> dict:
 
 
 def node_experiment(crew, ctx: dict) -> dict:
-    """Experiment Agent: viết code từ spec của roadmap, chạy, phân tích.
+    """Experiment Agent: writes code from the roadmap spec, runs it, analyzes.
 
-    Evidence-Based (Phase 3 - Ý tưởng 3): inventory pure-code (0 requests) luôn
-    chạy — quét datasets/APIs trong papers, chèn ràng buộc vào spec; sau khi
-    chạy, label results is_real/data_kind để writer + harden biết đâu là số
-    thật, đâu là mô phỏng.
+    Evidence-Based (Phase 3 - Idea 3): the pure-code inventory (0 requests) always
+    runs — scans datasets/APIs in the papers, inserts constraints into the spec; after
+    running, labels results is_real/data_kind so writer + harden know which figures are
+    real and which are simulated.
     """
     from . import config as _cfg2
     _mode2 = _cfg2.CREW_BUDGET_MODES.get(
         getattr(crew, "budget_mode", "balanced"), {})
-    strict = bool(_mode2.get("enable_deep_reader"))  # premium strict hơn
+    strict = bool(_mode2.get("enable_deep_reader"))  # premium is stricter
     try:
         inventory = INV.scan_resources(crew.papers or [])
         crew._write("03c_resources.json", json.dumps(
@@ -621,17 +635,17 @@ def node_experiment(crew, ctx: dict) -> dict:
     except Exception as e:  # noqa: BLE001
         inventory, constraint = {"datasets": [], "apis": [],
                                  "benchmarks": [], "has_real_data": False}, ""
-        crew._log("code", "Inventory bỏ qua (lỗi)", ok=True, note=str(e)[: 120])
+        crew._log("code", "Inventory skipped (error)", ok=True, note=str(e)[: 120])
     spec = spec_text(ctx.get("roadmap") or {})
     if constraint:
-        spec = spec + "\n[RÀNG BUỘC DỮ LIỆU]\n" + constraint
+        spec = spec + "\n[DATA CONSTRAINT]\n" + constraint
     crew.stage4_code(plan_text=spec)
     crew.stage5_run()
     try:
         crew.results = INV.label_results(crew.code or "", crew.results or {})
         crew._write("05_results.json", json.dumps(
             crew.results, ensure_ascii=False, indent=2))
-        crew._log("code", "Label kết quả", ok=True,
+        crew._log("code", "Label results", ok=True,
                   note=INV.result_banner(crew.results)[: 150])
     except Exception:
         pass
@@ -640,18 +654,18 @@ def node_experiment(crew, ctx: dict) -> dict:
 
 
 def node_evidence(crew, ctx: dict) -> dict:
-    """Evidence Agent: mỗi khẳng định kiểm chứng được phải kèm quote nguyên văn.
+    """Evidence Agent: every verifiable claim must be accompanied by a verbatim quote.
 
-    Không phải "chấm cảm tính": output là JSON từng cặp claim↔quote, và runner
-    kiểm tra bằng code xem quote có thật sự nằm trong abstract đã tra không
-    (`quote_found`). Không tìm được quote → `uncertain`, writer phải dè dặt.
+    This is not "gut-feel scoring": the output is JSON of claim↔quote pairs, and the runner
+    checks with code whether the quote actually appears in the abstract that was retrieved
+    (`quote_found`). No quote found → `uncertain`, and the writer must be cautious.
     """
     crew._check_stop()
-    # Finalize inventory (Phase 3 - Ý tưởng 3): node_experiment chạy SONG SONG
-    # với node_literature ở tầng 1 nên lúc quét papers còn trống → inventory
-    # luôn rỗng (lỗi thật ở lượt quantization premium). Quét lại ở đây — lúc
-    # này experiment đã xong (dep) và papers đã có — rồi label lại results.
-    # Pure code, 0 requests, ghi đè 2 artifact cũ.
+    # Finalize inventory (Phase 3 - Idea 3): node_experiment runs PARALLEL
+    # with node_literature at layer 1, so the papers list was still empty when scanning → the inventory
+    # was always empty (a real bug in a premium quantization run). Rescan here — at
+    # this point the experiment is done (dep) and the papers exist — then relabel results.
+    # Pure code, 0 requests, overwrites 2 old artifacts.
     try:
         _inv = INV.scan_resources(crew.papers or [])
         crew._write("03c_resources.json", json.dumps(
@@ -660,12 +674,12 @@ def node_evidence(crew, ctx: dict) -> dict:
             crew.results = INV.label_results(crew.code or "", crew.results or {})
             crew._write("05_results.json", json.dumps(
                 crew.results, ensure_ascii=False, indent=2))
-        crew._log("chung-cu", "Finalize inventory (papers đã đủ)", ok=True,
+        crew._log("chung-cu", "Finalize inventory (papers now sufficient)", ok=True,
                   note=f"datasets={len(_inv.get('datasets', []))} "
                        f"apis={len(_inv.get('apis', []))} "
                        f"data_kind={(crew.results or {}).get('data_kind', '?')}")
     except Exception as e:  # noqa: BLE001
-        crew._log("chung-cu", "Finalize inventory bỏ qua", ok=True,
+        crew._log("chung-cu", "Finalize inventory skipped", ok=True,
                   note=str(e)[: 120])
     digest = T.brief_papers(crew.papers, 700, 12)
     digest_text = json.dumps(digest, ensure_ascii=False)
@@ -673,23 +687,23 @@ def node_evidence(crew, ctx: dict) -> dict:
     try:
         out = crew.ask("evidence", "chung-cu", [
             {"role": "system", "content":
-                "Bạn kiểm chứng dẫn chứng. Đọc tài liệu rà soát và danh mục paper, "
-                "liệt kê TỐI ĐA 12 khẳng định có thể kiểm chứng.\n"
-                "Mỗi khẳng định cần: nguyên văn câu trong tài liệu (≤200 ký tự), số "
-                "paper [n] mà nó dựa vào, và TRÍCH ĐOẠN NGUYÊN VĂN ≤300 ký tự copy "
-                "đúng từng chữ từ abstract của paper đó.\n"
-                "TRẢ VỀ JSON: {\"checks\":[{\"claim\":\"...\",\"paper_idx\":n,"
+                "You verify evidence. Read the review document and the paper list, and "
+                "list AT MOST 12 verifiable claims.\n"
+                "Each claim needs: the verbatim sentence from the document (≤200 chars), the "
+                "paper number [n] it relies on, and a VERBATIM EXTRACT ≤300 chars copied "
+                "word for word from that paper's abstract.\n"
+                "RETURN JSON: {\"checks\":[{\"claim\":\"...\",\"paper_idx\":n,"
                 "\"quote\":\"...\",\"verdict\":\"supported|uncertain\"}]}\n"
-                "Không tìm được trích đoạn khớp thì verdict=uncertain, KHÔNG được "
-                "chế quote. " + C.JSON_RULES},
+                "If no matching extract can be found then verdict=uncertain; you must NOT "
+                "fabricate quotes. " + C.JSON_RULES},
             {"role": "user", "content":
-                f"Tài liệu rà soát:\n{lit}\n\nDanh mục paper (quote phải lấy từ đây):\n"
+                f"Literature Review:\n{lit}\n\nPaper list (quotes must come from here):\n"
                 f"{digest_text}"},
         ], want_tokens=3000)
         data = C.extract_json(out, {}) or {}
         checks = C.norm_keep(data.get("checks") or []) if isinstance(data, dict) else []
     except C.CrewError as e:
-        crew._log("chung-cu", "Evidence bỏ qua (model lỗi)", ok=True, note=str(e)[: 120])
+        crew._log("chung-cu", "Evidence skipped (model error)", ok=True, note=str(e)[: 120])
         checks = []
     for c in checks:
         q = str(c.get("quote") or "")
@@ -700,21 +714,21 @@ def node_evidence(crew, ctx: dict) -> dict:
     unc = len(checks) - sup
     payload = {"checks": checks, "supported": sup, "uncertain": unc}
     crew._write("evidence.json", json.dumps(payload, ensure_ascii=False, indent=2))
-    crew.evidence = (f"Đã kiểm chứng {len(checks)} khẳng định: {sup} có quote khớp "
-                     f"nguyên văn trong abstract, {unc} chưa chắc chắn.")
+    crew.evidence = (f"Verified {len(checks)} claims: {sup} have matching "
+                     f"verbatim quotes in abstracts, {unc} uncertain.")
     return {"evidence": payload}
 
 
 def node_verify(crew, ctx: dict) -> dict:
-    """Citation Verifier (Phase 2 - Ý tưởng 1): kiểm tra claims [n] trong
-    literature có được paper [n] support thật không.
+    """Citation Verifier (Phase 2 - Idea 1): checks whether claims [n] in the
+    literature are truly supported by paper [n].
 
-    Chạy ở MỌI mode (bỏ gate enable_verifier — lượt live attention cho thấy
-    writer tráo số trích dẫn [2]↔[3] mà coverage gate chỉ check range nên lọt;
-    verifier đối chiếu claim↔abstract mới bắt được; tốn thêm ~2-3 req, còn
-    buffer). Kết quả lưu evidence_verify.md + verification.json; synthesizer/
-    writer đọc cảnh báo để dè dặt với claims CONTRADICTS/NOT_MENTIONED.
-    Mọi lỗi → bỏ qua, không chặn pipeline.
+    Runs in EVERY mode (the enable_verifier gate was removed — a live attention run showed
+    the writer swapping citation numbers [2]↔[3], which the coverage gate missed because it only checks range;
+    only a verifier cross-checking claim↔abstract catches it; costs ~2-3 extra req, and there is still
+    buffer). Results are saved to evidence_verify.md + verification.json; synthesizer/
+    writer read the warnings to be cautious with CONTRADICTS/NOT_MENTIONED claims.
+    All errors → ignored, never blocks the pipeline.
     """
     if not (crew.literature or "").strip() or not crew.papers:
         return {"verify": None}
@@ -728,28 +742,28 @@ def node_verify(crew, ctx: dict) -> dict:
         report = VERIFIER.format_verification_report(result)
         crew._write("evidence_verify.md", report)
         bad_n = len(result.get("contradicted", [])) + len(result.get("not_mentioned", []))
-        crew._log("chung-cu", "Citation verifier xong", ok=True,
+        crew._log("chung-cu", "Citation verifier done", ok=True,
                   note=f"{len(result.get('verified', []))}/{result.get('total_claims', 0)} "
-                       f"verified, {bad_n} đáng ngờ")
+                       f"verified, {bad_n} suspect")
         if bad_n:
             crew.warnings.append(
-                f"Kiểm chứng trích dẫn: {bad_n} khẳng định chưa được paper "
-                "ủng hộ — đọc evidence_verify.md trước khi trích dẫn.")
+                f"Citation verification: {bad_n} claims not supported by the "
+                "paper — read evidence_verify.md before citing.")
         return {"verify": {"total": result.get("total_claims", 0),
                            "verified": len(result.get("verified", [])),
                            "suspect": bad_n}}
     except Exception as e:  # noqa: BLE001
-        crew._log("chung-cu", "Verifier bỏ qua (lỗi)", ok=True, note=str(e)[: 150])
+        crew._log("chung-cu", "Verifier skipped (error)", ok=True, note=str(e)[: 150])
         return {"verify": None}
 
 
 def node_synthesizer(crew, ctx: dict) -> dict:
-    """Knowledge Synthesizer: ghép roadmap + rà soát + dữ liệu + evidence thành
-    tri thức có cấu trúc: pattern, gap, câu hỏi mở xếp hạng."""
+    """Knowledge Synthesizer: merges roadmap + review + data + evidence into
+    structured knowledge: patterns, gaps, ranked open questions."""
     crew._check_stop()
     ev = ctx.get("evidence") or {}
-    # Structured reasoning (Phase 3 - Ý tưởng 5): premium chạy JSON reasoning
-    # + reflection trước, rồi chèn context validate vào prompt prose.
+    # Structured reasoning (Phase 3 - Idea 5): premium runs JSON reasoning
+    # + reflection first, then inserts the validated context into the prose prompt.
     _reason_ctx = ""
     try:
         from . import config as _cfgr
@@ -768,96 +782,95 @@ def node_synthesizer(crew, ctx: dict) -> dict:
             _reason_ctx = REAS.reasoning_context_text(
                 _ref.get("validated") or {}, _ref.get("flags") or [])
             if _reason_ctx:
-                crew._log("tong-hop-cao", "Structured reasoning xong", ok=True,
+                crew._log("tong-hop-cao", "Structured reasoning done", ok=True,
                           note=f"{len(_r.get('connections', []))} connections, "
                                f"{len(_ref.get('flags', []))} flags")
     except Exception as e:  # noqa: BLE001
-        crew._log("tong-hop-cao", "Reasoning bỏ qua (đi thẳng prose)", ok=True,
+        crew._log("tong-hop-cao", "Reasoning skipped (straight to prose)", ok=True,
                   note=str(e)[: 120])
     _verify_warn = ""
     _v = ctx.get("verify") or {}
     if isinstance(_v, dict) and _v.get("suspect"):
-        _verify_warn = (f"\nCẢNH BÁO VERIFIER: {_v['suspect']} khẳng định trong rà soát "
-                        "KHÔNG được paper ủng hộ — khi tổng hợp phải viết kèm "
-                        "'chưa được kiểm chứng', không lan truyền số liệu đó.")
+        _verify_warn = (f"\nVERIFIER WARNING: {_v['suspect']} claims in the review "
+                        "are NOT supported by the paper — when synthesizing you must write "
+                        "'not yet verified' alongside them; do not propagate those figures.")
     out = crew.ask("synthesizer", "tong-hop-cao", [
         {"role": "system", "content":
-            "Bạn tổng hợp tri thức nghiên cứu từ nhiều nguồn thành MỘT tài liệu.\n"
-            "Cấu trúc bắt buộc: ## 1. Bức tranh chung / ## 2. Pattern lặp lại "
-            "(ý nào xuất hiện ở ≥2 nguồn) / ## 3. Điểm mâu thuẫn / ## 4. Khoảng "
-            "trống nghiên cứu (xếp hạng theo mức độ quan trọng) / "
-            "## 5. Câu hỏi mở đề xuất.\n"
-            "Quy tắc: khẳng định nào được evidence đánh dấu 'uncertain' thì phải "
-            "viết kèm 'chưa chắc chắn'. Mọi paper dẫn bằng [n] đúng số trong danh "
-            "mục. Không dùng bảng Markdown."},
+            "You synthesize research knowledge from multiple sources into ONE document.\n"
+            "Mandatory structure: ## 1. Big Picture / ## 2. Recurring Patterns "
+            "(any idea appearing in ≥2 sources) / ## 3. Contradictions / ## 4. Research "
+            "Gaps (ranked by importance) / ## 5. Proposed Open Questions.\n"
+            "Rules: any claim marked 'uncertain' by the evidence must be "
+            "written with 'uncertain' alongside it. Cite every paper by [n] matching the number in the "
+            "list. Do not use Markdown tables."},
         {"role": "user", "content":
-            f"Câu hỏi: {crew.question}\n\n"
+            f"Question: {crew.question}\n\n"
             f"[ROADMAP]\n{json.dumps(ctx.get('roadmap') or {}, ensure_ascii=False)[:3000]}\n\n"
-            f"[RÀ SOÁT]\n{(crew.literature or '')[:12000]}\n\n"
-            + ((f"[DỮ LIỆU]\n{(crew.data_text or '')[:4000]}\n\n")
+            f"[REVIEW]\n{(crew.literature or '')[:12000]}\n\n"
+            + ((f"[DATA]\n{(crew.data_text or '')[:4000]}\n\n")
                if (crew.data_text or "").strip() else "")
-            + f"[KIỂM CHỨNG] {json.dumps({k: ev.get(k) for k in ('supported', 'uncertain')}, ensure_ascii=False)}"
+            + f"[VERIFICATION] {json.dumps({k: ev.get(k) for k in ('supported', 'uncertain')}, ensure_ascii=False)}"
             f"{_verify_warn}\n\n"
-            + (f"[REASONING ĐÃ VALIDATE]\n{_reason_ctx}\n\n" if _reason_ctx else "")},
+            + (f"[VALIDATED REASONING]\n{_reason_ctx}\n\n" if _reason_ctx else "")},
     ], want_tokens=5000)
     crew._write("synthesis.md", out)
     return {"synthesis": out[: 2000]}
 
 
 def node_critic(crew, ctx: dict) -> dict:
-    """Critic Agent: chấm spec bằng JSON điểm (tái dùng schema đã đo), sửa 1 vòng
-    nếu REVISE; rồi phản biện toàn bộ như reviewer hội nghị."""
+    """Critic Agent: scores the spec with JSON points (reusing the measured schema), revises 1 round
+    if REVISE; then critiques the whole report like a peer reviewer."""
     crew._check_stop()
     spec = spec_text(ctx.get("roadmap") or {})
     kind = getattr(crew, "task_kind", "research")
     kind_line = {
-        "forecast": ("Nhiệm vụ là DỰ BÁO TƯƠNG LAI (không chạy thí nghiệm): thay kiểm tra "
-                     "thư viện/GPU bằng kiểm tra (a) kế hoạch kiểm chứng định lượng nhẹ có "
-                     "khả thi không, (b) các trục kịch bản đã rõ chưa. Bỏ qua must_fix về "
-                     "thư viện chạy code.\n"),
-        "survey": ("Nhiệm vụ là TỔNG QUAN NGHIÊN CỨU (không thí nghiệm, không code): "
-                   "BỎ QUA toàn bộ kiểm tra thư viện/GPU/code. Thay vào đó kiểm tra "
-                   "(a) phạm vi tổng quan có bao quát các hướng tiếp cận chính không, "
-                   "(b) câu hỏi mở có kiểm chứng được bằng tài liệu không. Bỏ qua "
-                   "must_fix về thư viện chạy code.\n"),
+        "forecast": ("The task is a FUTURE FORECAST (no experiment run): replace library/GPU checks "
+                     "with checks of (a) whether the light quantitative verification plan is "
+                     "feasible, (b) whether the scenario axes are clear. Ignore must_fix items about "
+                     "code libraries.\n"),
+        "survey": ("The task is a RESEARCH SURVEY (no experiment, no code): "
+                   "SKIP all library/GPU/code checks. Instead check "
+                   "(a) whether the survey scope covers the main approaches, "
+                   "(b) whether the open questions can be verified from the literature. Ignore "
+                   "must_fix items about code libraries.\n"),
     }.get(kind, "")
     rev = crew.ask("critic", "critic", [
         {"role": "system", "content":
-            "Bạn là critic nghiêm khắc. " + kind_line +
-            "Chấm KẾ HOẠCH NGHIÊN CỨU theo 4 tiêu chí "
-            "(mỗi tiêu chí 0-5): (1) tính cụ thể — có thể chạy được ngay không, "
-            "(2) khả năng kiểm chứng giả thuyết — metric có thực sự đo được không, "
-            "(3) rủi ro lãng phí — có mất nhiều giờ/request vô ích không, "
-            "(4) tính mới so với tài liệu rà soát.\n"
-            "KIỂM TRA CỨNG (không đạt là lỗi nghiêm trọng, ghi vào must_fix): kế "
-            "hoạch chỉ được dùng thư viện chuẩn Python + numpy/scipy/sklearn/pandas/"
-            "matplotlib; mọi thứ khác (torch, gymnasium, transformers, datasets...) "
-            "đều KHÔNG chạy được vì sandbox cắt mạng — kế hoạch nào đòi chúng là "
-            "không khả thi. Tương tự: kế hoạch đòi GPU là không khả thi khi ràng buộc "
-            "ghi CPU-only.\n"
-            "KIỂM TRA CỨNG (không đạt là lỗi nghiêm trọng, ghi vào must_fix): kế "
-            "hoạch chỉ được dùng thư viện chuẩn Python + numpy/scipy/sklearn/pandas/"
-            "matplotlib; mọi thứ khác (torch, gymnasium, transformers, datasets...) "
-            "đều KHÔNG chạy được vì sandbox cắt mạng — kế hoạch nào đòi chúng là "
-            "không khả thi.\n"
-            "CẤM tự điền 'bản đúng' khi nghi số hiệu: nếu thấy arXiv ID/DOI/năm/tác "
-            "giả khả nghi thì must_fix chỉ được ghi 'kiểm tra lại số hiệu [n] với "
-            "danh mục paper đã tra', TUYỆT ĐỐI không tự đưa ra mã/năm/tên thay thế "
-            "từ trí nhớ — trí nhớ model về số hiệu paper không đáng tin (đã gặp thật: "
-            "critic quả quyết Linformer không phải arXiv:2006.04768 trong khi đúng là nó).\n"
-            "Trả về JSON: {\"scores\":{\"specific\":n,\"falsifiable\":n,"
+            "You are a strict critic. " + kind_line + _lessons_block(3) +
+            "Score the RESEARCH PLAN on 4 criteria "
+            "(each 0-5): (1) specificity — can it be run right away, "
+            "(2) hypothesis falsifiability — is the metric truly measurable, "
+            "(3) waste risk — will it burn many hours/requests in vain, "
+            "(4) novelty relative to the reviewed literature.\n"
+            "HARD CHECK (failing it is a serious error, record it in must_fix): the "
+            "plan may only use Python standard library + numpy/scipy/sklearn/pandas/"
+            "matplotlib; anything else (torch, gymnasium, transformers, datasets...) "
+            "will NOT run because the sandbox has no network — any plan requiring them is "
+            "infeasible. Similarly: a plan requiring a GPU is infeasible when the constraint "
+            "says CPU-only.\n"
+            "HARD CHECK (failing it is a serious error, record it in must_fix): the "
+            "plan may only use Python standard library + numpy/scipy/sklearn/pandas/"
+            "matplotlib; anything else (torch, gymnasium, transformers, datasets...) "
+            "will NOT run because the sandbox has no network — any plan requiring them is "
+            "infeasible.\n"
+            "NEVER fill in the 'correct version' yourself when an identifier is suspect: if you see a suspicious arXiv ID/DOI/year/author, "
+            "the must_fix entry may only say 're-check identifier [n] against the "
+            "paper list retrieved', and you must ABSOLUTELY NOT offer a replacement code/year/name "
+            "from memory — model memory of paper identifiers is unreliable (seen in practice: "
+            "the critic insisted Linformer was not arXiv:2006.04768 when in fact it is).\n"
+            "Return JSON: {\"scores\":{\"specific\":n,\"falsifiable\":n,"
             "\"cost\":n,\"novel\":n},\"total\":n,\"verdict\":\"OK|REVISE|REJECT\","
-            "\"must_fix\":[\"...\"],\"note\":\"1-2 câu\"}\n" + C.JSON_RULES},
+            "\"must_fix\":[\"...\"],\"note\":\"1-2 sentences\"}\n" + C.JSON_RULES},
         {"role": "user", "content":
-            f"Câu hỏi: {crew.question}\n\nKế hoạch:\n{spec}\n\n"
-            f"Tóm tắt tri thức:\n{(ctx.get('synthesis') or '')[:4000]}"},
+            f"Question: {crew.question}\n\nPlan:\n{spec}\n\n"
+            f"Knowledge abstract:\n{(ctx.get('synthesis') or '')[:4000]}"},
     ], want_tokens=3200)
     data = C.extract_json(rev, {}) or {}
     if not isinstance(data, dict):
-        # Model free hay trả lệch kiểu (list thay vì object) — không được để một
-        # câu JSON lỗi làm hỏng cả lượt: ghi nhận rồi đi tiếp, stage7 vẫn chạy.
-        crew._log("critic", "Critic bỏ qua (JSON lệch kiểu)", ok=True,
-                  note=f"trả về {type(data).__name__} thay vì object")
+        # Free models often return the wrong type (list instead of object) — never let a
+        # failed JSON sentence break the whole run: note it and continue, stage7 still runs.
+        crew._log("critic", "Critic skipped (JSON wrong type)", ok=True,
+                  note=f"returned {type(data).__name__} instead of object")
         crew._write("03b_critic_plan.json", json.dumps(
             {"parse_error": True, "raw_type": type(data).__name__},
             ensure_ascii=False, indent=2))
@@ -868,11 +881,11 @@ def node_critic(crew, ctx: dict) -> dict:
     if isinstance(total, (int, float)) and total < 12 and str(data.get("verdict") or "") != "OK":
         fixed = crew.ask("planner", "de-xuat", [
             {"role": "system", "content":
-                "Sửa kế hoạch nghiên cứu theo góp ý critic. Giữ cấu trúc JSON "
-                "experiment_spec như cũ, ưu tiên chạy được ngay và metric đo rõ. "
-                "Trả về đúng JSON experiment_spec (không thêm chữ ngoài JSON)."},
+                "Revise the research plan per the critic's feedback. Keep the JSON "
+                "experiment_spec structure as before, prioritizing immediate runnability and clearly measurable metrics. "
+                "Return exactly the JSON experiment_spec (no text outside the JSON)."},
             {"role": "user", "content":
-                f"Kế hoạch cũ:\n{spec}\n\nGóp ý critic:\n{rev}"},
+                f"Old plan:\n{spec}\n\nCritic feedback:\n{rev}"},
         ], want_tokens=3000)
         upd = C.extract_json(fixed, {}) or {}
         if isinstance(upd, dict) and upd:
@@ -882,33 +895,33 @@ def node_critic(crew, ctx: dict) -> dict:
             crew._write("roadmap.json", json.dumps(roadmap, ensure_ascii=False, indent=2))
     crew.proposal = crew.proposal or spec
     crew._write("03_proposal.md", crew.proposal)
-    # phản biện toàn bộ như reviewer hội nghị (tái dùng stage7 đã đo)
+    # critique the whole report like a peer reviewer (reusing the measured stage7)
     crew.stage7_critic()
     return {"plan_total": total, "plan_verdict": str(data.get("verdict") or "?")}
 
 
 def node_idea(crew, ctx: dict) -> dict:
-    """Idea Agent: từ synthesis + critic sinh giả thuyết và hướng nghiên cứu mới."""
+    """Idea Agent: from synthesis + critic, generates hypotheses and new research directions."""
     crew._check_stop()
     kind_line = {
-        "forecast": ("Nhiệm vụ là DỰ BÁO TƯƠNG LAI: tập trung vào tín hiệu mới nổi và "
-                     "điểm uốn có thể làm đổi kịch bản, thay vì giả thuyết thí nghiệm.\n"),
-        "survey": ("Nhiệm vụ là TỔNG QUAN NGHIÊN CỨU: tập trung vào khoảng trống "
-                   "tài liệu và câu hỏi mở đáng nghiên cứu tiếp, thay vì giả thuyết "
-                   "thí nghiệm.\n"),
+        "forecast": ("The task is a FUTURE FORECAST: focus on emerging signals and "
+                     "inflection points that could change the scenario, rather than experiment hypotheses.\n"),
+        "survey": ("The task is a RESEARCH SURVEY: focus on gaps "
+                   "in the literature and open questions worth further research, rather than experiment "
+                   "hypotheses.\n"),
     }.get(getattr(crew, "task_kind", "research"), "")
     out = crew.ask("idea", "y-tuong", [
         {"role": "system", "content":
-            "Bạn đề xuất hướng nghiên cứu mới. " + kind_line +
-            "Dựa vào khoảng trống đã tìm ra và "
-            "điểm yếu critic đã chỉ, đưa 3-5 giả thuyết, mỗi giả thuyết gồm: phát "
-            "biểu, vì sao mới (khác gì tài liệu hiện có), và cách kiểm chứng rẻ nhất "
-            "(CPU-only, dữ liệu có sẵn hoặc tự sinh). Loại thẳng ý tưởng không kiểm "
-            "chứng được. Markdown, không dùng bảng."},
+            "You propose new research directions. " + kind_line +
+            "Based on the gaps found and the "
+            "weaknesses the critic pointed out, give 3-5 hypotheses, each consisting of: a "
+            "statement, why it is new (how it differs from existing literature), and the cheapest way "
+            "to verify it (CPU-only, available or self-generated data). Discard ideas that cannot be "
+            "verified. Markdown, no tables."},
         {"role": "user", "content":
-            f"Câu hỏi: {crew.question}\n\n"
-            f"[TỔNG HỢP]\n{(ctx.get('synthesis') or '')[:6000]}\n\n"
-            f"[CRITIC GHI NHẬN]\n{(crew.review or '')[:3000]}"},
+            f"Question: {crew.question}\n\n"
+            f"[SYNTHESIS]\n{(ctx.get('synthesis') or '')[:6000]}\n\n"
+            f"[CRITIC NOTES]\n{(crew.review or '')[:3000]}"},
     ], want_tokens=3500)
     crew.ideas = out
     crew._write("ideas.md", out)
@@ -916,98 +929,99 @@ def node_idea(crew, ctx: dict) -> dict:
 
 
 def node_writer(crew, ctx: dict) -> dict:
-    """Writer Agent: viết báo cáo (tái dùng stage8 + harden chống bịa)."""
+    """Writer Agent: writes the report (reusing stage8 + harden anti-fabrication)."""
     crew.stage8_report()
     return {"report_len": len(crew.report or "")}
 
 
 def _coverage_note(crew, rep: str) -> str:
-    """Cổng kiểm tra trích dẫn bằng code (0 request): trích dẫn [n] vượt danh mục
-    là bịa — reviewer phải bắt sửa; paper chưa trích lần nào thì hỏi rõ (giữ hay
-    bỏ qua). Kết quả cũng được log để người đọc thấy độ phủ."""
+    """Code-based citation check (0 requests): a citation [n] beyond the list
+    is fabricated — the reviewer must catch it; papers never cited must be asked about explicitly (keep or
+    drop). Results are also logged so readers can see the coverage."""
     papers = list(getattr(crew, "papers", []) or [])
     if not papers:
         return ""
     cov = C.coverage_gaps(rep or "", papers)
     note = ""
     if cov["bad"]:
-        note += (f"\n\n[KIỂM TRA TỰ ĐỘNG — KHÔNG THỂ BỎ QUA] Trích dẫn {cov['bad']} "
-                 f"vượt quá danh mục ({len(papers)} paper) — đây là trích dẫn BỊA, "
-                 "must_fix phải yêu cầu sửa.")
+        note += (f"\n\n[AUTOMATED CHECK — CANNOT BE IGNORED] Citations {cov['bad']} "
+                 f"exceed the list ({len(papers)} papers) — these are FABRICATED citations, "
+                 "must_fix must require them to be fixed.")
     if cov["uncited"]:
-        note += (f"\n\n[KIỂM TRA TỰ ĐỘNG] {len(cov['uncited'])}/{len(papers)} paper "
-                 "chưa được trích dẫn lần nào"
+        note += (f"\n\n[AUTOMATED CHECK] {len(cov['uncited'])}/{len(papers)} papers "
+                 "have never been cited"
                  + (": " + "; ".join(cov["uncited"][:4]) if cov["uncited"] else "")
-                 + " — nếu bài nào liên quan thì trích, nếu giữ mà không trích thì "
-                 "ghi rõ vì sao vào must_fix hoặc note.")
+                 + " — cite any that are relevant; if one is kept without being cited, "
+                 "state why in must_fix or note.")
     if note:
-        crew._log("phan-bien", "Kiểm tra độ phủ trích dẫn (bằng code)", ok=True,
-                  note=f"trích {len(cov['cited'])}/{len(papers)} paper"
-                       + (f", bịa: {cov['bad']}" if cov["bad"] else ""))
+        crew._log("phan-bien", "Citation coverage check (code-based)", ok=True,
+                  note=f"cited {len(cov['cited'])}/{len(papers)} papers"
+                       + (f", fabricated: {cov['bad']}" if cov["bad"] else ""))
     return note
 
 
 def node_reviewer(crew, ctx: dict) -> dict:
-    """Peer Reviewer: chấm như reviewer hội nghị, ra verdict máy-đọc-được."""
+    """Peer Reviewer: scores like a peer reviewer, producing a machine-readable verdict."""
     crew._check_stop()
     rep = (crew.report or "")[: 20000]
     kind = getattr(crew, "task_kind", "research")
     cjk_line = ""
     if getattr(crew, "cjk_found", False):
-        # harden đã thay chữ Hán bằng [lỗi font] — reviewer phải bắt viết lại,
-        # không được Accept khi còn marker (hết 2 vòng revise mà còn thì báo cáo
-        # giữ banner đỏ chứ không im lặng).
-        cjk_line = ("BẮT BUỘC: bản thảo còn câu đánh dấu [lỗi font] (chữ Hán do model "
-                    "glitch) → verdict phải là Revise, must_fix ghi 'viết lại câu lỗi "
-                    "font bằng đúng ngôn ngữ bài viết'.\n")
+        # harden already replaced Chinese characters with [font-error] — the reviewer must catch them for rewrite,
+        # and must not Accept while any marker remains (if they remain after 2 revise rounds, the report
+        # keeps a red banner rather than staying silent).
+        cjk_line = ("MANDATORY: the draft still contains sentences marked [font-error] (Chinese characters from a model "
+                    "glitch) → the verdict must be Revise, and must_fix must say 'rewrite the font-error "
+                    "sentences in the correct language of the article'.\n")
     if kind == "forecast":
-        rubric = ("Bạn là reviewer phân tích dự báo, khó tính nhưng công bằng. Đọc bản "
-                  "phân tích và chấm 4 tiêu chí (0-25 mỗi tiêu chí): logic kịch bản "
-                  "(điều kiện → hệ quả có vững không), trung thực về bất định (mọi số "
-                  "đều là ước tính + kèm điều kiện), mốc thời gian hợp lý, trích dẫn "
-                  "đúng nguồn.\n"
-                  "TRẢ VỀ JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
+        rubric = ("You are a forecast-analysis reviewer, harsh but fair. Read the "
+                  "analysis and score 4 criteria (0-25 each): scenario logic "
+                  "(are condition → consequence chains sound), honesty about uncertainty (every figure is "
+                  "an estimate + with its conditions), reasonable timelines, citations "
+                  "matching sources.\n"
+                  "RETURN JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
                   "\"honesty\":n},\"total\":n,\"verdict\":\"Accept|Revise\","
-                  "\"must_fix\":[\"yêu cầu sửa cụ thể, tối đa 5\"],"
-                  "\"note\":\"nhận xét 2-3 câu\"}\n"
-                  "Chấm chặt: khẳng định chắc chắn về tương lai ('sẽ xảy ra') thì "
-                  "honesty ≤ 10; số không ghi ước tính thì honesty ≤ 10. " + C.JSON_RULES)
+                  "\"must_fix\":[\"specific fix requests, at most 5\"],"
+                  "\"note\":\"2-3 sentence comments\"}\n"
+                  "Score strictly: definite claims about the future ('will happen') means "
+                  "honesty ≤ 10; figures not marked as estimates means honesty ≤ 10. " + C.JSON_RULES)
     elif kind == "survey":
-        rubric = ("Bạn là reviewer bài tổng quan, khó tính nhưng công bằng. Đây là BÀI "
-                  "TỔNG QUAN TÀI LIỆU — KHÔNG có thí nghiệm nên KHÔNG được đòi số liệu "
-                  "đo mới, KHÔNG được trừ điểm vì thiếu thí nghiệm. Đọc bản tổng quan và "
-                  "chấm 4 tiêu chí (0-25 mỗi tiêu chí): độ bao quát (các hướng tiếp cận "
-                  "chính có đủ không), phân tích so sánh (có chỉ ra đồng thuận/mâu thuẫn "
-                  "giữa các paper không hay chỉ tóm tắt tuần tự), trình bày/trích dẫn "
-                  "([n] có khớp paper thật không), trung thực (số liệu nào cũng phải có "
-                  "nguồn [n], thiếu thì ghi 'tài liệu chưa đề cập').\n"
-                  "TRẢ VỀ JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
+        rubric = ("You are a survey reviewer, harsh but fair. This is a "
+                  "LITERATURE SURVEY — there is NO experiment, so you must NOT demand newly "
+                  "measured figures, and must NOT deduct points for the lack of an experiment. Read the survey and "
+                  "score 4 criteria (0-25 each): coverage (are the main approaches "
+                  "included), comparative analysis (does it point out consensus/contradictions "
+                  "between papers or only sequential summaries), presentation/citations "
+                  "(do [n] match real papers), honesty (every figure must have a "
+                  "source [n]; if missing, state 'the literature does not mention it').\n"
+                  "RETURN JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
                   "\"honesty\":n},\"total\":n,\"verdict\":\"Accept|Revise\","
-                  "\"must_fix\":[\"yêu cầu sửa cụ thể, tối đa 5\"],"
-                  "\"note\":\"nhận xét 2-3 câu\"}\n"
-                  "Chấm chặt: trích dẫn không khớp paper thì clarity ≤ 12; số không "
-                  "kèm nguồn thì honesty ≤ 10. CẤM ghi must_fix dạng 'chạy thí nghiệm "
-                  "thật' — loại nhiệm vụ này không có thí nghiệm. " + C.JSON_RULES)
+                  "\"must_fix\":[\"specific fix requests, at most 5\"],"
+                  "\"note\":\"2-3 sentence comments\"}\n"
+                  "Score strictly: citations that do not match papers means clarity ≤ 12; figures without "
+                  "sources means honesty ≤ 10. NEVER write must_fix items like 'run real "
+                  "experiments' — this task type has no experiments. " + C.JSON_RULES)
     else:
-        rubric = ("Bạn là reviewer hội nghị khoa học, khó tính nhưng công bằng. Đọc bản thảo và "
-                  "chấm 4 tiêu chí (0-25 mỗi tiêu chí): tính mới, phương pháp & lập luận, trình "
-                  "bày/trích dẫn [n], trung thực học thuật (mọi khẳng định và số liệu phải có nguồn "
-                  "từ các paper tham khảo [n], không tự bịa).\n"
-                  "TRẢ VỀ JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
+        rubric = ("You are a scientific peer reviewer, harsh but fair. Read the draft and "
+                  "score 4 criteria (0-25 each): novelty, methodology & argumentation, "
+                  "presentation/citations [n], academic honesty (every claim and figure must have a source "
+                  "from the referenced papers [n], never fabricated).\n"
+                  "RETURN JSON: {\"scores\":{\"novelty\":n,\"method\":n,\"clarity\":n,"
                   "\"honesty\":n},\"total\":n,\"verdict\":\"Accept|Revise\","
-                  "\"must_fix\":[\"yêu cầu sửa cụ thể, tối đa 5\"],"
-                  "\"note\":\"nhận xét 2-3 câu\"}\n"
-                  "Chấm chặt: trích dẫn không khớp paper thì clarity ≤ 12; số không kèm nguồn [n] "
-                  "thì honesty ≤ 10. CẤM ghi must_fix đòi 'chạy thí nghiệm code thật' vì đây là "
-                  "nghiên cứu tổng hợp và phân tích lý thuyết. " + C.JSON_RULES)
+                  "\"must_fix\":[\"specific fix requests, at most 5\"],"
+                  "\"note\":\"2-3 sentence comments\"}\n"
+                  "Score strictly: citations that do not match papers means clarity ≤ 12; figures without source [n] "
+                  "means honesty ≤ 10. NEVER write must_fix demanding 'run real code "
+                  "experiments' — this is "
+                  "synthesis research and theoretical analysis. " + C.JSON_RULES)
     try:
         _msgs = [
             {"role": "system", "content": cjk_line + rubric},
             {"role": "user", "content":
-                f"Câu hỏi: {crew.question}\n\nBẢN THẢO:\n{rep}"
+                f"Question: {crew.question}\n\nDRAFT:\n{rep}"
                 + _coverage_note(crew, rep)},
         ]
-        # Reviewer ensemble (Phase 2): premium vote 3 model cho verdict.
+        # Reviewer ensemble (Phase 2): premium votes across 3 models for the verdict.
         from . import config as _cfgew
         if _cfgew.CREW_BUDGET_MODES.get(
                 getattr(crew, "budget_mode", "balanced"), {}).get("enable_ensemble"):
@@ -1018,21 +1032,21 @@ def node_reviewer(crew, ctx: dict) -> dict:
                 crew._log("phan-bien", "Reviewer ensemble vote", ok=True,
                           note=f"winner={meta.get('winner')}"[: 150])
             except Exception as e:  # noqa: BLE001
-                crew._log("phan-bien", "Reviewer ensemble hỏng → 1 model", ok=True,
+                crew._log("phan-bien", "Reviewer ensemble failed → 1 model", ok=True,
                           note=str(e)[: 120])
                 out = crew.ask("reviewer", "phan-bien", _msgs, want_tokens=2000)
         else:
             out = crew.ask("reviewer", "phan-bien", _msgs, want_tokens=2000)
         data = C.extract_json(out, {}) or {}
         if not isinstance(data, dict) or str(data.get("verdict") or "") not in ("Accept", "Revise"):
-            raise ValueError("verdict không hợp lệ")
+            raise ValueError("invalid verdict")
     except (ValueError, C.CrewError) as e:
-        # Reviewer hỏng thì không được chặn cả lượt: coi như Accept kèm cảnh báo
-        # (báo cáo đã qua harden chống bịa nên vẫn an toàn để xuất).
-        crew._log("phan-bien", "Reviewer bỏ qua (parse hỏng)", ok=True,
+        # A broken reviewer must not block the whole run: treat it as Accept with a warning
+        # (the report already passed anti-fabrication hardening, so it is still safe to publish).
+        crew._log("phan-bien", "Reviewer skipped (parse failed)", ok=True,
                   note=str(e)[: 120])
         data = {"scores": {}, "total": 0, "verdict": "Accept",
-                "must_fix": [], "note": "reviewer parse hỏng → mặc định Accept"}
+                "must_fix": [], "note": "reviewer parse failed → default Accept"}
     crew._write("peer_review.json", json.dumps(data, ensure_ascii=False, indent=2))
     return {"verdict": data.get("verdict"), "review": data}
 
@@ -1055,9 +1069,9 @@ NODES: list[Node] = [
     Node("experiment", "code", "Experiment Agent", ["manager"], node_experiment),
     Node("evidence", "chung-cu", "Evidence Agent", ["literature", "data", "experiment"],
          node_evidence),
-    # Citation Verifier (Phase 2): sau evidence, trước synthesizer.
-    # Node luôn tồn tại nhưng tự skip ở eco/balanced (trả verify=None) nên DAG
-    # cũ không đổi hành vi khi không ở premium.
+    # Citation Verifier (Phase 2): after evidence, before synthesizer.
+    # The node always exists but skips itself in eco/balanced (returns verify=None), so the old DAG
+    # keeps its behavior when not in premium.
     Node("verify", "kiem-chung", "Citation Verifier",
          ["literature", "evidence"], node_verify),
     Node("synthesizer", "tong-hop-cao", "Knowledge Synthesizer",
@@ -1070,14 +1084,14 @@ NODES: list[Node] = [
 
 
 def _layers(nodes: list[Node]) -> list[list[Node]]:
-    """Xếp node thành tầng theo deps (Kahn). Node trong cùng tầng độc lập nhau."""
+    """Layers nodes by deps (Kahn). Nodes in the same layer are independent of each other."""
     done: set[str] = set()
     rest = list(nodes)
     out: list[list[Node]] = []
     while rest:
         layer = [n for n in rest if all(d in done for d in n.deps)]
         if not layer:
-            raise ValueError(f"vòng phụ thuộc: {[n.name for n in rest]}")
+            raise ValueError(f"dependency cycle: {[n.name for n in rest]}")
         out.append(layer)
         done.update(n.name for n in layer)
         rest = [n for n in rest if n.name not in done]
@@ -1085,10 +1099,10 @@ def _layers(nodes: list[Node]) -> list[list[Node]]:
 
 
 def _cooldown_glitch_model(crew) -> bool:
-    """Model vừa viết báo cáo dính chữ lạ thì cho nghỉ dài để vòng revise sau
-    đổi model khác (glitch chữ Hán thường theo model, không theo prompt —
-    gặp thật ở lượt attention live: dots viết lại 2 vòng vẫn rò CJK).
-    Trả True nếu đã khoá được model."""
+    """If the model that just wrote the report emitted strange characters, put it on a long cooldown so the next revise round
+    switches to a different model (Chinese-character glitches usually follow the model, not the prompt —
+    seen in a live attention run: dots still leaked CJK after 2 rewrite rounds).
+    Returns True if the model has been locked."""
     if not getattr(crew, "cjk_found", False):
         return False
     last = ""
@@ -1103,18 +1117,74 @@ def _cooldown_glitch_model(crew) -> bool:
     except Exception:
         return False
     try:
-        crew._log("bao-cao", "Đổi model viết lại (bản trước dính chữ lạ)",
-                  ok=True, note=f"cho {last} nghỉ 1 giờ")
+        crew._log("bao-cao", "Switching models to rewrite (previous draft had strange characters)",
+                  ok=True, note=f"give {last} a 1 hour rest")
     except Exception:
         pass
     return True
 
 
-def run_graph(crew, max_revise: int | None = None) -> dict:
-    """Chạy toàn bộ DAG. Trả ctx (gồm verdict + số vòng revise).
+def _gate_payload(crew, stage: str, ctx: dict) -> dict:
+    """Serializable summary shown at a HITL gate (no model calls)."""
+    if stage == "literature":
+        papers = [p for p in (getattr(crew, "papers", []) or []) if isinstance(p, dict)]
+        return {
+            "title": "Literature screening",
+            "summary": f"{len(papers)} papers kept — review before the evidence and writing stages.",
+            "items": [f"[{i}] {(p.get('title') or '')[:90]} · {p.get('source') or '?'} "
+                      f"· {str(p.get('published') or '')[:4]}"
+                      for i, p in enumerate(papers[:12], 1)],
+            "warnings": list(getattr(crew, "warnings", []) or [])[:3],
+            "cost_so_far": {"calls": getattr(crew, "calls", 0),
+                            "tokens": getattr(crew, "tokens", 0)},
+        }
+    if stage == "plan":
+        roadmap = ctx.get("roadmap") or {}
+        review = ctx.get("review") or {}
+        verdict = ctx.get("plan_verdict") or review.get("verdict") or "?"
+        total = ctx.get("plan_total")
+        if total is None:
+            total = review.get("total") or 0
+        items = [f"critic: {verdict} ({total}/100)"]
+        items += [f"sub-question: {q}" for q in (roadmap.get("subquestions") or [])[:4]]
+        items += [f"must_fix: {m}" for m in (review.get("must_fix") or [])[:4]]
+        return {
+            "title": "Plan & synthesis",
+            "summary": f"Roadmap: {roadmap.get('title') or '(untitled)'} — "
+                       f"synthesis {len(ctx.get('synthesis') or '')} chars.",
+            "items": items,
+            "warnings": list(getattr(crew, "warnings", []) or [])[:3],
+            "cost_so_far": {"calls": getattr(crew, "calls", 0),
+                            "tokens": getattr(crew, "tokens", 0)},
+        }
+    return {
+        "title": "Quality gate",
+        "summary": f"Reviewer verdict: {ctx.get('verdict') or '?'} "
+                   f"({ctx.get('review_score') or 0}/100).",
+        "items": [f"warnings: {w}" for w in (getattr(crew, "warnings", []) or [])[:5]],
+        "warnings": list(getattr(crew, "warnings", []) or [])[:3],
+        "cost_so_far": {"calls": getattr(crew, "calls", 0),
+                        "tokens": getattr(crew, "tokens", 0)},
+    }
 
-    max_revise mặc định lấy từ budget_mode (eco=1, balanced=2, premium=3) —
-    caller cũ không truyền gì vẫn chạy đúng; test cũ (balanced mặc định) = 2.
+
+def _run_gate(crew, stage: str, ctx: dict) -> None:
+    """Ask the human to approve or reject. No callback -> auto-approve."""
+    fn = getattr(crew, "gate", None)
+    if fn is None:
+        return
+    payload = _gate_payload(crew, stage, ctx)
+    crew._log("gate", f"Gate: {payload['title']}", ok=True,
+              note=payload.get("summary", "")[:120])
+    if not fn(stage, payload):
+        raise C.CrewRejected(f"rejected at gate '{stage}'")
+
+
+def run_graph(crew, max_revise: int | None = None) -> dict:
+    """Runs the whole DAG. Returns ctx (including verdict + number of revise rounds).
+
+    max_revise defaults to the value from budget_mode (eco=1, balanced=2, premium=3) —
+    old callers that pass nothing still run correctly; old tests (balanced default) = 2.
     """
     from . import config as _cfgrun
     _mode_run = _cfgrun.CREW_BUDGET_MODES.get(
@@ -1122,21 +1192,22 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     if max_revise is None:
         max_revise = int(_mode_run.get("max_rounds", MAX_REVISE))
     t0 = time.time()
-    nodes = nodes_for_kind(getattr(crew, "task_kind", "research"))
+    nodes = nodes_for_kind(getattr(crew, "task_kind", "research"),
+                           allow_code=bool(getattr(crew, "run_experiments", True)))
     layers = _layers(nodes)
     ctx: dict = {"question": crew.question}
-    crew._write("00_question.md", f"# {crew.question}\n\n_(lần chạy {crew.ts})_\n")
+    crew._write("00_question.md", f"# {crew.question}\n\n_(run {crew.ts})_\n")
     if (crew.chat_context or "").strip():
         crew._write("00_chat_context.md",
-                    "# Ngữ cảnh từ trang chat AI\n\n"
-                    "(hội thoại + mục đã chọn lúc bấm nút → Crew; chỉ dùng để hiểu "
-                    "người dùng, không phải nguồn trích dẫn)\n\n" + crew.chat_context.strip())
+                    "# Context from the AI chat page\n\n"
+                    "(conversation + selected section at the time of clicking the Crew button; only to understand "
+                    "the user, not a citation source)\n\n" + crew.chat_context.strip())
         ctx["has_chat_context"] = True
     for li, layer in enumerate(layers):
         crew._check_stop()
-        crew._log("tang", f"Tầng {li + 1}/{len(layers)}: "
+        crew._log("tang", f"Layer {li + 1}/{len(layers)}: "
                           f"{', '.join(n.title for n in layer)}", ok=True,
-                  note=f"{len(layer)} node song song" if len(layer) > 1 else "")
+                  note=f"{len(layer)} parallel nodes" if len(layer) > 1 else "")
         if len(layer) == 1:
             out = layer[0].fn(crew, ctx)
             ctx.update(out or {})
@@ -1148,16 +1219,21 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
                     try:
                         ctx.update(fut.result() or {})
                     except (C.CrewStopped, B.BudgetExhausted):
-                        # trạng thái dừng/hết quota phải đi thẳng ra run() nguyên
-                        # vẹn — bọc lại thành CrewError sẽ làm mất chúng
+                        # stop/quota-exhausted states must propagate to run() intact —
+                        # wrapping them in CrewError would lose them
                         raise
                     except Exception as e:  # noqa: BLE001
                         raise C.CrewError(f"node {node.name}: {e}") from e
-    # vòng revise: tối đa 2, chỉ sửa văn bản báo cáo (không chạy lại thí nghiệm).
-    # Ngoài ra: nếu reviewer lặp lại đúng yêu cầu cũ thì dừng ngay — gặp thật khi
-    # reviewer đòi "chạy thí nghiệm thật" ở cả 2 vòng trong khi đang ở chế độ
-    # chỉ-đọc (yêu cầu kiểu này không bao giờ thoả mãn được, chạy tiếp chỉ đốt
-    # request). So sánh chữ ký của must_fix, không so cả object review.
+        names = {n.name for n in layer}
+        if "literature" in names:
+            _run_gate(crew, "literature", ctx)
+        if "critic" in names:
+            _run_gate(crew, "plan", ctx)
+    # revise round: max 2, only edits the report text (does not rerun the experiment).
+    # Additionally: if the reviewer repeats the exact same request, stop immediately — seen in practice when
+    # the reviewer demands "run real experiments" on both rounds while in read-only
+    # mode (such requests can never be satisfied; running further only burns
+    # requests). Compares the signature of must_fix, not the whole review object.
     rounds = 0
     verdict = (ctx.get("verdict") or "Accept")
     prev_sig: str | None = None
@@ -1165,18 +1241,18 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         must = ((ctx.get("review") or {}).get("must_fix") or [])[: 5]
         sig = json.dumps([str(m) for m in must], ensure_ascii=False, sort_keys=True)
         if prev_sig is not None and sig == prev_sig:
-            crew._log("phan-bien", "Dừng revise: reviewer lặp lại yêu cầu cũ", ok=True,
-                      note="không tiến triển sau 1 vòng → giữ bản hiện tại")
+            crew._log("phan-bien", "Stop revise: reviewer repeated the old request", ok=True,
+                      note="no progress after 1 round → keep the current draft")
             break
         prev_sig = sig
         rounds += 1
         crew._check_stop()
         crew.reviewer_feedback = (
-            "Reviewer yêu cầu sửa (vòng %d):\n%s" % (rounds, "\n".join(
-                f"- {m}" for m in must) or "- tự rà lại các điểm yếu đã biết"))
-        crew._log("phan-bien", f"Vòng revise {rounds}/{max_revise}", ok=True,
-                  note="; ".join(str(m)[: 60] for m in must) or "không yêu cầu cụ thể")
-        # bản trước dính chữ lạ thì đổi model viết lại (glitch theo model)
+            "Reviewer requests revisions (round %d):\n%s" % (rounds, "\n".join(
+                f"- {m}" for m in must) or "- re-review the known weak points yourself"))
+        crew._log("phan-bien", f"Revise round {rounds}/{max_revise}", ok=True,
+                  note="; ".join(str(m)[: 60] for m in must) or "no specific requests")
+        # if the previous draft had strange characters, switch models to rewrite (glitch follows the model)
         _cooldown_glitch_model(crew)
         ctx.update(node_writer(crew, ctx))
         ctx.update(node_reviewer(crew, ctx))
@@ -1184,17 +1260,17 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     ctx["revise_rounds"] = rounds
     ctx["verdict"] = verdict
     ctx["graph_seconds"] = round(time.time() - t0, 1)
-    if getattr(crew, "cjk_found", False) and "[lỗi font]" in (crew.report or ""):
-        # Hết revise mà chữ Hán vẫn còn → không im lặng: gắn banner đỏ đầu báo cáo.
-        crew.report = ("> 🈲 **BÁO CÁO CÒN CÂU LỖI FONT** ([lỗi font] — model chèn chữ "
-                       "Hán, đã revise mà chưa sạch). Đừng trích dẫn các câu này.\n\n"
+    if getattr(crew, "cjk_found", False) and "[font-error]" in (crew.report or ""):
+        # Revise rounds exhausted but Chinese characters remain → not staying silent: prepend a red banner to the report.
+        crew.report = ("> 🈲 **REPORT STILL CONTAINS FONT-ERROR SENTENCES** ([font-error] — the model inserted Chinese "
+                       "characters; revised but not yet clean). Do not cite these sentences.\n\n"
                        + (crew.report or "")).strip() + "\n"
         crew._write("08_report.md", crew.report)
-        crew._log("phan-bien", "Còn câu lỗi font sau revise — đã gắn banner đỏ",
-                  ok=False, note="cần viết tay lại các câu [lỗi font]")
-    # Hết revise mà trích dẫn [n] vượt danh mục vẫn còn (writer bịa lại sau mỗi
-    # vòng — gặp thật ở demo survey: 3 papers nhưng thân bài trích tới [8]).
-    # Xóa là sai ngữ nghĩa câu, nên gắn banner chỉ rõ số nào bịa thay vì im lặng.
+        crew._log("phan-bien", "Font-error sentences remain after revise — red banner prepended",
+                  ok=False, note="the [font-error] sentences need manual rewriting")
+    # Revise rounds exhausted but out-of-range citations [n] remain (the writer re-fabricates after each
+    # round — seen in a real survey demo: 3 papers but the body cites up to [8]).
+    # Deleting would distort the sentence, so a banner is prepended identifying the fabricated numbers rather than staying silent.
     try:
         _cov = C.coverage_gaps(crew.report or "",
                                list(getattr(crew, "papers", []) or []))
@@ -1202,43 +1278,44 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     except Exception:
         _bad = []
     if _bad:
-        crew.report = ((f"> ⚠ **TRÍCH DẪN VƯỢT DANH MỤC** (trích dẫn bịa): các số "
-                        f"{_bad} trong thân bài KHÔNG có paper tương ứng "
-                        f"(danh mục chỉ có {len(list(getattr(crew, 'papers', []) or []))} "
-                        "paper). Đừng tin các câu trích những số này.\n\n")
+        crew.report = ((f"> ⚠ **CITATION OUT OF RANGE** (fabricated citations): the numbers "
+                        f"{_bad} in the body have NO corresponding paper "
+                        f"(the list contains only {len(list(getattr(crew, 'papers', []) or []))} "
+                        "papers). Do not trust sentences citing these numbers.\n\n")
                        + (crew.report or "")).strip() + "\n"
         crew._write("08_report.md", crew.report)
-        crew.warnings.append(f"Trích dẫn bịa còn sót sau revise: {_bad}")
-        crew._log("phan-bien", "Còn trích dẫn bịa sau revise — đã gắn banner đỏ",
-                  ok=False, note=f"bịa: {_bad}")
+        crew.warnings.append(f"Fabricated citations remain after revise: {_bad}")
+        crew._log("phan-bien", "Fabricated citations remain after revise — red banner prepended",
+                  ok=False, note=f"fabricated: {_bad}")
     try:
         _score = int(((ctx.get("review") or {}).get("total")) or 0)
     except Exception:
         _score = 0
     ctx["review_score"] = _score
+    _run_gate(crew, "quality", ctx)
     apply_quality_gate(crew, _score)
     return ctx
 
 
 def apply_quality_gate(crew, score: int) -> bool:
-    """Ngưỡng xuất bản: reviewer chấm < ngưỡng thì gắn banner đầu báo cáo.
+    """Publication threshold: if the reviewer scores below the threshold, a banner is prepended to the report.
 
-    Trả True nếu đã gắn banner. Không giấu báo cáo — chỉ bắt người đọc thấy điểm
-    trước khi trích dẫn. Ngưỡng lấy theo thang reviewer (4 tiêu chí × 25).
+    Returns True if a banner was prepended. The report is not hidden — it only makes readers see the score
+    before citing. The threshold follows the reviewer scale (4 criteria × 25).
     """
     if not score or score >= REVIEWER_PASS_SCORE:
         return False
     _p = crew.dir / "08_report.md"
     try:
         _body = _p.read_text(encoding="utf-8") if _p.exists() else ""
-        if not _body or "CHƯA ĐẠT CHUẨN XUẤT BẢN" in _body:
+        if not _body or "REPORT BELOW PUBLICATION STANDARD" in _body:
             return False
         _p.write_text(
-            f"> ⚠ **BÁO CÁO CHƯA ĐẠT CHUẨN XUẤT BẢN** (reviewer chấm "
-            f"{score}/100, ngưỡng {REVIEWER_PASS_SCORE}). "
-            f"Đọc mục Hạn chế trước khi trích dẫn.\n\n{_body}",
+            f"> ⚠ **REPORT BELOW PUBLICATION STANDARD** (reviewer score "
+            f"{score}/100, threshold {REVIEWER_PASS_SCORE}). "
+            f"Read the Limitations section before citing.\n\n{_body}",
             encoding="utf-8")
-        crew._log("phan-bien", "Báo cáo dưới ngưỡng xuất bản", ok=True,
+        crew._log("phan-bien", "Report below publication threshold", ok=True,
                   note=f"reviewer {score}/100 < {REVIEWER_PASS_SCORE}")
         return True
     except Exception:

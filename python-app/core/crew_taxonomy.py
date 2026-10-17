@@ -1,11 +1,11 @@
-"""Two-Stage Literature (Ý tưởng 2) - Phase 3.
+"""Two-Stage Literature (Idea 2) - Phase 3.
 
-Tách literature thành: Taxonomy (phân loại paper Core/Context/Methods/Contrast)
-+ Deep Reader (đọc sâu top Core papers, trích claims/methods/results có số liệu).
-Literature Synthesizer sau đó viết theo taxonomy, Core papers phải dùng số liệu
-từ deep_read thay vì tóm tắt abstract nông.
+Split the literature into: Taxonomy (classify papers into Core/Context/Methods/Contrast)
++ Deep Reader (deep-read the top Core papers, extract claims/methods/results with numbers).
+The Literature Synthesizer then writes according to the taxonomy; Core papers must use numbers
+from deep_read instead of shallow abstract summaries.
 
-Chi phí: +4 requests (1 taxonomy + 3 deep read). Chỉ bật ở premium mode.
+Cost: +4 requests (1 taxonomy + 3 deep read). Only enabled in premium mode.
 """
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ def classify_papers(
     question: str,
     crew,
 ) -> dict[str, Any]:
-    """Taxonomy Agent: phân loại papers thành 4 nhóm. Trả dict nhóm → [paper id].
+    """Taxonomy Agent: classify papers into 4 groups. Returns a dict of group → [paper id].
 
-    Fallback an toàn: gom hết vào core (giữ hành vi cũ — literature viết tuần tự).
+    Safe fallback: dump everything into core (keeps the old behavior — literature written sequentially).
     """
     from . import crew as C
     from . import crew_tools as T
@@ -34,20 +34,20 @@ def classify_papers(
         return {"groups": {g: [] for g in GROUPS}, "note": "no papers"}
     brief = T.brief_papers(papers, 400, min(16, len(papers)))
     prompt_sys = (
-        "Bạn phân loại tài liệu nghiên cứu thành 4 nhóm. CHỈ trả JSON:\n"
+        "You classify research documents into 4 groups. Return JSON only:\n"
         '{"groups": {"core": [<id>], "context": [<id>], '
-        '"methods": [<id>], "contrast": [<id>]}, "note": "1 câu"}\n'
-        "- core: trả lời TRỰC TIẾP câu hỏi (tối đa 3) — KHÔNG được để rỗng "
-        "khi có papers điểm cao, paper đúng chủ đề nhất phải vào core\n"
-        "- context: bối cảnh nền (tối đa 3)\n"
-        "- methods: kỹ thuật áp dụng được (tối đa 4)\n"
-        "- contrast: so sánh/đối lập (tối đa 2)\n"
-        "Dùng đúng trường \"id\" trong danh sách. " + C.JSON_RULES)
+        '"methods": [<id>], "contrast": [<id>]}, "note": "1 sentence"}\n'
+        "- core: DIRECTLY answers the question (at most 3) — must NOT be left empty "
+        "when there are high-scoring papers; the most on-topic paper must go into core\n"
+        "- context: background (at most 3)\n"
+        "- methods: applicable techniques (at most 4)\n"
+        "- contrast: comparison/contrast (at most 2)\n"
+        "Use exactly the \"id\" field from the list. " + C.JSON_RULES)
     try:
         ans = crew.ask("taxonomy", "tim-paper", [
             {"role": "system", "content": prompt_sys},
             {"role": "user", "content":
-                f"Câu hỏi: {question}\n\nPapers:\n"
+                f"Question: {question}\n\nPapers:\n"
                 f"{json.dumps(brief, ensure_ascii=False)}"},
         ], want_tokens=2000)
         data = C.extract_json(ans, {}) or {}
@@ -58,7 +58,7 @@ def classify_papers(
             for pid in (groups.get(g) or [])[: GROUP_BUDGET[g]]:
                 if str(pid) in valid_ids and str(pid) not in sum(out.values(), []):
                     out[g].append(str(pid))
-        # Paper nào chưa xếp → dồn vào context (không mất paper)
+        # Any unassigned paper → dumped into context (no paper is lost)
         assigned = {pid for lst in out.values() for pid in lst}
         for p in papers:
             pid = str(p.get("id"))
@@ -74,17 +74,17 @@ def classify_papers(
 
 
 DEEP_READER_SYS = (
-    "Bạn đọc sâu 1 paper nghiên cứu. Trích xuất CÓ CẤU TRÚC, số liệu giữ nguyên "
-    "văn bản gốc (không làm tròn, không đổi đơn vị). CHỈ trả JSON:\n"
+    "You deep-read 1 research paper. Extract in a STRUCTURED way, keeping figures exactly as "
+    "in the original text (no rounding, no unit conversion). Return JSON only:\n"
     '{"claims": [{"text": "...", "confidence": 0.0-1.0}], '
     '"methods": [{"name": "...", "params": "..."}], '
     '"results": [{"metric": "...", "value": "...", "condition": "..."}], '
     '"limitations": ["..."]}\n'
-    "Không chắc thì confidence thấp, KHÔNG bịa số. ")
+    "When unsure use low confidence, do NOT invent numbers. ")
 
 
 def deep_read_paper(paper: dict, crew) -> dict[str, Any]:
-    """Đọc sâu 1 paper (abstract + extended fulltext). Fallback: claims rỗng."""
+    """Deep-read 1 paper (abstract + extended fulltext). Fallback: empty claims."""
     from . import crew as C
 
     content = ((paper.get("extended") or "") + "\n" + (paper.get("abstract") or ""))[: 6000]
@@ -92,11 +92,11 @@ def deep_read_paper(paper: dict, crew) -> dict[str, Any]:
         ans = crew.ask("deep_reader", "tim-paper", [
             {"role": "system", "content": DEEP_READER_SYS + C.JSON_RULES},
             {"role": "user", "content":
-                f"Tiêu đề: {paper.get('title', '')[: 200]}\n\nNội dung:\n{content}"},
+                f"Title: {paper.get('title', '')[: 200]}\n\nContent:\n{content}"},
         ], want_tokens=2500)
         data = C.extract_json(ans, {}) or {}
         if not isinstance(data, dict):
-            raise ValueError("deep_read JSON lệch kiểu")
+            raise ValueError("deep_read JSON has the wrong shape")
         for k in ("claims", "methods", "results", "limitations"):
             if not isinstance(data.get(k), list):
                 data[k] = []
@@ -107,11 +107,11 @@ def deep_read_paper(paper: dict, crew) -> dict[str, Any]:
 
 
 def ensure_core(papers: list[dict], taxonomy: dict, top_n: int = 3) -> dict:
-    """Lưới an toàn pure-code: model phân loại hay để CORE rỗng (gặp thật ở lượt
-    quantization: GPTQ/AWQ rõ ràng là core mà nhóm core = []). Khi đó lấy top
-    theo score overall đưa vào core (và gỡ khỏi nhóm cũ để không trùng).
+    """Pure-code safety net: the classifying model often leaves CORE empty (seen for real in the
+    quantization run: GPTQ/AWQ are clearly core yet the core group = []). In that case take the
+    top by overall score into core (and remove them from their old group to avoid duplicates).
 
-    Trả taxonomy đã sửa (mutate + return cùng object). 0 requests.
+    Returns the fixed taxonomy (mutate + return the same object). 0 requests.
     """
     groups = (taxonomy.get("groups") or {}) if isinstance(taxonomy, dict) else {}
     core = list(groups.get("core") or [])
@@ -132,7 +132,7 @@ def ensure_core(papers: list[dict], taxonomy: dict, top_n: int = 3) -> dict:
     groups["core"] = fill
     taxonomy["groups"] = groups
     note = str(taxonomy.get("note") or "")
-    taxonomy["note"] = (note + " [auto-fill core: model để trống]").strip()
+    taxonomy["note"] = (note + " [auto-fill core: model left it empty]").strip()
     return taxonomy
 
 
@@ -142,12 +142,12 @@ def deep_read_core_papers(
     crew,
     top_n: int = 3,
 ) -> list[dict]:
-    """Chạy deep reader cho top core papers. Trả list kèm paper_id."""
+    """Run the deep reader on the top core papers. Returns a list with paper_id."""
     core_ids = ((taxonomy or {}).get("groups") or {}).get("core") or []
     by_id = {str(p.get("id")): p for p in papers}
     targets = [by_id[pid] for pid in core_ids[:top_n] if pid in by_id]
     if not targets:
-        # Fallback: top papers theo score
+        # Fallback: top papers by score
         ranked = sorted(papers, key=lambda p: -int(p.get("score") or 0))
         targets = ranked[:top_n]
     out = []
@@ -161,7 +161,7 @@ def deep_read_core_papers(
 
 
 def format_taxonomy_report(taxonomy: dict, deep_reads: list[dict]) -> str:
-    """Artifact đọc được cho UI: taxonomy + deep reads tóm tắt."""
+    """Human-readable artifact for the UI: taxonomy + summarized deep reads."""
     lines = ["# Taxonomy & Deep Reading", ""]
     groups = (taxonomy or {}).get("groups") or {}
     for g in GROUPS:
@@ -178,6 +178,6 @@ def format_taxonomy_report(taxonomy: dict, deep_reads: list[dict]) -> str:
                 lines.append(f"- {r.get('metric', '?')}: {r.get('value', '?')} "
                              f"({r.get('condition', '')})")
             for lim in (dr.get("limitations") or [])[: 3]:
-                lines.append(f"  - Hạn chế: {lim}")
+                lines.append(f"  - Limitation: {lim}")
             lines.append("")
     return "\n".join(lines)

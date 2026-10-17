@@ -1,6 +1,6 @@
-"""Lưu local siêu nhẹ: 1 file JSON (cache + bookmark + cuộc trò chuyện + settings).
+"""Ultra-lightweight local storage: 1 JSON file (cache + bookmarks + conversations + settings).
 
-Thứ tự ưu tiên khi đọc key: Cài đặt trong app (store.json) > file .env > biến môi trường.
+Key read priority: in-app settings (store.json) > .env file > environment variables.
 """
 from __future__ import annotations
 import json
@@ -9,22 +9,22 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
-from . import config as _config  # noqa: F401 — import để chắc chắn .env đã được nạp
+from . import config as _config  # noqa: F401 — import to make sure .env has been loaded
 from .config import data_dir
 
 import threading as _th
 
-# Mọi đọc/ghi store.json đều qua khoá này + ghi nguyên tử (file tạm rồi đổi tên).
-# Lý do bắt buộc: app ghi file từ cả main thread (chat, crew, settings) lẫn worker
-# thread (set_cache mỗi lần tải tin). Không khoá thì hai lần ghi đọc-sửa-ghi chồng
-# lên nhau: JSON hỏng nửa chừng → _load_all trả {} → mất sạch settings/quota đã đếm
-# (đã gặp thật: cài đặt backend sandbox "biến mất" giữa test, bộ đếm quota từng
-# "không lưu được" dù code ghi đúng).
+# Every read/write of store.json goes through this lock + atomic write (temp file then rename).
+# Mandatory reason: the app writes from both the main thread (chat, crew, settings) and
+# worker threads (set_cache on each news fetch). Without a lock, two read-modify-write
+# cycles overlap: JSON corrupted halfway → _load_all returns {} → all counted
+# settings/quota lost (seen for real: sandbox backend settings "vanished" mid-test,
+# the quota counter "failed to save" even though the code wrote correctly).
 _LOCK = _th.RLock()
 
-MAX_CHATS = 60          # giữ tối đa 60 cuộc trò chuyện, mới nhất trước
-MAX_CHAT_MSGS = 80      # mỗi cuộc trò chuyện giữ tối đa 80 lượt
-MAX_MSG_CHARS = 120_000 # cắt bản trả lời quá dài khi lưu (tránh phình store.json)
+MAX_CHATS = 60          # keep at most 60 conversations, newest first
+MAX_CHAT_MSGS = 80      # each conversation keeps at most 80 turns
+MAX_MSG_CHARS = 120_000 # truncate very long answers when saving (avoid bloating store.json)
 
 def _db_path() -> Path:
     return data_dir() / "store.json"
@@ -73,7 +73,7 @@ def get_model() -> str:
 def get_github_token() -> str:
     return get_setting("github_token", "") or os.environ.get("GITHUB_TOKEN", "")
 
-# ---- cache (có TTL) ----
+# ---- cache (with TTL) ----
 def get_cache(key: str, max_age_s: int) -> Any | None:
     d = _load_all().get("cache", {}).get(key)
     if not d:
@@ -101,16 +101,17 @@ def toggle_bookmark(item_id: str) -> list:
         _save_all(d)
         return b
 
-    # ---- lịch sử AI cũ (1 luồng, bản trước) — chỉ dùng để migrate 1 lần ----
+    # ---- legacy AI history (single stream, previous version) — only used to migrate once ----
 def get_history() -> list:
     return _load_all().get("ai_history", [])
 
 def migrate_legacy_history() -> str:
     with _LOCK:
-        """Chuyển `ai_history` của bản cũ thành 1 cuộc trò chuyện. Trả về id mới ("" nếu không có).
+        """Convert the old version's `ai_history` into one conversation. Returns the new id ("" if none).
 
-        Bản cũ lưu 1 luồng duy nhất trong `ai_history`; bản này lưu nhiều cuộc trò
-        chuyện trong `chats`. Nếu không migrate thì lịch sử cũ biến mất khỏi app.
+        The old version stored a single stream in `ai_history`; this version stores
+        multiple conversations in `chats`. Without migrating, old history disappears
+        from the app.
         """
         if get_setting("chat_migrated_v1", False):
             return ""
@@ -122,7 +123,7 @@ def migrate_legacy_history() -> str:
             _save_all(d)
             return ""
         msgs = []
-        for h in reversed(old[:40]):           # store để mới trước → cũ trước
+        for h in reversed(old[:40]):           # store keeps newest first → oldest first
             if not isinstance(h, dict):
                 continue
             ts = float(h.get("ts") or 0)
@@ -131,7 +132,7 @@ def migrate_legacy_history() -> str:
             if h.get("output"):
                 msgs.append({"role": "assistant", "text": str(h["output"]), "ts": ts,
                              "kind": str(h.get("type") or "")})
-        c = {"id": uuid.uuid4().hex[:8], "title": "Lịch sử cũ (trước khi có nhiều chat)",
+        c = {"id": uuid.uuid4().hex[:8], "title": "Legacy History (before multiple chats)",
              "created": msgs[0]["ts"] if msgs else _now(), "updated": _now(),
              "model": "", "messages": msgs[-MAX_CHAT_MSGS:]}
         chats = [x for x in (d.get("chats") or []) if isinstance(x, dict) and x.get("id") != c["id"]]
@@ -140,16 +141,17 @@ def migrate_legacy_history() -> str:
         _save_all(d)
         return c["id"]
 
-    # ============================ CUỘC TRÒ CHUYỆN ============================
-    # Mỗi cuộc trò chuyện: {id, title, created, updated, model, messages:[{role,text,ts,kind}]}
-    # `messages` lưu TEXT THÔ của AI (giữ nguyên markdown để mở lại vẫn render như
-    # lúc mới nhận); phần hiển thị luôn đi qua md.py nên không bao giờ lộ dấu thừa.
+    # ============================ CONVERSATIONS ============================
+    # Each conversation: {id, title, created, updated, model, messages:[{role,text,ts,kind}]}
+    # `messages` stores the RAW AI text (markdown preserved so reopening renders
+    # exactly like when first received); display always goes through md.py so
+    # stray markup is never exposed.
 
 def _now() -> float:
     return time.time()
 
 def _clean_conv(c: dict) -> dict:
-    """Chuẩn hoá + cắt bớt một cuộc trò chuyện nạp từ đĩa (dữ liệu cũ có thể lệch kiểu)."""
+    """Normalize + trim a conversation loaded from disk (old data may have type drift)."""
     msgs = []
     for m in (c.get("messages") or []):
         if not isinstance(m, dict):
@@ -161,7 +163,7 @@ def _clean_conv(c: dict) -> dict:
                      "ts": float(m.get("ts") or 0), "kind": str(m.get("kind") or "")})
     return {
         "id": str(c.get("id") or uuid.uuid4().hex[:8]),
-        "title": str(c.get("title") or "Cuộc trò chuyện"),
+        "title": str(c.get("title") or "Conversation"),
         "created": float(c.get("created") or 0),
         "updated": float(c.get("updated") or c.get("created") or 0),
         "model": str(c.get("model") or ""),
@@ -169,7 +171,7 @@ def _clean_conv(c: dict) -> dict:
     }
 
 def get_conversations() -> list[dict]:
-    """Danh sách cuộc trò chuyện, MỚI NHẤT TRƯỚC."""
+    """List of conversations, NEWEST FIRST."""
     out = [_clean_conv(c) for c in (_load_all().get("chats") or []) if isinstance(c, dict)]
     out.sort(key=lambda c: c["updated"] or c["created"], reverse=True)
     return out
@@ -180,7 +182,7 @@ def get_conversation(cid: str) -> dict | None:
             return c
     return None
 
-def new_conversation(title: str = "Cuộc trò chuyện mới", model: str = "") -> dict:
+def new_conversation(title: str = "New Conversation", model: str = "") -> dict:
     with _LOCK:
         c = {"id": uuid.uuid4().hex[:8], "title": title, "created": _now(), "updated": _now(),
              "model": model, "messages": []}
@@ -193,7 +195,7 @@ def new_conversation(title: str = "Cuộc trò chuyện mới", model: str = "")
 
 def save_conversation(conv: dict) -> dict:
     with _LOCK:
-        """Ghi đè cuộc trò chuyện theo id, đưa lên đầu, cắt bớt nếu vượt giới hạn."""
+        """Overwrite the conversation by id, move it to the top, trim if over the limit."""
         c = _clean_conv(conv)
         c["updated"] = _now()
         if not c["created"]:
@@ -220,7 +222,7 @@ def rename_conversation(cid: str, title: str) -> None:
         d = _load_all()
         for x in (d.get("chats") or []):
             if isinstance(x, dict) and x.get("id") == cid:
-                x["title"] = (title or "").strip()[:120] or "Cuộc trò chuyện"
+                x["title"] = (title or "").strip()[:120] or "Conversation"
                 x["updated"] = _now()
                 break
         _save_all(d)
@@ -235,20 +237,21 @@ def set_current_conversation_id(cid: str) -> None:
         _save_all(d)
 
 def chat_title_from(text: str) -> str:
-    """Tên cuộc trò chuyện lấy từ câu hỏi đầu tiên (1 dòng, 60 ký tự)."""
+    """Conversation title taken from the first question (single line, 60 chars)."""
     t = " ".join(str(text or "").split())
-    return (t[:57] + "…") if len(t) > 60 else (t or "Cuộc trò chuyện mới")
+    return (t[:57] + "…") if len(t) > 60 else (t or "New Conversation")
 
 
-# ============================ ĐẾM REQUEST (QUOTA) ============================
-# Lưu theo ngày UTC để khởi động lại app không bị đếm lại từ 0 — quota free của
-# OpenRouter là "1000 request/ngày UTC", tính cả request đi qua app này lẫn mọi
-# thứ khác dùng chung key, nên đếm lại từ đầu là cách nhanh nhất để cháy quota.
+# ============================ REQUEST COUNTING (QUOTA) ============================
+# Stored per UTC day so restarting the app does not recount from 0 — the free quota of
+# OpenRouter is "1000 requests/UTC day", counting requests through this app and
+# everything else sharing the key, so recounting from scratch is the fastest way to
+# burn the quota.
 USAGE_KEEP_DAYS = 7
 
 
 def get_usage(utc_date: str) -> dict:
-    """Số liệu dùng request của 1 ngày UTC."""
+    """Request usage stats for one UTC day."""
     d = _load_all().get("usage", {})
     v = d.get(utc_date)
     return dict(v) if isinstance(v, dict) else {}
@@ -256,7 +259,7 @@ def get_usage(utc_date: str) -> dict:
 
 def save_usage(utc_date: str, data: dict) -> None:
     with _LOCK:
-        """Ghi số liệu 1 ngày UTC + dọn ngày cũ (giữ tối đa USAGE_KEEP_DAYS)."""
+        """Save stats for one UTC day + prune old days (keep at most USAGE_KEEP_DAYS)."""
         d = _load_all()
         usage = {k: v for k, v in (d.get("usage") or {}).items()
                  if isinstance(v, dict) and k > _shift_date(utc_date, -(USAGE_KEEP_DAYS - 1))}
@@ -284,8 +287,9 @@ def get_crew_run(run_id: str) -> dict | None:
 
 def save_crew_run(run: dict) -> None:
     with _LOCK:
-        """Lưu/khoá một lần chạy crew. Giữ tối đa 20 lần gần nhất trong store.json
-        (phần thật nằm ở thư mục run/, ở đây chỉ chỉ mục để app mở lại được)."""
+        """Save/lock one crew run. Keep at most the 20 most recent in store.json
+        (the real content lives in the run/ directory; here it is just an index
+        so the app can reopen it)."""
         d = _load_all()
         runs = [x for x in (d.get("crew_runs") or [])
                 if isinstance(x, dict) and x.get("id") != run.get("id")]

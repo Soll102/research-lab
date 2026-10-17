@@ -1,30 +1,33 @@
-# NewsReports — bản PySide6 (nhẹ, 1 người dùng)
+# AI Labs — PySide6 edition (lightweight, single user)
 
-Desktop app thu thập tin công nghệ + GitHub trending + AI chat OpenRouter.
+Desktop app: tech news collection + GitHub trending + OpenRouter AI chat + an automated research/paper pipeline.
 
 ```
 python-app/
-  app.py            ← chạy file này
+  app.py            <- run this file
   core/
-    ui_main.py      ← giao diện (sidebar + 7 trang)
-    services.py     ← gọi API: tin tức, trending, papers, OpenRouter
-    md.py           ← markdown → HTML an toàn cho câu trả lời AI
-    chat.py         ← BlockStream: chuyển text streaming thành khối để hiện
-    budget.py       ← hạn mức request (20/phút, 1000/ngày UTC) + catalog model
-    crew.py         ← engine: ask/budget/fallback/chống bịa + các stage tái dùng
-    crew_graph.py   ← sơ đồ DAG 10 node + vòng revise
-    crew_tools.py   ← tool cho Data Agent (paper/news/trending, không tốn quota)
-    storage.py      ← store.json: cache, bookmark, cuộc trò chuyện, quota, runs
-    workers.py      ← QThread cho tác vụ mạng / crew
-    theme.qss       ← giao diện Slate
-  app.ico           ← icon radar (dùng khi đóng gói exe)
-  .env              ← key của bạn (không push git)
-  .env.example      ← mẫu config
+    ui_main.py      <- UI (sidebar + 7 pages)
+    services.py     <- API calls: news, trending, papers, OpenRouter
+    md.py           <- markdown -> safe HTML for AI answers
+    chat.py         <- BlockStream: streaming text -> display blocks
+    budget.py       <- request quota (20/min, 1000/day UTC) + model catalog
+    crew.py         <- engine: ask/budget/fallback/anti-fabrication + reusable stages
+    crew_graph.py   <- 11-node DAG + revise loop
+    crew_tools.py   <- tools for the Data Agent (papers/news/trending, no quota cost)
+    crew_qc.py      <- deterministic QC scans (0 requests)
+    crew_polish.py  <- QC -> polish loop + BibTeX/RIS/LaTeX export
+    sandbox.py      <- 3-tier code sandbox (WSL / Docker / subprocess) + AST scan
+    storage.py      <- store.json: cache, bookmarks, conversations, quota, runs
+    workers.py      <- QThreads for network tasks / crew / polish
+    theme.qss       <- Slate theme
+  app.ico           <- radar icon (used when packaging the exe)
+  .env              <- your keys (do not commit)
+  .env.example      <- config template
   requirements.txt
-  build_exe.ps1     ← hướng dẫn đóng gói .exe
+  build_exe.ps1     <- packaging helper
 ```
 
-## Chạy
+## Run
 
 ```powershell
 cd python-app
@@ -32,347 +35,251 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-## Tính năng
+## Features
 
-- **Tin tức** (HackerNews + Dev.to): badge nguồn màu, tìm kiếm debounce 300ms, chọn nhiều tin, bookmark (☆)
-- **Trending**: scrape trực tiếp `github.com/trending` → khớp 1:1 với web, có "+N sao" trong kỳ; fallback Search API khi mạng lỗi; ô tìm kiếm repo (Enter, lọc theo ngôn ngữ đang chọn, ✕ để về trending)
-- **Papers nghiên cứu**: 4 nguồn free không key — arXiv (mới nhất), HuggingFace Daily Papers (hot trong ngày), Semantic Scholar & OpenAlex (nhiều trích dẫn); tìm theo chủ đề + lọc năm; mở PDF từ thẻ; chọn paper để AI xử lý
-- **Đã lưu**: tập hợp tin + paper đã bookmark
-- Theme: Slate (than trung tính + nhấn xanh `#378ADD`) — đổi màu chỉ cần sửa `core/theme.qss` + `SOURCE_COLORS` trong `core/ui_main.py`
+- **News** (HackerNews + Dev.to): colored source badges, 300 ms debounced search, multi-select, bookmark (☆)
+- **Trending**: scrapes `github.com/trending` directly -> 1:1 with the website, with "+N stars" for the period; falls back to the Search API on network errors; repo search box (Enter, filtered by the selected language, ✕ to return to trending)
+- **Research papers**: 4 free keyless sources — arXiv (newest), HuggingFace Daily Papers (hot today), Semantic Scholar & OpenAlex (most cited); search by topic + year filter; open PDF from the card; select papers for AI processing
+- **Saved**: collection of bookmarked news + papers
+- Theme: Slate (neutral charcoal + `#378ADD` accent) — to change colors edit `core/theme.qss` + `SOURCE_COLORS` in `core/ui_main.py`
 
-## Trang AI — sửa mới
+## AI page
 
-Ba điểm đổi lớn so với bản cũ:
+**1. No per-character typing — block-by-block output.**
+The network still streams (so you know the AI is alive and can press **Stop**), but display goes through `core/chat.py:BlockStream` — it only releases **completed** blocks (heading / bullet / paragraph / quote / code), each block **added once**, never rewritten. A line with an open `**` waits for the next chunk; after 0.55 s of silence it closes the block so you get feedback. While waiting, a "AI is thinking…" line replaces fake typing.
 
-**1. Không in từng chữ nữa — hiện theo đoạn.**
-Bản cũ vẽ lại cả nhãn mỗi ~90ms nên nhìn AI gõ từng ký tự. Giờ mạng vẫn stream
-(để biết AI còn sống, bấm **Dừng** được) nhưng phần hiển thị đi qua
-`core/chat.py:BlockStream` — chỉ nhả khối **đã hoàn chỉnh** (tiêu đề / gạch đầu
-dòng / đoạn / trích dẫn / khối code), mỗi khối **thêm vào 1 lần**, không bao giờ
-sửa lại nội dung đã hiện. Còn dòng nào đang dang dấu `**` thì giữ lại chờ chunk
-sau; đã im lặng 0,55s mà vẫn chưa đóng dấu thì chốt bớt đoạn để có phản hồi.
-Trong lúc chờ có dòng "AI đang nghĩ…" thay cho việc in chữ tạm.
+**2. No more markdown character bugs.**
+`core/md.py` builds HTML itself (no external library) on two principles: *render only balanced markers* and *drop stray markers instead of leaking them*. So `**dang` shows as "dang" instead of swallowing the rest of the text; floating `**` / ``` never appear; HTML is always escaped before insertion. The **Copy** button yields cleaned plain text (keeping markers inside code). Prompts also demand standard Markdown, no stray markers, no tables.
 
-**2. Hết lỗi ký tự markdown.**
-`core/md.py` tự dựng HTML (không dùng thư viện ngoài) theo 2 nguyên tắc:
-*chỉ render dấu đã cân bằng* và *dấu thừa thì bỏ chứ không để lọt ra UI*. Nên
-`**dang` hiện thành "dang" thay vì nuốt hết phần còn lại của văn bản; `**` / `` ``` ``
-lơ lửng không bao giờ xuất hiện; HTML luôn được escape trước khi chèn. Nút **Copy**
-cho ra bản text thuần đã dọn dấu (nhưng giữ nguyên dấu bên trong code).
-Prompt cũng được siết lại: yêu cầu Markdown chuẩn, cấm dấu thừa, cấm bảng.
+**3. History as multiple conversations (ChatGPT-style).**
+Left column of the AI page: **+ New Chat**, a search box (diacritic-insensitive, searches message contents too), the conversation list; the `⋯` menu per row has **Rename / Export to .md / Delete**. The open conversation is restored on restart; legacy history (single `ai_history` stream) migrates once into a "Legacy History" conversation.
 
-**3. Lịch sử thành nhiều cuộc trò chuyện (ChatGPT-style).**
-Cột trái của trang AI: nút **+ Chat mới**, ô tìm kiếm (không dấu vẫn ra, tìm cả
-trong nội dung tin nhắn), danh sách cuộc trò chuyện; menu `⋯` mỗi dòng gồm
-**Đổi tên / Xuất ra .md / Xóa**. Cuộc trò chuyện đang mở được khôi phục khi mở lại
-app; lịch sử của bản cũ (1 luồng `ai_history`) tự chuyển thành một cuộc trò chuyện
-" Lịch sử cũ" đúng 1 lần.
+Also: real multi-turn context (follow-ups carry the actual previous turns), **Stop** button, "stopped / truncated by length" notes with **Retry** / **Continue** buttons, multi-line input (Enter sends · Shift+Enter newline), **length** combo (Fast/Medium/Deep -> `max_tokens`, prevents free models from rambling), model combo on the page, welcome screen with 4 one-click suggestions.
 
-Kèm theo: hội thoại nhiều lượt thật (lượt hỏi tiếp mang theo chính các lượt trước
-của cuộc trò chuyện, không chỉ câu trả lời gần nhất), nút **Dừng**, ghi chú
-"đã dừng / bị cắt do giới hạn độ dài" kèm nút **Thử lại** / **Hỏi tiếp**, ô nhập
-nhiều dòng (Enter gửi · Shift+Enter xuống dòng), combo **độ dài** (Nhanh/Vừa/Sâu →
-`max_tokens`, chặn model free kéo dài không dứt), combo model ngay trên trang,
-màn trống có 4 câu gợi ý bấm một cái là chạy.
+**Hand-off to Labs:** every AI answer has a **→ Labs** button — it carries the question, the last few conversation turns and the selected items (news/repo/paper) to the Labs page as research context. The question is prefilled (never overwrites what you typed), selected papers go straight into the candidate pool and still pass through scoring. Context is saved as `00_chat_context.md` so reopening a run shows where it came from.
 
-**Nối sang Labs:** mỗi câu trả lời AI có nút **→ Labs** — bấm là mang câu hỏi,
-vài lượt hội thoại gần nhất và các mục đang chọn (tin/repo/paper) sang trang Labs
-làm ngữ cảnh nghiên cứu. Câu hỏi được điền sẵn (không ghi đè nếu bạn đã gõ),
-paper đã chọn đi thẳng vào pool ứng viên rồi vẫn qua bước lọc chấm điểm như
-thường. Ngữ cảnh lưu thành artifact `00_chat_context.md` để mở lại vẫn biết
-lượt chạy này từ đâu mà ra.
+## Labs page — automated research & scientific writing on a DAG
 
-## Trang Labs — nghiên cứu & viết báo cáo khoa học tự động theo sơ đồ DAG
-
-Nhập một câu hỏi nghiên cứu → crew chạy theo sơ đồ 10 node (`core/crew_graph.py`):
+Enter a research question -> the crew runs the 11-node graph (`core/crew_graph.py`):
 
 ```
-Manager (chia nhỏ câu hỏi, lập roadmap JSON)
- ├─ Literature (paper + rà soát) ─┐
- ├─ Data (tin tức + trending) ────┤ song song
- └─ Experiment (viết + chạy code) ┘
+Manager (splits the question, builds a JSON roadmap)
+ ├─ Literature (papers + review) ─┐
+ ├─ Data (news + trending) ───────┤ parallel
+ └─ Experiment (writes + runs code) ┘
         │
-   Evidence (khẳng định ↔ trích dẫn nguyên văn, kiểm bằng code)
+   Evidence (claim <-> verbatim quote, code-verified)
         │
-   Synthesizer (pattern, gap, câu hỏi mở xếp hạng)
-        ├─ Critic (chấm kế hoạch + phản biện) ─┐
-        └─ Idea (giả thuyết mới) ──────────────┘ song song
+   Verify (citation verifier, premium only)
         │
-   Writer (báo cáo) → Reviewer (Accept / Revise, tối đa 2 vòng)
+   Synthesizer (patterns, gaps, ranked open questions)
+        ├─ Critic + Idea (parallel)
+        │
+   Writer (report) -> Reviewer (Accept / Revise, <=2 rounds)
 ```
 
-Nguyên tắc giữ từ bản tuyến tính (đã đo thật): mọi lệnh gọi LLM đều qua
-`Crew.ask()` (ngân sách, fallback model, tự thử lại, cooldown); artifact nào
-cần máy đọc thì có **mặc định an toàn khi parse hỏng** — roadmap hỏng thì dùng
-roadmap mặc định, reviewer hỏng thì Accept kèm cảnh báo, không bao giờ để một
-câu JSON lỗi làm hỏng cả lượt. Vòng Revise bị khoá cứng ở 2 vòng (model free
-khó hội tụ, mỗi vòng tốn 2 request), và **dừng sớm ngay khi reviewer lặp lại
-đúng yêu cầu cũ** — gặp thật khi reviewer đòi "chạy thí nghiệm thật" ở cả 2
-vòng trong khi đang ở chế độ chỉ-đọc (yêu cầu kiểu này không bao giờ thoả mãn
-được, chạy tiếp chỉ đốt request). Output thô của manager lưu ở
-`00b_manager_raw.md` để chẩn đoán vì sao parse hỏng (gặp thật: model trả JSON
-đẹp nhưng thừa một dấu `}` ở cuối — `extract_json` giờ quét cân bằng ngoặc nên
-đọc được).
+Every LLM call goes through `Crew.ask()` (budget, model fallback, retries, cooldown). Machine-read artifacts have **safe defaults when parsing fails** — broken roadmap -> default roadmap, broken reviewer -> Accept with a warning; a bad JSON line never kills the run. The revise loop is capped at 2 rounds (free models rarely converge; each round costs 2 requests) and **stops early when the reviewer repeats the same request** — a real case: the reviewer demanded "run a real experiment" twice while in read-only mode (an unsatisfiable request), so continuing only burned requests. Raw manager output is kept in `00b_manager_raw.md` for diagnosing parse failures (a real case: model returned perfect JSON with one extra `}` — `extract_json` now scans balanced braces).
 
-Mọi kết quả nằm ở `%LOCALAPPDATA%\NewsReports\crew\run-YYYYmmdd-HHMMSS\`
-(`roadmap.json`, `01_papers.json`, `02_literature.md`, `02b_data.md`,
-`03_proposal.md`, `04_experiment.py`, `05_results.json`, `06_analysis.md`,
-`evidence.json`, `synthesis.md`, `07_review.md`, `ideas.md`, `08_report.md`,
-`peer_review.json`, `run.json`).
+All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
+(`roadmap.json`, `01_papers.json`, `02_literature.md`, `02b_data.md`, `03_proposal.md`, `04_experiment.py`, `05_results.json`, `06_analysis.md`, `evidence.json`, `synthesis.md`, `07_review.md`, `ideas.md`, `08_report.md`, `peer_review.json`, `run.json`).
 
-**Loại nhiệm vụ** (combo trên trang Crew): `research` giữ nguyên DAG 10 node có
-code; `paper` viết theo khung bài báo khoa học (Tóm tắt → Giới thiệu →
-Tổng quan → Phương pháp → Kết quả & Thảo luận → Hạn chế →
-Kết luận → Tài liệu tham khảo); `forecast` bỏ node code/chạy/phân tích
-(rẻ hơn vài request), viết theo khung dự báo 5–10 năm (Hiện trạng →
-Kịch bản cơ sở/lạc quan/bi quan → Mốc thời gian → Rủi ro & cơ hội
-→ Khuyến nghị → Giới hạn → Nguồn tham khảo), mọi con số đều
-ghi rõ ước tính + banner ước tính đầu bài. Ngôn ngữ bài
-viết theo câu hỏi (có dấu tiếng Việt → viết tiếng Việt).
+**Task kinds** (combo on the Labs page): `research` keeps the full 11-node DAG with code; `paper` writes along a scientific-paper frame (Abstract → Introduction → Literature Overview → Methodology → Results and Discussion → Limitations → Conclusion → References); `survey` writes a pure survey/analysis (no code, no data node); `forecast` drops the code branch and writes a 5–10 year forecast (Current State → Scenarios → Timeline → Risks & Opportunities → Recommendations → Scope → Sources), every figure marked as an estimate with a banner at the top. Report language follows the question (English question → English paper).
 
-**Truy vấn 8 nguồn + rerank 2 vòng** (`core/crew_tools.py`, `Crew.stage1_papers`):
-arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (mỗi nguồn bọc
-lỗi riêng; nguồn kén tiếng Việt dùng bản từ khoá latin). Vòng A
-(0 request): chấm rẻ bằng code (khớp từ khoá tiêu đề ×3 + độ
-mới + venue + log trích dẫn), giữ seed của người dùng, cắt top
-`max_papers × 2`. Vòng B (judge LLM, chia đợt 12 mục/1 request): chấm 0–5 +
-lý do, gộp theo `scored_keep` + trần mỗi nguồn không quá nửa (ađa dạng
-nguồn).
+**Experiments checkbox** (default OFF): OFF drops the experiment node entirely — a literature-analysis paper, ~3 requests cheaper, **no sandbox needed**. ON runs the node: AI writes code → AST scan → execute in the sandbox (WSL/Docker/subprocess) → metrics parsed from `KEY: value` / `RESULT_JSON:` lines → `figure.png` copied back to the run folder.
 
-**Pool model free** (`core/budget.py`): 10 model giá 0/0 (dots-3-note, ling-3.1-flash,
-north-mini-code, laguna-s/xs, lfm-2.5, ling-3.0-sante, apodex-1.1-mini, gemma-4 26B/31B).
-App tự quét `GET /api/v1/models` lúc mở (không tốn quota, chỉ nhận id `:free`
-giá 0, bỏ qua inkling/nemotron-3), model mới tự vào cuối hàng dự phòng;
-tắt ở Cài đặt hoặc nút "Quét model mới ngay". `glm-5.2:free` đã chết (10/2026) nên bị loại khỏi mọi vai trò; đo thật cùng đợt: `ling-3.1-flash` 403 "Key limit exceeded" cả 3 lần nên rớt cuối mọi hàng (cơ chế skip 403 tự bỏ qua chỉ tốn 1 request), `gemma-4` hay 429 nên chỉ đứng slot dự phòng, `apodex-1.1-mini` 3/3 lượt live nên lên slot 2, dots-3-note giữ slot 1.
+**8 sources + 2-round rerank** (`core/crew_tools.py`, `Crew.stage1_papers`): arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (each source isolated; Vietnamese-unfriendly sources use latin keyword variants). Round A (0 requests): cheap code scoring (title keyword match ×3 + recency + venue + log citations), keeps user seeds, caps at `max_papers × 2`. Round B (LLM judge, batches of 12/request): 0–5 score + reason, merged with `scored_keep` + per-source cap (no source may exceed half).
 
-**Hiện suy nghĩ AI** (checkbox trên trang Crew, mặc định TẮaT): bật TRƯỚC
-khi bấm chạy thì mỗi bước hiện thêm thẻ chi tiết (model nào, nghĩ
-gì, trả ra gì — cắt 3000 ký tự, xem full trong artifact). Bật giữa chừng
-chỉ thấy các bước sau đó (reasoning bước cũ không lấy lại
-được), và tốn thêm token mỗi request.
+**Free model pool** (`core/budget.py`): 9 models at 0/0 price. The app scans `GET /api/v1/models` at launch (no quota cost, only `:free` ids at price 0), new models are appended to each role's fallback list; disable in Settings or via "Scan for new models". Dead models removed after a live check on 2026-10-17: `z-ai/glm-5.2:free` (10/2026), `inclusionai/ling-3.0-flash-sante:free` and `apodex/apodex-1.1-mini:free` (OpenRouter returns 404). Replacements: `xingchen-agi/xing4.0-29b-a4b:free` (262k ctx / 235k out) and `google/gemma-4-31b-it:free`. `dots-3-note` keeps slot 1 everywhere; `gemma-4` often 429s so it stays a fallback.
 
-**Xuất PDF** (nút cạnh "Xuất báo cáo .md" trên trang Crew): Markdown → HTML
-(lib `markdown` đã có sẵn) → in qua QPrinter của PySide6, không cài thêm gì,
-font tiếng Việt theo hệ thống.
+**Show AI thinking** (checkbox on Labs, default OFF): turn on BEFORE running to see a detail card per step (which model, what it thought, what it returned — 3000 chars, full text in artifacts). Turning it on mid-run only shows later steps, and it costs extra tokens per request.
 
-**Thử model nhanh** (mục Cài đặt): nhập model id bất kỳ → Gọi thử
-1 request, báo SỐNG/không + ms. Model chat dùng `probe_model`; model ra quyết
-định (báo 400 decisions) tự rơi sang `probe_decisions` (endpoint
-`/api/alpha/decisions`). Đo thật: `respan/span-01-lite:free` (state dạng
-{input, output} + câu hỏi noul, trả xác suất) và
-`inception/mercury-decide:free` (state tự do + score/choice/noul kèm probabilities)
-đều SỐNG, cost=0. Chúng không nằm trong `/models` công khai (endpoint alpha).
+**PDF export** (button next to "Export Report .md"): Markdown → HTML (the `markdown` lib is bundled) → printed via PySide6 QPrinter, nothing extra to install; Vietnamese/Latin fonts follow the system. **Headless safety net**: Qt's `offscreen` QPA (used by the demo script and tests) ships with **zero system fonts**, which would otherwise cause every glyph to render as a filled rectangle — the "black box" PDF. `core.ui_main._ensure_pdf_fonts` scans a cross-platform TTF list (Arial/Segoe/Calibri on Windows, DejaVu/Liberation on Linux, Arial/Helvetica on macOS), loads whatever it finds via `QFontDatabase.addApplicationFont`, and sets it as the default font before printing. No-op on a real desktop, so existing setups are unchanged.
 
-**Chống chữ lạ** (gặp thật: model viết `làm剧剧本 chệch hướng`):
-`harden_report` quét chữ Hán (U+3400–U+9FFF + Compat), thay bằng `[lỗi font]`,
-reviewer thấy cờ thì bắt verdict Revise + viết lại (tối đa 2 vòng như cũ);
-hết revise mà còn sót thì báo cáo giữ banner đỏ chứ không im lặng.
+**Quick model test** (Settings): type any model id → sends 1 test request, reports ALIVE/dead + ms. Chat models use `probe_model`; decision models (400 decisions) fall back to `probe_decisions` (endpoint `/api/alpha/decisions`). Measured: `respan/span-01-lite:free` and `inception/mercury-decide:free` are ALIVE at cost 0 (alpha endpoint, not in public `/models`).
 
-**Tự mở rộng khi mỏng** (`Crew.stage1_papers`): giữ < 1/3 pool thì tra bổ sung
-đúng 1 đợt (truy vấn `systematic review` / `recent advances`, mỗi nguồn 4),
-prefilter + judge RIÊNG phần mới (idx nối tiếp toàn cục để khớp đúng paper),
-gộp chung khi lọc cuối; kết quả ghi vào `01b_pool.json` (khóa `expand_queries`).
+**Foreign-character guard** (real case: model wrote `làm剧剧本 chệch hướng`): `harden_report` scans CJK (U+3400–U+9FFF + Compat), replaces with `[lỗi font]`, the reviewer sees the flag and must return Revise + rewrite (max 2 rounds); if markers remain after revise, the report keeps a red banner instead of staying silent.
 
-**Deep mode** (checkbox trên trang Crew, mặc định TẮaT): mỗi nguồn tra 18
-(pool ~150 sau khử trùng) + triage bằng `inception/mercury-decide:free` trước vòng
-judge. Triage: mỗi paper 1 câu score 0–5, gộp 25 câu/request (~1.5s), giữ
-điểm ≥ 1.0 (thang mercury bị nén), top 40 vào judge. Tốn thêm ~4-6 request/lượt.
-Model triage không nằm trong `/models` công khai (endpoint alpha) nhưng gọi thật
-cost=0; hỏng thì judge thẳng prefilter (không sập lượt).
+**Self-expanding when thin** (`Crew.stage1_papers`): if fewer than 1/3 of the pool survive, one supplementary round runs (`systematic review` / `recent advances`, 4 per source), prefilter + separate judge for the new items (global indices so papers match), merged at final selection; results in `01b_pool.json` (`expand_queries` key).
 
-**Cổng kiểm trích dẫn bằng code, 0 request** (`coverage_gaps`): trích dẫn `[n]`
-vượt danh mục là bịa — reviewer tự động nhận must_fix; paper nào
-chưa được trích lần nào thì reviewer phải hỏi (trích hay ghi rõ vì sao giữ).
+**Deep mode** (checkbox on Labs, default OFF): 18 per source (pool ~150 after dedupe) + triage with `inception/mercury-decide:free` before the judge round. Triage: one 0–5 score per paper, batched 25 questions/request (~1.5 s), keeps score ≥ 1.0 (mercury scale is compressed), top 40 to the judge. Costs ~4–6 extra requests/run. If triage fails, the judge runs straight on the prefilter (never crashes the run).
 
-**Quản lý hạn mức** (`core/budget.py`) — đây là phần được làm cẩn thận nhất:
+**Code-level citation gate, 0 requests** (`coverage_gaps`): a citation `[n]` beyond the catalogue is fabricated → the reviewer automatically gets a must_fix; a paper never cited → the reviewer must ask (cite it or say why it is kept).
 
-- Tự chờ thay vì đâm 429: **18 request/phút** (chừa 2 dưới trần 20 của OpenRouter).
-- Chặn theo **ngày UTC**: quota 1000 request, crew chỉ được dùng `1000 − 60` (phần
-  còn lại giữ cho chat thường, để không bị "hết quota" giữa lúc hỏi bài). Quota
-  **reset 0h UTC = 7h sáng giờ Việt Nam**.
-- Đếm **lưu vào store.json** theo ngày UTC, mở lại app không bị đếm lại từ 0; ghi
-  hỏng thì báo đỏ chứ không nuốt lỗi.
-- Nút **Làm mới hạn mức** đọc số thật từ `GET /api/v1/key` và lấy giá trị **lớn
-  hơn** số đếm cục bộ (vì key có thể đã dùng ở chỗ khác).
-- Phân bổ theo model / chặng / vai trò, hiện ngay trên đầu trang.
+**Quota management** (`core/budget.py`) — the most carefully built part:
 
-**Model** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — xếp theo **đo thật**, không
-phải trực giác: dùng 7 model `:free`, mỗi vai trò ≥2 model dự phòng vì
-model free hay trả `429 temporarily rate-limited upstream`. Ba bài học sau khi
-chạy thật:
-- `dots-studio/dots-3-note-preview:free` ổn định nhất (7/7 lượt) → gánh kế hoạch,
-  critic, báo cáo.
-- `inclusionai/ling-3.1-flash` (thay `stealth/space-bunny-alpha`; ctx 262k,
-  output tối đa 32k — **không giao việc cần trả lời rất dài một mình**).
-- `liquid/lfm-2.5-2.6b:free` chỉ trả được 8.192 token → chỉ giao việc trích xuất.
-- **Đã loại**: `stealth/space-bunny-alpha` (thay bằng ling-3.1-flash),
-  `thinkingmachines/inkling:free` (OpenRouter trả 403 "only available
-  on agentic harnesses") và toàn bộ dòng `nvidia/nemotron-*` (theo yêu cầu của bạn).
+- Waits instead of hitting 429: **18 requests/minute** (2 below OpenRouter's 20 ceiling).
+- **UTC-day cap**: 1000 requests; the crew may only use `1000 − 60` (the rest is reserved for normal chat, so you never run out mid-question). Quota **resets at 0:00 UTC = 7:00 Vietnam time**.
+- Counts **persist in store.json** by UTC day; reopening the app does not reset them; a failed write shows red instead of being swallowed.
+- **Refresh quota** button reads the real number from `GET /api/v1/key` and takes the **larger** value (the key may have been used elsewhere).
+- Breakdown by model / stage / role shown at the top of the page.
 
-**Chất lượng tài liệu nền** — đo thật cho thấy đây là nơi dễ hỏng nhất: một lượt
-chạy thật từng giữ 2/14 ứng viên, trong đó có bài về y tế hoàn toàn lạc đề, rồi viết
-ra báo cáo 20k ký tử như thể đã đủ căn cứ. Đã sửa:
+**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — ranked by **measurement**, not intuition: 7 `:free` models, every role has ≥2 fallbacks because free models often return `429 temporarily rate-limited upstream`. Three lessons from real runs:
+- `dots-studio/dots-3-note-preview:free` is the most stable (7/7) → carries planning, critic, report.
+- `inclusionai/ling-3.1-flash` (ctx 262k, max output 32k — **never give it a single very long answer job**).
+- `liquid/lfm-2.5-2.6b:free` outputs only 8,192 tokens → extraction work only.
+- **Removed**: `stealth/space-bunny-alpha`, `thinkingmachines/inkling:free` (403 "only available on agentic harnesses"), all `nvidia/nemotron-*`, `z-ai/glm-5.2:free` (dead 2026-10-07).
 
-- Tra **cả 4 nguồn của trang Papers** (`crew_tools.tool_search_papers`), mỗi nguồn
-  một vai trò riêng: **arXiv** (mới nhất theo chủ đề) + **Semantic Scholar** (lọc
-  theo số trích dẫn) + **OpenAlex** (tìm tốt với câu hỏi tự nhiên dài; abstract
-  được dựng lại từ `abstract_inverted_index`) + **HF Papers search** (tìm theo từ
-  khoá, kèm upvote cộng đồng — khác với HF Daily vốn chỉ lấy paper hot theo ngày).
-  Mỗi nguồn lỗi riêng không làm hỏng cả lượt; khử trùng qua arXiv id (bỏ hậu tố
-  version), DOI và tiêu đề chuẩn hoá.
-- arXiv tự **giãn cách ≥2s** giữa 2 lần gọi + thử lại 1 lần (đúng yêu cầu của
-  arXiv, sửa lỗi timeout đã gặp thật giữa lượt chạy).
-- Truy vấn được **rút từ câu hỏi** thay vì gửi nguyên văn (`crew.keyword_query`):
-  bỏ từ chức + từ báo, giữ từ khoá kỹ thuật và số, ưu tiên từ thuần latin khi câu
-  hỏi song ngữ (arXiv lập chỉ mục tiếng Anh). `Research the evolution from GPT-1 to
-  GPT-5 and open-source LLMs.` → `evolution GPT-1 GPT-5 open-source llms`.
-- Bỏ ràng buộc "giữ ít nhất 1 paper" — chính nó khiến model phải giữ bài ngoài lề;
-  cơ chế fallback (chọn theo năm gần + số trích dẫn) đã lo phần này tốt hơn.
-- Bước lọc chuyển sang `dots-3-note-preview` thay vì `lfm-2.5` (model yếu nhất) —
-  đây là cổng chất lượng của cả lượt chạy.
-- Bộ lọc **chấm điểm 0–5 thay vì giữ/bỏ nhị phân** (`crew.scored_keep`): giữ điểm
-  ≥3, thiếu so với sàn 3 thì lấy thêm bài điểm cao nhất (đánh dấu `below_bar`),
-  không bao giờ vượt `max_papers`. Output thô của model lưu ở `01c_filter_raw.md`
-  để chẩn đoán vì sao giữ/bỏ.
-- **Cảnh báo cơ sở tài liệu mỏng**: giữ được dưới 1/3 số ứng viên → ghi cảnh báo
-  ngay đầu báo cáo, nội dung ghi ở `08b_warnings.txt`. Pool ứng viên thô (kèm
-  nguồn gốc từng bài) lưu ở `01b_pool.json` để biết nguồn nào đóng góp gì.
+**Literature quality** — measurement shows this is the most fragile area: a real run once kept 2/14 candidates, including an off-topic medical paper, then wrote a 20k-character report as if the evidence were sufficient. Fixed:
 
-Kết quả sau khi sửa, cùng đề tài đó: **12 ứng viên → giữ 6 paper đều liên quan**
-(thay cho 2 trong đó 1 lạc đề), lượt chạy **201s / 7 request** (trước 336s).
+- Search all 4 Papers-page sources (`crew_tools.tool_search_papers`), each with its own role: **arXiv** (newest by topic) + **Semantic Scholar** (filter by citations) + **OpenAlex** (good with long natural questions; abstracts rebuilt from `abstract_inverted_index`) + **HF Papers search** (keyword search with community upvotes). Each source fails independently; dedupe by arXiv id (version suffix stripped), DOI and normalized title.
+- arXiv is **spaced ≥2 s** between calls + 1 retry (per arXiv's request).
+- Queries are **extracted from the question** (`crew.keyword_query`): drops stopwords/boilerplate, keeps technical terms and numbers. `Research the evolution from GPT-1 to GPT-5 and open-source LLMs.` → `evolution GPT-1 GPT-5 open-source llms`.
+- Removed the "keep at least 1 paper" constraint — it forced off-topic papers; the fallback (newest + most cited) handles it better.
+- The filter moved to `dots-3-note-preview` (not the weakest model) — it is the quality gate of the whole run.
+- **0–5 scoring instead of binary keep/drop** (`crew.scored_keep`): keep score ≥3, fill up to the floor of 3 with the highest-scored leftovers (marked `below_bar`), never exceed `max_papers`. Raw model output in `01c_filter_raw.md`.
+- **Thin-base warning**: fewer than 1/3 of candidates kept → warning at the top of the report, written to `08b_warnings.txt`. Raw candidate pool (with per-paper source) in `01b_pool.json`.
 
-**Thí nghiệm chạy được thật** — lượt của bạn chết vì `import pandas` trong khi
-setup chưa có pandas. Đã khóa 3 chỗ: (1) `sandbox.WSL_PKGS` gồm đủ
-numpy/scipy/sklearn/pandas/matplotlib, nút setup cài đúng danh sách này;
-(2) scanner chặn import chưa cài (torch/gymnasium/transformers...);
-(3) prompt coder + checklist critic ràng đúng allowlist. Ngoài ra code crash vì
-lỗi logic được **tự sửa 1 vòng** — trừ lỗi thiếu gói (nhận diện qua
-`No module named 'X'`, kể cả khi code tự bắt lỗi rồi in `ERROR: ...` thay vì để
-traceback; trường hợp này ghi rõ tên gói thiếu và bỏ qua sửa vì sandbox cắt
-mạng nên sửa vô ích).
+Result after the fix, same topic: **12 candidates → 6 relevant papers kept** (instead of 2, one off-topic), run **201 s / 7 requests** (previously 336 s).
 
-**Ngân sách token** — không dùng con số cố định, vì cùng một vai trò "critic" có
-prompt khác nhau rất xa:
+**Runnable experiments** — a run died on `import pandas` because setup lacked pandas. Three locks: (1) `sandbox.WSL_PKGS` includes numpy/scipy/sklearn/pandas/matplotlib and the setup button installs exactly that list; (2) the scanner blocks imports not installed (torch/gymnasium/transformers...); (3) the coder prompt + critic checklist are constrained to the allowlist. Code crashes trigger the **self-healing loop** (`core/crew_repair.py`, AutoResearchClaw-style stage 13): run → classify the failure → ask the coder model to patch → AST re-scan → rerun, up to **3 attempts**. Each attempt is logged in `05_results.json` (`attempts`, `repaired`, `repair_history`) and every patch is saved as `04b_fix_N.py`; the final fixed code replaces `04_experiment.py` and is mirrored to `04b_fixed.md`. Deliberately **not retried**: `blocked` code (AST scan refusal), `missing_module` (the sandbox has no network, so pip cannot fix it — the package name is reported instead), and `timeout` (a timeout usually means an algorithmic problem; rerunning costs the full timeout again).
 
-- `want = ngưỡng của vai trò + ước lượng token của prompt`, có trần theo `max_out`
-  của từng model.
-- `budget.TokenMemory` nhớ số token thực tế mỗi cặp (model, vai trò), cộng 15% biên
-  → lượt sau khỏi phải mất một request + nửa phút chỉ để thử lại vì bị cắt. Số liệu
-  này lưu trong `store.json`, xem bằng `budget.TokenMemory().all()`.
-- Vẫn giữ cơ chế thử lại 1 lần ×1,8 khi `finish_reason=length`; bị cắt 2 lần thì
-  trả kết quả có kèm ghi chú `⚠ bị cắt` thay vì lặp vô hạn.
+**Token budget** — not a fixed number, because the same "critic" role has very different prompts:
 
-Đo trước/sau với đề tài của bạn: critic cuối trước đây bị cắt ở 6.000 token rồi
-phải nới lên 10.800 (mất 54s + 1 request); sau khi sửa ra ngay ở lệnh đầu.
+- `want = role threshold + estimated prompt tokens`, capped by each model's `max_out`.
+- `budget.TokenMemory` remembers actual tokens per (model, role) pair, adds a 15% margin → next run avoids losing a request + half a minute to a truncation retry. Stored in `store.json`.
+- One retry ×1.8 on `finish_reason=length` is kept; truncated twice → return the result with a `⚠ truncated` note instead of looping forever.
 
-**Chế độ "max"** (tick trên trang Crew, mặc định TẮT): mọi vai trò chạy
-`reasoning.effort=high` với ngân sách tối đa (mặc định 32k token/bước, có trần theo
-`max_out` từng model) và trả cả reasoning về để **đo được** model suy nghĩ bao nhiêu.
-Trên model `:free` thì token không tốn tiền — chỉ có số request bị chặn — nên thí
-nghiệm này gần như miễn phí; ràng buộc thật là **thời gian** (524k token ở ~40 token/s
-là vài tiếng), nên có trần phút mỗi bước.
+**Max mode** (checkbox on Labs, default OFF): every role runs `reasoning.effort=high` with maximum budget (default 32k tokens/step, capped by each model's `max_out`) and returns reasoning so you can **measure** how much the model thinks. On `:free` models tokens are free — only requests are capped — so the real constraint is **time** (524k tokens at ~40 tok/s is hours), hence a per-step minute cap.
 
-Kết quả đo thật (cùng một đề tài, chỉ khác chế độ):
+Measured (same topic, only the mode differs):
 
-| | bình thường | max |
+| | normal | max |
 |---|---|---|
-| thời gian | 202s | 568s (2,8×) |
-| request | 7 | 7 (như nhau) |
-| token | 57.705 | 112.211 (1,9×) |
-| tài liệu rà soát | 14,6 kB | 21,9 kB |
-| báo cáo cuối | 6,4 kB | 13,3 kB |
-| **điểm critic tự chấm** | **14/20** | **13/20** |
+| time | 202 s | 568 s (2.8×) |
+| requests | 7 | 7 (same) |
+| tokens | 57,705 | 112,211 (1.9×) |
+| literature review | 14.6 kB | 21.9 kB |
+| final report | 6.4 kB | 13.3 kB |
+| **critic self-score** | **14/20** | **13/20** |
 
-Tức là **gấp đôi lượng tính không làm chất lượng tốt hơn** (điểm critic giảm nhẹ, số
-paper giữ được còn ít đi) — chỉ tốn thêm thời gian và câu chữ dài hơn. Bật chế độ này
-khi muốn xem "max" được gì, không phải để chạy hằng ngày. Lưu ý: đây là mỗi
-chế độ 1 lượt (n=1) nên chỉ nên đọc là xu hướng, chưa phải kết luận thống kê.
+So **doubling the computation did not improve quality** (critic score slightly lower, fewer papers kept) — only more time and longer text. Enable it to see what "max" does, not for daily runs. Note: n=1 per mode, so read it as a trend, not a statistical conclusion.
 
-**Báo cáo chuẩn khoa học** — template 9 mục (Tóm tắt/Abstract, Giới thiệu, Tài liệu
-liên quan, Phương pháp, Thí nghiệm, Kết quả, Thảo luận, Hạn chế, Kết luận +
-Tài liệu tham khảo) được **định nghĩa một lần** (`crew.REPORT_SECTIONS`): prompt
-của writer và matcher của `harden_report` cùng dùng nó, nên đổi tên/đánh số mục
-không bao giờ làm quy tắc chống bịa trượt mục tiêu nữa (lỗi đã gặp thật: prompt
-ghi "## 4. Kết quả" trong khi template đã là "## 5"). Code thí nghiệm phải vẽ
-`figure.png` khi có số liệu so sánh (được copy về từ jail, báo cáo nhúng ảnh);
-reviewer chấm 0–100, **dưới 70 thì gắn banner "chưa đạt chuẩn xuất bản"** ngay
-đầu file. Mỗi lượt chạy sinh kèm `REPRODUCE.md` (câu hỏi, lệnh chạy, môi trường,
-số liệu) để ai cầm thư mục run cũng chạy lại được.
-lần chạy thật đầu tiên đã ra báo cáo có bảng `nDCG@10 68,1 → 72,3, p<0,01` trong
-khi thí nghiệm **chưa chạy**, kèm tham khảo bịa (`arXiv:2310.12345`). Lượt chạy
-thứ hai lộ thêm: model giấu số bịa trong mục con `### 4.2 ... Kết quả` (matcher
-`##` bỏ sót `###`) và viết "các kết quả đã khẳng định giả thuyết" ở Thảo luận/
-Kết luận trong khi stdout chỉ có một dòng ERROR. Nên khi chưa có số liệu thật:
-- thay cả **Tóm tắt** lẫn mục **Kết quả**, **mọi mục con `###...kết quả`**, và toàn
-  bộ mục **Thảo luận** (không số liệu thì không thể có thảo luận về phát hiện);
-- mục **Kết luận** giữ khung + phần "hướng tiếp theo", thay phần còn lại;
-- mục Tài liệu tham khảo → thay bằng đúng paper đã tra về (có URL thật).
+**Scientific report standard** — a 9-section template (Abstract / Introduction / Related Work / Methodology / Experiments / Results / Discussion / Limitations / Conclusion + References) is **defined once** (`crew.REPORT_SECTIONS`): the writer prompt and `harden_report` matcher use the same source, so renaming/numbering sections never breaks the anti-fabrication rule (a real bug: prompt said "## 4. Results" while the template said "## 5"). Experiment code must draw `figure.png` when comparing numbers (copied back from the jail, embedded in the report); the reviewer scores 0–100, **below 70 gets a "below publication standard" banner** at the top. Each run also writes `REPRODUCE.md` (question, run command, environment, numbers) so anyone holding the run folder can reproduce it.
 
-**Chạy code AI viết: MẶC ĐỊNH TẮT.** Bật cần tick và xác nhận. Khi bật, code chạy
-trong sandbox 3 tầng (`core/sandbox.py`), tự chọn theo máy:
+The first real run produced a report with a table `nDCG@10 68.1 → 72.3, p<0.01` while the experiment **had not run**, plus a fabricated reference (`arXiv:2310.12345`). The second run exposed more: the model hid fake numbers in a `### 4.2 ... Results` subsection (the `##` matcher missed `###`) and wrote "the results confirmed the hypothesis" in Discussion/Conclusion while stdout had only one ERROR line. So when there are no real numbers:
+- replace both the **Abstract** and the **Results** section, **every `###...results` subsection**, and the whole **Discussion** section (no numbers → no discussion of findings);
+- keep the **Conclusion** frame + the "next steps" part, replace the rest;
+- **References** → replaced with the actually retrieved papers (real URLs).
 
-| tầng | cách ly | khi nào dùng |
+**Running AI-written code: OFF by default.** Enabling requires ticking the Experiments checkbox. The code runs in a 3-tier sandbox (`core/sandbox.py`), auto-selected per machine:
+
+| tier | isolation | when used |
 |---|---|---|
-| `wsl` | user Linux riêng + venv riêng + **cắt mạng** (`unshare -n`) + hạ quyền (`setpriv`) + timeout | WSL có sẵn; cần bấm **Chuẩn bị sandbox** một lần (tạo user `crewjail` + venv + cài numpy/scipy/scikit-learn/pandas/matplotlib + **kiểm chứng từng gói**) |
-| `docker` | `--network none --read-only`, RAM 1g, CPU 2 | tự dùng khi `docker info` chạy được |
-| `subprocess` | tiến trình `-I`, cwd riêng, env tối thiểu, timeout | luôn có; **yếu nhất — không chặn mạng/file hệ thống** |
+| `wsl` | separate Linux user + venv + **network cut** (`unshare -n`) + dropped privileges (`setpriv`) + timeout | WSL available; needs one-time setup (user `crewjail` + venv + numpy/scipy/scikit-learn/pandas/matplotlib + **per-package verification**) |
+| `docker` | `--network none --read-only`, 1 GB RAM, 2 CPUs | used automatically when `docker info` works |
+| `subprocess` | `-I` process, own cwd, minimal env, timeout | always available; **weakest — does not block network/system files** |
 
-Nút setup hiện đúng lệnh trước khi chạy, xong thì **kiểm chứng từng gói import được
-rồi mới báo sẵn sàng** (tránh "thành công giả" như lần trước: user tạo được nhưng
-pip fail vì PEP 668). Trạng thái đã kiểm chứng hiện ngay trên trang Crew và được
-lưu vào settings — scanner dùng đúng danh sách này để chặn import chưa cài.
+Whatever the tier, code first passes an **AST scan** (`sandbox.scan_code`): blocks network imports (`socket/urllib/requests/http…`), process spawning (`subprocess/os.system`), absolute paths or `..`, dynamic `__import__`/`eval` — and blocks **imports not installed in the sandbox** (e.g. `torch`, `gymnasium`). Violations are blocked, not run. The coder prompt and critic checklist are constrained to the same allowlist.
 
-Dù tầng nào, code cũng qua **AST scan trước** (`sandbox.scan_code`): chặn import
-mạng (`socket/urllib/requests/http…`), sinh tiến trình (`subprocess/os.system`),
-đường dẫn tuyệt đối hoặc `..`, `__import__`/`eval` động — và chặn cả **import
-chưa cài trong sandbox** (vd `torch`, `gymnasium` chết `ModuleNotFoundError` vì
-sandbox cắt mạng không pip được; đã cài: numpy/scipy/sklearn/pandas/matplotlib +
-deps). Vi phạm là chặn, không chạy. Prompt coder và checklist của critic đều ràng
-đúng allowlist này.
+**Known limits, stated plainly:** the WSL tier cannot block *reading* world-readable host files (e.g. `/mnt/c/...`) — netns only cuts the network. The AST scan blocking absolute paths/`..` is the compensating layer for exactly that hole; enough for normal experiment code, not for real malware.
 
-Đã kiểm chứng live trên máy dev (script vô hại, không phải code AI): UID 65534
-(không root), mạng `BLOCKED`, hết giờ dừng đúng với exit 124, jail dọn sau chạy.
-**Giới hạn đã biết và nói thẳng:** tầng WSL không chặn được việc *đọc* file host
-có quyền world-readable (vd `/mnt/c/...`) — netns chỉ cắt mạng. AST scan chặn
-đường tuyệt đối/`..` là lớp bù cho đúng lỗ này; với code thí nghiệm thông thường
-(không cố tình phá) thì đủ, với mã độc thật thì không.
+## HITL gates (2026-10-17)
 
-## Test hồi quy
+Tick **Pause at gates** on the Labs page (default OFF) to review before the pipeline spends more requests:
+
+| Gate | Fires after | You see |
+|---|---|---|
+| Literature screening | the 8-source search + rerank | papers kept, sources, years, warnings, requests spent so far |
+| Plan & synthesis | critic + idea (before the writer) | roadmap title, synthesis size, critic verdict and must_fix |
+| Quality gate | reviewer + revise loop | score, verdict, warnings |
+
+**Approve & continue** resumes; **Stop here** ends the run with status `rejected` — artifacts produced so far
+(`01_papers.json`, literature, synthesis, …) are kept, and the writer never runs. Unattended runs
+auto-approve after 15 minutes. Implementation: `crew_graph._run_gate` → `CrewWorker._gate_cb`
+(threading handshake) → `MainWindow._on_gate`.
+
+## Statistics & charts (2026-10-17)
+
+When the experiment runs, `core/crew_stats.py` turns its printed metrics into a statistical summary
+(no LLM calls):
+
+- accepts scalars, lists of runs, or `{"mean","std","n"}` dicts — e.g. `ACC: 0.81` or
+  `RESULT_JSON: {"metrics": {"ACC": {"mean": 0.81, "std": 0.02, "n": 5}}}`
+- computes **mean ± 95% CI** (normal approximation, `1.96·std/√n`), writes `05b_stats.md`
+- draws `stats.png` — a bar chart with error bars (matplotlib is optional; without it the table still works)
+- the Results section is replaced with that table + the figure, so prose can no longer invent numbers
+- **unverified-number guard**: decimal/percent values in the draft that do not match any measured
+  metric are listed in the Results section and reported as a warning
+
+## Citation audit (2026-10-17)
+
+`core/crew_citations.py` verifies every reference through four layers, strongest first:
+
+| Layer | Check |
+|---|---|
+| 1 | arXiv id exists (`services.arxiv_lookup`) + title similarity |
+| 2 | DOI resolves via Crossref |
+| 3 | Title matches Semantic Scholar (>=0.85 similarity) |
+| 4 | Paper carries a real URL from one of the 8 search sources |
+
+Unverified **and uncited** references are removed from the References section; cited-but-unverified ones
+stay (removing them would break `[n]` numbering) and are listed as a warning. Outputs:
+`08_citation_audit.md` / `.json`.
+
+## Conference LaTeX templates (2026-10-17)
+
+The `LaTeX` combo next to **QC & Polish** picks the preamble: **plain / NeurIPS / ICLR / ICML**.
+Only standard packages are used so the file always compiles; add the official venue `.sty` for exact styling.
+A word-count guard flags papers outside 2,500-9,000 words, and an anti-slop scan reports repeated
+boilerplate phrases and near-duplicate sentences (`09_slop.txt`).
+
+## Cross-run learning (2026-10-17)
+
+`core/crew_lessons.py` distils warnings, errors and failed steps from every run into
+`%LOCALAPPDATA%\AILabs\lessons.json` (deduped, counted, capped at 50). The top 5 are injected into
+the manager prompt and the top 3 into the critic prompt of later runs - so the same mistake is not
+repeated. Zero requests; a failed run still teaches the next one.
+
+## Benchmark harness (2026-10-17)
+
+`experiments/bench/` ships 10 topics and a scoring rubric (`core/crew_bench.py`, 0-100:
+completed 15 · reviewer 30 · citation coverage 15 · verification 15 · QC 10 · metrics 10 · length 5).
+
+```bash
+python experiments/bench/run_bench.py --mock            # offline plumbing check
+python experiments/bench/run_bench.py --live --limit 2  # real runs (costs requests)
+```
+
+Results land in `experiments/bench/results/` as JSON + a markdown table.
+
+## QC & Polish (2026-10-17)
+
+Button on the Labs page, runs on an existing run folder:
+
+1. **Deterministic scans** (`core/crew_qc.py`, 0 requests): number precision, unit spelling, terminology consistency, claim drift, citation range, spelling, markdown formatting, reference mismatch.
+2. **Crossref reference check**: only cited papers with a DOI are looked up; 429/timeout → "unverified" (never "match").
+3. **Controlled polish**: the model fixes only flagged blocks between `@@@BLOCK n` markers; a malformed reply keeps the previous version; `harden_report` re-runs after every round; a polish round that introduces an out-of-range citation is reverted.
+4. **Stop rules**: max 5 rounds, stop when findings repeat, stop when issues do not decrease ≥30%.
+5. **Exports**: `09_bibliography.bib`, `09_bibliography.ris`, `09_paper.tex` (compilable LaTeX article with `\cite` + figure), `08_qc.json`, `08_refcheck.md`, `08_refreshed` report in `08_report_polished.md`.
+
+`08_report.md` is **never overwritten** — the original stays for comparison.
+
+## Regression tests
 
 ```powershell
 cd python-app
 python tests/test_core.py
 ```
 
-76 test chạy offscreen (stub toàn bộ mạng + storage, không đụng store.json thật).
-Nhóm test: markdown (dấu thừa/escape/code), chặn khối (chia chunk từng ký tự vẫn
-ra đúng bộ khối), chat (không hiện đoạn dở, dừng, lỗi, thử lại), lịch sử (tạo/đổi
-tên/xuất/xóa/tìm/khôi phục/migrate), **hạn mức** (trần ngày, trần phút, dự phòng
-chat, đối chiếu server, ghi store hỏng phải báo, giới hạn context/output theo
-model), **crew** (chạy trọn 4 chặng, bóc JSON/code, chuẩn hoá JSON lệch kiểu,
-chặn bịa số liệu + trích dẫn, dừng, hết quota, model lỗi thì chuyển), dữ liệu dị
-biệt, SSE, cuộn luồng.
-Bản có mạng thật: `RUN_LIVE=1 python tests/test_core.py` (Windows PowerShell: `$env:RUN_LIVE=1; python tests/test_core.py`).
+169 tests run offscreen (network + storage fully stubbed, never touches the real store.json). Groups: markdown (stray markers/escape/code), block streaming, chat (no partial blocks, stop, errors, retry), history (create/rename/export/delete/search/restore/migrate), **quota** (daily cap, per-minute cap, chat reserve, server reconciliation, failed store write must report, per-model context/output limits), **crew** (full 4-stage run, JSON/code extraction, type-mismatched JSON normalization, fabricated number/citation blocking, stop, quota exhaustion, model failover), **QC & polish** (BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten), **HITL gates** (order, reject keeps artifacts, UI panel), **self-healing** (failure classification, patch+rerun, no retry on missing packages), **statistics** (metric shapes, 95% CI, table, chart, unverified-number guard), **citation audit** (4 layers, strip uncited), **templates/anti-slop**, **lessons** (dedup/injection), **benchmark scoring**, edge-case data, SSE, stream scrolling.
+Live-network version: `RUN_LIVE=1 python tests/test_core.py`.
 
-## Cấu hình AI
+## AI configuration
 
-Mục **Cài đặt** trên thanh bên trái → dán key từ https://openrouter.ai/keys → Lưu.
-Model mặc định: `nex-agi/nex-n2.5-pro:free` (đổi nhanh bằng combo trên trang AI).
+**Settings** in the left sidebar → paste your key from https://openrouter.ai/keys → Save.
+Default model: `cohere/north-mini-code:free` (switch quickly with the combo on the AI page).
 
-## Đóng gói .exe
+## Packaging the .exe
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --add-data "core/theme.qss;core" --name NewsReports app.py
+python -m PyInstaller --noconfirm --onefile --windowed --icon app.ico --add-data "core/theme.qss;core" --name "AI Labs" app.py
 ```
 
-`--add-data` bắt buộc: không có nó, exe thiếu `theme.qss` → app mở lên màu trắng.
+`--add-data` is mandatory: without it the exe lacks `theme.qss` → white window.
 
-Dữ liệu lưu local tại `%LOCALAPPDATA%\NewsReports\store.json`.
+Local data: `%LOCALAPPDATA%\AILabs\store.json`.
 
-**Lưu ý cache**: `store.json` dùng chung cho mọi bản NewsReports trên máy (các biến thể khác cũng ghi vào đây). Cache của bản này dùng tiền tố riêng (`news_`, `trend_v4_`, `papers_v2_`) và mọi giá trị đọc ra đều được ép kiểu an toàn — nhưng nếu bạn phát triển biến thể khác, hãy dùng tiền tố cache riêng để tránh xung đột schema.
+**Cache note**: `store.json` is shared by every AI Labs build on the machine. This build uses its own cache prefixes (`news_`, `trend_v4_`, `papers_v2_`) and every read is type-coerced — if you build another variant, use your own cache prefix to avoid schema conflicts.
 
-**Lịch sử chat**: lưu trong `chats` của `store.json` — tối đa 60 cuộc trò chuyện ×
-80 lượt, mỗi lượt cắt ở 120.000 ký tự (xem `MAX_CHATS` / `MAX_CHAT_MSGS` /
-`MAX_MSG_CHARS` trong `core/storage.py`). Xóa file `store.json` là xóa sạch lịch
-sử chat, cache và bookmark.
+**Chat history**: stored in `chats` in `store.json` — up to 60 conversations × 80 turns, each turn capped at 120,000 characters (`MAX_CHATS` / `MAX_CHAT_MSGS` / `MAX_MSG_CHARS` in `core/storage.py`). Deleting `store.json` wipes chat history, cache and bookmarks.

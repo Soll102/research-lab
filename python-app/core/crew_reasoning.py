@@ -1,11 +1,11 @@
-"""Structured Reasoning Chain (Ý tưởng 5) - Phase 3.
+"""Structured Reasoning Chain (Idea 5) - Phase 3.
 
-Tách Synthesizer thành: Structured Reasoning (JSON connections/patterns/gaps)
-→ Reflection (validate connections, flag confidence thấp) → Prose (markdown
-hiện tại). JSON trung gian giúp debug (nhìn là biết sai ở đâu) và có thể vẽ
-knowledge graph trên UI sau này.
+Split the Synthesizer into: Structured Reasoning (JSON connections/patterns/gaps)
+→ Reflection (validate connections, flag low confidence) → Prose (the current
+markdown). The intermediate JSON helps debugging (you can see where it went wrong) and
+can draw a knowledge graph on the UI in the future.
 
-Chi phí: +2 requests. Chỉ bật ở premium mode.
+Cost: +2 requests. Only enabled in premium mode.
 """
 from __future__ import annotations
 
@@ -14,16 +14,16 @@ from typing import Any
 
 
 REASONING_SYS = (
-    "Bạn trích xuất cấu trúc tri thức từ tài liệu nghiên cứu. CHỈ trả JSON:\n"
+    "You extract knowledge structure from research documents. Return JSON only:\n"
     '{"connections": [{"papers": [2, 5], "relationship": "...", '
     '"evidence": "...", "confidence": 0.0-1.0}], '
     '"patterns": [{"theme": "...", "supporting_papers": [1, 3], '
     '"counter_examples": [4]}], '
     '"knowledge_gaps": [{"gap": "...", "importance": "high|medium|low", '
     '"addressable": true}]}\n'
-    "- connections: quan hệ giữa papers (mở rộng/phản bác/dùng chung phương pháp)\n"
-    "- patterns: ý xuất hiện ở >=2 nguồn\n"
-    "- knowledge_gaps: điều chưa paper nào làm\n")
+    "- connections: relations between papers (extends/refutes/shares method)\n"
+    "- patterns: ideas appearing in >=2 sources\n"
+    "- knowledge_gaps: things no paper has done\n")
 
 
 def build_structured_reasoning(
@@ -32,27 +32,27 @@ def build_structured_reasoning(
     roadmap: dict,
     crew,
 ) -> dict[str, Any]:
-    """Bước 3A: sinh JSON reasoning. Fallback: cấu trúc rỗng (đi tiếp prose)."""
+    """Step 3A: generate the reasoning JSON. Fallback: empty structure (continue with prose)."""
     from . import crew as C
 
     try:
         ans = crew.ask("synthesizer", "tong-hop-cao", [
             {"role": "system", "content": REASONING_SYS + C.JSON_RULES},
             {"role": "user", "content":
-                f"Câu hỏi: {crew.question}\n\n"
+                f"Question: {crew.question}\n\n"
                 f"[ROADMAP]\n{json.dumps(roadmap or {}, ensure_ascii=False)[:2000]}\n\n"
-                f"[RÀ SOÁT]\n{(literature or '')[:10000]}\n\n"
-                f"[DỮ LIỆU]\n{(data_text or '')[:3000]}"},
+                f"[REVIEW]\n{(literature or '')[:10000]}\n\n"
+                f"[DATA]\n{(data_text or '')[:3000]}"},
         ], want_tokens=3500)
         data = C.extract_json(ans, {}) or {}
         if not isinstance(data, dict):
-            raise ValueError("reasoning JSON lệch kiểu")
+            raise ValueError("reasoning JSON has the wrong shape")
         for k in ("connections", "patterns", "knowledge_gaps"):
             if not isinstance(data.get(k), list):
                 data[k] = []
         return data
     except Exception as e:  # noqa: BLE001
-        crew._log("tong-hop-cao", "Structured reasoning fallback (đi tiếp prose)",
+        crew._log("tong-hop-cao", "Structured reasoning fallback (continuing with prose)",
                   ok=True, note=str(e)[: 120])
         return {"connections": [], "patterns": [],
                 "knowledge_gaps": [], "fallback": True}
@@ -63,10 +63,10 @@ def reflect_reasoning(
     paper_count: int,
     crew,
 ) -> dict[str, Any]:
-    """Bước 3B: validate reasoning — loại connections trích paper không tồn tại,
-    flag confidence < 0.6. Fallback: giữ nguyên reasoning."""
+    """Step 3B: validate the reasoning — drop connections citing nonexistent papers,
+    flag confidence < 0.6. Fallback: keep the reasoning as-is."""
     if not reasoning or reasoning.get("fallback"):
-        return {"validated": reasoning, "flags": ["reasoning fallback — bỏ qua reflection"]}
+        return {"validated": reasoning, "flags": ["reasoning fallback — skipping reflection"]}
     flags: list[str] = []
     conns = []
     for c in (reasoning.get("connections") or []):
@@ -75,7 +75,7 @@ def reflect_reasoning(
         cited = [n for n in (c.get("papers") or []) if isinstance(n, int)]
         bad = [n for n in cited if n < 1 or n > max(1, paper_count)]
         if bad:
-            flags.append(f"connection trích paper không tồn tại {bad} — đã loại")
+            flags.append(f"connection cites nonexistent papers {bad} — dropped")
             cited = [n for n in cited if n not in bad]
             if not cited:
                 continue
@@ -87,15 +87,15 @@ def reflect_reasoning(
         if conf < 0.6:
             flags.append(f"low-confidence ({conf}): {str(c.get('relationship', ''))[: 80]}")
         conns.append(c)
-    # Reflection LLM: chỉ xin ý kiến ngắn, không viết lại toàn bộ (tiết kiệm)
+    # Reflection LLM: only ask for a short opinion, do not rewrite everything (saves tokens)
     note = ""
     if conns:
         try:
             from . import crew as C
             ans = crew.ask("reflection", "tong-hop-cao", [
                 {"role": "system", "content":
-                    "Bạn phản tư reasoning nghiên cứu. Đọc connections/patterns, "
-                    "chỉ ra mâu thuẫn logic nếu có. CHỈ trả JSON: "
+                    "You reflect on research reasoning. Read connections/patterns, "
+                    "point out logical contradictions if any. Return JSON only: "
                     '{"issues": ["..."], "verdict": "sound|shaky"} ' + C.JSON_RULES},
                 {"role": "user", "content":
                     json.dumps({"connections": conns[: 8],
@@ -113,11 +113,11 @@ def reflect_reasoning(
 
 
 def reasoning_context_text(validated: dict, flags: list[str]) -> str:
-    """Chuyển validated JSON thành context chèn vào prompt prose synthesizer."""
+    """Turn the validated JSON into context injected into the prose synthesizer prompt."""
     parts = []
     conns = (validated or {}).get("connections") or []
     if conns:
-        parts.append("[LIÊN KẾT ĐÃ VALIDATE]")
+        parts.append("[VALIDATED CONNECTIONS]")
         for c in conns[: 10]:
             parts.append(f"- papers {c.get('papers')}: {c.get('relationship', '')} "
                          f"(evidence: {str(c.get('evidence', ''))[: 150]})")
@@ -126,7 +126,7 @@ def reasoning_context_text(validated: dict, flags: list[str]) -> str:
         parts.append("[PATTERN]")
         for p in pats[: 8]:
             if isinstance(p, dict):
-                parts.append(f"- {p.get('theme', '')} (ủng hộ: {p.get('supporting_papers')})")
+                parts.append(f"- {p.get('theme', '')} (support: {p.get('supporting_papers')})")
     gaps = (validated or {}).get("knowledge_gaps") or []
     if gaps:
         parts.append("[GAPS]")
@@ -134,7 +134,7 @@ def reasoning_context_text(validated: dict, flags: list[str]) -> str:
             if isinstance(g, dict):
                 parts.append(f"- {g.get('gap', '')} [{g.get('importance', '')}]")
     if flags:
-        parts.append("[CẢNH BÁO REFLECTION]")
+        parts.append("[REFLECTION WARNINGS]")
         for f in flags[: 6]:
             parts.append(f"- {f}")
     return "\n".join(parts)[: 5000]

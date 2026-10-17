@@ -1,9 +1,10 @@
-"""Semantic Gap Detection (Ý tưởng 4) - Phase 1.
+"""Semantic Gap Detection (Idea 4) - Phase 1.
 
-Phát hiện các khái niệm thiếu trong tập papers đã lọc so với roadmap nghiên cứu,
-sau đó tra bổ sung TARGET với queries cụ thể thay vì generic "systematic review".
+Detects concepts missing from the filtered paper set compared to the research roadmap,
+then searches for TARGETED supplements with specific queries instead of a generic
+"systematic review".
 
-Hoàn toàn pure code (0 requests LLM), chỉ phân tích text matching.
+Entirely pure code (0 LLM requests), just text-matching analysis.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from typing import Any
 
 
 def extract_concepts(roadmap: dict) -> list[str]:
-    """Rút các khái niệm cốt lõi từ roadmap JSON của Manager.
+    """Extract the core concepts from the Manager's roadmap JSON.
     
     Roadmap structure (actual from crew_graph.py):
     {
@@ -28,7 +29,7 @@ def extract_concepts(roadmap: dict) -> list[str]:
         }
     }
     
-    Returns: List of core concepts cần phải có trong papers.
+    Returns: List of core concepts that must be present in the papers.
     """
     concepts: list[str] = []
     
@@ -39,7 +40,7 @@ def extract_concepts(roadmap: dict) -> list[str]:
         techs = re.findall(r'\b[A-Z][A-Za-z0-9\-\.+#]{2,}\b', title)
         concepts.extend(techs)
     
-    # 2. Subquestions - câu hỏi con
+    # 2. Subquestions - sub-questions
     for subq in roadmap.get("subquestions", []):
         if not subq:
             continue
@@ -51,7 +52,7 @@ def extract_concepts(roadmap: dict) -> list[str]:
         quoted = re.findall(r'"([^"]+)"', words)
         concepts.extend(quoted)
     
-    # 3. Literature focus - trọng tâm literature
+    # 3. Literature focus - literature focus
     lit_focus = str(roadmap.get("literature_focus", "")).strip()
     if lit_focus:
         # Split by comma/semicolon and extract key phrases
@@ -93,11 +94,11 @@ def extract_concepts(roadmap: dict) -> list[str]:
 
 
 def coverage_analysis(concepts: list[str], papers: list[dict]) -> dict[str, Any]:
-    """Phân tích coverage: concept nào được papers cover, concept nào thiếu.
+    """Coverage analysis: which concepts the papers cover, which are missing.
     
     Args:
-        concepts: List of core concepts từ roadmap
-        papers: List of kept papers (có title, abstract)
+        concepts: List of core concepts from the roadmap
+        papers: List of kept papers (with title, abstract)
     
     Returns:
         {
@@ -110,7 +111,7 @@ def coverage_analysis(concepts: list[str], papers: list[dict]) -> dict[str, Any]
     gaps: list[str] = []
     
     for concept in concepts:
-        # Tìm papers mention concept này
+        # Find papers mentioning this concept
         # Check trong title + abstract + why (judge output)
         matches: list[int] = []
         concept_lower = concept.lower()
@@ -146,22 +147,22 @@ def coverage_analysis(concepts: list[str], papers: list[dict]) -> dict[str, Any]
 
 
 def gap_queries(gaps: list[str], question: str, max_queries: int = 2) -> list[str]:
-    """Tạo targeted queries cho các gaps.
+    """Create targeted queries for the gaps.
     
     Args:
-        gaps: List of concepts chưa được cover
-        question: Câu hỏi gốc
-        max_queries: Số queries tối đa
+        gaps: List of concepts not yet covered
+        question: The original question
+        max_queries: Maximum number of queries
     
     Returns:
-        List of search queries targeted vào gaps
+        List of search queries targeted at the gaps
     """
     if not gaps:
         return []
     
     queries: list[str] = []
     
-    # Strategy 1: Kết hợp gap concept với main keywords từ question
+    # Strategy 1: Combine the gap concept with main keywords from the question
     question_lower = question.lower()
     # Extract main topic from question
     # "Research the evolution of LLMs" -> main = "LLMs", "evolution"
@@ -174,7 +175,7 @@ def gap_queries(gaps: list[str], question: str, max_queries: int = 2) -> list[st
     # Combine top gaps with main topic
     for gap in gaps[:max_queries]:
         if main_words:
-            # "neural search evaluation metrics" nếu gap="evaluation metrics"
+            # "neural search evaluation metrics" if gap="evaluation metrics"
             query = f"{gap} {' '.join(main_words[:2])}"
         else:
             # Fallback: gap + generic research term
@@ -190,26 +191,26 @@ def should_expand(
     roadmap_items: int,
     threshold: float = 0.6
 ) -> bool:
-    """Quyết định có nên chạy gap-based expansion không.
+    """Decide whether to run gap-based expansion.
     
     Args:
-        coverage: Output của coverage_analysis
-        kept_count: Số papers đã giữ
-        roadmap_items: Số subquestions trong roadmap
-        threshold: Coverage rate tối thiểu (default 60%)
+        coverage: Output of coverage_analysis
+        kept_count: Number of papers kept
+        roadmap_items: Number of subquestions in the roadmap
+        threshold: Minimum coverage rate (default 60%)
     
     Returns:
-        True nếu nên expand (coverage thấp + có gaps)
+        True if we should expand (low coverage + gaps exist)
     """
-    # Điều kiện 1: Coverage rate thấp
+    # Condition 1: coverage rate is low
     if coverage["coverage_rate"] >= threshold:
         return False
     
-    # Điều kiện 2: Có gaps thực sự
+    # Condition 2: there are real gaps
     if not coverage["gaps"]:
         return False
     
-    # Điều kiện 3: Kept papers ít so với roadmap
+    # Condition 3: kept papers are few relative to the roadmap
     # Ratio: kept/roadmap < 1.5 means thin coverage
     if roadmap_items > 0 and kept_count >= roadmap_items * 1.5:
         return False
@@ -218,7 +219,7 @@ def should_expand(
 
 
 def format_gap_report(coverage: dict[str, Any]) -> str:
-    """Format coverage analysis thành markdown report.
+    """Format the coverage analysis as a markdown report.
     
     For logging/debugging purposes.
     """

@@ -1,4 +1,4 @@
-"""Entry point — chạy: python app.py"""
+"""Entry point — run: python app.py"""
 import sys
 from pathlib import Path
 from PySide6.QtGui import QIcon
@@ -8,24 +8,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.ui_main import MainWindow
 
-APP_ID = "NewsReports.RadarCongNghe"
+APP_ID = "AILabs.Research"
 
 
 def resource_path(name: str) -> Path:
-    """Đường dẫn tới file tài nguyên, chạy được cả dạng source lẫn exe onefile.
+    """Path to a resource file, works both as source and as a onefile exe.
 
-    PyInstaller onefile bung file vào thư mục tạm và đặt sys._MEIPASS — nếu vẫn
-    dùng Path(__file__).parent thì exe sẽ không thấy app.ico/theme.qss dù đã
-    --add-data (đây chính là lý do icon taskbar mất + theme rơi khi đóng gói).
+    PyInstaller onefile unpacks files into a temp dir and sets sys._MEIPASS — if
+    we kept using Path(__file__).parent, the exe would not find app.ico/theme.qss
+    even with --add-data (this is exactly why the taskbar icon was lost and the
+    theme fell off when packaging).
     """
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / name
 
 
 def main():
-    # Windows gom nhóm nút taskbar + hiện đúng icon theo AppUserModelID.
-    # Không có dòng này, taskbar có thể hiện icon mặc định thay vì app.ico
-    # dù file exe đã nhúng icon.
+    # Windows groups taskbar buttons + shows the correct icon per AppUserModelID.
+    # Without this line, the taskbar may show the default icon instead of app.ico
+    # even though the exe has the icon embedded.
     if sys.platform == "win32":
         try:
             import ctypes
@@ -33,8 +34,9 @@ def main():
         except Exception:
             pass
     app = QApplication(sys.argv)
-    app.setApplicationName("NewsReports")
-    app.setOrganizationName("NewsReports")
+    app.setApplicationName("AI Labs")
+    app.setApplicationDisplayName("AI Labs")
+    app.setOrganizationName("AI Labs")
     icon = resource_path("app.ico")
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
@@ -42,8 +44,8 @@ def main():
     if qss.exists():
         app.setStyleSheet(qss.read_text(encoding="utf-8"))
     else:
-        # exe onefile thiếu data file (quên --add-data) → fallback nền tối,
-        # không bao giờ để app biến trắng vì mất theme
+        # onefile exe missing data file (forgot --add-data) → fallback dark background,
+        # never let the app turn white because the theme is lost
         app.setStyleSheet(
             "QMainWindow, QWidget { background: #0F1013; color: #E8EAED; "
             "font-family: 'Segoe UI'; font-size: 13px; }"

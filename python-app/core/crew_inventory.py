@@ -1,12 +1,12 @@
-"""Evidence-Based Experiment (Ý tưởng 3) - Phase 3.
+"""Evidence-Based Experiment (Idea 3) - Phase 3.
 
-Trước khi viết code: quét fulltext/abstract tìm datasets, APIs, benchmarks
-được nhắc (pure code, 0 requests). Proposal + code CHỈ được dùng resources
-trong inventory — không thì gắn nhãn SYNTHETIC. Sau khi chạy: label results
-is_real true/false để harden_report gắn banner đúng (thật vs mô phỏng).
+Before writing code: scan fulltext/abstract for datasets, APIs, benchmarks
+that are mentioned (pure code, 0 requests). The proposal + code may ONLY use resources
+from the inventory — otherwise label them SYNTHETIC. After running: label the results
+is_real true/false so harden_report attaches the correct banner (real vs simulated).
 
-Mặc định inventory + labeling LUÔN chạy (0 requests) ở mọi mode — chỉ có câu
-prompt ràng buộc "chỉ dùng resources" là phụ thuộc mode (premium strict hơn).
+By default inventory + labeling ALWAYS run (0 requests) in every mode — only the
+prompt sentence constraining "only use these resources" is mode-dependent (premium is stricter).
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ METRIC_PATTERNS = [
 
 
 def scan_resources(papers: list[dict]) -> dict[str, Any]:
-    """Quét datasets/APIs/benchmarks từ title+abstract+extended. Pure code."""
+    """Scan datasets/APIs/benchmarks from title+abstract+extended. Pure code."""
     datasets: dict[str, list] = {}
     apis: dict[str, list] = {}
     benchmarks: list[dict] = []
@@ -62,7 +62,7 @@ def scan_resources(papers: list[dict]) -> dict[str, Any]:
             for m in re.finditer(pat, text):
                 benchmarks.append({"metric": m.group(0), "paper_id": pid,
                                    "title": (p.get("title") or "")[: 100]})
-                break  # 1 metric/paper đủ để biết baseline tồn tại
+                break  # 1 metric/paper is enough to know a baseline exists
     return {
         "datasets": [{"name": k, "mentioned_in": v} for k, v in datasets.items()],
         "apis": [{"service": k, "mentioned_in": v} for k, v in apis.items()],
@@ -72,27 +72,27 @@ def scan_resources(papers: list[dict]) -> dict[str, Any]:
 
 
 def inventory_constraint_text(inventory: dict, strict: bool = False) -> str:
-    """Câu ràng buộc chèn vào prompt proposal/code."""
+    """The constraint sentence injected into the proposal/code prompt."""
     ds = (inventory or {}).get("datasets") or []
     apis = (inventory or {}).get("apis") or []
     if not ds and not apis:
-        return ("KHÔNG tìm thấy dataset/API công khai nào được nhắc trong papers. "
-                "Thí nghiệm PHẢI dùng synthetic data và code PHẢI comment "
-                "'# SYNTHETIC DATA' ở đầu phần sinh dữ liệu.")
-    names = ", ".join(d.get("name", "") for d in ds[: 6]) or "không có"
-    svcs = ", ".join(a.get("service", "") for a in apis[: 4]) or "không có"
-    base = (f"Datasets được nhắc trong papers: {names}. APIs: {svcs}. ")
+        return ("NO public dataset/API mentioned in the papers was found. "
+                "The experiment MUST use synthetic data and the code MUST comment "
+                "'# SYNTHETIC DATA' at the start of the data-generation part.")
+    names = ", ".join(d.get("name", "") for d in ds[: 6]) or "none"
+    svcs = ", ".join(a.get("service", "") for a in apis[: 4]) or "none"
+    base = (f"Datasets mentioned in the papers: {names}. APIs: {svcs}. ")
     if strict:
-        return (base + "CHỈ được dùng resources trong danh sách này. "
-                "Nếu không dùng được (cần mạng/tải ngoài), PHẢI dùng synthetic "
-                "và comment '# SYNTHETIC DATA'. Cấm tuyên bố số liệu synthetic "
-                "là số đo thật.")
-    return base + ("Ưu tiên dùng resources này; nếu không khả thi thì dùng "
-                   "synthetic data và comment '# SYNTHETIC DATA'.")
+        return (base + "You may ONLY use resources from this list. "
+                "If they cannot be used (need network/external download), you MUST use synthetic "
+                "data and comment '# SYNTHETIC DATA'. Declaring synthetic numbers as real "
+                "measurements is forbidden.")
+    return base + ("Prefer these resources; if infeasible, use "
+                   "synthetic data and comment '# SYNTHETIC DATA'.")
 
 
 def label_results(code: str, results: dict) -> dict:
-    """Gắn nhãn is_real cho results sau khi chạy. Pure code, 0 requests."""
+    """Label is_real on the results after running. Pure code, 0 requests."""
     code_txt = code or ""
     synthetic_markers = ("SYNTHETIC DATA", "np.random.randn", "np.random.rand",
                          "random.seed", "faker", "synthetic")
@@ -105,10 +105,10 @@ def label_results(code: str, results: dict) -> dict:
 
 
 def result_banner(results: dict) -> str:
-    """Banner chèn đầu mục Kết quả khi report (được harden_report gọi gián tiếp
-    qua writer prompt — trả text để node_experiment log)."""
+    """Banner inserted at the top of the Results section in reports (harden_report calls
+    it indirectly via the writer prompt — returns text for node_experiment to log)."""
     if not (results or {}).get("ran"):
-        return "Chưa chạy thí nghiệm nên chưa có số liệu."
+        return "The experiment has not run, so there are no numbers yet."
     if (results or {}).get("is_real"):
-        return "Thí nghiệm trên dữ liệu thật."
-    return "⚠️ Mô phỏng minh họa (synthetic data — không phải số đo thật)."
+        return "Experiment on real data."
+    return "⚠️ Illustrative simulation (synthetic data — not real measurements)."

@@ -1,22 +1,22 @@
-"""Tool cho Data Agent (và các node khác) — HTTP thường, KHÔNG tốn quota suy luận.
+"""Tools for the Data Agent (and other nodes) — plain HTTP, does NOT cost reasoning quota.
 
-Phạm vi trung thực của Data Agent trong app này: chỉ những API miễn phí đã có
-sẵn (8 nguồn paper + tin tức HN/Dev.to + GitHub trending) và bộ dữ liệu đóng gói
-của sklearn. KHÔNG có internet tổng quát, KHÔNG tải dataset ngoài — prompt của
-node data phải nói rõ giới hạn này, nếu không model sẽ bịa số liệu thống kê.
+The honest scope of the Data Agent in this app: only the free APIs already available
+(8 paper sources + HN/Dev.to news + GitHub trending) and sklearn's bundled datasets.
+NO general internet, NO downloading outside datasets — the data node's prompt must
+state this limit clearly, otherwise the model will invent statistics.
 
-8 nguồn paper bổ trợ nhau, không trùng lặp vai trò:
-- arXiv: mới nhất theo chủ đề (sort submittedDate/relevance).
-- Semantic Scholar: lọc theo số trích dẫn (sort citationCount) — bài có trọng lượng.
-- OpenAlex: 250M+ works, tìm tốt với câu hỏi tự nhiên dài, có abstract dựng lại
-  từ inverted index.
-- HF Papers search: tìm theo từ khoá + upvote cộng đồng — bài đang được chú ý.
-- Crossref: metadata học thuật rộng (DOI/venue/năm), phủ journal mà preprint thiếu.
-- PubMed: y sinh (abstract đầy đủ qua efetch).
-- Europe PMC: y sinh châu Âu, có abstract + số trích dẫn.
-- DOAJ: journal open-access — mạnh ở sức khỏe/môi trường.
-Khử trùng qua arXiv id (bỏ hậu tố version), DOI và tiêu đề chuẩn hoá, vì cùng
-một paper xuất hiện ở cả 3-4 nguồn với id khác nhau.
+The 8 paper sources complement each other with no role overlap:
+- arXiv: newest by topic (sort submittedDate/relevance).
+- Semantic Scholar: filter by citation count (sort citationCount) — papers with weight.
+- OpenAlex: 250M+ works, good at long natural-language questions, has abstracts rebuilt
+  from an inverted index.
+- HF Papers search: keyword search + community upvotes — papers getting attention.
+- Crossref: broad academic metadata (DOI/venue/year), covers journals that preprints lack.
+- PubMed: biomedical (full abstracts via efetch).
+- Europe PMC: European biomedical, with abstracts + citation counts.
+- DOAJ: open-access journals — strong on health/environment.
+Dedupe via arXiv id (dropping the version suffix), DOI and normalized title, since the
+same paper appears across 3-4 sources with different ids.
 """
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ from . import services
 
 
 def _norm_arxiv(aid: str) -> str:
-    """'2607.11933v2' -> '2607.11933'. Cùng paper ở các nguồn khác nhau hay lệch
-    version (v1/v2) — không chuẩn hoá thì khử trùng hỏng."""
+    """'2607.11933v2' -> '2607.11933'. The same paper across sources often drifts in
+    version (v1/v2) — without normalizing, dedupe breaks."""
     return re.sub(r"v\d+$", "", (aid or "").lower().strip())
 
 
@@ -41,7 +41,7 @@ def _norm_title(title: str) -> str:
 
 
 def paper_keys(p: dict) -> list[str]:
-    """Các khoá định danh của 1 paper. Hai bản ghi chung nhau ≥1 khoá là một."""
+    """The identity keys of a paper. Two records sharing ≥1 key are the same one."""
     keys: list[str] = []
     aid = _norm_arxiv(p.get("arxiv_id") or "")
     if aid:
@@ -59,9 +59,9 @@ def paper_keys(p: dict) -> list[str]:
 
 
 def merge_papers(lists: list[list[dict]]) -> list[dict]:
-    """Gộp nhiều danh sách paper, khử trùng. Bản ghi đầu tiên thắng (giữ nguyên
-    nguồn gốc của nó); nhưng nếu bản sau có abstract mà bản trước không có thì
-    lấy abstract bổ sung — vì digest/evidence sống bằng abstract."""
+    """Merge many paper lists, deduplicating. The first record wins (keeps its
+    origin); but if a later record has an abstract the first lacks, fill it in —
+    because digest/evidence live on abstracts."""
     pool: dict[str, dict] = {}
     order: list[str] = []
 
@@ -98,11 +98,12 @@ def merge_papers(lists: list[list[dict]]) -> list[dict]:
 
 
 def _ascii_keywords(keywords: str) -> str:
-    """Biến thể truy vấn chỉ gồm từ thuần latin/số, cho nguồn kén tiếng Việt.
+    """A query variant of pure latin/number words only, for sources picky about
+    non-ASCII input.
 
-    Đo thật: Semantic Scholar trả về RỖNG (không báo lỗi) khi truy vấn có từ
-    tiếng Việt có dấu ("...reranker cải RAG dense retrieval sao" → 0), trong khi
-    bản rút gọn tiếng Anh ("cross-encoder reranker") → 6 kết quả.
+    Measured: Semantic Scholar returns EMPTY (no error) when the query contains
+    accented text ("...reranker improve RAG dense retrieval which" → 0), while the
+    condensed English version ("cross-encoder reranker") → 6 results.
     """
     words = [w for w in (keywords or "").split()
              if all((not c.isalpha()) or c.isascii() for c in w)]
@@ -111,20 +112,21 @@ def _ascii_keywords(keywords: str) -> str:
 
 def tool_search_papers(keywords: str, per_source: int = 6,
                        year_from: int = 2017) -> tuple[list[dict], list[str]]:
-    """Tra cả 8 nguồn paper, khử trùng. Trả (papers, errors).
+    """Search all 8 paper sources, dedupe. Returns (papers, errors).
 
-    `year_from` mặc định 2017 (kỷ nguyên deep learning) chứ không phải năm gần
-    đây — vì lọc năm gắt sẽ loại hết paper gốc (RLHF 2017, DPO 2023...), mà survey
-    thiếu paper gốc thì không gọi là survey được. Bước lọc (có điểm + trích dẫn)
-    sẽ tự cân bằng giữa mới và kinh điển. `keywords` là chuỗi từ khoá đã rút gọn
-    (crew.keyword_query) — OpenAlex và HF search đều xử lý tốt chuỗi từ khoá thuần.
-    Semantic Scholar hay 429 nên bọc riêng từng nguồn: một nguồn lỗi không làm
-    hỏng cả lượt. Nguồn kén tiếng Việt (S2, Crossref, PubMed, Europe PMC, DOAJ)
-    dùng bản rút gọn latin (_ascii_keywords).
+    `year_from` defaults to 2017 (the deep learning era), not a recent year —
+    because a strict year filter would drop every foundational paper (RLHF 2017,
+    DPO 2023...), and a survey missing foundational papers is not a survey. The
+    filtering step (with scores + citations) balances recent vs classic on its own.
+    `keywords` is the condensed keyword string (crew.keyword_query) — both OpenAlex
+    and HF search handle pure keyword strings well. Semantic Scholar often 429s so
+    each source is wrapped separately: one failing source does not break the run.
+    Sources picky about non-ASCII (S2, Crossref, PubMed, Europe PMC, DOAJ) use the
+    condensed latin variant (_ascii_keywords).
     """
     kw = (keywords or "").strip()
     if not kw:
-        return [], ["truy vấn rỗng"]
+        return [], ["empty query"]
     lat = _ascii_keywords(kw) or kw
     got: list[list[dict]] = []
     errors: list[str] = []
@@ -165,7 +167,7 @@ def tool_search_papers(keywords: str, per_source: int = 6,
 
 
 def tool_news(query: str = "", limit: int = 10) -> list[dict]:
-    """Tin HackerNews/Dev.to có sẵn trong app. Lọc thô theo từ khoá nếu có."""
+    """HackerNews/Dev.to stories already available in the app. Coarse keyword filter if given."""
     items: list[dict] = []
     try:
         items += services.fetch_hackernews("top", 25) or []
@@ -184,7 +186,7 @@ def tool_news(query: str = "", limit: int = 10) -> list[dict]:
 
 
 def tool_trending(range_: str = "weekly", limit: int = 10) -> list[dict]:
-    """Repo GitHub trending thật (scrape github.com/trending, có fallback API)."""
+    """Real GitHub trending repos (scrapes github.com/trending, with API fallback)."""
     try:
         return (services.fetch_trending(range_, "", limit) or [])[: max(1, limit)]
     except Exception:
@@ -192,8 +194,8 @@ def tool_trending(range_: str = "weekly", limit: int = 10) -> list[dict]:
 
 
 def tool_abstract(arxiv_id: str) -> str:
-    """Lấy abstract đầy đủ theo arXiv id, để Evidence kiểm chứng trích dẫn.
-    arXiv API hỗ trợ tìm theo `id:` nên không cần thêm code mạng mới."""
+    """Get the full abstract by arXiv id, for Evidence to verify citations.
+    The arXiv API supports `id:` lookup so no new networking code is needed."""
     aid = (arxiv_id or "").strip()
     if not aid:
         return ""
@@ -219,12 +221,12 @@ def _strip_html(html: str) -> str:
 
 
 def tool_fulltext(arxiv_id: str, max_chars: int = 3000) -> str:
-    """Đọc full-text paper qua ar5iv (HTML), trả excerpt Introduction + Conclusion.
+    """Read a paper's full text via ar5iv (HTML), return the Introduction + Conclusion excerpt.
 
-    Vì sao chỉ lấy 2 phần này: survey cần nhất là "hỏi gì" (Introduction) và
-    "tìm ra gì" (Conclusion) — full paper 30-60k ký tự không nhét vừa context khi
-    làm cho 5 paper cùng lúc. arXiv id không có bản HTML (404) thì trả "" chứ
-    không lỗi — không phải paper nào cũng convert được.
+    Why only these 2 parts: a survey needs "what is asked" (Introduction) and
+    "what was found" (Conclusion) — a 30-60k character full paper does not fit the
+    context when processing 5 papers at once. If the arXiv id has no HTML version
+    (404), return "" instead of erroring — not every paper can be converted.
     """
     aid = re.sub(r"v\d+$", "", (arxiv_id or "").strip())
     if not aid:
@@ -235,7 +237,7 @@ def tool_fulltext(arxiv_id: str, max_chars: int = 3000) -> str:
         time.sleep(wait)
     try:
         r = requests.get(f"https://ar5iv.org/html/{aid}", timeout=25,
-                         headers={"User-Agent": "NewsReports/1.0"})
+                         headers={"User-Agent": "AI-Labs/1.0"})
         r.raise_for_status()
         html = r.text
     except Exception:
@@ -266,10 +268,10 @@ def tool_fulltext(arxiv_id: str, max_chars: int = 3000) -> str:
 
 def brief_papers(papers: list[dict], abstract_chars: int = 500,
                  max_items: int = 16, extended_chars: int = 1200) -> list[dict]:
-    """Rút gọn danh sách paper thành digest cho model đọc (giới hạn ký tự để
-    vừa context của cả model 32k). Paper nào có `extended` (full-text excerpt)
-    thì kèm theo — đó là nguồn trích dẫn chính cho Evidence, vì abstract quá
-    ngắn để kiểm chứng chi tiết."""
+    """Condense the paper list into a digest for the model to read (character limits so
+    it fits the context of even a 32k model). Papers with `extended` (full-text excerpt)
+    include it — that is the main citation source for Evidence, since abstracts are too
+    short to verify details."""
     out = []
     for i, p in enumerate((papers or [])[: max_items], 1):
         out.append({
