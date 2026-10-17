@@ -82,6 +82,29 @@ def _as_int(v) -> int:
         return 0
 
 
+def _pretty_model_name(model_id: str) -> str:
+    """Human label for a model id: "Dots3-Note Preview" instead of
+    "dots-studio/dots-3-note-preview:free".
+
+    Uses the catalog's curated ``ModelInfo.name`` when we have one; otherwise
+    makes a readable label out of the id's last segment so a hand-typed model
+    still shows something sane. The raw id is never shown in the picker.
+    """
+    mid = (model_id or "").strip()
+    if not mid:
+        return ""
+    try:
+        from . import budget as _B
+        info = _B.FREE_MODELS.get(mid)
+        if info is not None and info.name:
+            return str(info.name)
+    except Exception:
+        pass
+    tail = mid.split("/")[-1].replace(":free", "")
+    tail = tail.replace("-", " ").replace("_", " ").strip()
+    return tail.title() if tail else mid
+
+
 def enable_dark_title_bar(win) -> bool:
     """Paint the Windows title bar dark so it matches the dark QSS theme.
 
@@ -429,7 +452,10 @@ class AiAnswer:
         v.setContentsMargins(11, 8, 11, 9)
         v.setSpacing(5)
         head = QHBoxLayout()
-        lb = QLabel("AI · " + model if model else "AI")
+        # Tên hiển thị cố định là "ChatBot". Trước đây in kèm model id
+        # ("AI · dots-studio/dots-3-note-preview:free") vừa dài vừa lộ id kỹ thuật;
+        # id vẫn được lưu trong self.model để gửi API và hiện ở status bar.
+        lb = QLabel("ChatBot")
         lb.setObjectName("ailabel")
         head.addWidget(lb)
         head.addStretch(1)
@@ -1306,6 +1332,9 @@ class MainWindow(QMainWindow):
 
     def _render_papers(self):
         self._clear_layout(self.papers_layout)
+        # Kết quả mới luôn bắt đầu từ đầu danh sách. Giữ vị trí cuộn cũ khiến
+        # sau khi tìm kiếm người dùng đứng giữa/không thấy gì → tưởng tìm hỏng.
+        self.papers_scroll.verticalScrollBar().setValue(0)
         if not self.papers:
             self.papers_layout.addWidget(self._empty_label("No papers yet. Press “Load papers” or change the topic."))
             self.lbl_papers_info.setText("")
@@ -2468,19 +2497,22 @@ class MainWindow(QMainWindow):
         row2.setSpacing(8)
         self.cbo_model = QComboBox()
         self.cbo_model.setEditable(True)
+        # Hiện TÊN ĐẸP, không phải model id thô. Id vẫn nằm trong itemData nên
+        # hàm gửi API không đổi gì; người dùng không cần biết "dots-studio/...".
         models = list(config.COMMON_MODELS)
         cur = storage.get_model()
         if cur and cur not in models:
             models.insert(0, cur)
         for m in models:
-            self.cbo_model.addItem(m)
-        self.cbo_model.setCurrentText(cur)
+            self.cbo_model.addItem(_pretty_model_name(m), m)
+        self.cbo_model.setCurrentIndex(max(0, models.index(cur) if cur in models else 0))
         self.cbo_model.setMinimumWidth(230)
         self.cbo_model.setToolTip("AI model — pick from the list or type an OpenRouter model ID")
-        self.cbo_model.activated.connect(lambda _i: self._on_model_changed(self.cbo_model.currentText()))
+        self.cbo_model.activated.connect(lambda _i: self._on_model_changed(self._selected_model()))
         le = self.cbo_model.lineEdit()
         if le:
-            le.returnPressed.connect(lambda: self._on_model_changed(self.cbo_model.currentText()))
+            # Gõ tay = người dùng nhập id thật, nên phải lấy text, không lấy data.
+            le.returnPressed.connect(lambda: self._on_model_changed(self.cbo_model.currentText().strip()))
         row2.addWidget(self.cbo_model, 0)
         self.cbo_len = QComboBox()
         self.cbo_len.addItems(list(services.LENGTH_CHOICES))
@@ -2531,6 +2563,13 @@ class MainWindow(QMainWindow):
         sb.actionTriggered.connect(self._on_chat_user)
         sb.sliderPressed.connect(self._on_chat_user)
         self._follow_bottom = True
+        # Bánh xe chuột KHÔNG phát actionTriggered/sliderPressed: QAbstractScrollArea
+        # xử lý wheel bằng setValue() thẳng. Nên _follow_bottom không được cập nhật
+        # khi người dùng lăn chuột lên đọc lịch sử -> cờ vẫn True -> lần rangeChanged
+        # kế tiếp (mở/đóng popup của combo model làm đổi layout) trượt hết xuống đáy.
+        # Bắt wheel + phím ở đây để cờ luôn đúng với vị trí thật.
+        self.chat_scroll.viewport().installEventFilter(self)
+        self.chat_scroll.installEventFilter(self)
         # Animate 0→1 instead of calling setStart/EndValue every tick: setEndValue() emits
         # a start value jump, then start() pulls it back to the beginning → the screen jerks
         # down then up within the same frame.
@@ -2993,6 +3032,20 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0, go)
 
+    def eventFilter(self, obj, ev):
+        """Catch the scroll gestures that never reach `actionTriggered`.
+
+        Wheel and the scrollbar's arrow keys call setValue() directly, so
+        `_on_chat_user` never ran and `_follow_bottom` stayed True even though
+        the user had scrolled away from the bottom. Treating those as a user
+        scroll keeps the flag honest, so the next content growth does not yank
+        the view back down (e.g. when the model combo popup closes).
+        """
+        if ev.type() in (QEvent.Wheel, QEvent.KeyPress):
+            if obj is self.chat_scroll or obj is self.chat_scroll.viewport():
+                self._on_chat_user()
+        return super().eventFilter(obj, ev)
+
     # ---------- emit blocks (replaces "typing letter by letter") ----------
     PUMP_MS = 70          # block emission tick (~14 times/second)
     PUMP_MAX = 2          # blocks per tick → about 28 blocks/second
@@ -3139,6 +3192,14 @@ class MainWindow(QMainWindow):
     # ---------- send a turn ----------
     def _creds(self):
         return storage.get_api_key(), storage.get_model()
+
+    def _selected_model(self) -> str:
+        """Model id behind the picker: itemData for a chosen row, else the raw
+        text when the user typed an id by hand. Never the pretty label."""
+        data = self.cbo_model.currentData()
+        if data:
+            return str(data)
+        return self.cbo_model.currentText().strip()
 
     def _on_length_changed(self, text: str):
         storage.set_setting("ai_length", text if text in services.LENGTH_CHOICES
@@ -3508,7 +3569,14 @@ class MainWindow(QMainWindow):
         import os as _os
         _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # apply immediately, no restart needed
         if hasattr(self, "cbo_model"):
-            self.cbo_model.setCurrentText(model)  # sync the AI page combo
+            # Combo now shows pretty names; sync by ID, not by text, or a raw
+            # model id would land in the visible box again.
+            _idx = self.cbo_model.findData(model)
+            if _idx >= 0:
+                self.cbo_model.setCurrentIndex(_idx)
+            else:
+                self.cbo_model.setCurrentText(model)
+                self.cbo_model.setCurrentIndex(-1)
         self.lbl_model.setText(f"OpenRouter · {model}")
         self.lbl_saved.setText("Saved!")
         self.statusBar().showMessage("Settings saved.", 3000)

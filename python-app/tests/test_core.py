@@ -3618,6 +3618,111 @@ assert "AI Labs" in _win_consts, f"thieu ten AI Labs trong cua so: {_win_consts[
 assert "NewsReports" not in _win_consts, "ten cu con sot trong cua so"
 
 
+# ================= 21. AI PAGE: khong gianh con tro, khong lo model id =================
+print("[21] AI page: scroll + hien thi ten model")
+
+# 21a. Lăn chuột lên đọc lịch sử rồi mở combo model → KHÔNG được giật về đáy.
+# Nguyên nhân gốc: lăn chuột đi qua setValue() nên không phát
+# actionTriggered/sliderPressed => _follow_bottom vẫn True => lần rangeChanged
+# kế tiếp (popup combo làm đổi layout) trượt về đáy.
+from PySide6.QtCore import QPoint as _QPt  # noqa: E402
+from PySide6.QtGui import QWheelEvent as _QWheel  # noqa: E402
+_sb = win.chat_scroll.verticalScrollBar()
+# Test này chạy sau nhiều test khác nên trang AI có thể chưa được bố trí
+# (viewport 0x0 => không có thanh cuộn nào). Chủ động bật trang + đặt kích thước.
+win.resize(1000, 700)
+win._set_page("ai")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+# Ép nội dung cao hơn khung nhìn để chắc chắn có thanh cuộn (các test trước
+# đã dọn sạch chat nên max có thể = 0).
+win.chat_body.setMinimumHeight(4000)
+app.processEvents()
+assert _sb.maximum() > 200, f"test setup: cần thanh cuộn, max={_sb.maximum()}"
+_vp = win.chat_scroll.viewport()
+# Dẹp các QTimer.singleShot(0) còn tồn đọng từ test trước (go() của
+# _scroll_chat_bottom tự nhảy về đáy và sẽ phá sai lệ do test).
+for _ in range(6):
+    app.processEvents()
+    time.sleep(0.02)
+win._stop_follow_anim()
+win._follow_bottom = False
+_sb.setValue(max(0, _sb.maximum() - 200))
+assert _sb.value() < _sb.maximum() - 16, \
+    f"test setup: thanh cuộn phải ở giữa danh sách ({_sb.value()}/{_sb.maximum()})"
+win._follow_bottom = True          # cờ cache còn sót True — đúng lỗi gốc
+_win_qwe = _QWheel(_QPt(5, 5), _QPt(5, 5), _QPt(0, 120),
+                   _QPt(0, 120), Qt.NoButton, Qt.NoModifier,
+                   Qt.NoScrollPhase, False)
+QApplication.sendEvent(_vp, _win_qwe)
+assert not win._follow_bottom, \
+    "lăn chuột không cập nhật _follow_bottom -> popup combo sẽ giật xuống đáy"
+_before_v = _sb.value()
+win._on_chat_range(_sb.minimum(), _sb.maximum())   # popup combo làm relayout
+assert _sb.value() == _before_v, f"bị kéo về đáy: {_before_v} -> {_sb.value()}"
+ok("lăn chuột rồi mở combo model không làm giật chat xuống đáy")
+
+# 21b. Nhưng khi đang bám đáy và nội dung dài thêm thì vẫn phải tự cuộn theo.
+win._follow_bottom = True
+win._on_chat_range(0, _sb.maximum() + 300)
+_t0 = time.time()
+while time.time() - _t0 < 1.5 and _sb.value() < _sb.maximum():
+    app.processEvents()
+    time.sleep(0.01)
+assert _sb.value() == _sb.maximum(), \
+    f"đang bám đáy thì nội dung dài thêm phải tự cuộn ({_sb.value()}/{_sb.maximum()})"
+ok("nội dung dài thêm khi đang bám đáy vẫn tự cuộn theo")
+
+# 21c. Combo model hiện TÊN ĐẸP, không hiện model id thô.
+_cmb_ids = [win.cbo_model.itemData(i) or "" for i in range(win.cbo_model.count())]
+assert _cmb_ids, "combo rong"
+for _i in _cmb_ids:
+    assert _i.endswith(":free") or "/" in _i or _i == "", f"item data phai la model id: {_i!r}"
+# text hiển thị KHÔNG được là id thô
+for _i in range(win.cbo_model.count()):
+    _shown = win.cbo_model.itemText(_i)
+    _did = win.cbo_model.itemData(_i) or ""
+    if _did and ":" in _did:
+        assert _shown != _did, f"combo đang hiện model id thô: {_shown!r}"
+assert win.cbo_model.currentData(), "currentData phai luon la model id de gui API"
+ok("combo model hiện tên đẹp, id thô chỉ nằm trong itemData")
+
+# 21d. Trong chat, câu trả lời mang tên "ChatBot", không lộ model id.
+# AiAnswer bọc một QFrame nên phải lấy widget con cuối cùng trong layout.
+_ab = ui_main.AiAnswer(win.chat_layout, "dots-studio/dots-3-note-preview:free")
+_app_q = win.chat_layout.itemAt(win.chat_layout.count() - 1).widget()
+_head = " ".join(l.text() for l in _app_q.findChildren(QLabel))
+assert "dots-studio" not in _head and ":free" not in _head, _head[:160]
+assert "ChatBot" in _head, _head[:160]
+assert _ab.model == "dots-studio/dots-3-note-preview:free", "id vẫn phải được giữ nội bộ"
+ok("câu trả lời trong chat hiện 'ChatBot', không lộ model id")
+
+# 21e. Danh sách papers phải cuộn về đầu khi tìm kiếm mới, không đứng giữa danh sách.
+win._clear_layout(win.papers_layout)
+for _i in range(60):
+    win.papers_layout.addWidget(QLabel(f"p{_i}"))
+win._set_page("papers")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+win.papers = [{"id": f"x{i}", "title": f"T{i}", "authors": ["A"], "summary": "s",
+               "published": "2026-01-01", "url": "", "pdf_url": "",
+               "venue": "", "citations": 0} for i in range(40)]
+win.papers_scroll.verticalScrollBar().setValue(300)
+app.processEvents()
+win._render_papers()
+app.processEvents()
+assert win.papers_scroll.verticalScrollBar().value() == 0, \
+    f"sau khi tìm kiếm mới mà vẫn đứng ở vị trí cũ: {win.papers_scroll.verticalScrollBar().value()}"
+ok("tìm papers mới → danh sách cuộn về đầu")
+
+# Trả lại trang Labs: các test phía sau (gate panel) kiểm tra isVisible(), mà
+# isVisible() trả False nếu trang cha đang ẩn.
+win._set_page("crew")
+app.processEvents()
+
+
 # ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================
 print("[13] QC & polish + latex export")
 from core import crew_polish as CP  # noqa: E402
