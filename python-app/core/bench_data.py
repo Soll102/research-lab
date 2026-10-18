@@ -42,7 +42,9 @@ __all__ = [
     "normalize_aa", "aa_unreleased", "normalize_or_bench",
     "rankings_newest", "first_seen", "match_app_models",
     "strip_date_suffix", "fetch_aa", "fetch_or_bench", "fetch_or_rankings",
-    "AA_ATTR", "OR_ATTR", "CACHE_AA", "CACHE_OR_BENCH", "CACHE_OR_RANK",
+    "model_news_cards", "related_coverage", "model_articles",
+    "AA_ATTR", "OR_ATTR", "AA_MODEL_PAGE",
+    "CACHE_AA", "CACHE_OR_BENCH", "CACHE_OR_RANK",
 ]
 
 AA_ATTR = "Data: Artificial Analysis (artificialanalysis.ai)"
@@ -299,6 +301,140 @@ def attach_aa_scores(rows: list[dict], aa_rows: list[dict]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- #
+# new models as NEWS, not as a table
+# --------------------------------------------------------------------------- #
+# A leaderboard says which model scores highest; it says nothing about what
+# *changed* or what is *coming*. These helpers turn the two feeds into news
+# cards: one per announced-but-not-yet-served model (AA is the only source
+# that has them), plus real articles about them.
+
+AA_MODEL_PAGE = "https://artificialanalysis.ai/models/"
+
+
+def model_news_cards(payload, limit: int = 80) -> list[dict]:
+    """AA's announced-but-not-served models, as news cards (newest first).
+
+    This is the only set in the app that answers "what is about to ship":
+    AA evaluates a model the day it is announced, so these rows carry an
+    intelligence index but *no pricing at all* — nobody sells them yet.
+    Cards link to AA's model page; nothing here is a score table.
+    """
+    cards = []
+    for m in aa_unreleased(payload):
+        bits = []
+        if m.get("creator"):
+            bits.append(str(m["creator"]))
+        bits.append("scored, not yet served by any provider")
+        score = m.get("score")
+        cards.append({
+            "kind": "upcoming",
+            "title": str(m.get("name") or "?"),
+            "url": AA_MODEL_PAGE + str(m.get("slug") or ""),
+            "source": "Artificial Analysis",
+            "when": (f"announced {m['released']}"
+                     if m.get("released") else "announced"),
+            "score": score,
+            "desc": " · ".join(bits),
+        })
+    return cards[:max(0, int(limit))]
+
+
+def _norm_text(s: str) -> str:
+    """Lowercase, keep [a-z0-9] only — the common spelling of names across
+    HN titles, Dev.to titles and AA names ('nemotron-3-5-super-vl',
+    'Nemotron 3.5 Super VL', 'NEMOTRON 3.5 super VL')."""
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+def _model_keys(name: str) -> list[str]:
+    """Distinctive match keys for one model name.
+
+    "Nemotron 3.5 Super VL" -> ["nemotron35supervl", "nemotron35"]: the full
+    spelling plus family+version. Version digits stay inside the key so a
+    story about Nemotron 3.0 never lights up a 3.5 card. Keys shorter than
+    6 characters ("GPT-5" -> "gpt5") are dropped on purpose: they would
+    match half the internet and bury the real articles.
+    """
+    toks = [re.sub(r"[^a-z0-9]", "", t)
+            for t in re.split(r"[\s\-_/().,]+", str(name or "").lower())]
+    toks = [t for t in toks if t]
+    if not toks:
+        return []
+    keys: list[str] = []
+    full = "".join(toks)
+    if len(full) >= 6:
+        keys.append(full)
+    if len(toks) >= 2:
+        fam = toks[0] + toks[1]
+        if len(fam) >= 6 and fam not in keys:
+            keys.append(fam)
+    return keys
+
+
+def _contains_key(norm_text: str, key: str) -> bool:
+    """`key in norm_text`, with a digit boundary on both sides.
+
+    Without the boundary, key "motif3" matches the title "Motif 3.5" and a
+    Motif-3 card collects news about a different model.
+    """
+    start = 0
+    while True:
+        i = norm_text.find(key, start)
+        if i < 0:
+            return False
+        before = norm_text[i - 1] if i > 0 else ""
+        after = norm_text[i + len(key)] if i + len(key) < len(norm_text) else ""
+        if not (before.isdigit() or after.isdigit()):
+            return True
+        start = i + 1
+
+
+def related_coverage(cards: list[dict], news_items, limit: int = 40) -> list[dict]:
+    """Articles from the feeds already in the app that mention an upcoming
+    model — matched on model-name keys, not a keyword bag.
+
+    Each matching article is returned once, annotated with the model it is
+    about (`matched`), newest first. An article can mention three upcoming
+    models; printing it three times would just be noise, so the first match
+    wins and ties are broken by model order (newest announced first).
+    """
+    keys: list[tuple[str, str]] = []
+    for c in cards or []:
+        for k in _model_keys(c.get("title") or ""):
+            keys.append((k, str(c.get("title") or "")))
+    if not keys:
+        return []
+    seen: set = set()
+    out = []
+    for n in news_items or []:
+        if not isinstance(n, dict):
+            continue
+        nid = str(n.get("id") or n.get("url") or n.get("title") or "")
+        if nid in seen:
+            continue
+        norm = _norm_text(f"{n.get('title') or ''} {n.get('desc') or ''}")
+        hit = next((model for k, model in keys if _contains_key(norm, k)), None)
+        if not hit:
+            continue
+        seen.add(nid)
+        item = dict(n)
+        item["matched"] = hit
+        item.setdefault("kind", "news")
+        out.append(item)
+    out.sort(key=lambda x: str(x.get("published") or ""), reverse=True)
+    return out[:max(0, int(limit))]
+
+
+def _search_phrase(name: str) -> str:
+    """AA display name -> HN search phrase: 'Claude Opus 5.5 (Max)' -> 'Claude Opus 5.5'."""
+    return str(name or "").split("(")[0].strip()
+
+
+def seen_hit_ids(rows: list[dict]) -> set:
+    return {str(r.get("id") or r.get("url") or "") for r in rows or []}
+
+
+# --------------------------------------------------------------------------- #
 # network (cached, never raises)
 # --------------------------------------------------------------------------- #
 def _get(url: str, headers: dict, params: dict | None = None, timeout: int = 30):
@@ -351,3 +487,60 @@ def fetch_or_rankings(max_age_s: int = 24 * 3600):
     return _cached(CACHE_OR_RANK, max_age_s, lambda: _get(
         OR_RANK_URL, {"Authorization": f"Bearer {key}",
                       "Accept": "application/json"}))
+
+
+def model_articles(payload, per_model: int = 5, max_models: int = 24,
+                   max_age_s: int = 6 * 3600) -> list[dict]:
+    """Real articles about the upcoming models, from Hacker News search.
+
+    HN's top/new/best lists almost never carry model announcements, so the
+    page cannot just reuse `win.news` — it has to *ask* by name. Algolia's
+    search endpoint needs no API key; each model's results are cached 6h so
+    a refresh never re-fires the same two dozen queries.
+
+    Only names that carry a version digit become queries ("Claude Opus 5.5",
+    "Motif 3"): a bare family name ("GPT", "Claude") returns hundreds of
+    stories about models that already shipped, which is noise, not news.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import services
+
+    phrases: list[str] = []
+    for c in model_news_cards(payload, limit=200):
+        phrase = _search_phrase(c.get("title") or "")
+        if phrase and any(ch.isdigit() for ch in phrase) and phrase not in phrases:
+            phrases.append(phrase)
+    phrases = phrases[:max(0, int(max_models))]
+    if not phrases:
+        return []
+
+    def one(phrase: str) -> tuple[str, list[dict]]:
+        key = "bench_hn_" + _norm_text(phrase)[:40]
+
+        def loader():
+            # keep the stale copy on failure: yesterday's articles about an
+            # upcoming model are still truthful today
+            return services.fetch_hn_search(phrase, limit=per_model) or None
+
+        return phrase, (_cached(key, max_age_s, loader) or [])
+
+    rows: list[dict] = []
+    seen: set = set()
+    try:
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            results = list(ex.map(one, phrases))
+    except Exception:
+        results = []
+    for phrase, hits in results:
+        for h in hits or []:
+            if not isinstance(h, dict):
+                continue
+            nid = str(h.get("id") or h.get("url") or "")
+            if nid and nid not in seen:
+                seen.add(nid)
+                item = dict(h)
+                item["kind"] = "news"
+                item["matched"] = phrase
+                rows.append(item)
+    return rows

@@ -1,14 +1,21 @@
 """Benchmarks and New-models pages.
 
-Both pages are the same shape — two side-by-side panels, one per provider, each a
-horizontal bar chart of the top 20 plus a readable list underneath. Keeping the
-two pages in one module means the panel widget, the chart and the empty/error
-states are written once.
+**Benchmarks** is a tab bar with one tab per provider, matching the Labs page's
+Progress / Report / Artifacts. Side-by-side panels squeezed 694 rows and a chart
+into half a window each, so nothing was readable; one provider per tab gives each
+the full width.
 
-Why two providers and not one: measured 2026-10-18, they do not overlap.
+**New models** is a news feed, not a table. A leaderboard tells you which model
+scores highest; it says nothing about *what changed*. This page shows one card
+per announced-but-not-yet-served model, plus real articles asked for by model
+name (Hacker News search) and any article in the app's existing news feeds that
+actually mentions one of them. No chart: a bar chart answers "which model scores
+highest", which the Benchmarks page already does.
 
-* Artificial Analysis sees models nobody sells yet (268 of 694 scored rows carry
-  no pricing at all). Only AA can answer "what is about to ship".
+Why two providers at all, measured 2026-10-18 — they do not overlap:
+
+* Artificial Analysis sees models nobody sells yet: 268 of its 694 scored rows
+  carry no pricing at all. Only AA can answer "what is about to ship".
 * OpenRouter knows real traffic and real `:free` usage. Its benchmark endpoint
   returns **zero** free rows, so the app's own models are scored from AA and the
   gap is labelled rather than hidden.
@@ -18,8 +25,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                               QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QSizePolicy, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from . import bench_data as BD
 from . import budget as B
@@ -30,7 +38,7 @@ TOP_N = 20
 
 
 class _Panel(QWidget):
-    """One provider's column: header, bar chart, list, attribution."""
+    """One provider's column: header, bar chart, scrollable ranked list."""
 
     def __init__(self, title: str, subtitle: str, color: str, parent=None):
         super().__init__(parent)
@@ -55,9 +63,9 @@ class _Panel(QWidget):
         hint.setWordWrap(True)
         v.addWidget(hint)
 
-        self.chart = QLabel("No data")
+        self.chart = QLabel("")
         self.chart.setAlignment(Qt.AlignCenter)
-        self.chart.setMinimumHeight(300)
+        self.chart.setMinimumHeight(320)
         self.chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         v.addWidget(self.chart)
 
@@ -68,7 +76,6 @@ class _Panel(QWidget):
         self.list_layout.setAlignment(Qt.AlignTop)
         self.list_layout.setSpacing(2)
         self.scroll.setWidget(body)
-        self.scroll.setMinimumHeight(220)
         v.addWidget(self.scroll, 1)
 
         self.attr = QLabel("")
@@ -76,7 +83,6 @@ class _Panel(QWidget):
         self.attr.setWordWrap(True)
         v.addWidget(self.attr)
 
-    # ---------- rendering ----------
     def show_rows(self, rows: list[dict], attribution: str = "") -> None:
         self._rows = rows or []
         self.attr.setText(attribution)
@@ -87,9 +93,9 @@ class _Panel(QWidget):
     def _draw_chart(self) -> None:
         """Horizontal bars for the top 20, rendered once into a pixmap.
 
-        A static pixmap rather than a live FigureCanvas: these pages paint once
-        per refresh, and two live canvases per page would keep matplotlib
-        figures alive for the whole session for no benefit.
+        A static pixmap rather than a live canvas: the page repaints once per
+        refresh, and keeping a FigureCanvas alive per tab costs a matplotlib
+        figure for the whole session for no benefit.
         """
         top = [r for r in self._rows if r.get("score") is not None][:TOP_N]
         if not top:
@@ -101,17 +107,17 @@ class _Panel(QWidget):
             from matplotlib.backends.backend_agg import FigureCanvasAgg
             from PySide6.QtGui import QImage
 
-            names = [str(r.get("name") or "?")[:34] for r in reversed(top)]
+            names = [str(r.get("name") or "?")[:40] for r in reversed(top)]
             vals = [float(r["score"]) for r in reversed(top)]
-            fig = Figure(figsize=(6.4, max(2.0, 0.30 * len(vals))),
+            fig = Figure(figsize=(9.0, max(2.2, 0.32 * len(vals))),
                          dpi=100, facecolor=BG)
             ax = fig.add_subplot(111)
             ax.set_facecolor(BG)
             ax.barh(names, vals, color=self.color, height=0.62)
             for y, val in enumerate(vals):
-                ax.text(val, y, f" {val:.1f}", va="center", color=FG, fontsize=7.5)
+                ax.text(val, y, f" {val:.1f}", va="center", color=FG, fontsize=8)
             ax.set_xlim(0, (max(vals) * 1.18) if vals else 1)
-            ax.tick_params(colors=FG, labelsize=7.5, length=0)
+            ax.tick_params(colors=FG, labelsize=8, length=0)
             for spine in ax.spines.values():
                 spine.set_color(GRID)
             ax.grid(axis="x", color=GRID, linewidth=0.6)
@@ -136,9 +142,7 @@ class _Panel(QWidget):
             if w is not None:
                 w.setParent(None)
         if not self._rows:
-            l = QLabel("Nothing to show.")
-            l.setObjectName("desc")
-            self.list_layout.addWidget(l)
+            self.list_layout.addWidget(self._desc("Nothing to show."))
             return
         for r in self._rows:
             score = r.get("score")
@@ -151,58 +155,60 @@ class _Panel(QWidget):
                 f"&nbsp;&nbsp;<span style='color:{FG}'>{r.get('name') or '?'}</span>")
             line.setObjectName("meta")
             line.setWordWrap(True)
-            sub = r.get("benchmark") or ""
             extra = []
-            if r.get("first_seen"):
-                extra.append(f"first seen {r['first_seen']}")
+            if r.get("creator"):
+                extra.append(str(r["creator"]))
             if r.get("tok_s"):
                 extra.append(f"{r['tok_s']:.0f} tok/s")
             if r.get("released"):
                 extra.append(f"released {r['released']}")
+            tip = (r.get("benchmark") or "")
             if extra:
-                sub = (sub + " · " if sub else "") + " · ".join(extra)
-            line.setToolTip(sub or " ")
+                tip = (tip + " · " if tip else "") + " · ".join(extra)
+            line.setToolTip(tip or " ")
             self.list_layout.addWidget(line)
 
+    @staticmethod
+    def _desc(text: str) -> QLabel:
+        l = QLabel(text)
+        l.setObjectName("desc")
+        l.setWordWrap(True)
+        return l
 
-def _two_panels(page_title: str, hint: str) -> tuple[QWidget, _Panel, _Panel, object]:
-    """Page shell: title + refresh + two panels side by side."""
+
+def build_benchmarks_page(win) -> QWidget:
+    """One tab per provider — AA's full ranking, and OpenRouter's.
+
+    The OpenRouter tab leads with the models this app actually runs, then the
+    OpenRouter leaderboard. The benchmark feed has no `:free` rows at all, so the
+    app's own models can only be scored from AA — putting them first makes that
+    provenance obvious instead of hiding it at the bottom of a long list.
+    """
     w = QWidget()
     v = QVBoxLayout(w)
     v.setContentsMargins(18, 16, 18, 12)
     v.setSpacing(10)
 
     head = QHBoxLayout()
-    t = QLabel(page_title)
+    t = QLabel("Benchmarks")
     t.setObjectName("pagehead")
     head.addWidget(t, 1)
     btn = QPushButton("↻ Refresh")
     head.addWidget(btn, 0, Qt.AlignVCenter)
     v.addLayout(head)
 
-    lbl = QLabel(hint)
-    lbl.setObjectName("hint")
-    lbl.setWordWrap(True)
-    v.addWidget(lbl)
-
-    body = QHBoxLayout()
-    body.setSpacing(12)
-    left = _Panel("Artificial Analysis", "", C_AA)
-    right = _Panel("OpenRouter", "", C_OR)
-    for p in (left, right):
-        p.setMinimumWidth(320)
-        p.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        body.addWidget(p, 1)
-    v.addLayout(body, 1)
-    return w, left, right, btn
-
-
-def build_benchmarks_page(win) -> QWidget:
-    """Panel A: AA's full ranking. Panel B: OpenRouter + the app's own models."""
-    w, pa, pb, btn = _two_panels(
-        "Benchmarks",
-        "Independent scores per model, by provider. No prices shown.")
-    pb.lbl_count.setText("")
+    tabs = QTabWidget()
+    tabs.setDocumentMode(True)   # same flat tab style as the Labs page
+    pa = _Panel("Artificial Analysis",
+                "Independent benchmark scores for every evaluated model, "
+                "including ones no provider sells yet. No prices shown.", C_AA)
+    pb = _Panel("OpenRouter",
+                "First: the models this app runs (scored by Artificial Analysis "
+                "— OpenRouter publishes no :free benchmark rows). Then the "
+                "OpenRouter leaderboard.", C_OR)
+    tabs.addTab(pa, "Artificial Analysis")
+    tabs.addTab(pb, "OpenRouter")
+    v.addWidget(tabs, 1)
 
     def refresh():
         aa_rows = BD.normalize_aa(BD.fetch_aa())
@@ -211,11 +217,8 @@ def build_benchmarks_page(win) -> QWidget:
         else:
             pa.show_rows([], "No data — add an Artificial Analysis key in "
                              "Settings, or the feed is unavailable.")
-
         or_rows = BD.normalize_or_bench(BD.fetch_or_bench())
         app_rows = BD.match_app_models(aa_rows, list(B.FREE_MODELS))
-        # The app's own models lead their panel: they are what this app runs,
-        # and the OR benchmark feed contains no `:free` rows to compare them on.
         pb.show_rows(app_rows + or_rows, BD.OR_ATTR)
 
     btn.clicked.connect(refresh)
@@ -224,26 +227,132 @@ def build_benchmarks_page(win) -> QWidget:
 
 
 def build_newmodels_page(win) -> QWidget:
-    """Panel A: announced but not yet sold. Panel B: newly seen on OpenRouter."""
-    w, pa, pb, btn = _two_panels(
-        "New models",
-        "Models that are announced or just appeared — nothing here is a review.")
+    """News about upcoming models — cards, not charts, not tables.
+
+    Three sources, ranked by how well they answer "what is coming":
+
+    1. **Artificial Analysis** — every model it scores that no provider
+       sells yet (score without pricing). This is the only feed that knows
+       a model *before* it ships.
+    2. **Hacker News search** — real articles, asked for by model name,
+       because the top/new lists rarely carry announcements.
+    3. **The app's own news feeds** — articles already loaded that happen
+       to mention one of those models.
+
+    No chart: a bar chart answers "which model scores highest", which the
+    Benchmarks page already does. Here the question is "what changed".
+    """
+    w = QWidget()
+    v = QVBoxLayout(w)
+    v.setContentsMargins(18, 16, 18, 12)
+    v.setSpacing(10)
+
+    head = QHBoxLayout()
+    t = QLabel("New models")
+    t.setObjectName("pagehead")
+    head.addWidget(t, 1)
+    btn = QPushButton("↻ Refresh")
+    head.addWidget(btn, 0, Qt.AlignVCenter)
+    v.addLayout(head)
+
+    hint = QLabel(
+        "Models announced or newly served, plus the articles covering them — "
+        "news only, no charts. Sources: Artificial Analysis (announced, not "
+        "yet served), Hacker News search, and the feeds already in the app.")
+    hint.setObjectName("hint")
+    hint.setWordWrap(True)
+    v.addWidget(hint)
+
+    scroll, lay = win._scroll_with_layout()
+    v.addWidget(scroll, 1)
 
     def refresh():
-        aa_raw = BD.fetch_aa()
-        coming = BD.aa_unreleased(aa_raw)
-        if coming:
-            pa.show_rows(coming, BD.AA_ATTR)
-        else:
-            pa.show_rows([], "No data — add an Artificial Analysis key in "
-                             "Settings, or the feed is unavailable.")
+        while lay.count():
+            item = lay.takeAt(0)
+            wd = item.widget()
+            if wd is not None:
+                wd.setParent(None)
 
-        fresh = BD.rankings_newest(BD.fetch_or_rankings(), limit=60)
-        # rankings carry usage but no score, so without this join the panel has
-        # nothing to plot; AA supplies the number wherever it has one.
-        pa2 = BD.attach_aa_scores(fresh, BD.normalize_aa(aa_raw))
-        pb.show_rows(pa2, BD.OR_ATTR + " · scores from " + BD.AA_ATTR)
+        aa_raw = BD.fetch_aa()
+        cards = BD.model_news_cards(aa_raw)
+        if not cards:
+            lay.addWidget(win._empty_label(
+                "No data — add an Artificial Analysis key in Settings."))
+            lay.addWidget(win._empty_label(BD.AA_ATTR))
+            return
+
+        sec = QLabel(f"Upcoming — announced, not yet served ({len(cards)})")
+        sec.setObjectName("sectionhead")
+        lay.addWidget(sec)
+        for c in cards[:80]:
+            lay.addWidget(_news_card(c))
+
+        # articles: HN search by model name + anything already in the feeds
+        articles = BD.model_articles(aa_raw)
+        seen = BD.seen_hit_ids(articles)
+        for n in BD.related_coverage(cards, getattr(win, "news", []) or []):
+            nid = str(n.get("id") or n.get("url") or "")
+            if nid and nid not in seen:
+                seen.add(nid)
+                articles.append(n)
+        if articles:
+            sec2 = QLabel(f"News & articles ({len(articles)})")
+            sec2.setObjectName("sectionhead")
+            lay.addWidget(sec2)
+            for n in articles[:40]:
+                lay.addWidget(_news_card(n, from_news=True))
+
+        lay.addWidget(win._empty_label(
+            f"{BD.AA_ATTR} · Articles: Hacker News search · "
+            f"{BD.OR_ATTR}"))
 
     btn.clicked.connect(refresh)
     win._newmodels_refresh = refresh
     return w
+
+
+def _news_card(item: dict, from_news: bool = False) -> QWidget:
+    """One news/model card, matching the News page's visual language."""
+    card = QFrame()
+    card.setObjectName("card")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(12, 10, 12, 10)
+    lay.setSpacing(3)
+
+    url = str(item.get("url") or "")
+    title = str(item.get("title") or "?")
+    if url:
+        t = QLabel(f"<a href='{url}' style='text-decoration:none;color:#F2F4F8'>{title}</a>")
+        t.setOpenExternalLinks(True)
+        t.setToolTip("Open in browser")
+    else:
+        t = QLabel(f"<span style='color:#F2F4F8'>{title}</span>")
+    t.setObjectName("title")
+    t.setWordWrap(True)
+    lay.addWidget(t)
+
+    meta_bits = []
+    if item.get("source"):
+        meta_bits.append(str(item["source"]))
+    if item.get("when"):
+        meta_bits.append(str(item["when"]))
+    if item.get("score") is not None:
+        meta_bits.append(f"intelligence {float(item['score']):.1f}")
+    if from_news:
+        if item.get("matched"):
+            meta_bits.append(f"about {item['matched']}")
+        if item.get("author"):
+            meta_bits.append(str(item["author"]))
+        if item.get("points"):
+            meta_bits.append(f"▲ {item['points']}")
+    meta = QLabel(" · ".join(meta_bits))
+    meta.setObjectName("meta")
+    meta.setWordWrap(True)
+    lay.addWidget(meta)
+
+    if item.get("desc"):
+        d = QLabel(str(item["desc"])[:260])
+        d.setObjectName("desc")
+        d.setWordWrap(True)
+        lay.addWidget(d)
+    return card

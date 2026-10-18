@@ -29,6 +29,7 @@ COMMON_MODELS = [
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 HN_BASE = "https://hacker-news.firebaseio.com/v0"
+HN_ALGOLIA = "https://hn.algolia.com/api/v1/search"
 DEVTO_API = "https://dev.to/api/articles"
 GITHUB_SEARCH = "https://api.github.com/search/repositories"
 GITHUB_TRENDING = "https://github.com/trending"

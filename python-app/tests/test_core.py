@@ -4805,6 +4805,63 @@ assert _joined[1]["score"] is None, _joined
 assert _joined[1]["first_seen"] == "2026-10-17"
 ok("ghep diem AA vao dong rankings; khong biet thi de trong")
 
+# --- New models: news feed, khong phai bang ---
+_cards = BD.model_news_cards(_AA_RAW)
+assert [c["title"] for c in _cards] == ["Nemotron 3.5 Super VL", "Motif 3"], _cards
+assert all(c["kind"] == "upcoming" for c in _cards)
+assert _cards[0]["url"] == \
+    "https://artificialanalysis.ai/models/nemotron-3-5-super-vl"
+assert _cards[0]["score"] == 26.5 and _cards[0]["source"] == "Artificial Analysis"
+assert "NVIDIA" in _cards[0]["desc"] and "not yet served" in _cards[0]["desc"]
+assert _cards[1]["when"] == "announced 2026-10-14", _cards[1]
+assert BD.model_news_cards(None) == [] and BD.model_news_cards({"data": []}) == []
+ok("model_news_cards: model chua phuc vu cong khai -> the tin tuc, link trang AA")
+
+_news_items = [
+    {"id": "n1", "source": "HackerNews", "title": "NVIDIA Nemotron 3.5 Super VL benchmark",
+     "url": "https://x/1", "points": 120, "published": "2026-10-16T10:00:00", "desc": ""},
+    {"id": "n2", "source": "HackerNews", "title": "Nemotron 3.0 was faster",
+     "url": "https://x/2", "published": "2026-10-15T10:00:00", "desc": ""},
+    {"id": "n3", "source": "Dev.to", "title": "Motif 3.5 released",
+     "url": "https://x/3", "published": "2026-10-14T10:00:00", "desc": ""},
+    {"id": "n4", "source": "HackerNews", "title": "Rust 2.0 announced",
+     "url": "https://x/4", "published": "2026-10-13T10:00:00", "desc": "language"},
+]
+_cov = BD.related_coverage(_cards, _news_items)
+# chi n1 khop; n2 la Nemotron *3.0*, n3 la Motif *3.5* (quy tac bien so chan lai)
+assert [c["id"] for c in _cov] == ["n1"], _cov
+assert _cov[0]["matched"] == "Nemotron 3.5 Super VL"
+assert BD.related_coverage(_cards, []) == []
+assert BD.related_coverage([], _news_items) == []
+ok("related_coverage: khop dung model, lo ban version khac, khong in trung")
+
+# HN search lay bai that theo ten model (stub mang giong cac fetch khac)
+_real_hn = services.fetch_hn_search
+services.fetch_hn_search = lambda q, limit=8, months=12: [
+    {"id": f"hns-{q}", "source": "HackerNews", "title": f"Show HN: {q} details",
+     "url": f"https://news/{q}", "points": 42, "published": "2026-10-16T08:00:00",
+     "desc": "", "kind": "news", "matched": q}]
+try:
+    _arts = BD.model_articles(_AA_RAW)
+    _titles = [a["title"] for a in _arts]
+    assert any("Nemotron 3.5 Super VL" in t for t in _titles), _arts
+    assert any("Motif 3" in t for t in _titles), _arts
+    assert all(a["matched"] for a in _arts) and all(a["kind"] == "news" for a in _arts)
+    # ten khong co so phien ban -> khong query (tranh loa bai cu)
+    _nover = {"data": [{"name": "Motif", "slug": "motif",
+                        "release_date": "2026-10-14",
+                        "model_creator": {"name": "Motif"},
+                        "evaluations": {"artificial_analysis_intelligence_index": 10.0},
+                        "pricing": {}}]}
+    assert BD.model_articles(_nover) == []
+    assert BD.model_articles(None) == []
+finally:
+    services.fetch_hn_search = _real_hn
+    # stub da ghi vao cache that -> xoa de khong lam ban app that
+    storage.set_cache("bench_hn_nemotron35supervl", None)
+    storage.set_cache("bench_hn_motif3", None)
+ok("model_articles: bai that qua HN search (stub), bo ten khong so phien ban")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 

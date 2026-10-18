@@ -771,11 +771,15 @@ class MainWindow(QMainWindow):
         if key == "papers" and not self._papers_loaded:
             self._papers_loaded = True
             self.load_papers(False)  # first load when the page opens (lazy)
-        # Benchmark feeds hit the network; load once on first open, in the
-        # background, so the page is never empty when the user clicks it.
-        if key in ("bench", "newmodels") and not getattr(self, "_bench_loaded", False):
+        # Benchmark feeds hit the network; load each page once on first open,
+        # in the background, so the page is never empty when the user clicks it.
+        if key == "bench" and not getattr(self, "_bench_loaded", False):
             self._bench_loaded = True
             self._run(lambda: self._bench_refresh(), self._bench_done,
+                      modal=False)
+        elif key == "newmodels" and not getattr(self, "_newmodels_loaded", False):
+            self._newmodels_loaded = True
+            self._run(lambda: self._newmodels_refresh(), self._bench_done,
                       modal=False)
         for k, b in self.nav.items():
             active = (k == key)
