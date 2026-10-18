@@ -69,142 +69,185 @@ class ModelInfo:
 # - `z-ai/glm-5.2:free`: DIED on 2026-10-07 (no longer in /models, only the paid
 #   version remains) — already replaced with gemma/apodex in every role.
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
-    ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
-              vision=True, note="most stable when tested for real: synthesis, planning, critic, reporting"),
-    # 2026-10-17: `google/gemma-4-26b-a4b-it:free` and `google/gemma-4-31b-it:free`
-    # REMOVED from the catalog per user request — the provider returned 429 twice in a row
-    # on probe, so they failed repeatedly in real runs. Every slot they held is filled with
-    # `nvidia/nemotron-3.5-super-vl:free` (vision-language, 256k ctx).
-    # 2026-10-15: `inclusionai/ling-3.1-flash` REMOVED from the catalog. It has no
-    # :free variant so it goes through the paid gate; the key raised its limit to $0.5 so it
-    # still works — meaning the app silently used a paid model while the principle
-    # says "free only". Removed per user request. Consequence: 5 roles lost slot 1 and
-    # must be filled with free models — see the ROLE_MODELS block.
-    ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
-              note="specialized in writing/fixing code"),
-    ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
-              note="backup for code roles"),
-    ModelInfo("poolside/laguna-xs-2.1:free", "Laguna XS 2.1 (Poolside)", 262_144, 32_768,
-              note="new coding agent 33B-A3B (2026-10) — code backup, not separately measured"),
-    ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
-              note="cheapest but ONLY returns 8k tokens — cannot write long reports"),
-    ModelInfo("xingchen-agi/xing4.0-29b-a4b:free", "Xing 4.0 29B-A4B", 262_144, 235_929,
-              note="MoE generalist (2026-10); 235k output fits long-writing roles. "
-                   "Replaced apodex-1.1-mini, which OpenRouter removed (404, 2026-10-17)"),
-    # 2026-10-17 — THE USER asks to add it VERBATIM, reversing the old decision at
-    # lines 67-68 (which previously excluded the whole nemotron-3 line for "old data"
-    # reasons). Only adding the ULTRA variant, NOT reopening the whole line: nano/super
-    # stay out. ctx/out read from the real GET /api/v1/models (top_provider.max_completion_tokens)
-    # — deriving them as `ctx // 8` gives 32768 and would truncate long pieces.
+    # ---- ranked by Artificial Analysis intelligence index, measured 2026-10-18 ----
+    # 26.5 — best measured :free model in the pool. Live specs from
+    # GET /api/v1/models (the old 262k/32k figures were stale): 1M ctx / 131k out.
+    ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
+              1_000_000, 131_072, vision=True,
+              note="AA 26.5 (highest of any :free model) — slot 1 for reasoning, "
+                   "planning, synthesis, writing, evidence; vision handles figures"),
+    # 22.9 — 550B-A55B MoE, 1M ctx: reads a whole long report without truncating.
     ModelInfo("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B",
               1_000_000, 65_536,
-              note="550B-A55B MoE, ctx 1,000,000 — LARGEST in the catalog, reads long "
-                   "reports without truncating. MoE is slower than dense models. Not separately "
-                   "measured in the app: ranked after models actually measured."),
-    ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
-              262_144, 32_768, vision=True,
-              note="NVIDIA vision-language MoE (2026-10), multimodal — useful for "
-                   "extraction/synthesis roles that may encounter figures or tables.")]}
+              note="AA 22.9 — slot 2 everywhere; MoE is slower than dense models"),
+    # 12.9 — 1M ctx, 65k out: the fast/cheap choice for short work.
+    ModelInfo("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning",
+              1_000_000, 65_536,
+              note="AA 12.9 — 1M ctx; live probe 2026-10-18: ALIVE but 25.7s cold "
+                   "(super-vl 1.4s), so it is a fallback for short work, not the fast path"),
+    # 9.9 — code specialist: AA's headline index is general, so a code-tuned
+    # model stays first for code roles (measured 4/4 code turns in the app).
+    ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
+              note="AA 9.9 general, but code-specialized and 4/4 in real runs — "
+                   "slot 1 for coder/runner"),
+    # 8.4 — only 8k output: extraction/short answers only.
+    ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
+              note="AA 8.4, ONLY returns 8k tokens — cannot write long pieces; "
+                   "last resort"),
+    # ---- not scored by AA: ranked after every measured model ----
+    # BENCHMARK RECORD for dots-3-note (looked up 2026-10-18, before the pool
+    # was re-ranked — it is the model the old pool led with):
+    #   * No independent score: AA's feed has 704 rows and ZERO contain "dots";
+    #     OpenRouter's /benchmarks (100 rows) has no dots row either.
+    #   * Vendor (Dots Studio / Xiaohongshu): IMO 2026 42/42 gold — but scored by
+    #     an INTERNAL branch + a custom harness, not by this open checkpoint.
+    #     ARC-AGI-3: TEMPO +31.5% vs baseline, +20.6% vs GRPO. They also publish
+    #     two benchmarks of their own: VibeSearchBench (Claude Opus 5 only ~31)
+    #     and VibeLifeBench (all 7 top models fail).
+    #   * Community tests: coding "fails broadly" (browser OS/calculator/terminal/
+    #     3D demo), infinite output loops under strict formatting, API unstable
+    #     ("thinks, then returns nothing"); basic logic (24-point, lock) passes.
+    #   => Keep it as the long-output / stability fallback, never slot 1: no
+    #      independent measurement, and the strongest free models now score 22-26.
+    ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
+              vision=True, note="no AA score (verified 2026-10-18); 7/7 stable in real "
+                                "runs and the largest output (460k) — stability/long-output "
+                                "fallback, not slot 1"),
+    ModelInfo("xingchen-agi/xing4.0-29b-a4b:free", "Xing 4.0 29B-A4B", 262_144, 235_929,
+              note="not scored by AA; 235k output fits long-writing fallback"),
+    ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
+              note="not scored by AA; code backup"),
+    ModelInfo("poolside/laguna-xs-2.1:free", "Laguna XS 2.1 (Poolside)", 262_144, 32_768,
+              note="not scored by AA; newest coding agent 33B-A3B — code backup")]}
+# Excluded on purpose, recorded so they are not re-added:
+# - `thinkingmachines/inkling:free` / `inkling-small` (AA 25.7 — the 2nd highest
+#   free score!) — OpenRouter returns 403 for every ordinary call: "only
+#   available on agentic harnesses". Unusable here, however good the score.
+# - `nvidia/nemotron-3.5-content-safety` (classifier, not a chat model),
+#   `nvidia/nemotron-3-nano-omni` (unmeasured, weaker line).
+# - `z-ai/glm-5.2:free` died 2026-10-07; gemma-4 removed 2026-10-17 (repeated 429).
 
-# Priority order per role. Ranked by REAL MEASUREMENT, not intuition:
-#   dots-3-note: 7/7 successful turns (synthesis 2, planning 1, critic 1, reporting 3)
-#     + the live forecast turn on 2026-10-07 (manager/extract/evidence/critic/writer/reviewer)
-#   north-mini-code: 4/4 successful code turns
-#   xing4.0 (replaced apodex 2026-10-17 after OpenRouter 404) — slot 2
-#   laguna-xs-2.1: real probe call OK (code backup)
-#   glm-5.2:free DIED 2026-10-07 → replaced with gemma/apodex (last backup slot)
-#   ling-3.1-flash: BACK ALIVE 2026-10-07 — the earlier 403 was due to key limit=0 (id
-#     missing :free so it went through the paid gate); after the user raised the key
-#     limit to $0.5 the probe passed in 2352ms. Back to slot 1 of reasoning roles
-#     (the old measured position), while apodex/dots proven live keep slots 2-3.
-#   gemma-4 26B/31B: provider 429 twice in a row (probe) — unclear whether transient
-#     or persistent, they only stand in slot 3 (Crew.ask's 429 retry handles it).
-# Every role needs ≥2 choices, since free models are sometimes overloaded.
+# Priority order per role — REDESIGNED 2026-10-18 around the benchmark score.
+#
+# Rule: slot 1 = the highest Artificial Analysis intelligence index among the
+# :free models, slot 2 = the next measured model, slot 3 = an app-proven model
+# that AA does not score (kept for stability and long output). Measured that day
+# through the app's own AA feed (Benchmarks page → Artificial Analysis tab):
+#
+#   26.5  nvidia/nemotron-3.5-super-vl     1M ctx / 131k out, vision
+#   25.7  thinkingmachines/inkling-small   EXCLUDED — 403 on ordinary calls
+#   22.9  nvidia/nemotron-3-ultra-550b     1M ctx / 65k out
+#   12.9  nvidia/nemotron-3.5-lightning    1M ctx / 65k out
+#   12.8  nvidia/nemotron-3-super-120b     262k / 235k (not pooled: dots/xing cover long output)
+#    9.9  cohere/north-mini-code          code-specialized, 4/4 in real runs
+#    8.4  liquid/lfm-2.5-2.6b             only 8k output → short work only
+#    n/a  dots-3-note (7/7 stable), xing4.0, laguna-s/xs — not scored by AA
+#
+# dots-3-note led every reasoning role before this change. Its benchmarks were
+# looked up on 2026-10-18 before re-ranking (full record in its catalog entry):
+# AA has no row for it (704 rows, 0 matches), OpenRouter's benchmark feed has
+# none either, its IMO 42/42 came from an internal branch + custom harness (not
+# this checkpoint), and community tests report broken coding and infinite output
+# loops. With three free models now scoring 22-26, a model with no independent
+# score does not lead any role — it stays as the long-output (460k) fallback.
+#
+# Every role still needs ≥2 choices: free models 429 under load, and the whole
+# pool shares one 1,000-request/day quota, so a fallback chain is the safety net.
 ROLE_MODELS: dict[str, list[str]] = {
-    # lookup + extraction: cheap work, run often, no strong model needed
-    "search": ["liquid/lfm-2.5-2.6b:free",
-               "nvidia/nemotron-3.5-super-vl:free"],
-    # Extraction: this is the QUALITY GATE of the whole run — a weak model here keeps
-    # off-topic papers and the whole report follows (seen: 14 candidates → kept 2, one
-    # about healthcare). dots-3-note decides clearly better than lfm-2.5.
-    "extract": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                "nvidia/nemotron-3.5-super-vl:free"],
+    # lookup: runs often, short output — the strongest model is also the
+    # fastest in the live probe (1.4s vs 25.7s for "lightning")
+    "search": ["nvidia/nemotron-3.5-super-vl:free",
+               "nvidia/nemotron-3.5-lightning:free",
+               "liquid/lfm-2.5-2.6b:free"],
+    # Extraction: the QUALITY GATE of the whole run — a weak model here keeps
+    # off-topic papers and the report follows (seen: 14 candidates → kept 2, one
+    # about healthcare). Highest-scored model, never lfm.
+    "extract": ["nvidia/nemotron-3.5-super-vl:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "dots-studio/dots-3-note-preview:free"],
     # method synthesis: read many abstracts + write long
-    "synthesize": ["xingchen-agi/xing4.0-29b-a4b:free",
-                   "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3.5-super-vl:free"],
+    "synthesize": ["nvidia/nemotron-3.5-super-vl:free",
+                   "nvidia/nemotron-3-ultra-550b-a55b:free",
+                   "xingchen-agi/xing4.0-29b-a4b:free"],
     # planning + critic: structured JSON / markdown.
-    # Measured 2026-09-26 with the exact planner prompt (literature ~5k tokens) on an
-    # older model, showing the reasoning parameter decides success or failure:
-    #   effort=low  → 27s, 6,290 characters (success)
-    #   no parameter → 33s, reasoning 12,665 characters → empty (broken)
-    # Lesson kept for every reasoning model: always send an explicit effort, never leave
-    # it empty (see _reasoning_field + FALLBACK_EFFORT in services.py).
-    "planner": ["dots-studio/dots-3-note-preview:free",
-                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
-    "critic": ["dots-studio/dots-3-note-preview:free",
-               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
-    "analyst": ["dots-studio/dots-3-note-preview:free",
-                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
-    # code
-    "coder": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
+    # Measured 2026-09-26 with the exact planner prompt: the reasoning parameter
+    # decides success or failure — effort=low → 27s, 6,290 chars (success);
+    # no parameter → 33s, reasoning 12,665 chars → empty (broken). Always send
+    # an explicit effort (see _reasoning_field + FALLBACK_EFFORT in services.py).
+    "planner": ["nvidia/nemotron-3.5-super-vl:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "dots-studio/dots-3-note-preview:free"],
+    "critic": ["nvidia/nemotron-3.5-super-vl:free",
+               "nvidia/nemotron-3-ultra-550b-a55b:free",
+               "dots-studio/dots-3-note-preview:free"],
+    "analyst": ["nvidia/nemotron-3.5-super-vl:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "dots-studio/dots-3-note-preview:free"],
+    # code: AA's headline index is general, not a coding score — the code-tuned
+    # model stays first, the strongest generalist is the fallback, then laguna.
+    "coder": ["cohere/north-mini-code:free",
+              "nvidia/nemotron-3.5-super-vl:free",
+              "poolside/laguna-s-2.1:free",
               "poolside/laguna-xs-2.1:free"],
-    "runner": ["cohere/north-mini-code:free", "poolside/laguna-s-2.1:free",
+    "runner": ["cohere/north-mini-code:free",
+               "nvidia/nemotron-3.5-super-vl:free",
+               "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
-    # reporting: dots-3-note measured 3/3 times, the first in only 22s for 4.6k tokens
-    "reporter": ["dots-studio/dots-3-note-preview:free",
-                 "xingchen-agi/xing4.0-29b-a4b:free"],
-    # ---- DAG diagram (crew_graph.py) ----
-    # Every new role is ranked by the measurements of the equivalent older roles, and still keeps
-    # ≥2 choices because free models are sometimes simultaneously overloaded.
-    # manager: produces roadmap JSON + touches large context → dots-3-note (stable JSON)
-    "manager": ["dots-studio/dots-3-note-preview:free",
-                "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
-    # data: synthesize from tools, short output → cheapest first
-    "data": ["liquid/lfm-2.5-2.6b:free", "dots-studio/dots-3-note-preview:free",
-             "nvidia/nemotron-3.5-super-vl:free"],
-    # evidence: the anti-hallucination gate — needs a faithful-reading model, outputs sentence↔quote JSON
-    "evidence": ["dots-studio/dots-3-note-preview:free", "liquid/lfm-2.5-2.6b:free",
-                 "nvidia/nemotron-3.5-super-vl:free"],
-    # idea: long text, finds patterns and gaps. (The "synthesizer" key here was REMOVED — it
-    # duplicated the one in the DAG block below, and Python dicts overwrite
-    # duplicate keys so this copy died silently; anyone editing it would see no effect.)
-    "idea": ["xingchen-agi/xing4.0-29b-a4b:free",
-             "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3.5-super-vl:free"],
-    # writer/reviewer: apodex is good at long output (235k); the reviewer keeps dots first.
-    # nemotron-3-ultra ctx 1M: can read a whole long report + figures + review
-    # without truncating. NOT yet measured in the app so it ranks AFTER models actually
-    # measured, not taking slot 1 — if 429s pile up, dots/ling must still stand ahead.
-    "writer": ["dots-studio/dots-3-note-preview:free",
-               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "reviewer": ["dots-studio/dots-3-note-preview:free",
-                 "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    # synthesizer: reads many abstracts + contracts + evidence; a very large context helps
-    "synthesizer": ["xingchen-agi/xing4.0-29b-a4b:free",
-                    "dots-studio/dots-3-note-preview:free",
-                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    # ---- Tiered model selection (Idea 6) ----
-    # New roles for taxonomy, deep reader, verifier, reflection
-    "taxonomy": ["cohere/north-mini-code:free", "dots-studio/dots-3-note-preview:free"],
-    "deep_reader": ["dots-studio/dots-3-note-preview:free",
-                    "nvidia/nemotron-3.5-super-vl:free"],
-    "verifier": ["nvidia/nemotron-3.5-super-vl:free",
+    # reporting: super-vl writes 131k, ultra 65k, dots 460k as the long tail
+    "reporter": ["nvidia/nemotron-3.5-super-vl:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free",
                  "dots-studio/dots-3-note-preview:free"],
-    "reflection": ["xingchen-agi/xing4.0-29b-a4b:free",
-                   "dots-studio/dots-3-note-preview:free"],
+    # ---- DAG diagram (crew_graph.py) ----
+    # manager: roadmap JSON + large context → strongest model, 1M ctx
+    "manager": ["nvidia/nemotron-3.5-super-vl:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "dots-studio/dots-3-note-preview:free"],
+    # data: synthesize from tools, short output — same reason as search:
+    # super-vl measured faster AND stronger than lightning on 2026-10-18
+    "data": ["nvidia/nemotron-3.5-super-vl:free",
+             "nvidia/nemotron-3.5-lightning:free",
+             "liquid/lfm-2.5-2.6b:free"],
+    # evidence: anti-hallucination gate — faithful reading, sentence↔quote JSON
+    "evidence": ["nvidia/nemotron-3.5-super-vl:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free",
+                 "dots-studio/dots-3-note-preview:free"],
+    # idea: long text, finds patterns and gaps
+    "idea": ["nvidia/nemotron-3.5-super-vl:free",
+             "nvidia/nemotron-3-ultra-550b-a55b:free",
+             "xingchen-agi/xing4.0-29b-a4b:free"],
+    # writer/reviewer: 1M context reads the whole report + figures without truncating
+    "writer": ["nvidia/nemotron-3.5-super-vl:free",
+               "nvidia/nemotron-3-ultra-550b-a55b:free",
+               "xingchen-agi/xing4.0-29b-a4b:free"],
+    "reviewer": ["nvidia/nemotron-3.5-super-vl:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free",
+                 "dots-studio/dots-3-note-preview:free"],
+    # synthesizer: reads many abstracts + contracts + evidence; 1M ctx helps
+    "synthesizer": ["nvidia/nemotron-3.5-super-vl:free",
+                    "nvidia/nemotron-3-ultra-550b-a55b:free",
+                    "xingchen-agi/xing4.0-29b-a4b:free"],
+    # ---- Tiered model selection (Idea 6) ----
+    "taxonomy": ["nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free"],
+    "deep_reader": ["nvidia/nemotron-3.5-super-vl:free",
+                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    "verifier": ["nvidia/nemotron-3.5-super-vl:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    "reflection": ["nvidia/nemotron-3.5-super-vl:free",
+                   "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # inventory is pure code (0 requests) so it is NOT in ROLE_MODELS —
     # tests require every role to have ≥2 models; [] would fail the collection.
-    "judge": ["dots-studio/dots-3-note-preview:free", "xingchen-agi/xing4.0-29b-a4b:free"],
-    # analyzer (M3): batch metadata extraction + claims cross-checking — faithful
-    # reading work, JSON output; dots first for JSON stability, ling as backup
-    "analyzer": ["dots-studio/dots-3-note-preview:free",
-                   "nvidia/nemotron-3.5-super-vl:free"],
-    # QC & polish (2026-10-17). dots-3-note measured 7/7 on writer+reviewer;
-    # banned: ling-3.1-flash (paid only), glm-5.2 (dead since 2026-10-07).
-    "polish": ["dots-studio/dots-3-note-preview:free",
-               "xingchen-agi/xing4.0-29b-a4b:free", "nvidia/nemotron-3.5-super-vl:free"],
-    "polish_reviewer": ["dots-studio/dots-3-note-preview:free",
-                        "xingchen-agi/xing4.0-29b-a4b:free",
-                        "nvidia/nemotron-3.5-super-vl:free"],
+    "judge": ["nvidia/nemotron-3.5-super-vl:free",
+              "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    # analyzer (M3): batch metadata extraction + claims cross-checking — JSON
+    "analyzer": ["nvidia/nemotron-3.5-super-vl:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
+    # QC & polish (2026-10-17): same ranking rule
+    "polish": ["nvidia/nemotron-3.5-super-vl:free",
+               "nvidia/nemotron-3-ultra-550b-a55b:free",
+               "dots-studio/dots-3-note-preview:free"],
+    "polish_reviewer": ["nvidia/nemotron-3.5-super-vl:free",
+                        "nvidia/nemotron-3-ultra-550b-a55b:free",
+                        "dots-studio/dots-3-note-preview:free"],
 }
 
 ROLE_LABEL = {

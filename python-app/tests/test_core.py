@@ -853,11 +853,11 @@ assert b7._usable_models("search", set()), "vẫn phải còn model khác dùng 
 ok("model vừa lỗi bị khoá tạm, tự chuyển sang model khác")
 
 # 9f. giới hạn theo từng model (lfm-2.5 chỉ trả được 8192 token)
-# 2026-10-17: gemma-4-31b đã bị gỡ khỏi catalog (429 lặp lại), dùng
-# nemotron-3.5-super-vl thay — cùng trần output 32768 nên test giữ nguyên ý.
+# 2026-10-18: spec đọc lại từ GET /api/v1/models — super-vl là 1M ctx / 131k out
+# (con số 262k/32768 cũ đã lỗi thời), nên trần output theo đó.
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 20_000) <= 8192
 assert B.fit_output("nvidia/nemotron-3.5-super-vl:free", 20_000) == 20_000
-assert B.fit_output("nvidia/nemotron-3.5-super-vl:free", 100_000) == 32768 - 512
+assert B.fit_output("nvidia/nemotron-3.5-super-vl:free", 200_000) == 131072 - 512
 assert B.fit_output("nvidia/nemotron-3-ultra-550b-a55b:free", 100_000) == 65536 - 512
 assert B.fit_output("liquid/lfm-2.5-2.6b:free", 1000) == 1000
 # ước lượng ~3,5 ký tự/token → cửa sổ của lfm-2.5 (65k ctx) chỉ chứa ~200k ký tự
@@ -903,8 +903,8 @@ for role, models in B.ROLE_MODELS.items():
         assert m in B.FREE_MODELS, f"{role} -> {m} không có trong catalog"
 for role, eff in B.ROLE_EFFORT.items():
     assert role in B.ROLE_MODELS and eff in ("none", "low")
-ok(f"catalog {len(B.FREE_MODELS)} model (đã loại inkling + dòng nemotron + space-bunny + glm chết), "
-   f"{len(B.ROLE_MODELS)} vai trò, mỗi vai trò ≥2 model")
+ok(f"catalog {len(B.FREE_MODELS)} model (đã loại inkling + space-bunny + glm chết, "
+   f"xếp theo điểm AA), {len(B.ROLE_MODELS)} vai trò, mỗi vai trò ≥2 model")
 
 # 9g2. tự phát hiện model free: chỉ nhận :free giá 0, loại trả phí + blocklist
 _fake_models = {"data": [
@@ -933,10 +933,11 @@ for _v in B.ROLE_MODELS.values():
         _v.remove("x/new-writer:free")
 ok("tự phát hiện model free + merge cuối hàng, loại trả phí/blocklist/thiếu context")
 
-# 9g2. bước lọc paper phải dùng model mạnh (cổng chất lượng của cả lượt chạy)
+# 9g2. bước lọc paper phải dùng model mạnh (cổng chất lượng của cả lượt chạy).
+# 2026-10-18: pool xếp lại theo điểm AA — slot 1 = model free điểm cao nhất.
 assert B.ROLE_MODELS["extract"][0] != "liquid/lfm-2.5-2.6b:free", \
     "bước lọc không nên dùng model yếu nhất"
-assert B.ROLE_MODELS["extract"][0] == "dots-studio/dots-3-note-preview:free"
+assert B.ROLE_MODELS["extract"][0] == "nvidia/nemotron-3.5-super-vl:free"
 
 # 9h. ngân sách token: theo kích thước prompt + nhớ từ lượt trước
 assert abs(B.estimate_prompt_tokens([{"content": "x" * 3500}]) - 1016) <= 2
@@ -1465,18 +1466,22 @@ assert r_skip["ran"] is False and "research" in r_skip.get("note", "").lower(), 
 
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
-assert roles["coder"][0] == "cohere/north-mini-code:free"
-# 2026-10-15: ling-3.1-flash gỡ khỏi mọi vai trò (model trả phí) → slot đầu
-# các vai trò reasoning chuyển về dots-3-note, đúng theo số đo 7/7 ghi ở budget.py.
-assert roles["planner"][0] == "dots-studio/dots-3-note-preview:free"
-assert roles["critic"][0] == "dots-studio/dots-3-note-preview:free"
-assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["manager"]
-assert roles["reporter"][0] == "dots-studio/dots-3-note-preview:free"
+assert roles["coder"][0] == "cohere/north-mini-code:free"   # model chuyên code
+# 2026-10-18: pool xếp lại theo điểm AA — vai trò reasoning dùng model free
+# điểm cao nhất (nemotron-3.5-super-vl 26.5); dots-3-note xuống dự phòng
+# (AA không đo dots; giữ vì 7/7 ổn định + output 460k).
+assert roles["planner"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert roles["critic"][0] == "nvidia/nemotron-3.5-super-vl:free"
+# xing4.0 (235k output) vẫn nằm trong pool cho các vai trò viết dài
+assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["writer"]
+assert roles["reporter"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert "dots-studio/dots-3-note-preview:free" in roles["reporter"], \
+    "dots vẫn phải là dự phòng output dài"
 # mọi vai trò vẫn phải có dự phòng
 for _r, _ms in roles.items():
     assert len(_ms) >= 2, _r
-ok("xếp model theo đo thật (coder→north-mini, planner/critic→ling-3.1-flash (sống lại sau key limit $0.5), "
-   "reporter→dots-3-note), mọi vai trò vẫn có dự phòng")
+ok("xếp model theo điểm AA (coder→north-mini-code, planner/critic/reporter→nemotron-3.5-super-vl), "
+   "dots-3-note giữ làm dự phòng, mọi vai trò vẫn có dự phòng")
 
 # ================= 10a2. LOẠI NHIỆM VỤ =================
 print("[10a2] loại nhiệm vụ crew")
@@ -4123,7 +4128,7 @@ assert Path(_d1, "08_report.md").read_text(encoding="utf-8") == "# T\n\nShort co
 for _r in ("polish", "polish_reviewer"):
     assert _r in B.ROLE_MODELS and len(B.ROLE_MODELS[_r]) >= 2, _r
     assert all(m.endswith(":free") for m in B.ROLE_MODELS[_r]), B.ROLE_MODELS[_r]
-    assert B.ROLE_MODELS[_r][0] == "dots-studio/dots-3-note-preview:free", _r
+    assert B.ROLE_MODELS[_r][0] == "nvidia/nemotron-3.5-super-vl:free", _r
 ok("QC & polish: BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten")
 
 

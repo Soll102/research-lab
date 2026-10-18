@@ -89,7 +89,7 @@ All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
 
 **8 sources + 2-round rerank** (`core/crew_tools.py`, `Crew.stage1_papers`): arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (each source isolated; Vietnamese-unfriendly sources use latin keyword variants). Round A (0 requests): cheap code scoring (title keyword match ×3 + recency + venue + log citations), keeps user seeds, caps at `max_papers × 2`. Round B (LLM judge, batches of 12/request): 0–5 score + reason, merged with `scored_keep` + per-source cap (no source may exceed half).
 
-**Free model pool** (`core/budget.py`): 9 models at 0/0 price. The app scans `GET /api/v1/models` at launch (no quota cost, only `:free` ids at price 0), new models are appended to each role's fallback list; disable in Settings or via "Scan for new models". Dead models removed after a live check on 2026-10-17: `z-ai/glm-5.2:free` (10/2026), `inclusionai/ling-3.0-flash-sante:free` and `apodex/apodex-1.1-mini:free` (OpenRouter returns 404). Replacements: `xingchen-agi/xing4.0-29b-a4b:free` (262k ctx / 235k out) and `google/gemma-4-31b-it:free`. `dots-3-note` keeps slot 1 everywhere; `gemma-4` often 429s so it stays a fallback.
+**Free model pool** (`core/budget.py`): 9 models at 0/0 price, **ranked by the Artificial Analysis intelligence index (measured 2026-10-18 through the app's own AA feed)**. Slot 1 of every reasoning role is `nvidia/nemotron-3.5-super-vl:free` (AA 26.5, 1M ctx / 131k out, vision), slot 2 `nvidia/nemotron-3-ultra-550b-a55b:free` (22.9), and `nvidia/nemotron-3.5-lightning:free` (12.9) is the short-work fallback. Code roles keep the code-specialized `cohere/north-mini-code:free` first. The app can still scan `GET /api/v1/models` from Settings (only `:free` ids at price 0); dead models removed after live checks: `z-ai/glm-5.2:free` (10/2026), `inclusionai/ling-3.0-flash-sante:free`, `apodex/apodex-1.1-mini:free` (404), `google/gemma-4-*` (repeated 429).
 
 **Show AI thinking** (checkbox on Labs, default OFF): turn on BEFORE running to see a detail card per step (which model, what it thought, what it returned — 3000 chars, full text in artifacts). Turning it on mid-run only shows later steps, and it costs extra tokens per request.
 
@@ -113,11 +113,20 @@ All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
 - **Refresh quota** button reads the real number from `GET /api/v1/key` and takes the **larger** value (the key may have been used elsewhere).
 - Breakdown by model / stage / role shown at the top of the page.
 
-**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — ranked by **measurement**, not intuition: 7 `:free` models, every role has ≥2 fallbacks because free models often return `429 temporarily rate-limited upstream`. Three lessons from real runs:
-- `dots-studio/dots-3-note-preview:free` is the most stable (7/7) → carries planning, critic, report.
-- `inclusionai/ling-3.1-flash` (ctx 262k, max output 32k — **never give it a single very long answer job**).
-- `liquid/lfm-2.5-2.6b:free` outputs only 8,192 tokens → extraction work only.
-- **Removed**: `stealth/space-bunny-alpha`, `thinkingmachines/inkling:free` (403 "only available on agentic harnesses"), all `nvidia/nemotron-*`, `z-ai/glm-5.2:free` (dead 2026-10-07).
+**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — ranked by **measurement**, not intuition: 9 `:free` models, every role has ≥2 fallbacks because free models often return `429 temporarily rate-limited upstream`. The ranking rule (2026-10-18): slot 1 = highest AA intelligence index among `:free` models, slot 2 = next measured model, slot 3 = an app-proven model AA does not score.
+
+| AA score | model | why it is where it is |
+|---|---|---|
+| 26.5 | `nvidia/nemotron-3.5-super-vl:free` | highest free score; 1M ctx / 131k out; slot 1 of every reasoning role |
+| 22.9 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 550B-A55B MoE, 1M ctx; slot 2 |
+| 12.9 | `nvidia/nemotron-3.5-lightning:free` | 1M ctx; live probe 2026-10-18: alive but 25.7s cold (super-vl 1.4s) → fallback, not the fast path |
+| 9.9 | `cohere/north-mini-code:free` | code-specialized, 4/4 real code turns — slot 1 for coder/runner |
+| 8.4 | `liquid/lfm-2.5-2.6b:free` | only 8,192 output tokens — short work only |
+| — | `dots-studio/dots-3-note-preview:free` | **no AA score** (704 AA rows, 0 matches; no OpenRouter benchmark row). Vendor's IMO 42/42 came from an internal branch + harness, not this checkpoint; community tests report broken coding and infinite output loops. Kept as the long-output (460k) and stability (7/7) fallback. |
+| — | `xingchen-agi/xing4.0-29b-a4b:free` | 235k output — long-writing fallback |
+| — | `poolside/laguna-s-2.1`, `laguna-xs-2.1` | code backups |
+
+- **Excluded**: `stealth/space-bunny-alpha`, `thinkingmachines/inkling:free` + `inkling-small` (AA 25.7 — the 2nd highest free score — but OpenRouter returns 403 for every ordinary call: "only available on agentic harnesses"), `nvidia/nemotron-3.5-content-safety` (classifier), `z-ai/glm-5.2:free` (dead 2026-10-07), `google/gemma-4-*` (429).
 
 **Literature quality** — measurement shows this is the most fragile area: a real run once kept 2/14 candidates, including an off-topic medical paper, then wrote a 20k-character report as if the evidence were sufficient. Fixed:
 
