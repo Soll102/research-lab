@@ -3889,7 +3889,10 @@ ui_main.report_to_pdf(_jm, _jp)
 import fitz as _fitz3  # noqa: E402
 _jd = _fitz3.open(_jp)
 _jpage = _jd[0]
-_RM = _jpage.rect.width - 15 * 72 / 25.4
+# 2026-10-18: le trang doi sang 25mm (~1 inch, kieu arXiv) — tinh tu mot hang so
+_MARGIN_MM = 25
+_LM = _MARGIN_MM * 72 / 25.4
+_RM = _jpage.rect.width - _LM
 _MID = _jpage.rect.width / 2
 _rows = []
 for _blk in _jpage.get_text("dict")["blocks"]:
@@ -3898,11 +3901,25 @@ for _blk in _jpage.get_text("dict")["blocks"]:
         if _t:
             _rows.append((_ln["bbox"][0], _ln["bbox"][2], _t))
 
-_flush = [r for l, r, t in _rows if abs(l - 42.5) < 1 and r > _RM - 8]
+_flush = [r for l, r, t in _rows if abs(l - _LM) < 1 and r > _RM - 8]
 assert len(_flush) >= 4, f"thieu dong canh hai mep: {len(_flush)}"
 for _r in _flush[:-1]:
     assert abs(_r - _RM) < 4, f"dong body chua canh toi mep phai: {_r:.1f} vs {_RM:.1f}"
 ok(f"doan van canh hai mep ({len(_flush)} dong flush, lech toi da <4pt)")
+
+# banner canh bao chi de doc trong .md — PDF phai sach (yeu cau 2026-10-18)
+_bm = ("# T\n\n> ⚠ **REPORT HAS NO EXPERIMENTAL METRICS.** no metrics yet.\n\n"
+       "> ⚠ **THIN EVIDENCE BASE.** only 1/4 papers.\n\n"
+       "## Abstract\n\nBody text that must survive.\n")
+_clean = ui_main._strip_pdf_banners(_bm)
+assert "NO EXPERIMENTAL METRICS" not in _clean and "THIN EVIDENCE BASE" not in _clean
+assert "# T" in _clean and "Body text that must survive" in _clean, _clean
+_bp = str(Path(tempfile.mkdtemp()) / "banner.pdf")
+ui_main.report_to_pdf(_bm, _bp)
+_bt = "".join(p.get_text() for p in _fitz3.open(_bp))
+assert "NO EXPERIMENTAL METRICS" not in _bt, "banner van con trong PDF"
+assert "Body text that must survive" in _bt, _bt[:200]
+ok("banner 'no metrics'/'thin evidence' bi loai khoi PDF, van giu trong .md")
 
 # tiêu đề markdown KHÔNG được giãn (giãn tiêu đề nhìn rất xấu)
 assert any(t == "Intro" and l < 100 for l, r, t in _rows), "thieu tieu de Intro"

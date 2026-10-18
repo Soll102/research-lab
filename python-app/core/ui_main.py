@@ -334,19 +334,153 @@ _ABSTRACT_HEAD_RE = re.compile(
     re.IGNORECASE | re.DOTALL)
 
 
+def _strip_pdf_banners(markdown_text: str) -> str:
+    """Drop the pipeline's warning blockquotes from the PDF (the .md keeps them).
+
+    `crew.py` prepends operator warnings such as "REPORT HAS NO EXPERIMENTAL
+    METRICS." and "THIN EVIDENCE BASE." as markdown blockquotes. They matter when
+    reading the raw .md, but a paper the user prints should not carry them.
+    """
+    markers = ("NO EXPERIMENTAL METRICS", "THIN EVIDENCE BASE")
+    out: list[str] = []
+    dropping = False
+    for line in (markdown_text or "").splitlines():
+        s = line.strip()
+        if s.startswith(">"):
+            body = s.lstrip(">").strip()
+            if any(m in body for m in markers):
+                dropping = True
+                continue
+            if dropping:
+                continue          # rest of the same banner blockquote
+        else:
+            dropping = False
+        out.append(line)
+    return "\n".join(out)
+
+
+def _center_abstract_heading(doc) -> None:
+    """Center the 'Abstract' heading. Qt ignores descendant selectors like
+    `.abstract h2`, so the alignment has to be set on the block itself."""
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QTextCursor
+    except Exception:
+        return
+    block = doc.firstBlock()
+    while block.isValid():
+        if block.text().strip().lower() == "abstract":
+            cur = QTextCursor(block)
+            fmt = block.blockFormat()
+            fmt.setAlignment(Qt.AlignHCenter)
+            fmt.setBottomMargin(6)
+            cur.setBlockFormat(fmt)
+            return
+        block = block.next()
+
+
+def _indent_abstract(doc, headings: set[str]) -> None:
+    """Indent the abstract block like an arXiv preprint (Qt ignores div margins).
+
+    Walks the blocks after the 'Abstract' heading and stops at the next markdown
+    heading. Font-size sniffing does not work here — Qt reports 0 for blocks
+    whose size comes from the stylesheet, which made every following paragraph
+    indented too.
+    """
+    try:
+        from PySide6.QtGui import QTextCursor
+    except Exception:
+        return
+    width = doc.pageSize().width()
+    if width <= 0:
+        return
+    pad = width * 0.07
+    block = doc.firstBlock()
+    started = False
+    while block.isValid():
+        txt = block.text().strip()
+        if not started:
+            if txt.lower() == "abstract":
+                started = True
+            block = block.next()
+            continue
+        if txt in headings:      # next section heading -> abstract ended
+            return
+        cur = QTextCursor(block)
+        fmt = block.blockFormat()
+        fmt.setLeftMargin(pad)
+        fmt.setRightMargin(pad)
+        cur.setBlockFormat(fmt)
+        block = block.next()
+
+
+def _force_serif_font(doc, family: str) -> None:
+    """Make every block use `family` — Qt ignores font-family on td/th.
+
+    Measured: a report with a table still embedded ArialMT even though body,
+    p, td and th all named Times; Qt's rich text does not apply CSS
+    font-family to table cells. Merging a char format per block (family only,
+    so bold/italic/size survive) is the reliable fix. Monospace blocks (pre,
+    code) keep their own family.
+    """
+    try:
+        from PySide6.QtGui import QTextCharFormat, QTextCursor
+    except Exception:
+        return
+    mono = {"consolas", "courier new", "courier", "monospace",
+            "dejavu sans mono", "liberation mono"}
+    block = doc.firstBlock()
+    while block.isValid():
+        fam = ""
+        it = block.begin()
+        if not it.atEnd():
+            frag = it.fragment()
+            if frag.isValid():
+                fam = str(frag.charFormat().fontFamily() or "")
+        if fam.lower() not in mono:
+            cur = QTextCursor(block)
+            cur.select(QTextCursor.BlockUnderCursor)
+            fmt = QTextCharFormat()
+            fmt.setFontFamily(family)
+            cur.mergeCharFormat(fmt)
+        block = block.next()
+
+
 def _center_abstract_html(body_html: str) -> str:
-    """Wrap the abstract section in a centred div so it reads like an arXiv paper.
+    """Wrap the abstract section so it reads like an arXiv paper.
 
     ``markdown`` turns ``## Abstract`` + its paragraphs into ``<h2>Abstract</h2>``
     followed by sibling blocks.  Qt's rich text has no ``<section>``, so we cut
     the HTML from the abstract heading up to the next heading of any level and
-    re-wrap it.  No match (no abstract) leaves the HTML untouched.
+    re-wrap it.  The two ``<hr>`` lines are the classic rules above and below an
+    arXiv abstract — Qt draws ``<hr>``, but ignores border rules on a div.
+    No match (no abstract) leaves the HTML untouched.
     """
     m = _ABSTRACT_HEAD_RE.search(body_html or "")
     if not m:
         return body_html
     head, inner = m.group(1), m.group(3)
-    return body_html[:m.start()] + f'<div class="abstract">{head}{inner}</div>' + body_html[m.end():]
+    return (body_html[:m.start()] + "<hr>"
+            + f'<div class="abstract">{head}{inner}</div>'
+            + "<hr>" + body_html[m.end():])
+
+
+def _markdown_headings(markdown_text: str) -> set[str]:
+    """Heading texts of the markdown (fenced code blocks are ignored)."""
+    out: set[str] = set()
+    in_fence = False
+    for raw in (markdown_text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("#"):
+            h = line.lstrip("#").strip()
+            if h:
+                out.add(h)
+    return out
 
 
 def _apply_justified(doc, markdown_text: str) -> None:
@@ -383,13 +517,34 @@ def _apply_justified(doc, markdown_text: str) -> None:
         from PySide6.QtGui import QTextCursor
     except Exception:
         return
+    # Table cells are blocks too: justifying them stretches words across a
+    # narrow column (seen: "Established   by   Cited   Papers"). Keep cells
+    # left-aligned.
+    table_ranges: list[tuple[int, int]] = []
+
+    def _walk(frame):
+        for child in frame.childFrames():
+            try:
+                from PySide6.QtGui import QTextTable
+                if isinstance(child, QTextTable):
+                    table_ranges.append((child.firstPosition(), child.lastPosition()))
+            except Exception:
+                pass
+            _walk(child)
+
+    try:
+        _walk(doc.rootFrame())
+    except Exception:
+        pass
+
     cur = QTextCursor(doc)
     block = doc.firstBlock()
     while block.isValid():
         txt = block.text().strip()
         al = block.blockFormat().alignment()
         centered_or_right = bool(al & Qt.AlignHCenter) or bool(al & Qt.AlignRight)
-        if txt and not centered_or_right and txt not in headings:
+        in_table = any(a <= block.position() <= b for a, b in table_ranges)
+        if txt and not centered_or_right and not in_table and txt not in headings:
             bf = block.blockFormat()
             bf.setAlignment(Qt.AlignJustify)
             cur.setPosition(block.position())
@@ -431,16 +586,24 @@ def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> 
     except RuntimeError as e:
         raise RuntimeError(f"PDF export failed: {e}") from e
 
+    # Warnings are for the operator reading the .md, not for a paper the user
+    # prints: the PDF keeps the report clean. The .md file on disk is untouched.
+    markdown_text = _strip_pdf_banners(markdown_text)
+
     import markdown as _md
     from PySide6.QtCore import QMarginsF
-    from PySide6.QtGui import QPageLayout, QTextDocument
+    from PySide6.QtGui import QFont, QPageLayout, QTextDocument
     from PySide6.QtPrintSupport import QPrinter
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(path)
-    printer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter)
+    # arXiv preprint margins: ~1 inch on every side (was 15mm — cramped).
+    printer.setPageMargins(QMarginsF(25, 25, 25, 25), QPageLayout.Millimeter)
 
     body = _md.markdown(markdown_text or "", extensions=["fenced_code", "tables"])
+    # Qt ignores CSS padding/border on table cells; the HTML attributes do work.
+    body = body.replace("<table>", '<table width="100%" cellpadding="4" '
+                                    'cellspacing="0" border="1">')
     doc = QTextDocument()
     # Phải chốt kích thước trang theo VÙNG IN ĐƯỢC của printer. Nếu để
     # QTextDocument tự lo (-1), nó bố trí chữ trên một trang mặc định nhỏ hơn
@@ -448,26 +611,45 @@ def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> 
     # trong khối đó nên PDF vẫn nhìn lệch mép phải.
     doc.setPageSize(printer.pageRect(QPrinter.Point).size())
     doc.setDocumentMargin(0)
+    serif = _pdf_serif_css()
+    # Qt's rich text does not inherit font-family into every block: a
+    # blockquote/heading without an explicit family fell back to the app's
+    # default (Arial), so the PDF embedded ArialMT next to Times. Set the
+    # document default AND spell the family out in every selector.
+    doc.setDefaultFont(QFont(serif.split(",")[0].strip(), 11))
     doc.setDefaultStyleSheet(
-        f"body{{font-family:{_pdf_serif_css()};font-size:11pt;line-height:1.35;"
+        f"body{{font-family:{serif};font-size:10.5pt;line-height:1.45;color:#000}}"
         # Căn hai mép như bài báo: mọi dòng (trừ dòng cuối của đoạn) trải đều
         # từ mép trái tới mép phải. Không có justify thì PDF lệch mép phải,
         # trông như bản thảo nháp chứ không phải paper đã xuất bản.
-        "text-align:justify;text-justify:inter-word}"
-        "h1{font-size:18pt;text-align:center}"
-        "h2{font-size:14pt}" "h3{font-size:12pt}"
-        "pre,code{font-size:9pt;text-align:left}"
-        "blockquote{color:#555;text-align:left}"
-        "table{border-collapse:collapse}td,th{padding:2px 6px;border:0.5pt solid #999}"
-        "li{text-align:justify}"
-        # arXiv-style abstract: indented, centred block set slightly smaller
-        # than the body, with the classic rule above and below it.
-        ".abstract{text-align:center;margin:14px 8%;padding:8px 0;"
-        "border-top:0.5pt solid #999;border-bottom:0.5pt solid #999;"
-        "font-size:10.5pt;line-height:1.3}"
-        ".abstract h2{font-size:12pt;margin:0 0 6px 0}")
+        f"p{{font-family:{serif};font-size:10.5pt;line-height:1.45;"
+        "text-align:justify;text-justify:inter-word;margin:0 0 7px 0}}"
+        f"h1{{font-family:{serif};font-size:17pt;font-weight:bold;"
+        "text-align:center;margin:0 0 6px 0}"
+        f"h2{{font-family:{serif};font-size:12.5pt;font-weight:bold;"
+        "margin:14px 0 6px 0}"
+        f"h3{{font-family:{serif};font-size:11pt;font-weight:bold;font-style:italic;"
+        "margin:10px 0 4px 0}"
+        f"li{{font-family:{serif};font-size:10.5pt;line-height:1.45;"
+        "text-align:justify;margin:0 0 3px 0}"
+        f"pre,code{{font-family:'Consolas','Courier New',monospace;font-size:9pt;"
+        "text-align:left}"
+        f"blockquote{{font-family:{serif};font-size:10pt;color:#333;margin:8px 18px}}"
+        f"table{{font-family:{serif};border-collapse:collapse;margin:8px 0}}"
+        f"td,th{{font-family:{serif};font-size:9.5pt;padding:3px 6px;"
+        "border:0.5pt solid #777}"
+        "th{font-weight:bold}"
+        # arXiv-style abstract: full-width rule above/below, slightly smaller
+        # type, justified (a centred abstract reads like a slide, not a paper).
+        f".abstract{{font-family:{serif};margin:14px 7%;padding:8px 0;"
+        "border-top:0.6pt solid #000;border-bottom:0.6pt solid #000}"
+        ".abstract h2{font-size:12pt;text-align:center;margin:0 0 8px 0}"
+        ".abstract p,.abstract li{font-size:10pt;line-height:1.4}")
     doc.setHtml(f"<html><body>{_center_abstract_html(body)}</body></html>")
     _apply_justified(doc, markdown_text)
+    _center_abstract_heading(doc)
+    _indent_abstract(doc, _markdown_headings(markdown_text))
+    _force_serif_font(doc, serif.split(",")[0].strip())
     doc.print_(printer)
     if not Path(path).is_file() or Path(path).stat().st_size == 0:
         raise RuntimeError(f"QPrinter could not write the file: {path}")
