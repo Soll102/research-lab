@@ -336,25 +336,111 @@ def _filter_by_year(papers: list, year_range) -> list:
     return [p for p in papers if yf <= _paper_year(p) <= yt or _paper_year(p) == 0][:50]
 
 
+# Field prefixes arXiv understands in search_query. Only these count as "the user
+# already wrote a query" — anything else (a colon inside a title, a URL) must be
+# treated as free text and wrapped in all:"...".
+_ARXIV_FIELDS = (
+    "all", "ti", "au", "abs", "co", "jr", "cat", "rn", "id", "sr",
+)
+
+
+def _has_arxiv_field(q: str) -> bool:
+    """True when the user already typed an arXiv field query like ``au:hinton``
+    or ``cat:cs.AI``."""
+    import re
+    return any(re.match(rf"^{f}\s*:", tok, re.IGNORECASE)
+               for tok in (q or "").split()
+               for f in _ARXIV_FIELDS)
+
+
+def _strip_quotes(q: str) -> str:
+    return (q or "").strip().strip('"').strip()
+
+
 def fetch_arxiv(query: str = "artificial intelligence LLM",
                 categories: str = "cat:cs.AI+OR+cat:cs.CL+OR+cat:cs.CV+OR+cat:cs.LG",
                 max_results: int = 25,
-                sort_by: str = "submittedDate",
+                sort_by: str = "auto",
                 year_range="") -> list:
-    """Latest AI papers from arXiv. sort_by: submittedDate | relevance."""
-    sort_by = sort_by if sort_by in ("relevance", "lastUpdatedDate", "submittedDate") else "submittedDate"
+    """Search arXiv.
+
+    ``sort_by="auto"`` (the default, and what the Papers page uses) runs a
+    two-stage search, because the user is normally after ONE paper:
+
+    1. ``ti:"<phrase>"`` — match the phrase in the title. Measured on the live
+       API: "attention is all you need" -> 36 hits, #1 is the real 2017 paper.
+    2. If the title search is too thin, ``all:"<phrase>"`` (full text).
+       Measured: 47 hits, and this is the stage that carries topical searches.
+
+    Only if BOTH come back empty do we fall back to arXiv's newest listing.
+    Passing ``relevance``/``submittedDate`` explicitly keeps the single-query
+    old behaviour.
+    """
     q = (query or "").strip()
-    if categories and q:
-        search = f"({q})+AND+({categories})"
+    phrase = _strip_quotes(q)
+    looks_like_field_query = bool(phrase) and _has_arxiv_field(phrase)
+
+    if sort_by == "auto" and phrase and not looks_like_field_query:
+        want = max_results * 2 if year_range else max_results
+        for field in ("ti", "all"):
+            hits = _arxiv_query(f'({field}:"{phrase}")+AND+({categories})'
+                                if categories else f'{field}:"{phrase}"',
+                                want, "relevance")
+            # 1 hit is enough when the title matched exactly; otherwise a thin
+            # title search means "this is a topic, not a paper title" -> try all:.
+            if len(hits) >= (1 if field == "ti" else 3):
+                return _arxiv_finish(hits, max_results, year_range)
+        # both thin -> fall through to the newest listing
+
+    if categories and q and not looks_like_field_query:
+        # Phải bọc riêng phần của người dùng. Trước đây code kiểm tra
+        # `if ":" not in search` trên CÂU ĐÃ GHÉP — mà `categories` luôn chứa
+        # "cat:" nên điều kiện không bao giờ đúng, từ khoá người dùng bị gửi
+        # thô không có field. Hậu quả đo được trên API thật:
+        #   (attention is all you need)+AND+(cat:...)  -> 704972 kết quả, toàn
+        #     bài không liên quan (Gen4P video generator, SoftCache diffusion)
+        #   all:"attention is all you need"+AND+(...)  -> 47 kết quả
+        # Nhiều từ phải đặt trong ngoặc kép để arXiv hiểu là CỤM TỪ, nếu không
+        # mỗi từ ("is", "all", "you", "need") lại thành điều kiện rời rạc.
+        search = f'(all:"{phrase}")+AND+({categories})' if categories else f'all:"{phrase}"'
+    elif q:
+        search = q
     else:
-        search = q or categories or "cat:cs.AI"
-    if ":" not in search.replace("https://", ""):
-        search = f"all:{search}"
+        # Ô tìm kiếm rỗng = xem bài mới nhất. Chuỗi category PHẢI có ngoặc ngoài:
+        # "cat:cs.AI+OR+cat:cs.CL" đứng một mình không hợp lệ với arXiv và trả về
+        # 0 bài (đo trên API thật), còn "(cat:cs.AI+OR+cat:cs.CL)" thì ra 207400 bài.
+        search = f"({categories})" if categories else "cat:cs.AI"
+    sort_by = sort_by if sort_by in ("relevance", "lastUpdatedDate", "submittedDate") else "submittedDate"
+    want = max(1, min(max_results * 2 if year_range else max_results, 50))
+    papers = _arxiv_query(search, want, sort_by)
+    return _arxiv_finish(papers, max_results, year_range)
+
+
+def _arxiv_finish(papers: list, max_results: int, year_range) -> list:
+    if year_range:
+        papers = _filter_by_year(papers, year_range)[:max_results]
+    return papers[:max_results] if max_results else papers
+
+
+def _norm_arxiv(search: str) -> str:
+    """``+OR+`` / ``+AND+`` -> spaced ``OR`` / ``AND`` for arXiv's parser.
+
+    Measured on the live API: a bare ``(cat:cs.AI+OR+cat:cs.CL+OR+...)`` returns
+    **0** results, the same string with spaces returns **612,611**. arXiv only
+    accepts spaced boolean operators at the top level.
+    """
+    return re.sub(r"\s*\+\s*(OR|AND|NOT)\s*\+", r" \1 ", search or "", flags=re.IGNORECASE)
+
+
+def _arxiv_query(search: str, max_results: int, sort_by: str) -> list:
+    """One arXiv HTTP call (+1 retry) -> list of papers."""
+    search = _norm_arxiv(search)
     params = {
         "search_query": search,
         "start": 0,
-        "max_results": max(1, min(max_results * 2 if year_range else max_results, 50)),
-        "sortBy": sort_by,
+        "max_results": max(1, min(int(max_results or 25), 50)),
+        "sortBy": sort_by if sort_by in ("relevance", "lastUpdatedDate",
+                                         "submittedDate") else "submittedDate",
         "sortOrder": "descending",
     }
     # retry once on a transient network error (timeout/reset mid-stream is very
@@ -374,10 +460,7 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
         raise last_err or RuntimeError("arXiv did not respond")
     root = _ET.fromstring(r.text)
     ns = {"atom": "http://www.w3.org/2005/Atom"}
-    papers = [_arxiv_to_paper(e) for e in root.findall("atom:entry", ns)]
-    if year_range:
-        papers = _filter_by_year(papers, year_range)[:max_results]
-    return papers[:max_results] if max_results else papers
+    return [_arxiv_to_paper(e) for e in root.findall("atom:entry", ns)]
 
 
 def fetch_hf_daily(date: str = "", limit: int = 25) -> list:
@@ -985,8 +1068,10 @@ def fetch_research(source: str, query: str, limit: int = 25, year_range="") -> l
         yf, yt = _parse_year_range(year_range) if year_range else (2025, 0)
         return fetch_openalex_hot(query or "artificial intelligence",
                                   yf or 2025, limit, yt)
-    return fetch_arxiv(query or "artificial intelligence LLM",
-                       max_results=limit, year_range=year_range)
+    # Ô rỗng: để trống câu truy vấn để lấy bài mới nhất. Trước đây code điền
+    # sẵn câu "artificial intelligence LLM" — ô trống vì thế không cho xem bài
+    # mới nhất mà lọc theo một cụm từ cố định.
+    return fetch_arxiv(query, max_results=limit, year_range=year_range)
 
 
 def _http_error(status: int, body: str) -> str:

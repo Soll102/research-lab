@@ -585,6 +585,10 @@ class MainWindow(QMainWindow):
         self.sel_news: set = set()
         self.sel_repos: set = set()
         self.sel_papers: set = set()
+        # id -> QCheckBox của thẻ đang hiển thị, để tick/bỏ tick cập nhật tại
+        # chỗ thay vì dựng lại cả danh sách (dựng lại làm màn hình nhảy).
+        self._paper_chk: dict = {}
+        self._repo_chk: dict = {}
         self._papers_loaded = False
         self.bookmarks: set = set(storage.get_bookmarks())
         self._workers: list = []
@@ -1158,6 +1162,7 @@ class MainWindow(QMainWindow):
 
     def _render_trending(self):
         self._clear_layout(self.trend_layout)
+        self._repo_chk = {}
         if not self.repos:
             if self.trend_query:
                 self.trend_layout.addWidget(self._empty_label(
@@ -1175,6 +1180,7 @@ class MainWindow(QMainWindow):
             chk.setChecked(rid in self.sel_repos)
             chk.setToolTip("Select for AI to suggest ideas")
             chk.stateChanged.connect(lambda _=0, _id=rid: self._toggle_repo(_id))
+            self._repo_chk[rid] = chk
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
             body.setSpacing(2)
@@ -1208,9 +1214,17 @@ class MainWindow(QMainWindow):
             self.trend_layout.addWidget(card)
 
     def _toggle_repo(self, rid):
+        """Chọn/bỏ chọn 1 repo — KHÔNG dựng lại cả danh sách (xem _toggle_paper:
+        dựng lại làm QScrollArea kéo màn hình về đầu)."""
         self.sel_repos.discard(rid) if rid in self.sel_repos else self.sel_repos.add(rid)
         self._update_count()
-        self._render_trending()
+        _chk = (getattr(self, "_repo_chk", None) or {}).get(rid)
+        if _chk is not None:
+            _want = rid in self.sel_repos
+            if _chk.isChecked() != _want:
+                _chk.blockSignals(True)
+                _chk.setChecked(_want)
+                _chk.blockSignals(False)
 
     # ---------- PAPERS PAGE ----------
     def _build_papers_page(self) -> QWidget:
@@ -1330,11 +1344,15 @@ class MainWindow(QMainWindow):
         self.papers_layout.addWidget(err)
         self.statusBar().showMessage(f"Error: {e}", 10000)
 
-    def _render_papers(self):
+    def _render_papers(self, reset_scroll: bool = True):
         self._clear_layout(self.papers_layout)
-        # Kết quả mới luôn bắt đầu từ đầu danh sách. Giữ vị trí cuộn cũ khiến
-        # sau khi tìm kiếm người dùng đứng giữa/không thấy gì → tưởng tìm hỏng.
-        self.papers_scroll.verticalScrollBar().setValue(0)
+        # Chỉ đưa về đầu khi là KẾT QUẢ MỚI. Khi chỉ đổi chọn/checkbox thì
+        # không gọi lại hàm này nữa (xem _toggle_paper) — nếu không danh sách bị
+        # xây lại, chiều cao nội dung rơi về 0 rồi lại lớn, QScrollArea chặn
+        # vị trí cuộn và màn hình bị kéo.
+        if reset_scroll:
+            self.papers_scroll.verticalScrollBar().setValue(0)
+        self._paper_chk = {}
         if not self.papers:
             self.papers_layout.addWidget(self._empty_label("No papers yet. Press “Load papers” or change the topic."))
             self.lbl_papers_info.setText("")
@@ -1352,6 +1370,7 @@ class MainWindow(QMainWindow):
             chk.setChecked(pid in self.sel_papers)
             chk.setToolTip("Select for AI to summarize / suggest ideas")
             chk.stateChanged.connect(lambda _=0, _id=pid: self._toggle_paper(_id))
+            self._paper_chk[pid] = chk
             lay.addWidget(chk, 0, Qt.AlignTop)
             body = QVBoxLayout()
             body.setSpacing(2)
@@ -1404,9 +1423,24 @@ class MainWindow(QMainWindow):
             self.papers_layout.addWidget(card)
 
     def _toggle_paper(self, pid: str):
+        """Chọn/bỏ chọn 1 paper — KHÔNG dựng lại cả danh sách.
+
+        Trước đây hàm này gọi _render_papers(), xoá rồi tạo lại mọi thẻ. Chiều
+        cao nội dung lập tức rơi về 0 rồi lớn lại, QScrollArea chặn thanh cuộn
+        về 0 và màn hình nhảy lên đầu mỗi lần tick. Giờ chỉ cập nhật đúng ô
+        checkbox và dòng đếm, nên màn hình đứng yên."""
         self.sel_papers.discard(pid) if pid in self.sel_papers else self.sel_papers.add(pid)
         self._update_count()
-        self._render_papers()
+        _chk = (getattr(self, "_paper_chk", None) or {}).get(pid)
+        if _chk is not None:
+            _want = pid in self.sel_papers
+            if _chk.isChecked() != _want:      # tránh lặp vô hạn với signal
+                _chk.blockSignals(True)
+                _chk.setChecked(_want)
+                _chk.blockSignals(False)
+        total = len(self.papers)
+        n_sel = sum(1 for x in self.papers if x["id"] in self.sel_papers)
+        self.lbl_papers_info.setText(f"{total} papers · {n_sel} selected")
 
     # ---------- CREW PAGE (multi-agent automated research) ----------
     def _build_crew_page(self) -> QWidget:

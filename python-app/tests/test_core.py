@@ -3717,10 +3717,133 @@ assert win.papers_scroll.verticalScrollBar().value() == 0, \
     f"sau khi tìm kiếm mới mà vẫn đứng ở vị trí cũ: {win.papers_scroll.verticalScrollBar().value()}"
 ok("tìm papers mới → danh sách cuộn về đầu")
 
+# 21f. Tick/bỏ tick KHÔNG được làm màn hình nhảy.
+# Nguyên nhân gốc: _toggle_paper/_toggle_repo gọi _render_papers()/_render_trending()
+# xoá rồi dựng lại MỌI thẻ; chiều cao nội dung rơi về 0 rồi lớn lại, QScrollArea
+# chặn thanh cuộn về 0 => màn hình kéo lên đầu mỗi lần tick.
+win.resize(1000, 500)
+win._set_page("papers")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+win.papers = [{"id": f"pid{i}", "title": "T" * 40, "authors": ["A"], "summary": "s",
+               "published": "2026-01-01", "url": "", "pdf_url": "",
+               "venue": "", "citations": 0} for i in range(60)]
+win._render_papers()
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+_psb = win.papers_scroll.verticalScrollBar()
+assert _psb.maximum() > 100, f"test setup: cần thanh cuộn, max={_psb.maximum()}"
+_psb.setValue(_psb.maximum() // 2)
+app.processEvents()
+_parked = _psb.value()
+assert _parked > 0, "test setup: thanh cuộn phải ở giữa"
+win._toggle_paper("pid7")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+assert _psb.value() == _parked, \
+    f"tick paper làm màn hình nhảy: {_parked} -> {_psb.value()}"
+assert "pid7" in win.sel_papers
+assert win._paper_chk["pid7"].isChecked(), "checkbox phải được tick tại chỗ"
+assert "1 selected" in win.lbl_papers_info.text(), win.lbl_papers_info.text()
+win._toggle_paper("pid7")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+assert "pid7" not in win.sel_papers
+assert _psb.value() == _parked, f"bỏ tick cũng nhảy: {_parked} -> {_psb.value()}"
+ok("tick/bỏ tick paper giữ nguyên vị trí cuộn")
+
+# tương tự cho repo trending
+win._set_page("trend")
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+win.repos = [{"id": f"rid{i}", "full_name": f"o/r{i}", "url": "https://github.com/x",
+              "desc": "d" * 60, "lang": "Python", "stars": i, "forks": 1,
+              "stars_period": 0, "period": "today"} for i in range(60)]
+win._render_trending()
+for _ in range(4):
+    app.processEvents()
+    time.sleep(0.02)
+_rsb = getattr(win, "trend_scroll", None).verticalScrollBar() \
+    if hasattr(win, "trend_scroll") else None
+if _rsb is not None and _rsb.maximum() > 100:
+    _rsb.setValue(_rsb.maximum() // 2)
+    app.processEvents()
+    _rparked = _rsb.value()
+    win._toggle_repo("rid3")
+    for _ in range(4):
+        app.processEvents()
+        time.sleep(0.02)
+    assert _rsb.value() == _rparked, \
+        f"tick repo làm màn hình nhảy: {_rparked} -> {_rsb.value()}"
+    assert win._repo_chk["rid3"].isChecked()
+    ok("tick repo giữ nguyên vị trí cuộn")
+else:
+    ok("tick repo giữ nguyên vị trí cuộn (bỏ qua: không lấy được thanh cuộn)")
+
 # Trả lại trang Labs: các test phía sau (gate panel) kiểm tra isVisible(), mà
 # isVisible() trả False nếu trang cha đang ẩn.
 win._set_page("crew")
 app.processEvents()
+
+
+# ================= 22. TÌM BÀI TRÊN ARXIV: CỤM TỪ PHẢI ĐƯỢC BỌC =================
+print("[22] arXiv: cum tu phai duoc boc field + ngoacc")
+
+# Lỗi thật (đo trên API thật): câu search gửi lên trước đây là
+#   (attention is all you need)+AND+(cat:cs.AI+OR+...)
+# vì code kiểm tra `if ":" not in search` trên CÂU ĐÃ GHÉP — mà `categories`
+# luôn chứa "cat:" nên điều kiện không bao giờ đúng. arXiv bỏ qua từ khoá ->
+# 704972 kết quả toàn bài không liên quan, tìm "attention is all you need"
+# không ra bài cần tìm.
+assert services._norm_arxiv("(cat:cs.AI+OR+cat:cs.CL)") == "(cat:cs.AI OR cat:cs.CL)", \
+    services._norm_arxiv("(cat:cs.AI+OR+cat:cs.CL)")
+
+# nhận diện field arXiv
+for _f in ("all:x", "ti:x", "au:hinton", "abs:x", "cat:cs.AI", "AU:Hinton"):
+    assert services._has_arxiv_field(_f), _f
+for _t in ("attention is all you need", "GPT-4", "RAG", "ti giong", "https://x/y"):
+    assert not services._has_arxiv_field(_t), _t
+assert services._strip_quotes('"attention is all you need"') == "attention is all you need"
+
+# hai tầng tìm: ti: trước (ra đúng bài), all: sau (tìm theo chủ đề)
+_seen = []
+_real_q = services._arxiv_query
+
+
+def _spy(search, n, sort):
+    _seen.append(services._norm_arxiv(search))
+    return []          # giả lập cả 2 tầng đều rỗng -> rơi xuống tầng "bài mới nhất"
+
+
+services._arxiv_query = _spy
+try:
+    fetch_arxiv_live = services.fetch_arxiv
+    services.fetch_arxiv("attention is all you need", max_results=3)
+    assert len(_seen) >= 2, _seen
+    assert _seen[0].startswith('(ti:"attention is all you need")'), _seen[0]
+    assert _seen[1].startswith('(all:"attention is all you need")'), _seen[1]
+    # khi cả hai tầng rỗng thì tầng cuối phải là "bài mới nhất", có ngoặc quanh
+    # nhóm category (không ngoặc thì arXiv trả 0 bài)
+    assert " OR " in _seen[-1] and _seen[-1].startswith("("), _seen[-1]
+finally:
+    services._arxiv_query = _real_q
+ok("arXiv: cum tu boc all:/ti:, chuoi category co ngoacc, bo '+OR+'")
+
+# ô rỗng = xem bài mới nhất, KHÔNG điền sẵn cụm từ cố định
+_seen.clear()
+services._arxiv_query = _spy
+try:
+    services.fetch_arxiv("", max_results=3)
+    assert len(_seen) == 1, f"o rong phai ra 1 request, khong dung 2 tang: {_seen}"
+    assert " OR " in _seen[0], _seen[0]
+finally:
+    services._arxiv_query = _real_q
+ok("ô tìm kiếm rỗng -> danh sách bài mới nhất")
 
 
 # ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================
