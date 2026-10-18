@@ -355,6 +355,94 @@ def scan_citation(text: str, papers: list[dict]) -> list[dict]:
             for n in (cov.get("bad") or [])]
 
 
+_TITLE_STOP = frozenset("""
+a an the of for and or to in on with from by is are be as at that this these those
+can could may might will would shall should small large model models study survey
+review analysis using via toward towards new novel toward-based""".split())
+
+
+def _head_vocab_covered(head: str, papers: list[dict], threshold: float = 0.5) -> bool:
+    """Is the title's own vocabulary present in the retrieved corpus?
+
+    Distinguishes a synthesis title we can defend ("A Synthesis of Efficient
+    Attention for Small Models" — those words are all in our corpus) from a
+    title that borrows a work we never retrieved ("Attention Is All You Need",
+    whose words are not).
+    """
+    from .crew_citations import norm_title
+    words = [w for w in norm_title(head).split() if len(w) > 2 and w not in _TITLE_STOP]
+    if not words:
+        return True
+    corpus = " ".join(norm_title(str(p.get("title") or "")) for p in (papers or []))
+    corpus_words = set(corpus.split())
+    if not corpus_words:
+        return False
+    hit = sum(1 for w in words if w in corpus_words)
+    return (hit / len(words)) >= threshold
+
+
+def report_title(text: str) -> str:
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line.startswith("# "):
+            return line[2:].strip()
+    return ""
+
+
+def scan_title_grounding(text: str, papers: list[dict]) -> list[dict]:
+    """The report title must be justified by the retrieved corpus.
+
+    Real case (2026-10-18): the writer produced
+    "Attention Is All You Need: Can Small Models Match Modern LLMs?" while the
+    8 kept papers were Local Linear Attention, Parallax, Lightning Attention-2,
+    Various Lengths/Constant Speed, PRISMA, a Generative-AI review and two
+    off-topic items. The famous 2017 Transformer paper was **never retrieved**,
+    yet it became the title and the abstract discussed "Vaswani et al. (2017)".
+    The citation audit passed (8/8 verified) because [1]-[8] were all real — it
+    never checks the title.
+
+    Rule: take the head of the title (before the first ``:`` or ``—``, which is
+    where a subtitle starts) and require it to be grounded in at least one kept
+    paper title. A synthesis title that names its subject papers therefore
+    passes; a title borrowed from a work outside the corpus does not.
+    """
+    title = report_title(text)
+    if not title or not papers:
+        return []
+    from .crew_citations import norm_title, title_similarity
+    head = re.split(r"[:\u2014\u2013]", title)[0].strip()
+    if not head:
+        return []
+    hn = norm_title(head)
+    best, best_t = 0.0, ""
+    for p in (papers or []):
+        pt = str(p.get("title") or "").strip()
+        if not pt:
+            continue
+        pn = norm_title(pt)
+        # containment either way, or high fuzzy similarity
+        if hn and (hn in pn or pn in hn):
+            sim = 1.0
+        else:
+            sim = title_similarity(head, pt)
+        if sim > best:
+            best, best_t = sim, pt
+    if best >= 0.62:
+        return []
+    # A survey title is allowed to be a synthesis rather than a paper title, as
+    # long as its vocabulary comes from the corpus we actually retrieved.
+    # "Attention Is All You Need" does not: those words are not in our corpus.
+    if _head_vocab_covered(head, papers):
+        return []
+    return [_mk(1, 1, "title_grounding", title,
+                "Report title is not justified by the retrieved corpus "
+                f"(closest kept paper: {best_t[:70] or 'n/a'}, similarity {best:.2f}) "
+                f"— the work '{head[:60]}' was never retrieved",
+                severity="high",
+                fix_hint=f"rename the title after a kept paper, or make it a synthesis "
+                         f"title that names the papers you actually used")]
+
+
 def scan(text: str, papers: list[dict] | None = None,
          jargon: set[str] | None = None,
          base_dir: Path | None = None) -> list[dict]:
@@ -364,4 +452,5 @@ def scan(text: str, papers: list[dict] | None = None,
     out += scan_text(text, jargon, base_dir)
     if papers is not None:
         out += scan_citation(text, papers)
+        out += scan_title_grounding(text, papers)
     return _sort(out)

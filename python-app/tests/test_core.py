@@ -1747,7 +1747,10 @@ writes3 = [s for s in c_rev3.steps if s.stage == "bao-cao" and s.model]
 assert len(writes3) == 2, f"writer phai chay 2 lan, dang {len(writes3)}"
 ok("reviewer lap lai yeu cau -> dung sau 1 vong thay vi dot het 2 vong")
 
-# --- reviewer gate: dưới ngưỡng thì gắn banner đầu báo cáo ---
+# --- reviewer gate: điểm thấp thì BÁO trong UI, KHÔNG dấu vào báo cáo ---
+# 2026-10-18 (user): banner "REPORT BELOW PUBLICATION STANDARD" bị bỏ. Trước
+# đó nó được ghi vào 08_report.md nên chảy luôn vào PDF, báo cáo mở ra là
+# tự cảnh báo về chính nó.
 _gdir = Path(tempfile.mkdtemp()) / "run-gate"
 _gdir.mkdir(parents=True, exist_ok=True)
 (_gdir / "08_report.md").write_text("# Bao cao\n\n## Ket qua\nok\n", encoding="utf-8")
@@ -1755,11 +1758,16 @@ _cgate = CR.Crew("Test gate", "k", out_dir=_gdir)
 assert G.apply_quality_gate(_cgate, 80) is False
 assert "REPORT BELOW PUBLICATION STANDARD" not in (_gdir / "08_report.md").read_text(encoding="utf-8")
 assert G.apply_quality_gate(_cgate, 0) is False
-assert G.apply_quality_gate(_cgate, 55) is True
-_gated = (_gdir / "08_report.md").read_text(encoding="utf-8")
-assert "REPORT BELOW PUBLICATION STANDARD" in _gated and "55/100" in _gated, _gated[:200]
-assert G.apply_quality_gate(_cgate, 40) is False, "gắn 1 lần, không gắn chồng"
-ok("reviewer gate: <60 gắn banner, >=60 và 0 thì thôi")
+assert G.apply_quality_gate(_cgate, 55) is True, "điểm thấp vẫn phải được báo"
+_body_after = (_gdir / "08_report.md").read_text(encoding="utf-8")
+assert "REPORT BELOW PUBLICATION STANDARD" not in _body_after, \
+    f"banner vẫn còn trong báo cáo: {_body_after[:120]}"
+assert _body_after.startswith("# Bao cao"), "báo cáo phải giữ nguyên nội dung"
+# nhưng điểm vẫn phải được ghi lại để thấy trong UI
+assert any("threshold" in (getattr(s, "title", "") or "").lower()
+           or "55/100" in (getattr(s, "note", "") or "")
+           for s in getattr(_cgate, "steps", [])), "phải còn dấu vết trong log"
+ok("reviewer thấp: chỉ ghi log, không dấu banner vào báo cáo/PDF")
 
 # --- single-source tên mục: prompt và harden không được lệch nhau ---
 for _s in CR.REPORT_SECTIONS:
@@ -3890,6 +3898,49 @@ assert _abs, "thieu khoi abstract"
 assert abs((_abs[0] + [r for l, r, t in _rows if t.startswith("Abstract body")][0]) / 2
            - _MID) < 6, "abstract khong con canh giua"
 ok("tieu de canh trai, abstract van canh giua")
+
+
+# ================= 24. TIEU DE BÁO CÁO PHẢI CÓ CĂN CỨ =================
+print("[24] tieu de bao cao phai co can cu")
+
+# Sọ thật 2026-10-18: báo cáo đặt tên là "Attention Is All You Need: Can Small
+# Models Match Modern LLMs?" trong khi 8 bài đã giữ là Local Linear Attention,
+# Parallax, Lightning Attention-2... Bài Transformer 2017 CHƯA BAO GIỜ được lấy
+# về. Citation audit vẫn 8/8 hợp lệ vì nó chỉ kiểm tra [1]-[8], không kiểm tra
+# tieu đề.
+_p_titles = [
+    "Local Linear Attention: An Optimal Interpolation of Linear and Softmax Attention",
+    "Parallax: Parameterized Local Linear Attention for Language Modeling",
+    "Lightning Attention-2: A Free Lunch for Handling Unlimited Sequence Lengths",
+    "Various Lengths, Constant Speed: Efficient Language Modeling with Lightning Attention",
+    "PRISMA Extension for Scoping Reviews (PRISMA-ScR): Checklist and Explanation",
+    "Generative AI and the Foundation Model Era: A Comprehensive Review",
+]
+_papers_t = [{"id": f"t{i}", "title": t} for i, t in enumerate(_p_titles)]
+
+# tieu đề mượn tên bài CHƯA lấy về -> phải bị bắt
+for _bad in ("Attention Is All You Need: Can Small Models Match Modern LLMs?",
+             "Attention Is All You Need",
+             "Deep Residual Learning for Image Recognition"):
+    _got = QC.scan_title_grounding(f"# {_bad}\n\nbody\n", _papers_t)
+    assert _got, f"phai bat tieu de khong co can cu: {_bad!r}"
+    assert _got[0]["kind"] == "title_grounding" and _got[0]["severity"] == "high", _got[0]
+ok("tieu de goi ten bai chua truy xu -> bi QC bat (severity high)")
+
+# tieu đề có căn cứ -> không bắt
+for _ok in ("Local Linear Attention: An Optimal Interpolation of Linear and Softmax Attention",
+            "Various Lengths, Constant Speed: Efficient Language Modeling with Lightning Attention",
+            "A Synthesis of Efficient Attention for Small Models",
+            "Efficient Linear Attention and Lightning Attention for Language Modeling"):
+    assert not QC.scan_title_grounding(f"# {_ok}\n\nbody\n", _papers_t), \
+        f"tieu de hop le bi bat nham: {_ok!r}"
+ok("tieu de grounded / synthesis -> qua")
+
+assert QC.report_title("# My Title\n\n## x\n") == "My Title"
+assert QC.report_title("no heading here\n") == ""
+# không có papers thì không kết luận được -> im lặng, không báo oan
+assert not QC.scan_title_grounding("# Attention Is All You Need\n\nx\n", [])
+ok("report_title + khong co corpus thi im lang")
 
 
 # ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================

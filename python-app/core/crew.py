@@ -1886,7 +1886,16 @@ class Crew:
                "and proper names already internationalized like Transformer, F1-score, arXiv ID): "
                "no mixing of other languages; headings and transitions in the report's "
                "language — mixing an English phrase into a Vietnamese piece (or vice "
-               "versa) is a formatting error."},
+               "versa) is a formatting error."
+             # 2026-10-18: a run titled itself after a paper it never retrieved
+             # ("Attention Is All You Need: ..." while the 8 kept papers were
+             # Local Linear Attention / Parallax / Lightning Attention). The title
+             # is now checked by crew_qc.scan_title_grounding, so warn up front.
+             + "\n- The title (# heading) MUST be justified by the RETRIEVED PAPER "
+               "LIST below. Name one of those papers, or make it a synthesis title "
+               "whose wording comes from them. NEVER name a paper that is not in "
+               "that list — a famous work you did not retrieve cannot be the title, "
+               "and citing it in the text without it being in the list is fabrication."},
             {"role": "user", "content": user},
         ], want_tokens=8000)
         out, n_clean = clean_headings(out)

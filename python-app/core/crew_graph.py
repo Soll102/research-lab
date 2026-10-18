@@ -1298,25 +1298,22 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
 
 
 def apply_quality_gate(crew, score: int) -> bool:
-    """Publication threshold: if the reviewer scores below the threshold, a banner is prepended to the report.
+    """Low reviewer score: LOG it, never stamp it into the report.
 
-    Returns True if a banner was prepended. The report is not hidden — it only makes readers see the score
-    before citing. The threshold follows the reviewer scale (4 criteria × 25).
+    2026-10-18 (user request): this used to prepend
+    `> ⚠ REPORT BELOW PUBLICATION STANDARD (reviewer score N/100, ...)` to
+    08_report.md, so the banner was baked into the artifact AND flowed into the
+    exported PDF — the user got a report that opened with a warning about
+    itself. Removed.
+
+    The score is still recorded (``crew._log`` → the Labs timeline and the run
+    summary), so the quality signal survives without polluting the document.
+
+    Returns True if the low score was reported.
     """
     if not score or score >= REVIEWER_PASS_SCORE:
         return False
-    _p = crew.dir / "08_report.md"
-    try:
-        _body = _p.read_text(encoding="utf-8") if _p.exists() else ""
-        if not _body or "REPORT BELOW PUBLICATION STANDARD" in _body:
-            return False
-        _p.write_text(
-            f"> ⚠ **REPORT BELOW PUBLICATION STANDARD** (reviewer score "
-            f"{score}/100, threshold {REVIEWER_PASS_SCORE}). "
-            f"Read the Limitations section before citing.\n\n{_body}",
-            encoding="utf-8")
-        crew._log("phan-bien", "Report below publication threshold", ok=True,
-                  note=f"reviewer {score}/100 < {REVIEWER_PASS_SCORE}")
-        return True
-    except Exception:
-        return False
+    crew._log("phan-bien", "Report below publication threshold", ok=True,
+              note=f"reviewer {score}/100 < {REVIEWER_PASS_SCORE} — not stamped "
+                   f"into the report (see UI)")
+    return True
