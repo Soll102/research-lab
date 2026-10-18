@@ -1016,7 +1016,10 @@ def node_reviewer(crew, ctx: dict) -> dict:
                   "synthesis research and theoretical analysis. " + C.JSON_RULES)
     try:
         _msgs = [
-            {"role": "system", "content": cjk_line + rubric},
+            {"role": "system", "content": cjk_line + rubric
+             # citation-hygiene skill: the reviewer is where citation defects are
+             # caught, so it gets that skill and not the writing-style ones.
+             + C._skills_prompt_block(only=("citation-hygiene",))},
             {"role": "user", "content":
                 f"Question: {crew.question}\n\nDRAFT:\n{rep}"
                 + _coverage_note(crew, rep)},

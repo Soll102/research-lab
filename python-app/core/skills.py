@@ -86,10 +86,17 @@ def discover(root: Path | None = None) -> dict[str, Skill]:
     return dict(sorted(found.items()))
 
 
-def prompt_block(root: Path | None = None, max_chars: int = 6000,
-                 per_skill: int = 2500) -> str:
-    """Prompt fragment with every skill, capped. Empty string when none exist."""
+def prompt_block(root: Path | None = None, only: tuple[str, ...] | None = None,
+                 max_chars: int = 9000, per_skill: int = 3000) -> str:
+    """Prompt fragment with the selected skills, capped.
+
+    `only` keeps a prompt focused: the writer gets structure/style skills, the
+    reviewer gets citation checks — dumping all of them into both prompts
+    dilutes each and burns context. Empty string when nothing matches.
+    """
     items = discover(root)
+    if only is not None:
+        items = {k: v for k, v in items.items() if k in only}
     if not items:
         return ""
     head = ("\n\n[OPTIONAL SKILLS — local guidance from python-app/skills/. "

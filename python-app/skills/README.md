@@ -57,4 +57,15 @@ storage.set_setting("crew_skills", False)
 - Consistent with the app's rules: cite only retrieved papers, never invent
   numbers, one language per report.
 
-The bundled `paper-writing` skill is the reference example.
+## Bundled skills
+
+| skill | source | license |
+|---|---|---|
+| `paper-writing` | written for this app | — |
+| `deslop-writing` | adapted from [stephenturner/skill-deslop](https://github.com/stephenturner/skill-deslop) (419★) | MIT |
+| `citation-hygiene` | adapted from [Boom5426/Nature-Paper-Skills](https://github.com/Boom5426/Nature-Paper-Skills) `skills/core/citation-verifier` (595★) | MIT |
+
+Adapted means: trimmed to fit the 3,000-char cap, the app's own rules folded in
+(cite only retrieved papers, never invent numbers), and the source noted in the
+frontmatter. The writer prompt gets `paper-writing` + `deslop-writing`; the
+reviewer gets `citation-hygiene`.

@@ -4894,8 +4894,12 @@ for _i in range(12):
     _d = _big / f"s{_i:02d}"
     _d.mkdir()
     (_d / "SKILL.md").write_text("x" * 2000, encoding="utf-8")
-assert len(SK.prompt_block(_big)) <= 6000, len(SK.prompt_block(_big))
-ok("skills: doc SKILL.md (frontmatter/tran), bo README, gioi han 6.000 ky tu")
+assert len(SK.prompt_block(_big)) <= 9000, len(SK.prompt_block(_big))
+# loc theo prompt: writer chi nhan skill viet, reviewer chi nhan skill trich dan
+_only = SK.prompt_block(_tmp_sk, only=("alpha-writing",))
+assert "alpha-writing" in _only and "beta" not in _only, _only
+assert SK.prompt_block(_tmp_sk, only=("khong-co",)) == ""
+ok("skills: doc SKILL.md (frontmatter/tran), bo README, gioi han 9.000 ky tu, loc theo prompt")
 
 # bat/tat bang setting; mac dinh doc tu python-app/skills/
 _old_skills_setting = storage.get_setting("crew_skills", True)
@@ -4904,6 +4908,10 @@ assert CR._skills_prompt_block() == "", "setting false phai tat skills"
 storage.set_setting("crew_skills", True)
 _live = CR._skills_prompt_block()
 assert "paper-writing" in _live, _live[:200]
+_live_w = CR._skills_prompt_block(only=("paper-writing", "deslop-writing"))
+assert "deslop-writing" in _live_w and "citation-hygiene" not in _live_w, _live_w[:300]
+_live_r = CR._skills_prompt_block(only=("citation-hygiene",))
+assert "citation-hygiene" in _live_r and "paper-writing" not in _live_r
 storage.set_setting("crew_skills", _old_skills_setting)
 ok("skills: setting crew_skills bat/tat, skill mau paper-writing duoc nap")
 

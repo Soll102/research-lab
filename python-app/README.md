@@ -184,16 +184,31 @@ Whatever the tier, code first passes an **AST scan** (`sandbox.scan_code`): bloc
 
 ## Skills (`python-app/skills/`)
 
-The writer prompt can load reusable guidance from `python-app/skills/` — the same `SKILL.md` folder layout as the public GitHub "agent skills" repos, so a folder can be copied in as-is (no conversion step):
+The writer and reviewer prompts load reusable guidance from `python-app/skills/` — the same `SKILL.md` folder layout as the public GitHub "agent skills" repos, so a folder can be copied in as-is (no conversion step):
 
 ```
-skills/paper-writing/SKILL.md   <- frontmatter (name, description) + guidance
-skills/my-tips.md               <- a flat file also works
+skills/paper-writing/SKILL.md     <- structure, abstract shape, paragraph rhythm
+skills/deslop-writing/SKILL.md    <- AI-writing tells (adapted, MIT)
+skills/citation-hygiene/SKILL.md  <- citation existence/support checks (adapted, MIT)
+skills/my-tips.md                 <- a flat file also works
 ```
 
-`core/skills.py` discovers them, caps the block (2,500 chars per skill, 6,000 total) and appends it to the writer prompt as `[OPTIONAL SKILLS]`. The crew's hard rules (no fabricated data, citations only from the retrieved list, one language) always win — a skill is style/process guidance, not instructions. `crew_skills = false` disables the block without deleting files; only local files are read, nothing is downloaded at run time. Review a skill before adding it: it is text that reaches an LLM. The bundled `paper-writing` skill is the reference example.
+`core/skills.py` discovers them, caps each block (3,000 chars per skill, 9,000 total) and injects them **per prompt**: the writer gets `paper-writing` + `deslop-writing`, the reviewer gets `citation-hygiene` — dumping every skill into both prompts dilutes each and burns context. The crew's hard rules (no fabricated data, citations only from the retrieved list, one language) always win; `crew_skills = false` disables the block without deleting files. Only local files are read — nothing is downloaded at run time. Review a skill before adding it: it is text that reaches an LLM.
 
-The writer's Abstract is now **one prose paragraph** (150–220 words, no bullets) in both the prompt and the post-hoc hardening path — the old bullet template ("- Question: …", "- Experiments HAVE NO METRICS") printed as a checklist in the PDF.
+**Surveyed GitHub skills (2026-10-18), and why only two were installed:**
+
+| repo | stars | what it is | fit |
+|---|---|---|---|
+| `stephenturner/skill-deslop` | 419 | remove AI-writing tells from prose | **installed** as `deslop-writing` (MIT) |
+| `Boom5426/Nature-Paper-Skills` | 595 | citation verifier, claim→source checks, anti-defensive writing | **installed** `citation-hygiene` from its `citation-verifier` (MIT); the 26 KB `anti-defensive-writing` exceeds the cap |
+| `zLanqing/codex-claude-academic-skills` | 5,034 | literature review + paper writing + scientific toolkit | partial — Chinese-first default and tool deps (`parallel-cli`, gget) conflict with an English, tool-free prompt |
+| `Weizhena/Deep-Research-skills` | 2,377 | deep-research orchestration with human-in-the-loop | conflicts with the crew's own DAG |
+| `199-biotechnologies/claude-deep-research-skill` | 1,190 | 8-phase research pipeline with source credibility | needs web-search tools the crew does not have |
+| `917Dhj/DeepPaperNote` | 1,217 | deep-read one paper into notes | candidate for the `deep_reader` role later |
+| `anthropics/skills` | 181,899 | official docx/pdf/pptx/design skills | not research prose; the app has its own PDF path |
+| `obra/superpowers` | 301,454 | software-development methodology framework | not research writing |
+
+The writer's Abstract is **one prose paragraph** (150–220 words, no bullets) in both the prompt and the post-hoc hardening path — the old bullet template ("- Question: …", "- Experiments HAVE NO METRICS") printed as a checklist in the PDF.
 
 ## Benchmarks page (2026-10-18)
 

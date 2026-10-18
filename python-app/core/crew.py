@@ -209,17 +209,18 @@ def report_structure_text(kind: str = "research") -> str:
     return "\n".join(lines)
 
 
-def _skills_prompt_block() -> str:
-    """Optional skills block for the writer prompt (empty when off/none).
+def _skills_prompt_block(only: tuple[str, ...] | None = None) -> str:
+    """Optional skills block for a prompt (empty when off/none).
 
     Skills live in python-app/skills/ (SKILL.md folders, the GitHub layout).
-    `crew_skills = false` in the settings disables them without deleting files.
+    `only` selects the skills relevant to that prompt; `crew_skills = false`
+    disables them without deleting files.
     """
     try:
         if not storage.get_setting("crew_skills", True):
             return ""
         from . import skills as SK
-        return SK.prompt_block()
+        return SK.prompt_block(only=only)
     except Exception:
         return ""
 
@@ -2036,7 +2037,7 @@ class Crew:
                "and citing it in the text without it being in the list is fabrication."
              # Skills from python-app/skills/ (GitHub SKILL.md layout). Capped and
              # subordinate to the hard rules above; empty when the folder has none.
-             + _skills_prompt_block()},
+             + _skills_prompt_block(only=("paper-writing", "deslop-writing"))},
             {"role": "user", "content": user},
         ], want_tokens=8000)
         out, n_clean = clean_headings(out)
