@@ -292,8 +292,16 @@ def build_wsl_command(script_wsl: str, work_wsl: str, uid: int, gid: int,
     must come BEFORE setpriv; setpriv does not need a shell so a nologin user still works.
     MPLBACKEND=Agg lets matplotlib draw without a display.
     Runs the venv python (which has the ML packages) not the system python3.
+
+    MPLCONFIGDIR/HOME are set explicitly: the chain starts as root, so without them
+    matplotlib inherits HOME=/root and, after setpriv drops to crewjail, it cannot
+    write its font cache — it then prints a warning on EVERY run and rebuilds the
+    cache in /tmp each time (slower import). Pointing the cache at a stable,
+    jail-writable dir removes both.
     """
-    inner = (f"cd {work_wsl} && MPLBACKEND=Agg exec timeout {int(timeout_s)} "
+    inner = (f"cd {work_wsl} && HOME={WSL_HOME} "
+             f"MPLCONFIGDIR=/tmp/mplcache-{uid} MPLBACKEND=Agg "
+             f"exec timeout {int(timeout_s)} "
              f"{WSL_PYTHON} {script_wsl} > stdout.txt 2>&1")
     return ["wsl", "-u", "root", "unshare", "-n", "setpriv",
             f"--reuid={uid}", f"--regid={gid}", "--clear-groups",
