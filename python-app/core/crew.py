@@ -209,6 +209,21 @@ def report_structure_text(kind: str = "research") -> str:
     return "\n".join(lines)
 
 
+def _skills_prompt_block() -> str:
+    """Optional skills block for the writer prompt (empty when off/none).
+
+    Skills live in python-app/skills/ (SKILL.md folders, the GitHub layout).
+    `crew_skills = false` in the settings disables them without deleting files.
+    """
+    try:
+        if not storage.get_setting("crew_skills", True):
+            return ""
+        from . import skills as SK
+        return SK.prompt_block()
+    except Exception:
+        return ""
+
+
 class CrewStopped(RuntimeError):
     """User pressed Stop."""
 
@@ -892,16 +907,22 @@ def harden_report(report: str, results: dict, papers: list[dict], question: str 
     has_numbers = bool(ran) and bool(metrics) and not (
         len(metrics) == 1 and "ERROR" in metrics)
     if not has_numbers:
-        real = ([f"- Question: {question}" if question else ""]
-                + [f"- Reviewed {len(papers)} sources and proposed an experiment plan "
-                   f"(see section 3)."] if papers else
-                ["- No sources could be reviewed."])
-        real += ["- **Experiments HAVE NO METRICS → no results yet.** Quantitative questions "
-                 "can only be answered after the experiment runs successfully "
-                 "and is re-run.",
-                 "- The remaining observations are only a synthesis of the reviewed "
-                 "sources, **not yet verified by experiment**."]
-        report, done = replace_section(report, _sec("tom_tat")["match"], "\n".join(real))
+        # The abstract is ONE prose paragraph, like an arXiv paper — the old
+        # bullet template ("- Question: …", "- Experiments HAVE NO METRICS")
+        # printed as a list in the PDF and read like a checklist, not an abstract.
+        q = re.sub(r"[.?!\s]+$", "", (question or "").strip())
+        lead = f"This report examines the question: {q}. " if q else ""
+        if papers:
+            body = (f"We reviewed {len(papers)} retrieved sources and propose an "
+                    "experiment plan (Section 3). ")
+        else:
+            body = ("No sources could be retrieved, so this report only frames the "
+                    "question and an experiment plan (Section 3). ")
+        real = (lead + body
+                + "The experiment has not produced metrics yet, so no quantitative "
+                  "conclusion is drawn here; the observations below are a synthesis of "
+                  "the reviewed literature, not yet verified by experiment.")
+        report, done = replace_section(report, _sec("tom_tat")["match"], real)
         if done:
             warns.append("Abstract was replaced (removing unsourced metrics).")
         no_run = ("**No experiment metrics yet** — this section is intentionally left blank: "
@@ -1989,6 +2010,13 @@ class Crew:
                  + f"[RETRIEVED PAPER LIST — cite only within this list]\n{reflist}")
         out = self.ask(role, "bao-cao", [
             {"role": "system", "content": sys
+             # Abstract shape: one prose paragraph, never a bullet checklist.
+             # (harden_report rewrites it when no metrics exist; both paths
+             # must agree or the PDF looks like a form.)
+             + "\n- The 'Abstract' section is ONE paragraph of 150-220 words in plain "
+               "prose: no bullet points, no '- Question: …' prefix, no numbered list. "
+               "It states the question, what was reviewed/proposed, and what is (or "
+               "is not) concluded."
              + f"\n- Use {self.output_lang} only: NEVER insert CJK "
                "or other foreign characters (including in section names) — any sentence with foreign "
                "characters will be rejected."
@@ -2005,7 +2033,10 @@ class Crew:
                "LIST below. Name one of those papers, or make it a synthesis title "
                "whose wording comes from them. NEVER name a paper that is not in "
                "that list — a famous work you did not retrieve cannot be the title, "
-               "and citing it in the text without it being in the list is fabrication."},
+               "and citing it in the text without it being in the list is fabrication."
+             # Skills from python-app/skills/ (GitHub SKILL.md layout). Capped and
+             # subordinate to the hard rules above; empty when the folder has none.
+             + _skills_prompt_block()},
             {"role": "user", "content": user},
         ], want_tokens=8000)
         out, n_clean = clean_headings(out)

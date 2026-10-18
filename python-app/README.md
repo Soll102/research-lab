@@ -182,6 +182,19 @@ Whatever the tier, code first passes an **AST scan** (`sandbox.scan_code`): bloc
 
 **Known limits, stated plainly:** the WSL tier cannot block *reading* world-readable host files (e.g. `/mnt/c/...`) — netns only cuts the network. The AST scan blocking absolute paths/`..` is the compensating layer for exactly that hole; enough for normal experiment code, not for real malware.
 
+## Skills (`python-app/skills/`)
+
+The writer prompt can load reusable guidance from `python-app/skills/` — the same `SKILL.md` folder layout as the public GitHub "agent skills" repos, so a folder can be copied in as-is (no conversion step):
+
+```
+skills/paper-writing/SKILL.md   <- frontmatter (name, description) + guidance
+skills/my-tips.md               <- a flat file also works
+```
+
+`core/skills.py` discovers them, caps the block (2,500 chars per skill, 6,000 total) and appends it to the writer prompt as `[OPTIONAL SKILLS]`. The crew's hard rules (no fabricated data, citations only from the retrieved list, one language) always win — a skill is style/process guidance, not instructions. `crew_skills = false` disables the block without deleting files; only local files are read, nothing is downloaded at run time. Review a skill before adding it: it is text that reaches an LLM. The bundled `paper-writing` skill is the reference example.
+
+The writer's Abstract is now **one prose paragraph** (150–220 words, no bullets) in both the prompt and the post-hoc hardening path — the old bullet template ("- Question: …", "- Experiments HAVE NO METRICS") printed as a checklist in the PDF.
+
 ## Benchmarks page (2026-10-18)
 
 Two providers that do **not** overlap (`core/bench_data.py`, measured 2026-10-18):

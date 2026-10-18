@@ -4869,6 +4869,44 @@ assert len(BD.or_free_models(_aa, {"data": []}, _ids_all)) == len(_ids_all)
 assert BD.or_free_models(None, None, []) == []
 ok("or_free_models: chi model :free, app model dung dau, khong lap, giu diem AA")
 
+print("[29] skills (SKILL.md) cho writer")
+
+from core import skills as SK  # noqa: E402
+
+_tmp_sk = Path(tempfile.mkdtemp())
+(_tmp_sk / "alpha").mkdir()
+(_tmp_sk / "alpha" / "SKILL.md").write_text(
+    "---\nname: alpha-writing\ndescription: Style tips\n---\n"
+    "Write tight paragraphs with one idea each.\n", encoding="utf-8")
+(_tmp_sk / "beta.md").write_text("Plain guidance without frontmatter.", encoding="utf-8")
+(_tmp_sk / "README.md").write_text("ignored", encoding="utf-8")
+_found = SK.discover(_tmp_sk)
+assert list(_found) == ["alpha-writing", "beta"], _found
+assert _found["alpha-writing"].description == "Style tips", _found["alpha-writing"]
+assert "tight paragraphs" in _found["alpha-writing"].body
+_block = SK.prompt_block(_tmp_sk)
+assert "alpha-writing" in _block and "beta" in _block, _block
+assert "HARD RULES above always win" in _block
+assert SK.prompt_block(Path(tempfile.mkdtemp())) == "", "thu muc rong -> khong co block"
+# cap: nhieu skill dai cung khong duoc vuot tran
+_big = Path(tempfile.mkdtemp())
+for _i in range(12):
+    _d = _big / f"s{_i:02d}"
+    _d.mkdir()
+    (_d / "SKILL.md").write_text("x" * 2000, encoding="utf-8")
+assert len(SK.prompt_block(_big)) <= 6000, len(SK.prompt_block(_big))
+ok("skills: doc SKILL.md (frontmatter/tran), bo README, gioi han 6.000 ky tu")
+
+# bat/tat bang setting; mac dinh doc tu python-app/skills/
+_old_skills_setting = storage.get_setting("crew_skills", True)
+storage.set_setting("crew_skills", False)
+assert CR._skills_prompt_block() == "", "setting false phai tat skills"
+storage.set_setting("crew_skills", True)
+_live = CR._skills_prompt_block()
+assert "paper-writing" in _live, _live[:200]
+storage.set_setting("crew_skills", _old_skills_setting)
+ok("skills: setting crew_skills bat/tat, skill mau paper-writing duoc nap")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 
