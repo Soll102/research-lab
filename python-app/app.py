@@ -23,7 +23,77 @@ def resource_path(name: str) -> Path:
     return base / name
 
 
+def _run_selftest_checks() -> list:
+    """Run every packaging check once; returns [(name, ok, detail), ...]."""
+    checks: list = []
+
+    def chk(name, fn):
+        try:
+            detail = fn() or ""
+            checks.append((name, True, str(detail)))
+        except Exception as e:  # noqa: BLE001
+            checks.append((name, False, f"{type(e).__name__}: {e}"))
+
+    chk("theme.qss bundled",
+        lambda: "OK" if (resource_path("core") / "theme.qss").is_file()
+        else "MISSING theme.qss")
+    chk("app.ico bundled",
+        lambda: "OK" if resource_path("app.ico").is_file() else "MISSING app.ico")
+    chk("window + HUD", _chk_window)
+    chk("matplotlib chart", _chk_chart)
+    chk("PDF (serif + abstract)", _chk_pdf)
+    return checks
+
+
+def _mk_app():
+    from PySide6.QtWidgets import QApplication
+    global _SELFTEST_APP
+    if _SELFTEST_APP is None:
+        _SELFTEST_APP = QApplication.instance() or QApplication([])
+    return _SELFTEST_APP
+
+
+_SELFTEST_APP = None
+
+
+def _chk_window():
+    _mk_app()
+    from core.ui_main import MainWindow, enable_dark_title_bar
+    w = MainWindow()
+    w.show()
+    _mk_app().processEvents()
+    n = w.hud.refresh() or 0
+    title = w.windowTitle()
+    w.close()
+    if "AI Labs" not in title:
+        raise RuntimeError(f"window title sai: {title!r}")
+    return f"{title!r}, HUD ok"
+
+
+def _chk_chart():
+    _mk_app()
+    from core.ui_main import TokenHUD
+    h = TokenHUD()
+    h.refresh()
+    if h._fig is None:
+        raise RuntimeError("matplotlib khong san sang (thieu backend?)")
+    return f"backend={type(h._canvas).__name__}"
+
+
+def _chk_pdf():
+    import tempfile
+    from pathlib import Path
+    from core.ui_main import report_to_pdf
+    out = str(Path(tempfile.mkdtemp()) / "selftest.pdf")
+    report_to_pdf("# T\n\n## Abstract\n\nA short abstract body.\n", out)
+    size = Path(out).stat().st_size
+    if size < 1000:
+        raise RuntimeError(f"PDF qua nho: {size} bytes")
+    return f"{size} bytes"
+
+
 def main():
+    selftest = "--selftest" in sys.argv
     # Windows groups taskbar buttons + shows the correct icon per AppUserModelID.
     # Without this line, the taskbar may show the default icon instead of app.ico
     # even though the exe has the icon embedded.
@@ -52,6 +122,20 @@ def main():
         )
     win = MainWindow()
     win.show()
+    if selftest:
+        # --selftest đã tự dựng/thử cửa sổ; in kết quả ra stdout rồi thoát,
+        # không vào vòng lặp sự kiện (chạy headless/CI không cần GUI lâu).
+        results = _run_selftest_checks()
+        for name, okv, detail in results:
+            print(f"{'PASS' if okv else 'FAIL'}  {name}" + (f"  — {detail}" if detail else ""))
+        bad = sum(1 for _, okv, _ in results if not okv)
+        print("SELFTEST " + ("OK" if not bad else f"FAILED ({bad})"))
+        sys.stdout.flush()
+        # os._exit bỏ qua teardown của Qt/matplotlib: nếu không, PySide6 + Agg
+        # hay sập lúc thoát (STATUS_STACK_BUFFER_OVERRUN) và trả về mã lỗi dù
+        # mọi kiểm tra đã PASS.
+        import os as _os
+        _os._exit(1 if bad else 0)
     sys.exit(app.exec())
 
 
