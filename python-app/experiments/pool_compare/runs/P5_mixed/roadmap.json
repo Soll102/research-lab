@@ -1,0 +1,29 @@
+{
+  "title": "Small Transformer Agents vs Modern LLMs: Feasibility and Optimization for CPU Laptops",
+  "subquestions": [
+    "What architectural techniques allow small Transformer models to achieve competitive performance with large LLMs on reasoning and instruction-following tasks?",
+    "How do small parameter-count models (under 1B parameters) benchmark against modern LLMs such as Claude and GPT on question understanding, context handling, and agentic task execution?",
+    "What quantization, distillation, and inference optimization methods enable strong small models to run efficiently on CPU-only laptops with minimal latency and error?",
+    "What evaluation frameworks and metrics are appropriate for measuring error rate, context comprehension, and situational task planning in small agent models?"
+  ],
+  "literature_focus": "Efficient small language models (e.g., TinyLlama, Phi, MobileLLM), knowledge distillation for LLMs, quantization for CPU inference (GGUF/int8), agent benchmarks (BIG-Bench, GSM8K, HumanEval), and CPU optimization techniques for transformer inference",
+  "data_needs": [
+    "sklearn built-in digits dataset for classification sanity checks",
+    "sklearn built-in iris dataset for baseline model comparison",
+    "sklearn built-in wine dataset for tabular reasoning probes",
+    "GitHub trending repositories for small LLM implementations (e.g., llama.cpp, tinyllama, phi-2)",
+    "Tech news articles on Phi-3, TinyLlama, MobileLLM, and other sub-1B parameter models released in 2023-2024"
+  ],
+  "experiment_spec": {
+    "hypothesis": "A distilled, quantized small Transformer model (<1B parameters) running on CPU can achieve acceptable accuracy (>80% on simple instruction tasks) and lower latency than cloud LLMs for laptop-bound agent use cases, with higher error rates on complex reasoning than GPT-4/Claude-3 but acceptable for narrow domains.",
+    "method": "Fine-tune or use a pre-trained small model (e.g., TinyLlama 1.1B or Phi-2) on instruction data; quantize to int4/int8 via llama.cpp; evaluate on sklearn synthetic classification tasks and simple QA/context benchmarks; measure latency, perplexity, and exact-match accuracy on CPU.",
+    "metric": "Exact-match accuracy, latency (tokens/sec), perplexity, error rate on context-dependent questions, memory footprint (RAM).",
+    "baseline": "scikit-learn LogisticRegression and RandomForest on sklearn digits/iris datasets; zero-shot prompting of a quantized small model without fine-tuning.",
+    "data": "sklearn digits, iris, wine datasets; synthetic instruction-context triples generated locally; small model weights from GitHub/HuggingFace (if accessible via trending links)",
+    "success": "Small model achieves >80% accuracy on sklearn classification proxies and >60% exact-match on simple instruction QA at <2 seconds latency per query on CPU, with error rate below 20% on context-understanding probes."
+  },
+  "constraints": [
+    "CPU only",
+    "no external data downloads"
+  ]
+}

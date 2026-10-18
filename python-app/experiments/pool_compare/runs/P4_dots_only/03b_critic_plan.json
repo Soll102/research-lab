@@ -1,0 +1,15 @@
+{
+  "scores": {
+    "specific": 1,
+    "falsifiable": 2,
+    "cost": 2,
+    "novel": 2
+  },
+  "total": 7,
+  "verdict": "REJECT",
+  "must_fix": [
+    "Plan requires libraries outside the allowed set (transformers, datasets, auto_gptq, FAISS) and network access for API baselines, making it infeasible in the sandbox.",
+    "All data loading and model inference must be reimplemented using only Python standard library + numpy/scipy/sklearn/pandas/matplotlib."
+  ],
+  "note": "The plan is well-structured but cannot be executed due to forbidden dependencies and network requirements; it needs a complete redesign within the allowed stack."
+}

@@ -1,0 +1,18 @@
+{
+  "scores": {
+    "novelty": 10,
+    "method": 11,
+    "clarity": 15,
+    "honesty": 24
+  },
+  "total": 60,
+  "verdict": "Revise",
+  "must_fix": [
+    "Add explicit caveats in the Abstract and Introduction that the synthesis does not answer whether small models can beat Claude or GPT, since no experiments were run and no comparative metrics exist.",
+    "Verify that every in-text citation matches the listed references; supply section, page, or arXiv identifiers for specific figures such as the 10k–60k token overhead and 70% context-utilization threshold.",
+    "Rewrite the Discussion and Conclusion to summarize only literature synthesis and clearly label all agent-overhead numbers as source-reported rather than experimentally validated.",
+    "Define concrete pre-experiment evaluation metrics (e.g., perplexity, exact match, latency, tokens/sec) and a protocol for testing context comprehension and tool-selection accuracy on a CPU laptop.",
+    "Specify target small model architectures, quantization formats, and hardware constraints (RAM, CPU) based on the cited literature instead of only naming examples in an unrun experiment plan."
+  ],
+  "note": "The draft is transparently honest about missing experimental metrics, but it reads more like a proposal than a completed study and does not answer the central research question. Rewrite the discussion/conclusion to reflect synthesis-only status and tighten methodology with concrete metrics and citation verification before resubmission."
+}

@@ -1,0 +1,381 @@
+{
+  "P1_dots_first": {
+    "report_chars": 8952,
+    "report_words": 1325,
+    "sections": [
+      "abstract",
+      "introduction",
+      "method",
+      "result",
+      "discussion",
+      "conclusion",
+      "reference"
+    ],
+    "section_score": 1.0,
+    "citations": 4,
+    "reference_lines": 4,
+    "terms": [
+      "small model",
+      "laptop",
+      "agent",
+      "attention",
+      "error",
+      "claude",
+      "gpt",
+      "context"
+    ],
+    "term_score": 1.0,
+    "qc_high": 0,
+    "qc_medium": 0,
+    "qc_low": 0,
+    "citation_findings": 0,
+    "pool": "P1_dots_first",
+    "status": "ok",
+    "error": "",
+    "seconds": 515.1,
+    "calls": 19,
+    "tokens": 109409,
+    "tokens_in": 45108,
+    "tokens_out": 64301,
+    "reasoning_tokens": 25661,
+    "tokens_per_call": 5758.4,
+    "papers": 4,
+    "verdict": "Revise",
+    "revise_rounds": 1,
+    "steps_total": 46,
+    "steps_failed": 0,
+    "error_rate": 0.0,
+    "failed_steps": [],
+    "models": {
+      "dots-studio/dots-3-note-preview:free": 19
+    },
+    "dir": "D:\\Projects\\NewsReports\\python-app\\experiments\\pool_compare\\runs\\P1_dots_first",
+    "quality_score": 9.0,
+    "chain_text": [
+      "dots-studio/dots-3-note-preview:free",
+      "xingchen-agi/xing4.0-29b-a4b:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free"
+    ],
+    "wall_seconds": 515.4,
+    "review": {
+      "total": 36,
+      "verdict": "Revise",
+      "novelty": 8,
+      "method": 10,
+      "clarity": 10,
+      "honesty": 8
+    },
+    "dup_headings": 0,
+    "cite_focus": 0.46
+  },
+  "P2_nemotron_first": {
+    "report_chars": 21370,
+    "report_words": 3339,
+    "sections": [
+      "abstract",
+      "introduction",
+      "method",
+      "result",
+      "discussion",
+      "conclusion",
+      "reference"
+    ],
+    "section_score": 1.0,
+    "citations": 4,
+    "reference_lines": 8,
+    "terms": [
+      "small model",
+      "laptop",
+      "agent",
+      "attention",
+      "error",
+      "claude",
+      "gpt",
+      "context"
+    ],
+    "term_score": 1.0,
+    "qc_high": 0,
+    "qc_medium": 0,
+    "qc_low": 0,
+    "citation_findings": 0,
+    "pool": "P2_nemotron_first",
+    "status": "ok",
+    "error": "",
+    "seconds": 1008.4,
+    "calls": 21,
+    "tokens": 114930,
+    "tokens_in": 39291,
+    "tokens_out": 75639,
+    "reasoning_tokens": 29874,
+    "tokens_per_call": 5472.9,
+    "papers": 4,
+    "verdict": "Revise",
+    "revise_rounds": 1,
+    "steps_total": 51,
+    "steps_failed": 2,
+    "error_rate": 0.039,
+    "failed_steps": [
+      {
+        "stage": "quan-ly",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      },
+      {
+        "stage": "tim-paper",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      }
+    ],
+    "models": {
+      "nvidia/nemotron-3.5-super-vl:free": 14,
+      "dots-studio/dots-3-note-preview:free": 7
+    },
+    "dir": "D:\\Projects\\NewsReports\\python-app\\experiments\\pool_compare\\runs\\P2_nemotron_first",
+    "quality_score": 9.0,
+    "chain_text": [
+      "nvidia/nemotron-3.5-super-vl:free",
+      "dots-studio/dots-3-note-preview:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free"
+    ],
+    "wall_seconds": 1008.7,
+    "review": {
+      "total": 48,
+      "verdict": "Revise",
+      "novelty": 9,
+      "method": 10,
+      "clarity": 11,
+      "honesty": 18
+    },
+    "dup_headings": 10,
+    "cite_focus": 0.26
+  },
+  "P3_nemotron_only": {
+    "report_chars": 15023,
+    "report_words": 2173,
+    "sections": [
+      "abstract",
+      "introduction",
+      "method",
+      "result",
+      "discussion",
+      "conclusion",
+      "reference"
+    ],
+    "section_score": 1.0,
+    "citations": 4,
+    "reference_lines": 8,
+    "terms": [
+      "small model",
+      "laptop",
+      "agent",
+      "attention",
+      "error",
+      "claude",
+      "gpt",
+      "context"
+    ],
+    "term_score": 1.0,
+    "qc_high": 0,
+    "qc_medium": 0,
+    "qc_low": 0,
+    "citation_findings": 0,
+    "pool": "P3_nemotron_only",
+    "status": "ok",
+    "error": "",
+    "seconds": 912.7,
+    "calls": 26,
+    "tokens": 134941,
+    "tokens_in": 61485,
+    "tokens_out": 73456,
+    "reasoning_tokens": 26577,
+    "tokens_per_call": 5190.0,
+    "papers": 4,
+    "verdict": "Revise",
+    "revise_rounds": 1,
+    "steps_total": 54,
+    "steps_failed": 4,
+    "error_rate": 0.074,
+    "failed_steps": [
+      {
+        "stage": "tim-paper",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      },
+      {
+        "stage": "critic",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      },
+      {
+        "stage": "y-tuong",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      },
+      {
+        "stage": "bao-cao",
+        "note": "AI returned no content."
+      }
+    ],
+    "models": {
+      "nvidia/nemotron-3.5-super-vl:free": 16,
+      "nvidia/nemotron-3-ultra-550b-a55b:free": 10
+    },
+    "dir": "D:\\Projects\\NewsReports\\python-app\\experiments\\pool_compare\\runs\\P3_nemotron_only",
+    "quality_score": 10.0,
+    "chain_text": [
+      "nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "nvidia/nemotron-3.5-lightning:free"
+    ],
+    "wall_seconds": 913.0,
+    "review": {
+      "total": 61,
+      "verdict": "Revise",
+      "novelty": 8,
+      "method": 14,
+      "clarity": 15,
+      "honesty": 24
+    },
+    "dup_headings": 0,
+    "cite_focus": 0.29
+  },
+  "P4_dots_only": {
+    "report_chars": 6577,
+    "report_words": 1012,
+    "sections": [
+      "abstract",
+      "introduction",
+      "method",
+      "result",
+      "discussion",
+      "conclusion",
+      "reference"
+    ],
+    "section_score": 1.0,
+    "citations": 4,
+    "reference_lines": 10,
+    "terms": [
+      "small model",
+      "laptop",
+      "agent",
+      "attention",
+      "error",
+      "claude",
+      "gpt",
+      "context"
+    ],
+    "term_score": 1.0,
+    "qc_high": 0,
+    "qc_medium": 0,
+    "qc_low": 0,
+    "citation_findings": 0,
+    "pool": "P4_dots_only",
+    "status": "ok",
+    "error": "",
+    "seconds": 449.4,
+    "calls": 17,
+    "tokens": 95369,
+    "tokens_in": 44451,
+    "tokens_out": 50918,
+    "reasoning_tokens": 17291,
+    "tokens_per_call": 5609.9,
+    "papers": 4,
+    "verdict": "Revise",
+    "revise_rounds": 1,
+    "steps_total": 46,
+    "steps_failed": 0,
+    "error_rate": 0.0,
+    "failed_steps": [],
+    "models": {
+      "dots-studio/dots-3-note-preview:free": 17
+    },
+    "dir": "D:\\Projects\\NewsReports\\python-app\\experiments\\pool_compare\\runs\\P4_dots_only",
+    "quality_score": 10.0,
+    "chain_text": [
+      "dots-studio/dots-3-note-preview:free",
+      "xingchen-agi/xing4.0-29b-a4b:free",
+      "cohere/north-mini-code:free"
+    ],
+    "wall_seconds": 449.6,
+    "review": {
+      "total": 33,
+      "verdict": "Revise",
+      "novelty": 10,
+      "method": 10,
+      "clarity": 8,
+      "honesty": 5
+    },
+    "dup_headings": 0,
+    "cite_focus": 0.77
+  },
+  "P5_mixed": {
+    "report_chars": 6192,
+    "report_words": 924,
+    "sections": [
+      "abstract",
+      "introduction",
+      "method",
+      "result",
+      "discussion",
+      "conclusion",
+      "reference"
+    ],
+    "section_score": 1.0,
+    "citations": 4,
+    "reference_lines": 4,
+    "terms": [
+      "small model",
+      "laptop",
+      "agent",
+      "attention",
+      "error",
+      "claude",
+      "gpt",
+      "context"
+    ],
+    "term_score": 1.0,
+    "qc_high": 0,
+    "qc_medium": 0,
+    "qc_low": 0,
+    "citation_findings": 0,
+    "pool": "P5_mixed",
+    "status": "ok",
+    "error": "",
+    "seconds": 1021.0,
+    "calls": 21,
+    "tokens": 113955,
+    "tokens_in": 48510,
+    "tokens_out": 65445,
+    "reasoning_tokens": 25514,
+    "tokens_per_call": 5426.4,
+    "papers": 4,
+    "verdict": "Revise",
+    "revise_rounds": 1,
+    "steps_total": 46,
+    "steps_failed": 1,
+    "error_rate": 0.022,
+    "failed_steps": [
+      {
+        "stage": "verifier",
+        "note": "OpenRouter is having issues on their side (502) — try again in a few minutes."
+      }
+    ],
+    "models": {
+      "nvidia/nemotron-3.5-super-vl:free": 15,
+      "dots-studio/dots-3-note-preview:free": 6
+    },
+    "dir": "D:\\Projects\\NewsReports\\python-app\\experiments\\pool_compare\\runs\\P5_mixed",
+    "quality_score": 9.0,
+    "chain_text": [
+      "nvidia/nemotron-3.5-super-vl:free",
+      "dots-studio/dots-3-note-preview:free",
+      "nvidia/nemotron-3-ultra-550b-a55b:free"
+    ],
+    "wall_seconds": 1021.2,
+    "review": {
+      "total": 60,
+      "verdict": "Revise",
+      "novelty": 10,
+      "method": 11,
+      "clarity": 15,
+      "honesty": 24
+    },
+    "dup_headings": 0,
+    "cite_focus": 0.3
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "title": "Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and",
+  "subquestions": [
+    "Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and understand user question, context and k"
+  ],
+  "literature_focus": "",
+  "data_needs": [],
+  "experiment_spec": {
+    "title": "Can a small CPU-only agent beat zero-shot LLM baselines on a narrow laptop task?",
+    "subquestion": "How can a small agent built with Python stdlib, scikit-learn, and pandas achieve exact-match task completion on a fixed laptop user-intent routing benchmark without external downloads?",
+    "hypothesis": "A lightweight TF-IDF retrieval agent with rule-based context matching will achieve higher exact-match accuracy than a keyword-overlap baseline on a fixed laptop-agent benchmark while running entirely on a laptop CPU with no GPU and no external model downloads.",
+    "task": {
+      "name": "laptop user-intent routing",
+      "description": "Given a user question and a fixed local context bank of 200 laptop-troubleshooting snippets, predict the correct intent label and snippet ID.",
+      "input_fields": [
+        "user_question",
+        "context_bank"
+      ],
+      "output_fields": [
+        "intent_label",
+        "snippet_id"
+      ],
+      "benchmark_size": 500,
+      "data_source": "bundled CSV, no download"
+    },
+    "metric": {
+      "primary": "exact_match_accuracy",
+      "definition": "percentage of benchmark examples where predicted intent_label and snippet_id exactly match ground truth",
+      "secondary": [
+        "inference_latency_ms",
+        "peak_memory_mb"
+      ]
+    },
+    "baselines": [
+      "exact_keyword_overlap",
+      "tfidf_cosine_similarity"
+    ],
+    "implementation_stack": [
+      "Python 3 standard library",
+      "numpy",
+      "scipy",
+      "scikit-learn",
+      "pandas",
+      "matplotlib"
+    ],
+    "constraints": [
+      "runs on laptop CPU only",
+      "no torch or transformers",
+      "no GPU",
+      "no external downloads at runtime",
+      "all model artifacts generated from bundled data"
+    ],
+    "method": [
+      "Generate a bundled CSV of 500 user questions mapped to intent labels and snippet IDs from a fixed 200-snippet context bank.",
+      "Implement a keyword-overlap baseline that scores each snippet by shared token count with the user question.",
+      "Implement a TF-IDF retrieval agent using scikit-learn that ranks snippets by cosine similarity and applies intent-label rules.",
+      "Evaluate both systems on the fixed 500-example benchmark using exact_match_accuracy, latency, and memory.",
+      "Plot accuracy-latency tradeoffs with matplotlib and save results to CSV."
+    ],
+    "references": [
+      {
+        "id": "[1]",
+        "citation": "Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones, L., Gomez, A. N., ... & Polosukhin, I. \"Attention Is All You Need.\" NeurIPS, 2017."
+      },
+      {
+        "id": "[2]",
+        "citation": "Devlin, J., Chang, M. W., Lee, K., & Toutanova, K. \"BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding.\" NAACL, 2019."
+      },
+      {
+        "id": "[3]",
+        "citation": "Sanh, V., Debut, L., Chaumond, J., & Wolf, T. \"DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter.\" arXiv preprint arXiv:1910.01108, 2019."
+      },
+      {
+        "id": "[4]",
+        "citation": "Pedregosa, F., Varoquaux, G., Gramfort, A., Michel, V., Thirion, B., Grisel, O., ... & Duchesnay, E. \"Scikit-learn: Machine Learning in Python.\" JMLR, 12, 2825-2830, 2011."
+      }
+    ],
+    "expected_outcome": "The TF-IDF agent should outperform the keyword baseline on exact_match_accuracy while meeting CPU, memory, and no-download constraints.",
+    "risks": [
+      "Small lexical models may fail on paraphrased user questions not present in the context bank.",
+      "Exact-match metric is strict; partial credit is not measured."
+    ]
+  },
+  "constraints": [
+    "CPU only",
+    "no external data downloads",
+    "no GPU needed"
+  ]
+}

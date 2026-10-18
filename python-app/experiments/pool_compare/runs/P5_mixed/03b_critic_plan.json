@@ -1,0 +1,18 @@
+{
+  "scores": {
+    "specific": 2,
+    "falsifiable": 2,
+    "cost": 2,
+    "novel": 3
+  },
+  "total": 9,
+  "verdict": "REVISE",
+  "must_fix": [
+    "Plan relies on llama.cpp, HuggingFace/GitHub model downloads, and Transformer fine-tuning, none of which are permitted (only stdlib + numpy/scipy/sklearn/pandas/matplotlib; no network); rewrite the small-model portion to use only allowed offline libraries or remove it.",
+    "Perplexity, token-level latency, and exact-match on a Transformer cannot be computed without a model forward pass and weights; replace with metrics computable in sklearn/numpy.",
+    "Comparison to GPT-4/Claude-3 requires cloud API access/network and is not measurable offline; remove or convert to literature-only baseline.",
+    "Thin evidence base: cited literature does not empirically compare sub-1B models to Claude/GPT; add at least 3 strongly relevant papers or scale back the claim.",
+    "Baseline on digits/iris/wine is not a proxy for agent instruction-following; do not claim >80% accuracy there validates the core hypothesis."
+  ],
+  "note": "Only the sklearn baseline is runnable in the sandbox; the small Transformer agent pipeline is infeasible offline under the allowed library constraints."
+}

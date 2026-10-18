@@ -1,0 +1,124 @@
+{
+  "run": {
+    "id": "run-20261018-190305",
+    "question": "Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and understand user question, context and know what to do in every situations.",
+    "ts": "20261018-190305",
+    "status": "ok",
+    "error": "",
+    "papers": 4
+  },
+  "totals": {
+    "calls": 21,
+    "tokens": 113955,
+    "tokens_in": 48510,
+    "tokens_out": 65445,
+    "reasoning_tokens": 25514,
+    "reasoning_share": 22.4,
+    "avg_per_call": 5426,
+    "seconds": 1021.0
+  },
+  "input_output_split_recorded": true,
+  "by_model": [
+    {
+      "key": "nvidia/nemotron-3.5-super-vl:free",
+      "calls": 15,
+      "tokens": 67762,
+      "seconds": 816.3999999999999
+    },
+    {
+      "key": "dots-studio/dots-3-note-preview:free",
+      "calls": 6,
+      "tokens": 46193,
+      "seconds": 175.79999999999998
+    }
+  ],
+  "by_stage": [
+    {
+      "key": "verifier",
+      "calls": 5,
+      "tokens": 36385,
+      "seconds": 249.80000000000004
+    },
+    {
+      "key": "critic",
+      "calls": 2,
+      "tokens": 17858,
+      "seconds": 259.4
+    },
+    {
+      "key": "bao-cao",
+      "calls": 14,
+      "tokens": 15325,
+      "seconds": 41.9
+    },
+    {
+      "key": "phan-bien",
+      "calls": 4,
+      "tokens": 11080,
+      "seconds": 127.0
+    },
+    {
+      "key": "de-xuat",
+      "calls": 1,
+      "tokens": 8568,
+      "seconds": 85.4
+    },
+    {
+      "key": "tim-paper",
+      "calls": 4,
+      "tokens": 6847,
+      "seconds": 261.9
+    },
+    {
+      "key": "chung-cu",
+      "calls": 3,
+      "tokens": 4906,
+      "seconds": 16.1
+    },
+    {
+      "key": "tong-hop-cao",
+      "calls": 1,
+      "tokens": 4463,
+      "seconds": 14.0
+    },
+    {
+      "key": "tong-hop",
+      "calls": 1,
+      "tokens": 3773,
+      "seconds": 22.0
+    },
+    {
+      "key": "y-tuong",
+      "calls": 1,
+      "tokens": 2317,
+      "seconds": 27.2
+    },
+    {
+      "key": "du-lieu",
+      "calls": 1,
+      "tokens": 1364,
+      "seconds": 4.2
+    },
+    {
+      "key": "quan-ly",
+      "calls": 1,
+      "tokens": 1069,
+      "seconds": 43.4
+    },
+    {
+      "key": "tang",
+      "calls": 8,
+      "tokens": 0,
+      "seconds": 0.0
+    }
+  ],
+  "retries": {
+    "model_steps": 21,
+    "requests": 21,
+    "retried": 0
+  },
+  "models_declared": {
+    "nvidia/nemotron-3.5-super-vl:free": 15,
+    "dots-studio/dots-3-note-preview:free": 6
+  }
+}

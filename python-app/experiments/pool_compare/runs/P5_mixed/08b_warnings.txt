@@ -1,0 +1,6 @@
+Abstract was replaced (removing unsourced metrics).
+Removed the “Results” section because there are no metrics yet (fabricated metrics).
+Replaced the “Discussion” section (discussing nonexistent metrics).
+Replaced the “Conclusion” section (keeping the next-steps part).
+The “References” section was replaced with the papers actually retrieved.
+Citation verification: 9 claims not supported by the paper — read evidence_verify.md before citing.

@@ -1,0 +1,124 @@
+{
+  "run": {
+    "id": "run-20261018-184022",
+    "question": "Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and understand user question, context and know what to do in every situations.",
+    "ts": "20261018-184022",
+    "status": "ok",
+    "error": "",
+    "papers": 4
+  },
+  "totals": {
+    "calls": 26,
+    "tokens": 134941,
+    "tokens_in": 61485,
+    "tokens_out": 73456,
+    "reasoning_tokens": 26577,
+    "reasoning_share": 19.7,
+    "avg_per_call": 5190,
+    "seconds": 912.7
+  },
+  "input_output_split_recorded": true,
+  "by_model": [
+    {
+      "key": "nvidia/nemotron-3.5-super-vl:free",
+      "calls": 16,
+      "tokens": 79382,
+      "seconds": 653.6999999999999
+    },
+    {
+      "key": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "calls": 10,
+      "tokens": 55559,
+      "seconds": 232.6
+    }
+  ],
+  "by_stage": [
+    {
+      "key": "verifier",
+      "calls": 6,
+      "tokens": 57205,
+      "seconds": 339.0
+    },
+    {
+      "key": "bao-cao",
+      "calls": 18,
+      "tokens": 19536,
+      "seconds": 243.7
+    },
+    {
+      "key": "phan-bien",
+      "calls": 4,
+      "tokens": 13772,
+      "seconds": 87.8
+    },
+    {
+      "key": "critic",
+      "calls": 3,
+      "tokens": 13619,
+      "seconds": 55.3
+    },
+    {
+      "key": "tim-paper",
+      "calls": 5,
+      "tokens": 6771,
+      "seconds": 100.7
+    },
+    {
+      "key": "chung-cu",
+      "calls": 3,
+      "tokens": 6185,
+      "seconds": 19.3
+    },
+    {
+      "key": "tong-hop-cao",
+      "calls": 1,
+      "tokens": 5240,
+      "seconds": 25.7
+    },
+    {
+      "key": "tong-hop",
+      "calls": 1,
+      "tokens": 3869,
+      "seconds": 21.2
+    },
+    {
+      "key": "de-xuat",
+      "calls": 1,
+      "tokens": 3680,
+      "seconds": 28.5
+    },
+    {
+      "key": "y-tuong",
+      "calls": 2,
+      "tokens": 2640,
+      "seconds": 28.200000000000003
+    },
+    {
+      "key": "du-lieu",
+      "calls": 1,
+      "tokens": 1426,
+      "seconds": 14.4
+    },
+    {
+      "key": "quan-ly",
+      "calls": 1,
+      "tokens": 998,
+      "seconds": 6.2
+    },
+    {
+      "key": "tang",
+      "calls": 8,
+      "tokens": 0,
+      "seconds": 0.0
+    }
+  ],
+  "retries": {
+    "model_steps": 26,
+    "requests": 26,
+    "retried": 0
+  },
+  "models_declared": {
+    "nvidia/nemotron-3.5-super-vl:free": 16,
+    "nvidia/nemotron-3-ultra-550b-a55b:free": 10
+  }
+}

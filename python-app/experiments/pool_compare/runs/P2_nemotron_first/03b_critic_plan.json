@@ -1,0 +1,17 @@
+{
+  "scores": {
+    "specific": 1,
+    "falsifiable": 1,
+    "cost": 1,
+    "novel": 2
+  },
+  "total": 5,
+  "verdict": "REJECT",
+  "must_fix": [
+    "Add a References section with ≥3 strongly relevant papers; citation numbers [1]-[4] currently have no bibliography.",
+    "Define one narrow laptop-agent task with a measurable success metric (e.g., exact-match task completion on a fixed benchmark) instead of \"beat Claude/GPT\" and \"every situations\".",
+    "Restrict implementation to Python stdlib + numpy/scipy/sklearn/pandas/matplotlib only; remove torch/transformers/GPU/external-download requirements.",
+    "Complete the truncated title and subquestion text."
+  ],
+  "note": "The plan is truncated and vague, has no grounded reference list, and proposes matching frontier LLMs on CPU with no downloads, which is likely to waste many hours."
+}

@@ -1,0 +1,169 @@
+{
+  "total_claims": 14,
+  "verified": [
+    {
+      "claim": "1. **Lack of Direct Comparative Studies**: No paper in the list provides a head-to-head comparison of small open-source models (≤7B) vs. Claude/GPT-4 on AgentBench, WebArena, or GAIA. [1] discusses tool tax but does not benchmark model sizes.",
+      "text": "1. **Lack of Direct Comparative Studies**: No paper in the list provides a head-to-head comparison of small open-source models (≤7B) vs. Claude/GPT-4 on AgentBench, WebArena, or GAIA.  discusses tool tax but does not benchmark model sizes.",
+      "citations": [
+        1
+      ],
+      "line_no": 52,
+      "verdict": "SUPPORTS",
+      "reason": "The cited paper discusses the tools tax and MCP but does not provide any head-to-head comparison of small open-source models versus Claude/GPT-4 on AgentBench, WebArena, or GAIA.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "2. **Context Adherence Metrics**: While [1] addresses schema loading, there is no standardized protocol for measuring how well small models maintain context over long conversations or tool interactions.",
+      "text": "2. **Context Adherence Metrics**: While  addresses schema loading, there is no standardized protocol for measuring how well small models maintain context over long conversations or tool interactions.",
+      "citations": [
+        1
+      ],
+      "line_no": 53,
+      "verdict": "SUPPORTS",
+      "reason": "The paper discusses schema loading and the tools tax but does not mention any standardized protocol for measuring context adherence in small models over long conversations.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "5. **Hybrid Technique Integration**: Few works combine distillation, quantization, RAG, and speculative decoding in a unified pipeline for small agents. [2] proposes efficient attention but does not integrate it with agent frameworks.",
+      "text": "5. **Hybrid Technique Integration**: Few works combine distillation, quantization, RAG, and speculative decoding in a unified pipeline for small agents.  proposes efficient attention but does not integrate it with agent frameworks.",
+      "citations": [
+        2
+      ],
+      "line_no": 56,
+      "verdict": "SUPPORTS",
+      "reason": "The paper proposes element-wise attention for efficiency but does not mention integrating it with agent frameworks or combining techniques like distillation, quantization, and RAG.",
+      "confidence": 0.95
+    }
+  ],
+  "contradicted": [],
+  "not_mentioned": [
+    {
+      "claim": "- **Papers**: [1] (dynamic tool gating for agentic workflows), [4] (Transformer foundation enabling distillation pipelines). No direct distillation benchmarking paper in list, but [1] implies tool-use distillation is critical for agent performance.",
+      "text": "- **Papers**:  (dynamic tool gating for agentic workflows),  (Transformer foundation enabling distillation pipelines). No direct distillation benchmarking paper in list, but  implies tool-use distillation is critical for agent performance.",
+      "citations": [
+        1,
+        4
+      ],
+      "line_no": 12,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The cited papers discuss dynamic tool gating and the Transformer architecture but do not mention distillation or tool-use distillation, so they do not support the claim that they imply its criticality.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- **Papers**: [2] (element-wise attention for efficient inference), [4] (Transformer baseline). [2] suggests alternative attention mechanisms may improve efficiency but lacks empirical validation on agent benchmarks.",
+      "text": "- **Papers**:  (element-wise attention for efficient inference),  (Transformer baseline).  suggests alternative attention mechanisms may improve efficiency but lacks empirical validation on agent benchmarks.",
+      "citations": [
+        2,
+        4
+      ],
+      "line_no": 18,
+      "verdict": "NOT_MENTIONED",
+      "reason": "While the papers discuss alternative attention mechanisms and efficiency, they do not mention agent benchmarks or explicitly state a lack of empirical validation on such benchmarks.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- **Papers**: [1] (lazy schema loading to reduce tool schema overhead — a form of context compression), [4] (Transformer attention mechanism underpins RAG architectures).",
+      "text": "- **Papers**:  (lazy schema loading to reduce tool schema overhead — a form of context compression),  (Transformer attention mechanism underpins RAG architectures).",
+      "citations": [
+        1,
+        4
+      ],
+      "line_no": 24,
+      "verdict": "NOT_MENTIONED",
+      "reason": "Paper 1 supports lazy schema loading, but neither paper mentions RAG architectures, so the claim about the Transformer attention underpinning RAG is not addressed.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- **Papers**: [1] (mentions MCP and tool tax — implies agent evaluation is context-dependent), [3] (theoretical discussion of attention vs. human attention — relevant for intent understanding).",
+      "text": "- **Papers**:  (mentions MCP and tool tax — implies agent evaluation is context-dependent),  (theoretical discussion of attention vs. human attention — relevant for intent understanding).",
+      "citations": [
+        1,
+        3
+      ],
+      "line_no": 30,
+      "verdict": "NOT_MENTIONED",
+      "reason": "Paper 1 mentions MCP and tool tax but does not discuss agent evaluation being context-dependent; paper 3 has no content to support the theoretical discussion claim.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- **Distillation + LoRA** is the most promising for closing the performance gap, especially when combined with tool-use distillation as implied in [1].",
+      "text": "- **Distillation + LoRA** is the most promising for closing the performance gap, especially when combined with tool-use distillation as implied in .",
+      "citations": [
+        1
+      ],
+      "line_no": 43,
+      "verdict": "NOT_MENTIONED",
+      "reason": "Paper 1 does not mention distillation, LoRA, or tool-use distillation, so it cannot support the claim about their promise for closing performance gaps.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "3. **Real-World Intent Understanding**: [3] discusses human attention theoretically, but no empirical study evaluates small models’ ability to infer user intent in ambiguous or evolving contexts.",
+      "text": "3. **Real-World Intent Understanding**:  discusses human attention theoretically, but no empirical study evaluates small models’ ability to infer user intent in ambiguous or evolving contexts.",
+      "citations": [
+        3
+      ],
+      "line_no": 54,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided text for the cited paper is empty, so it does not mention theoretical discussions of human attention or empirical studies on user intent inference.",
+      "confidence": 0.5
+    },
+    {
+      "claim": "- How does 4-bit quantization affect tool-use accuracy in MCP-based agents? [1]",
+      "text": "- How does 4-bit quantization affect tool-use accuracy in MCP-based agents?",
+      "citations": [
+        1
+      ],
+      "line_no": 64,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The paper discusses the MCP tools tax and schema loading but does not mention 4-bit quantization or its impact on tool-use accuracy.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "- What is the optimal context compression strategy for maintaining tool schema fidelity without exceeding 70% context utilization? [1]",
+      "text": "- What is the optimal context compression strategy for maintaining tool schema fidelity without exceeding 70% context utilization?",
+      "citations": [
+        1
+      ],
+      "line_no": 65,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The paper discusses the 'Tools Tax' and lazy schema loading to reduce token overhead, but does not mention optimal context compression strategies or the specific 70% context utilization threshold.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "2. **Implement Local RAG with Tool Schema Pruning**: Use [1]’s lazy schema loading idea to dynamically inject only relevant tool descriptions. Pair with a local vector DB (e.g., Chroma, FAISS) for knowledge retrieval.",
+      "text": "2. **Implement Local RAG with Tool Schema Pruning**: Use ’s lazy schema loading idea to dynamically inject only relevant tool descriptions. Pair with a local vector DB (e.g., Chroma, FAISS) for knowledge retrieval.",
+      "citations": [
+        1
+      ],
+      "line_no": 71,
+      "verdict": "NOT_MENTIONED",
+      "reason": "While the paper introduces lazy schema loading, it does not propose or discuss implementing Local RAG, tool schema pruning with vector databases like Chroma or FAISS, or knowledge retrieval.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "- Log attention weights or tool invocation sequences to analyze attention allocation (per [1] and [3]).",
+      "text": "- Log attention weights or tool invocation sequences to analyze attention allocation (per  and ).",
+      "citations": [
+        1,
+        3
+      ],
+      "line_no": 76,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided text of the first paper does not mention logging attention weights or tool invocation sequences, and the second paper has no available content to support this.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "5. **Explore Element-Wise Attention [2]**: Investigate whether replacing dot-product attention with squared Euclidean distance improves efficiency in small models for agent tasks, especially in long-context scenarios.",
+      "text": "5. **Explore Element-Wise Attention **: Investigate whether replacing dot-product attention with squared Euclidean distance improves efficiency in small models for agent tasks, especially in long-context scenarios.",
+      "citations": [
+        2
+      ],
+      "line_no": 77,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The paper introduces element-wise attention to address self-attention complexity, but the provided text does not mention squared Euclidean distance or its application to small models for agent tasks.",
+      "confidence": 0.95
+    }
+  ],
+  "not_verified": [],
+  "verification_rate": 0.21428571428571427
+}
