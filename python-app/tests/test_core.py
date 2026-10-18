@@ -4675,6 +4675,136 @@ assert "error" in _e.lower() and "boom" in _e
 assert USG.build_usage({})["totals"]["calls"] == 0
 ok("run loi / rong: khong crash, van ghi duoc")
 
+# ================= 28. BENCHMARK + MODEL MOI (AA & OpenRouter) =================
+print("[28] benchmark AA/OpenRouter + model moi")
+
+from core import bench_data as BD  # noqa: E402
+
+_AA_RAW = {"data": [
+    {"id": "a", "name": "Claude Opus 5.5 (Max)", "slug": "claude-opus-5-5",
+     "release_date": "2026-09-22", "model_creator": {"name": "Anthropic"},
+     "evaluations": {"artificial_analysis_intelligence_index": 57.6,
+                     "artificial_analysis_coding_index": None,
+                     "artificial_analysis_math_index": None},
+     "pricing": {"price_1m_input_tokens": 5.0}},
+    {"id": "b", "name": "Motif 3", "slug": "motif-3",
+     "release_date": "2026-10-14", "model_creator": {"name": "Motif"},
+     "evaluations": {"artificial_analysis_intelligence_index": 33.6},
+     "pricing": {}},
+    {"id": "c", "name": "Nemotron 3.5 Super VL", "slug": "nemotron-3-5-super-vl",
+     "release_date": "2026-10-15", "model_creator": {"name": "NVIDIA"},
+     "evaluations": {"artificial_analysis_intelligence_index": 26.5},
+     "pricing": {}, "median_output_tokens_per_second": 392.9,
+     "median_time_to_first_token_seconds": 0.75},
+    {"id": "d", "name": "Junk Row", "slug": "junk", "release_date": "2026-01-01",
+     "model_creator": {"name": "X"},
+     "evaluations": {}, "pricing": {}},
+]}
+
+_aa = BD.normalize_aa(_AA_RAW)
+assert len(_aa) == 3, _aa
+assert _aa[0]["name"] == "Claude Opus 5.5 (Max)", _aa[0]
+assert _aa[0]["score"] == 57.6 and _aa[0]["benchmark"] == "Intelligence Index"
+assert _aa[0]["creator"] == "Anthropic"
+assert _aa[0]["released"] == "2026-09-22" and _aa[0]["available"] is True
+ok("AA: chuan hoa, bo dong khong co diem, sap xep giam dan")
+
+_unreleased = BD.aa_unreleased(_AA_RAW)
+# Nemotron 2026-10-15 moi hon Motif 2026-10-14 -> phai dung dau
+assert [m["name"] for m in _unreleased] == ["Nemotron 3.5 Super VL",
+                                            "Motif 3"], _unreleased
+assert all(m["available"] is False for m in _unreleased)
+assert _unreleased[0]["released"] == "2026-10-15"
+ok("AA: tach model chua phuc vu cong khai, sort release_date giam dan")
+
+_or_bench = {"data": [
+    {"source": "artificial-analysis", "model_permaslug": "openai/gpt-4o",
+     "display_name": "GPT-4o", "intelligence_index": 71.2},
+    {"source": "artificial-analysis", "model_permaslug": "x/y",
+     "display_name": "Y", "intelligence_index": None},
+], "meta": {"citation": "Source: Artificial Analysis ... via OpenRouter ..."}}
+_or = BD.normalize_or_bench(_or_bench)
+assert len(_or) == 1 and _or[0]["name"] == "GPT-4o" and _or[0]["score"] == 71.2
+assert _or[0]["benchmark"] == "Intelligence Index"
+assert _or[0]["attribution"], "phai giu attribution cua nguon"
+ok("OR benchmarks: chuan hoa + giu attribution")
+
+assert BD.strip_date_suffix("dots-3-note-preview-20260813") == "dots-3-note-preview"
+assert BD.strip_date_suffix("nemotron-3.5-super-vl-20261015") == "nemotron-3.5-super-vl"
+assert BD.strip_date_suffix("gpt-4o-2024-05-13") == "gpt-4o"
+assert BD.strip_date_suffix("no-date-here") == "no-date-here"
+ok("bo duoi ngay khop model free voi ban ghi trong app")
+
+_rank = {"data": [
+    {"date": "2026-09-18",
+     "model_permaslug": "dots-studio/dots-3-note-preview-20260813:free",
+     "total_tokens": "1000"},
+    {"date": "2026-10-17",
+     "model_permaslug": "nvidia/nemotron-3.5-super-vl-20261015:free",
+     "total_tokens": "900"},
+    {"date": "2026-09-18", "model_permaslug": "other", "total_tokens": "5"},
+]}
+_first = BD.first_seen(_rank)
+assert "nvidia/nemotron-3.5-super-vl-20261015:free" in _first
+assert "other" not in _first, "dong 'other' khong phai model that"
+_new = BD.rankings_newest(_rank, limit=5)
+# ca 2 model deu tra ve, sap xep theo ngay xuat hian giam dan
+assert [m["slug"] for m in _new] == [
+    "nvidia/nemotron-3.5-super-vl-20261015:free",
+    "dots-studio/dots-3-note-preview-20260813:free"], _new
+assert _new[0]["first_seen"] == "2026-10-17"
+# ten hien thi phai bo duoi ngay va :free -> de doc
+assert _new[0]["name"] == "nemotron-3.5-super-vl", _new[0]
+assert _new[0]["free"] is True and _new[0]["tokens"] == 900, _new[0]
+assert _new[1]["name"] == "dots-3-note-preview", _new[1]
+ok("rankings: bo dong 'other', tim model moi nhat, ten doc duoc")
+
+from core import budget as _BUD  # noqa: E402
+
+_ids = list(_BUD.FREE_MODELS)
+_rows = BD.match_app_models(_aa, _ids)
+assert len(_rows) == len(_ids), (len(_rows), len(_ids))
+_nem = [r for r in _rows if "nemotron-3.5-super-vl" in r["id"]]
+assert len(_nem) == 1 and _nem[0]["score"] == 26.5, _nem
+assert _nem[0]["available"] is False, _nem
+_got = [r for r in _rows if r["id"].endswith("dots-3-note-preview:free")]
+assert len(_got) == 1 and _got[0]["score"] is None, _got
+ok("khop model app: co diem khi AA co, khong co -> de trong chu khong gan 0")
+
+assert BD.normalize_aa(None) == [] and BD.normalize_or_bench({}) == []
+assert BD.first_seen({"data": None}) == {} and BD.rankings_newest({}, limit=5) == []
+assert BD.match_app_models([], []) == []
+ok("du lieu hong/rong -> tra ve rong, khong crash")
+
+# slug AA khong nhat quan: co ban co tien to nha cung cap, co ban khong
+_prefixed = [
+    {"name": "Nemotron 3 Ultra 550B A55B", "slug": "nvidia-nemotron-3-ultra-550b-a55b",
+     "score": 22.9, "benchmark": "Intelligence Index", "tok_s": 127.3,
+     "available": True},
+    {"name": "Nemotron 3 Ultra 550B A55B", "slug": "nemotron-3-ultra-550b-a55b",
+     "score": 22.9, "benchmark": "Intelligence Index", "tok_s": None,
+     "available": True},
+]
+_pm = BD.match_app_models(_prefixed, ["nvidia/nemotron-3-ultra-550b-a55b:free"])
+assert len(_pm) == 1 and _pm[0]["score"] == 22.9, _pm
+ok("khop duoc ca slug co tien to va slug khong co")
+
+# ten qua ngan thi khop am tham hon - khong gan diem nham
+assert BD.match_app_models(_prefixed, ["vendor/xy:free"])[0]["score"] is None
+ok("ten qua ngan -> khong khop am tham")
+
+# rankings khong co diem -> phai ghep tu AA neu biet
+_joined = BD.attach_aa_scores(
+    [{"slug": "nvidia/nemotron-3.5-super-vl-20261015:free", "first_seen": "2026-10-16"},
+     {"slug": "vendor/unknown-thing", "first_seen": "2026-10-17"}],
+    [{"slug": "nvidia-nemotron-3-5-super-vl", "score": 26.5,
+      "benchmark": "Intelligence Index", "tok_s": 393.0, "available": False}])
+assert _joined[0]["score"] == 26.5, _joined
+assert _joined[0]["benchmark"] == "Intelligence Index", _joined
+assert _joined[1]["score"] is None, _joined
+assert _joined[1]["first_seen"] == "2026-10-17"
+ok("ghep diem AA vao dong rankings; khong biet thi de trong")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 

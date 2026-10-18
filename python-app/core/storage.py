@@ -62,6 +62,19 @@ def get_api_key() -> str:
         return saved
     return os.environ.get("OPENROUTER_API_KEY", "")
 
+
+def get_aa_key() -> str:
+    """Artificial Analysis key — benchmark + "coming soon" model data.
+
+    Separate from the OpenRouter key because it is a different account with a
+    different quota (1,000/day vs 500/day). Same precedence: Settings first,
+    then the environment, so a packaged build can take the key from either.
+    """
+    saved = get_setting("aa_key", "")
+    if saved:
+        return saved
+    return os.environ.get("AA_API_KEY", "")
+
 def get_model() -> str:
     from .config import DEFAULT_MODEL
     return (
