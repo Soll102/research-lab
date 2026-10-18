@@ -51,7 +51,8 @@ def main() -> int:
             "`run_experiments=False`, `deep=False`, `max_papers=8`; code roles "
             "identical in every pool. Quality is the run's own peer-review score "
             "(an LLM judge inside the pipeline); token/error columns are measured, "
-            "not judged.", ""]
+            "not judged. Each run's report is also exported to PDF at "
+            "`runs/<pool>/08_report.pdf`.", ""]
 
     head = ("| pool | status | calls | tokens | in | out | tok/call | sec | steps fail | "
             "words | refs | **reviewer** | nov | meth | clar | honest | dup § | cite focus |")

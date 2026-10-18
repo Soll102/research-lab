@@ -4,7 +4,7 @@ Question (identical for every run):
 > Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and understand user question, context and know what to do in every situations.
 > 
 
-Settings: `task_kind=research`, `budget_mode=eco`, `run_experiments=False`, `deep=False`, `max_papers=8`; code roles identical in every pool. Quality is the run's own peer-review score (an LLM judge inside the pipeline); token/error columns are measured, not judged.
+Settings: `task_kind=research`, `budget_mode=eco`, `run_experiments=False`, `deep=False`, `max_papers=8`; code roles identical in every pool. Quality is the run's own peer-review score (an LLM judge inside the pipeline); token/error columns are measured, not judged. Each run's report is also exported to PDF at `runs/<pool>/08_report.pdf`.
 
 | pool | status | calls | tokens | in | out | tok/call | sec | steps fail | words | refs | **reviewer** | nov | meth | clar | honest | dup § | cite focus |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
