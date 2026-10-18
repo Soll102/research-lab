@@ -31,36 +31,35 @@ from . import budget as B
 
 BG, FG, GRID = "#12141A", "#C8CDD6", "#2A2F3A"
 C_AA, C_OR, C_MISS = "#FAC775", "#85B7EB", "#5C6270"
-TOP_N = 20
-
-
-def _human_tokens(n) -> str:
-    """1234567 -> '1.2M' — OpenRouter's weekly token counts are 8+ digits."""
-    try:
-        v = float(n or 0)
-    except (TypeError, ValueError):
-        return "0"
-    for unit, div in (("B", 1e9), ("M", 1e6), ("K", 1e3)):
-        if v >= div:
-            return f"{v / div:.1f}{unit}"
-    return f"{v:.0f}"
+CHUNK = 40   # bars per chart image — ~1280px tall, cheap to render
 
 
 class _Panel(QWidget):
-    """One provider's tab: header, then a scrollable body = chart + ranking.
+    """One provider's tab: header + one scrolling column of bar-chart chunks.
 
-    The chart is the FIRST item INSIDE the scroll area, not a fixed block
-    above it. A 20-bar pixmap is ~800px tall at full window width; as a
-    fixed label it left the model list a 4-row sliver, and the chart itself
-    could not be scrolled. Inside the scroll body everything is one flow:
-    scroll the chart away, then straight into the full list.
+    The chart covers **every** model, not a top-N slice, and it loads in
+    chunks: one pixmap per CHUNK bars, appended as the user scrolls near the
+    bottom. A single figure with ~700 bars would be a ~22,000px pixmap —
+    slow to render, heavy to hold, and Qt clips it anyway; chunking keeps
+    each render small and makes the tab an endless chart.
+
+    Models Artificial Analysis never scored cannot become bars, so they are
+    listed as compact text rows after the last chunk (honest "not evaluated",
+    never a fake 0).
     """
 
     def __init__(self, title: str, color: str, parent=None):
         super().__init__(parent)
         self.color = color
         self._rows: list[dict] = []
+        self._scored: list[dict] = []
+        self._chunks = 0            # chunks already in the body
+        self._xmax = 1.0            # shared x-range so bars compare across chunks
         self._chart_width = 0
+        self._drawing = False
+        self._resetting = False
+        self._unscored_drawn = False
+
         # The first refresh runs before this tab has its final width, so the
         # chart is rendered at a default size and then redrawn once the layout
         # settles (show/resize) — debounced, because maximize fires a burst.
@@ -88,17 +87,29 @@ class _Panel(QWidget):
         self.list_layout = QVBoxLayout(body)
         self.list_layout.setAlignment(Qt.AlignTop)
         self.list_layout.setSpacing(2)
-        self.chart = QLabel("")
-        self.chart.setAlignment(Qt.AlignCenter)
-        self.chart.setMinimumHeight(240)
-        self.list_layout.addWidget(self.chart)   # item 0 — never removed
         self.scroll.setWidget(body)
+        # endless chart: append the next chunk when the bottom is near
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_scroll)
         v.addWidget(self.scroll, 1)
 
         self.attr = QLabel("")
         self.attr.setObjectName("hint")
         self.attr.setWordWrap(True)
         v.addWidget(self.attr)
+
+    # ---------- public ----------
+    def show_rows(self, rows: list[dict], attribution: str = "") -> None:
+        self._rows = list(rows or [])
+        self._scored = [r for r in self._rows if r.get("score") is not None]
+        self._xmax = ((max(float(r["score"]) for r in self._scored) * 1.18)
+                      if self._scored else 1.0)
+        self.attr.setText(attribution)
+        self.lbl_count.setText(f"{len(self._rows)} models" if self._rows else "")
+        self._reset_body()
+        if not self._rows:
+            self.list_layout.addWidget(self._desc("Nothing to show."))
+            return
+        self._draw_next_chunk()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -108,58 +119,83 @@ class _Panel(QWidget):
         super().resizeEvent(event)
         self._redraw.start()
 
+    # ---------- internals ----------
+    def _reset_body(self) -> None:
+        self._resetting = True
+        try:
+            while self.list_layout.count():
+                item = self.list_layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.setParent(None)
+        finally:
+            self._resetting = False
+        self._chunks = 0
+        self._unscored_drawn = False
+        self.scroll.verticalScrollBar().setValue(0)
+
     def _redraw_chart_if_needed(self) -> None:
         vw = self.scroll.viewport().width()
         if self._rows and abs(vw - self._chart_width) > 40:
-            self._draw_chart()
+            n = max(1, self._chunks)
+            self._reset_body()
+            for _ in range(n):
+                self._draw_next_chunk()
 
-    def show_rows(self, rows: list[dict], attribution: str = "") -> None:
-        self._rows = rows or []
-        self.attr.setText(attribution)
-        self.lbl_count.setText(f"{len(self._rows)} models" if self._rows else "")
-        self._draw_chart()
-        self._draw_list()
-
-    def _draw_chart(self) -> None:
-        """Horizontal bars for the top 20, rendered once into a pixmap.
-
-        A static pixmap rather than a live canvas: the page repaints once per
-        refresh, and keeping a FigureCanvas alive per tab costs a matplotlib
-        figure for the whole session for no benefit.
-
-        The figure width follows the visible panel (a fixed 9in figure leaves
-        large side margins on a maximized 1080p window), and the label's height
-        is pinned to the rendered pixmap: with only a minimum height the layout
-        squeezed it to 240px and cropped the bars — only the middle strip of
-        the chart was visible.
-        """
-        top = [r for r in self._rows if r.get("score") is not None][:TOP_N]
-        if not top:
-            self.chart.setPixmap(QPixmap())
-            self.chart.setText("No scored models")
-            self.chart.setFixedHeight(240)
-            self._chart_width = 0
+    def _on_scroll(self, _value: int) -> None:
+        if self._resetting:
             return
+        bar = self.scroll.verticalScrollBar()
+        if bar.maximum() - bar.value() < 500:
+            self._draw_next_chunk()
+
+    def _draw_next_chunk(self) -> None:
+        """Append the next CHUNK bars (or the unscored tail) to the body."""
+        if self._drawing or self._resetting:
+            return
+        start = self._chunks * CHUNK
+        chunk = self._scored[start:start + CHUNK]
+        if not chunk:
+            self._append_unscored()
+            return
+        self._drawing = True
+        try:
+            self.list_layout.addWidget(self._chunk_label(chunk))
+            self._chunks += 1
+            if len(chunk) < CHUNK:
+                # last chunk: the unscored tail can follow right away
+                self._append_unscored()
+            else:
+                # a list shorter than the viewport never fires a scroll event —
+                # keep filling until the scrollbar exists
+                bar = self.scroll.verticalScrollBar()
+                if bar.maximum() <= 0:
+                    QTimer.singleShot(0, self._draw_next_chunk)
+        finally:
+            self._drawing = False
+
+    def _chunk_label(self, chunk: list[dict]) -> QLabel:
+        """Render <= CHUNK bars into a fixed-height pixmap label."""
         try:
             from matplotlib.figure import Figure
             from matplotlib.backends.backend_agg import FigureCanvasAgg
             from PySide6.QtGui import QImage
 
-            names = [str(r.get("name") or "?")[:40] for r in reversed(top)]
-            vals = [float(r["score"]) for r in reversed(top)]
+            names = [str(r.get("name") or "?")[:48] for r in reversed(chunk)]
+            vals = [float(r["score"]) for r in reversed(chunk)]
             vw = self.scroll.viewport().width()
             # follow the visible width exactly; the 3.5in floor only guards a
             # not-yet-laid-out viewport (width 0/100), not a narrow window —
             # a wider floor would make the chart overflow and get clipped
             width_in = min(18.0, max(3.5, (vw if vw > 200 else 900) / 100.0))
-            fig = Figure(figsize=(width_in, max(2.2, 0.32 * len(vals))),
+            fig = Figure(figsize=(width_in, max(1.2, 0.32 * len(vals))),
                          dpi=100, facecolor=BG)
             ax = fig.add_subplot(111)
             ax.set_facecolor(BG)
             ax.barh(names, vals, color=self.color, height=0.62)
             for y, val in enumerate(vals):
                 ax.text(val, y, f" {val:.1f}", va="center", color=FG, fontsize=8)
-            ax.set_xlim(0, (max(vals) * 1.18) if vals else 1)
+            ax.set_xlim(0, self._xmax)   # same scale in every chunk
             ax.tick_params(colors=FG, labelsize=8, length=0)
             for spine in ax.spines.values():
                 spine.set_color(GRID)
@@ -172,51 +208,38 @@ class _Panel(QWidget):
             w, h = canvas.get_width_height()
             img = QImage(bytes(canvas.buffer_rgba()), w, h,
                          QImage.Format_RGBA8888).copy()
-            self.chart.setText("")
-            self.chart.setPixmap(QPixmap.fromImage(img))
-            self.chart.setFixedHeight(img.height())
+            lbl = QLabel("")
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.setPixmap(QPixmap.fromImage(img))
+            # height pinned to the pixmap: with only a minimum the layout
+            # squeezed it to 240px and cropped the bars
+            lbl.setFixedHeight(img.height())
             self._chart_width = img.width()
+            return lbl
         except Exception:
-            self.chart.setPixmap(QPixmap())
-            self.chart.setText("Chart unavailable (matplotlib missing)")
-            self.chart.setFixedHeight(240)
+            lbl = QLabel("Chart unavailable (matplotlib missing)")
+            lbl.setObjectName("desc")
+            lbl.setFixedHeight(240)
             self._chart_width = 0
+            return lbl
 
-    def _draw_list(self) -> None:
-        # Clear the rows but keep the chart: it is item 0 of this same layout
-        # and scrolls with the list. Removing from the end keeps index 0 safe.
-        while self.list_layout.count() > 1:
-            item = self.list_layout.takeAt(self.list_layout.count() - 1)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
-        if not self._rows:
-            self.list_layout.addWidget(self._desc("Nothing to show."))
+    def _append_unscored(self) -> None:
+        """Models with no score cannot be bars — list them after the chart."""
+        if self._unscored_drawn:
             return
-        for r in self._rows:
-            score = r.get("score")
-            if score is None:
-                score_txt, col = "not evaluated", C_MISS
-            else:
-                score_txt, col = f"{score:.1f}", self.color
+        self._unscored_drawn = True
+        rest = [r for r in self._rows if r.get("score") is None]
+        if not rest:
+            return
+        head = QLabel("Not evaluated by Artificial Analysis")
+        head.setObjectName("sectionhead")
+        self.list_layout.addWidget(head)
+        for r in rest:
             line = QLabel(
-                f"<span style='color:{col};font-weight:600'>{score_txt}</span>"
+                f"<span style='color:{C_MISS};font-weight:600'>—</span>"
                 f"&nbsp;&nbsp;<span style='color:{FG}'>{r.get('name') or '?'}</span>")
             line.setObjectName("meta")
             line.setWordWrap(True)
-            extra = []
-            if r.get("creator"):
-                extra.append(str(r["creator"]))
-            if r.get("tok_s"):
-                extra.append(f"{r['tok_s']:.0f} tok/s")
-            if r.get("tokens"):
-                extra.append(f"{_human_tokens(r['tokens'])} tokens/wk")
-            if r.get("released"):
-                extra.append(f"released {r['released']}")
-            tip = (r.get("benchmark") or "")
-            if extra:
-                tip = (tip + " · " if tip else "") + " · ".join(extra)
-            line.setToolTip(tip or " ")
             self.list_layout.addWidget(line)
 
     @staticmethod

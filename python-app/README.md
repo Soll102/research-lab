@@ -184,9 +184,9 @@ Two providers that do **not** overlap (`core/bench_data.py`, measured 2026-10-18
 
 **One tab per provider** (same style as the Labs page's Progress/Report/Artifacts) — side-by-side panels squeezed 694 rows + a chart into half a window each: unreadable.
 
-**Each tab is one scroll flow: [chart, full ranking].** The chart is item 0 of the scroll body, not a fixed block above it: at full window width a 20-bar pixmap is ~640px tall, and as a fixed label it left the model list a 4-row sliver and could not itself be scrolled. The figure width follows the visible panel width (redrawn, debounced, after show/resize) and the label height is pinned to the rendered pixmap — with only a minimum height the layout squeezed it to 240px and cropped the bars.
+**The chart covers every model, loaded in chunks.** Each tab is one scroll flow: bar-chart images appended 40 bars at a time as you scroll near the bottom (infinite chart). A single figure with ~700 bars would be a ~22,000px pixmap — slow to render, heavy to hold, and Qt clips it anyway. Every chunk shares one x-range (the global max), so bars stay comparable across chunks. The label height is pinned to the rendered pixmap and the figure width follows the visible panel (debounced redraw after show/resize): with only a minimum height the layout squeezed the chart to 240px and cropped the bars. Models AA never scored cannot be bars — they are listed as compact "not evaluated" text rows after the last chunk (never a fake 0).
 
-- **AA tab** — every scored model (~700), newest first, scrollable.
+- **AA tab** — every scored model (~700), best first, charted end to end.
 - **OpenRouter tab** — only `:free` models: the app's own free models first (scored by AA), then every other free model the daily rankings saw, with real weekly traffic in the tooltip. The paid `/benchmarks` leaderboard is deliberately not shown: the app only runs free models.
 
 The old **New models** tab (AA "announced" cards + HN search articles) was removed on request; its data helpers went with it. Window default is 1920×1080 and starts maximized.
