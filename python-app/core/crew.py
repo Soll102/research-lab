@@ -1152,6 +1152,8 @@ class Crew:
         self.steps: list[Step] = []
         self.calls = 0
         self.tokens = 0
+        self.tokens_in = 0
+        self.tokens_out = 0
         self.reasoning_tokens = 0      # only measurable in maximum-effort mode
         self.models_used: dict[str, int] = {}
         self.papers: list[dict] = []
@@ -1190,6 +1192,23 @@ class Crew:
         p = self.dir / name
         p.write_text(text or "", encoding="utf-8")
         return p
+
+    def _write_usage(self, summary: dict) -> None:
+        """Token/request report for this run: 10_usage.json + 10_usage.md.
+
+        Written right after run.json, so the figures are final — writing the
+        report itself spends tokens, so anything measured earlier is short.
+        A separate file on purpose: the paper and its PDF stay untouched.
+        Never fatal: a usage report must not fail a completed run.
+        """
+        try:
+            from . import crew_usage as USG
+            usage = USG.build_usage(summary)
+            self._write("10_usage.json",
+                        json.dumps(usage, ensure_ascii=False, indent=2))
+            self._write("10_usage.md", USG.render_md(usage))
+        except Exception as e:  # noqa: BLE001
+            self._log("ket", "Usage report skipped", ok=False, note=str(e)[:160])
 
     def _charge(self) -> None:
         """Subtract 1 request from the per-run cap. Split out from `ask` so tests can
@@ -1267,6 +1286,8 @@ class Crew:
                     tok = int(u.get("prompt", 0)) + int(u.get("total", 0))
                     with self._lock:
                         self.tokens += tok
+                        self.tokens_in += int(u.get("prompt", 0))
+                        self.tokens_out += int(u.get("total", 0))
                         if int(u.get("reasoning", 0)):
                             self.reasoning_tokens += int(u.get("reasoning", 0))
                     rs_tok = int(u.get("reasoning", 0))
@@ -2037,6 +2058,7 @@ class Crew:
             "status": status, "error": self.error,
             "seconds": round(time.time() - t0, 1),
             "calls": self.calls, "tokens": self.tokens,
+            "tokens_in": self.tokens_in, "tokens_out": self.tokens_out,
             "reasoning_tokens": self.reasoning_tokens,
             "power": self.power, "power_cap": self.power_cap if self.power else 0,
             "budget_mode": getattr(self, "budget_mode", "balanced"),
@@ -2055,6 +2077,7 @@ class Crew:
             "has_report": bool(self.report),
         }
         self._write("run.json", json.dumps(summary, ensure_ascii=False, indent=2))
+        self._write_usage(summary)
         storage.save_crew_run({k: summary[k] for k in
                                ("id", "question", "ts", "status", "error", "seconds",
                                 "calls", "tokens", "reasoning_tokens", "power", "models",

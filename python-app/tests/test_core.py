@@ -4609,6 +4609,72 @@ assert len(_topics) == 10 and all(t["question"] for t in _topics), len(_topics)
 assert _topics[0]["kind"] == "paper" and _topics[-1]["kind"] == "survey"
 ok("bench: score components, zero/full cases, aggregate, markdown, 10 topics")
 
+
+# ================= 27. BAO CAO TOKEN & REQUEST (10_usage.*) =================
+print("[27] bao cao token & request")
+
+from core import crew_usage as USG  # noqa: E402
+
+_sum = {"id": "run-20261018-101227", "question": "what attention is all you need?",
+        "ts": "2026-10-18-101227", "status": "ok", "seconds": 1182.2,
+        "calls": 4, "tokens": 33597, "reasoning_tokens": 7000,
+        "tokens_in": 12345, "tokens_out": 21252,
+        "models": {"dots-studio/dots-3-note-preview:free": 2,
+                   "nvidia/nemotron-3.5-super-vl:free": 1,
+                   "liquid/lfm-2.5-2.6b:free": 1},
+        "steps": [{"stage": "quan-ly", "title": "Plan", "model": "dots/a:free",
+                   "seconds": 12.1, "tokens": 1214, "ok": True},
+                  {"stage": "du-lieu", "title": "Data", "model": "liquid/b:free",
+                   "seconds": 9.6, "tokens": 3315, "ok": True},
+                  {"stage": "tim-paper", "title": "Screen", "model": "dots/a:free",
+                   "seconds": 10.9, "tokens": 3273, "ok": True},
+                  {"stage": "tong-hop", "title": "Synth", "model": "nvidia/c:free",
+                   "seconds": 30.0, "tokens": 25795, "ok": True}]}
+_u = USG.build_usage(_sum)
+
+# tong khong cong chong cua tam bang
+assert _u["totals"]["calls"] == 4, _u["totals"]
+assert _u["totals"]["tokens"] == 33597, _u["totals"]
+assert _u["totals"]["tokens_in"] + _u["totals"]["tokens_out"] == 33597, _u["totals"]
+assert _u["totals"]["reasoning_tokens"] == 7000
+ok("tong hop dung; input + output == tong")
+
+_sum2 = dict(_sum)
+_sum2["calls"] = 4          # 4 request thuc te
+_sum2["tokens"] = 44501
+_sum2["steps"] = _sum["steps"] + [
+    {"stage": "tong-hop", "title": "Synth retry", "model": "nvidia/c:free",
+     "seconds": 12.0, "tokens": 900, "ok": True}]
+_u2 = USG.build_usage(_sum2)
+assert _u2["retries"]["model_steps"] == 5, _u2["retries"]  # 5 step co model
+assert _u2["retries"]["retried"] == 1, _u2["retries"]     # 5 step > 4 request
+# retry khong duoc tinh thanh mot request moi trong bang totals
+assert _u2["totals"]["calls"] == 4 and _u2["totals"]["tokens"] == 44501
+# step > calls thi retries >= 0, khong bao am
+assert USG.build_usage({**_sum2, "calls": 99})["retries"]["retried"] == 0
+ok("phat hien retry (buoc > so request), khong cong them vao tong")
+
+_by = {r["key"]: r for r in _u["by_model"]}
+assert sum(r["tokens"] for r in _u["by_model"]) == 33597
+assert sum(r["tokens"] for r in _u["by_stage"]) == 33597
+assert _by["dots/a:free"]["calls"] == 2 and _by["dots/a:free"]["tokens"] == 4487
+assert _by["nvidia/c:free"]["tokens"] == 25795
+ok("bang theo model va theo stage cong lai dung tong")
+
+_m = USG.render_md(_u)
+for _need in ("Token & request report", "## Totals", "## By model", "## By stage",
+              "run-20261018-101227", "dots/a:free", "19m 42s", "33,597"):
+    assert _need in _m, ("thieu trong markdown:", _need)
+assert "%" in _m and "|" in _m
+ok("render_md co tong, bang model, bang stage, so dep xung")
+
+# run loi / rong khong duoc lam chong
+_e = USG.render_md(USG.build_usage({"id": "run-x", "status": "error",
+                                    "error": "boom", "calls": 0, "tokens": 0}))
+assert "error" in _e.lower() and "boom" in _e
+assert USG.build_usage({})["totals"]["calls"] == 0
+ok("run loi / rong: khong crash, van ghi duoc")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 
