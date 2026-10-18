@@ -4805,6 +4805,40 @@ assert _joined[1]["score"] is None, _joined
 assert _joined[1]["first_seen"] == "2026-10-17"
 ok("ghep diem AA vao dong rankings; khong biet thi de trong")
 
+# --- OpenRouter tab: chi model :free ---
+_rank_free = {"data": [
+    {"date": "2026-10-17",
+     "model_permaslug": "nvidia/nemotron-3.5-super-vl-20261015:free",
+     "total_tokens": "900"},
+    {"date": "2026-10-16", "model_permaslug": "acme/acme-mega-9b:free",
+     "total_tokens": "500"},
+    {"date": "2026-10-15", "model_permaslug": "openai/gpt-4o",
+     "total_tokens": "999"},
+    {"date": "2026-10-14", "model_permaslug": "other", "total_tokens": "5"},
+]}
+_ids_all = list(_BUD.FREE_MODELS)
+_free = BD.or_free_models(_aa, _rank_free, _ids_all, limit=50)
+_names = [r["name"] for r in _free]
+# model app dung dau; dong rankings cua chinh no khong bi lap
+assert _names[0] == "nemotron-3.5-super-vl", _names
+assert _names.count("nemotron-3.5-super-vl") == 1, _names
+assert len(_free) == len(_ids_all) + 1, _free          # 9 app + 1 free moi
+assert "acme-mega-9b" in _names, _names
+assert "gpt-4o" not in _names, _names                  # model tra phi -> loai
+assert "other" not in _names, _names
+_nem = _free[0]
+assert _nem["score"] == 26.5 and _nem["benchmark"] == "Intelligence Index", _nem
+assert _nem["creator"] == "nvidia", _nem
+_acme = [r for r in _free if r["name"] == "acme-mega-9b"][0]
+assert _acme["creator"] == "acme" and _acme["available"] is True
+assert _acme["released"] == "first seen 2026-10-16", _acme
+assert _acme["tokens"] == 500, _acme
+assert _acme["score"] is None, _acme                   # AA khong biet -> trong, khong phai 0
+# khong co du lieu rankings van giu nguyen model app
+assert len(BD.or_free_models(_aa, {"data": []}, _ids_all)) == len(_ids_all)
+assert BD.or_free_models(None, None, []) == []
+ok("or_free_models: chi model :free, app model dung dau, khong lap, giu diem AA")
+
 # --- New models: news feed, khong phai bang ---
 _cards = BD.model_news_cards(_AA_RAW)
 assert [c["title"] for c in _cards] == ["Nemotron 3.5 Super VL", "Motif 3"], _cards

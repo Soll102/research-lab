@@ -634,7 +634,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AI Labs — Research Radar")
-        self.resize(1180, 780)
+        # Default (restore-down) size is 1920x1080; app.py shows the window
+        # maximized so it fills a 1080p screen edge to edge on launch.
+        self.resize(1920, 1080)
         # Scan OpenRouter for new :free models in the background (does not block the UI,
         # does not cost quota; on network error it silently uses the pinned list). Tests
         # set the NEWSREPORTS_NO_AUTO_MODEL_REFRESH=1 env var to avoid any network access.
@@ -771,16 +773,16 @@ class MainWindow(QMainWindow):
         if key == "papers" and not self._papers_loaded:
             self._papers_loaded = True
             self.load_papers(False)  # first load when the page opens (lazy)
-        # Benchmark feeds hit the network; load each page once on first open,
-        # in the background, so the page is never empty when the user clicks it.
+        # Benchmark feeds hit the network; load each page once on first open.
+        # The refresh functions fetch in a worker and paint on the GUI thread
+        # themselves, so they are called directly here — wrapping them in
+        # another _run() would build widgets off-thread (broken layouts).
         if key == "bench" and not getattr(self, "_bench_loaded", False):
             self._bench_loaded = True
-            self._run(lambda: self._bench_refresh(), self._bench_done,
-                      modal=False)
+            self._bench_refresh()
         elif key == "newmodels" and not getattr(self, "_newmodels_loaded", False):
             self._newmodels_loaded = True
-            self._run(lambda: self._newmodels_refresh(), self._bench_done,
-                      modal=False)
+            self._newmodels_refresh()
         for k, b in self.nav.items():
             active = (k == key)
             b.setChecked(active)
@@ -791,9 +793,6 @@ class MainWindow(QMainWindow):
     def on_refresh_all(self):
         self.load_news(True)
         self.load_trending(True)
-
-    def _bench_done(self, _res=None):
-        """Worker finished — nothing to do; the panels updated themselves."""
 
     # ---------- helpers ----------
     def _run(self, fn, ok, *args, modal=True, **kw):

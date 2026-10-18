@@ -42,7 +42,8 @@ __all__ = [
     "normalize_aa", "aa_unreleased", "normalize_or_bench",
     "rankings_newest", "first_seen", "match_app_models",
     "strip_date_suffix", "fetch_aa", "fetch_or_bench", "fetch_or_rankings",
-    "model_news_cards", "related_coverage", "model_articles",
+    "or_free_models", "model_news_cards", "related_coverage",
+    "model_articles", "seen_hit_ids",
     "AA_ATTR", "OR_ATTR", "AA_MODEL_PAGE",
     "CACHE_AA", "CACHE_OR_BENCH", "CACHE_OR_RANK",
 ]
@@ -297,6 +298,70 @@ def attach_aa_scores(rows: list[dict], aa_rows: list[dict]) -> list[dict]:
         merged["benchmark"] = info.get("benchmark") or ""
         merged["tok_s"] = info.get("tok_s")
         out.append(merged)
+    return out
+
+
+def or_free_models(aa_rows: list[dict], or_rank_payload, app_ids,
+                   limit: int = 100) -> list[dict]:
+    """OpenRouter's `:free` models in panel-row shape: app models first, then
+    every other free model the daily rankings saw, newest/traffic first.
+
+    The `/benchmarks` endpoint is deliberately not consulted: it returns
+    **zero** `:free` rows, so it can only describe models this app cannot
+    run. `rankings-daily` carries real traffic and the `:free` flag — that
+    is the set. Scores come from AA wherever it knows the model, and stay
+    ``None`` (never 0) when it does not.
+    """
+    app_rows = match_app_models(aa_rows, app_ids or [])
+    app_keys: set[str] = set()
+    for mid in app_ids or []:
+        leaf = str(mid).split("/")[-1]
+        if leaf.endswith(_FREE_SUFFIX):
+            leaf = leaf[:-len(_FREE_SUFFIX)]
+        k = _norm(strip_date_suffix(leaf))
+        if len(k) >= 8:
+            app_keys.add(k)
+
+    free = [r for r in rankings_newest(or_rank_payload, limit=limit)
+            if r.get("free")]
+    scored = attach_aa_scores(free, aa_rows)
+
+    out = []
+    for r in app_rows:
+        mid = str(r.get("id") or "")
+        out.append({
+            "name": r.get("name") or mid,
+            "score": r.get("score"),
+            "benchmark": r.get("benchmark") or _TITLE,
+            "tok_s": r.get("tok_s"),
+            "released": "",
+            "creator": mid.split("/")[0] if "/" in mid else "",
+            "tokens": 0,
+            "available": r.get("available"),
+            "attribution": AA_ATTR,
+        })
+    for r in scored:
+        slug = str(r.get("slug") or "")
+        leaf = slug.split("/")[-1]
+        if leaf.endswith(_FREE_SUFFIX):
+            leaf = leaf[:-len(_FREE_SUFFIX)]
+        k = _norm(strip_date_suffix(leaf))
+        # a rankings row for a model the app already lists above -> skip
+        if len(k) >= 8 and any(key.endswith(k) or k.endswith(key)
+                               for key in app_keys):
+            continue
+        out.append({
+            "name": r.get("name") or leaf,
+            "score": r.get("score"),
+            "benchmark": r.get("benchmark") or "",
+            "tok_s": r.get("tok_s"),
+            "released": (f"first seen {r['first_seen']}"
+                         if r.get("first_seen") else ""),
+            "creator": slug.split("/")[0] if "/" in slug else "",
+            "tokens": r.get("tokens") or 0,
+            "available": True,
+            "attribution": r.get("attribution") or OR_ATTR,
+        })
     return out
 
 

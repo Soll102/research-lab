@@ -121,7 +121,10 @@ def main():
             "font-family: 'Segoe UI'; font-size: 13px; }"
         )
     win = MainWindow()
-    win.show()
+    # Full window from the first frame: the default size is 1920x1080 and the
+    # window starts maximized so it fills the screen (restore-down still
+    # returns to 1920x1080).
+    win.showMaximized()
     if selftest:
         # --selftest đã tự dựng/thử cửa sổ; in kết quả ra stdout rồi thoát,
         # không vào vòng lặp sự kiện (chạy headless/CI không cần GUI lâu).

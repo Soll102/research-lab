@@ -37,10 +37,27 @@ C_AA, C_OR, C_MISS = "#FAC775", "#85B7EB", "#5C6270"
 TOP_N = 20
 
 
-class _Panel(QWidget):
-    """One provider's column: header, bar chart, scrollable ranked list."""
+def _human_tokens(n) -> str:
+    """1234567 -> '1.2M' — OpenRouter's weekly token counts are 8+ digits."""
+    try:
+        v = float(n or 0)
+    except (TypeError, ValueError):
+        return "0"
+    for unit, div in (("B", 1e9), ("M", 1e6), ("K", 1e3)):
+        if v >= div:
+            return f"{v / div:.1f}{unit}"
+    return f"{v:.0f}"
 
-    def __init__(self, title: str, subtitle: str, color: str, parent=None):
+
+class _Panel(QWidget):
+    """One provider's tab: header, compact bar chart, scrollable ranked list.
+
+    The list is the point of the tab: it holds every scored model (AA: ~700,
+    OpenRouter: every :free model) and must scroll — so the chart stays small
+    and the scroll area takes the rest of the height.
+    """
+
+    def __init__(self, title: str, color: str, parent=None):
         super().__init__(parent)
         self.color = color
         self._rows: list[dict] = []
@@ -58,14 +75,9 @@ class _Panel(QWidget):
         head.addWidget(self.lbl_count, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        hint = QLabel(subtitle)
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        v.addWidget(hint)
-
         self.chart = QLabel("")
         self.chart.setAlignment(Qt.AlignCenter)
-        self.chart.setMinimumHeight(320)
+        self.chart.setMinimumHeight(240)
         self.chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         v.addWidget(self.chart)
 
@@ -160,6 +172,8 @@ class _Panel(QWidget):
                 extra.append(str(r["creator"]))
             if r.get("tok_s"):
                 extra.append(f"{r['tok_s']:.0f} tok/s")
+            if r.get("tokens"):
+                extra.append(f"{_human_tokens(r['tokens'])} tokens/wk")
             if r.get("released"):
                 extra.append(f"released {r['released']}")
             tip = (r.get("benchmark") or "")
@@ -177,12 +191,19 @@ class _Panel(QWidget):
 
 
 def build_benchmarks_page(win) -> QWidget:
-    """One tab per provider — AA's full ranking, and OpenRouter's.
+    """One tab per provider — AA's full ranking, and OpenRouter's free models.
 
-    The OpenRouter tab leads with the models this app actually runs, then the
-    OpenRouter leaderboard. The benchmark feed has no `:free` rows at all, so the
-    app's own models can only be scored from AA — putting them first makes that
-    provenance obvious instead of hiding it at the bottom of a long list.
+    The OpenRouter tab lists only `:free` models: the ones this app runs
+    first (scored by Artificial Analysis — OpenRouter publishes no `:free`
+    benchmark rows), then every other free model in the daily rankings by
+    real traffic. The paid `/benchmarks` leaderboard is not shown: this app
+    only ever runs free models, so paid rows were noise.
+
+    Widgets may only be built on the GUI thread: when a worker thread calls
+    show_rows() directly, the labels are created off-thread, the body's
+    layout never activates (every row collapses onto the first and the
+    scrollbar stays at 0), and the user cannot scroll the list at all. So
+    the network happens in the background and the painting happens here.
     """
     w = QWidget()
     v = QVBoxLayout(w)
@@ -199,30 +220,31 @@ def build_benchmarks_page(win) -> QWidget:
 
     tabs = QTabWidget()
     tabs.setDocumentMode(True)   # same flat tab style as the Labs page
-    pa = _Panel("Artificial Analysis",
-                "Independent benchmark scores for every evaluated model, "
-                "including ones no provider sells yet. No prices shown.", C_AA)
-    pb = _Panel("OpenRouter",
-                "First: the models this app runs (scored by Artificial Analysis "
-                "— OpenRouter publishes no :free benchmark rows). Then the "
-                "OpenRouter leaderboard.", C_OR)
+    pa = _Panel("Artificial Analysis", C_AA)
+    pb = _Panel("OpenRouter", C_OR)
     tabs.addTab(pa, "Artificial Analysis")
     tabs.addTab(pb, "OpenRouter")
     v.addWidget(tabs, 1)
 
-    def refresh():
-        aa_rows = BD.normalize_aa(BD.fetch_aa())
+    def paint(res):
+        aa_rows, or_rows = res
         if aa_rows:
             pa.show_rows(aa_rows, BD.AA_ATTR)
         else:
             pa.show_rows([], "No data — add an Artificial Analysis key in "
                              "Settings, or the feed is unavailable.")
-        or_rows = BD.normalize_or_bench(BD.fetch_or_bench())
-        app_rows = BD.match_app_models(aa_rows, list(B.FREE_MODELS))
-        pb.show_rows(app_rows + or_rows, BD.OR_ATTR)
+        pb.show_rows(or_rows, BD.OR_ATTR)
 
-    btn.clicked.connect(refresh)
-    win._bench_refresh = refresh
+    def load():
+        def job():
+            aa_rows = BD.normalize_aa(BD.fetch_aa())
+            or_rows = BD.or_free_models(aa_rows, BD.fetch_or_rankings(),
+                                        list(B.FREE_MODELS))
+            return aa_rows, or_rows
+        win._run(job, paint, modal=False)
+
+    btn.clicked.connect(load)
+    win._bench_refresh = load
     return w
 
 
@@ -255,26 +277,17 @@ def build_newmodels_page(win) -> QWidget:
     head.addWidget(btn, 0, Qt.AlignVCenter)
     v.addLayout(head)
 
-    hint = QLabel(
-        "Models announced or newly served, plus the articles covering them — "
-        "news only, no charts. Sources: Artificial Analysis (announced, not "
-        "yet served), Hacker News search, and the feeds already in the app.")
-    hint.setObjectName("hint")
-    hint.setWordWrap(True)
-    v.addWidget(hint)
-
     scroll, lay = win._scroll_with_layout()
     v.addWidget(scroll, 1)
 
-    def refresh():
+    def paint(res):
+        cards, articles = res
         while lay.count():
             item = lay.takeAt(0)
             wd = item.widget()
             if wd is not None:
                 wd.setParent(None)
 
-        aa_raw = BD.fetch_aa()
-        cards = BD.model_news_cards(aa_raw)
         if not cards:
             lay.addWidget(win._empty_label(
                 "No data — add an Artificial Analysis key in Settings."))
@@ -287,14 +300,6 @@ def build_newmodels_page(win) -> QWidget:
         for c in cards[:80]:
             lay.addWidget(_news_card(c))
 
-        # articles: HN search by model name + anything already in the feeds
-        articles = BD.model_articles(aa_raw)
-        seen = BD.seen_hit_ids(articles)
-        for n in BD.related_coverage(cards, getattr(win, "news", []) or []):
-            nid = str(n.get("id") or n.get("url") or "")
-            if nid and nid not in seen:
-                seen.add(nid)
-                articles.append(n)
         if articles:
             sec2 = QLabel(f"News & articles ({len(articles)})")
             sec2.setObjectName("sectionhead")
@@ -306,8 +311,22 @@ def build_newmodels_page(win) -> QWidget:
             f"{BD.AA_ATTR} · Articles: Hacker News search · "
             f"{BD.OR_ATTR}"))
 
-    btn.clicked.connect(refresh)
-    win._newmodels_refresh = refresh
+    def load():
+        def job():
+            aa_raw = BD.fetch_aa()
+            cards = BD.model_news_cards(aa_raw)
+            articles = BD.model_articles(aa_raw)
+            seen = BD.seen_hit_ids(articles)
+            for n in BD.related_coverage(cards, getattr(win, "news", []) or []):
+                nid = str(n.get("id") or n.get("url") or "")
+                if nid and nid not in seen:
+                    seen.add(nid)
+                    articles.append(n)
+            return cards, articles
+        win._run(job, paint, modal=False)
+
+    btn.clicked.connect(load)
+    win._newmodels_refresh = load
     return w
 
 
