@@ -1,33 +1,30 @@
-"""Benchmarks and New-models pages.
-
-**Benchmarks** is a tab bar with one tab per provider, matching the Labs page's
-Progress / Report / Artifacts. Side-by-side panels squeezed 694 rows and a chart
-into half a window each, so nothing was readable; one provider per tab gives each
-the full width.
-
-**New models** is a news feed, not a table. A leaderboard tells you which model
-scores highest; it says nothing about *what changed*. This page shows one card
-per announced-but-not-yet-served model, plus real articles asked for by model
-name (Hacker News search) and any article in the app's existing news feeds that
-actually mentions one of them. No chart: a bar chart answers "which model scores
-highest", which the Benchmarks page already does.
+"""Benchmarks page — one tab per provider, each scrolling freely.
 
 Why two providers at all, measured 2026-10-18 — they do not overlap:
 
-* Artificial Analysis sees models nobody sells yet: 268 of its 694 scored rows
-  carry no pricing at all. Only AA can answer "what is about to ship".
-* OpenRouter knows real traffic and real `:free` usage. Its benchmark endpoint
-  returns **zero** free rows, so the app's own models are scored from AA and the
-  gap is labelled rather than hidden.
+* **Artificial Analysis** sees models nobody sells yet: 268 of its 694 scored
+  rows carry no pricing at all. Only AA can answer "what is about to ship".
+  The AA tab holds the full ranking (~700 models) in one scrollable list.
+* **OpenRouter** knows real traffic and real `:free` usage. Its `/benchmarks`
+  endpoint returns **zero** free rows, so the OpenRouter tab is built from
+  `rankings-daily` instead: the app's own free models first (scored by AA),
+  then every other `:free` model by weekly tokens.
+
+Each tab is a scroll area whose body is [chart, ranking]: the chart is item 0
+of that body, so scrolling it away flows straight into the list — as a fixed
+block above the scroll, a 20-bar pixmap (~800px at full width) left the list
+a 4-row sliver.
+
+Widgets are only ever built on the GUI thread: the Refresh button and the
+first-open hook fetch in a worker (`win._run(job, paint)`) and paint here.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QSizePolicy, QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from . import bench_data as BD
 from . import budget as B
@@ -50,17 +47,27 @@ def _human_tokens(n) -> str:
 
 
 class _Panel(QWidget):
-    """One provider's tab: header, compact bar chart, scrollable ranked list.
+    """One provider's tab: header, then a scrollable body = chart + ranking.
 
-    The list is the point of the tab: it holds every scored model (AA: ~700,
-    OpenRouter: every :free model) and must scroll — so the chart stays small
-    and the scroll area takes the rest of the height.
+    The chart is the FIRST item INSIDE the scroll area, not a fixed block
+    above it. A 20-bar pixmap is ~800px tall at full window width; as a
+    fixed label it left the model list a 4-row sliver, and the chart itself
+    could not be scrolled. Inside the scroll body everything is one flow:
+    scroll the chart away, then straight into the full list.
     """
 
     def __init__(self, title: str, color: str, parent=None):
         super().__init__(parent)
         self.color = color
         self._rows: list[dict] = []
+        self._chart_width = 0
+        # The first refresh runs before this tab has its final width, so the
+        # chart is rendered at a default size and then redrawn once the layout
+        # settles (show/resize) — debounced, because maximize fires a burst.
+        self._redraw = QTimer(self)
+        self._redraw.setSingleShot(True)
+        self._redraw.setInterval(150)
+        self._redraw.timeout.connect(self._redraw_chart_if_needed)
 
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
@@ -75,18 +82,16 @@ class _Panel(QWidget):
         head.addWidget(self.lbl_count, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        self.chart = QLabel("")
-        self.chart.setAlignment(Qt.AlignCenter)
-        self.chart.setMinimumHeight(240)
-        self.chart.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        v.addWidget(self.chart)
-
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         body = QWidget()
         self.list_layout = QVBoxLayout(body)
         self.list_layout.setAlignment(Qt.AlignTop)
         self.list_layout.setSpacing(2)
+        self.chart = QLabel("")
+        self.chart.setAlignment(Qt.AlignCenter)
+        self.chart.setMinimumHeight(240)
+        self.list_layout.addWidget(self.chart)   # item 0 — never removed
         self.scroll.setWidget(body)
         v.addWidget(self.scroll, 1)
 
@@ -94,6 +99,19 @@ class _Panel(QWidget):
         self.attr.setObjectName("hint")
         self.attr.setWordWrap(True)
         v.addWidget(self.attr)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._redraw.start()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._redraw.start()
+
+    def _redraw_chart_if_needed(self) -> None:
+        vw = self.scroll.viewport().width()
+        if self._rows and abs(vw - self._chart_width) > 40:
+            self._draw_chart()
 
     def show_rows(self, rows: list[dict], attribution: str = "") -> None:
         self._rows = rows or []
@@ -108,11 +126,19 @@ class _Panel(QWidget):
         A static pixmap rather than a live canvas: the page repaints once per
         refresh, and keeping a FigureCanvas alive per tab costs a matplotlib
         figure for the whole session for no benefit.
+
+        The figure width follows the visible panel (a fixed 9in figure leaves
+        large side margins on a maximized 1080p window), and the label's height
+        is pinned to the rendered pixmap: with only a minimum height the layout
+        squeezed it to 240px and cropped the bars — only the middle strip of
+        the chart was visible.
         """
         top = [r for r in self._rows if r.get("score") is not None][:TOP_N]
         if not top:
             self.chart.setPixmap(QPixmap())
             self.chart.setText("No scored models")
+            self.chart.setFixedHeight(240)
+            self._chart_width = 0
             return
         try:
             from matplotlib.figure import Figure
@@ -121,7 +147,12 @@ class _Panel(QWidget):
 
             names = [str(r.get("name") or "?")[:40] for r in reversed(top)]
             vals = [float(r["score"]) for r in reversed(top)]
-            fig = Figure(figsize=(9.0, max(2.2, 0.32 * len(vals))),
+            vw = self.scroll.viewport().width()
+            # follow the visible width exactly; the 3.5in floor only guards a
+            # not-yet-laid-out viewport (width 0/100), not a narrow window —
+            # a wider floor would make the chart overflow and get clipped
+            width_in = min(18.0, max(3.5, (vw if vw > 200 else 900) / 100.0))
+            fig = Figure(figsize=(width_in, max(2.2, 0.32 * len(vals))),
                          dpi=100, facecolor=BG)
             ax = fig.add_subplot(111)
             ax.set_facecolor(BG)
@@ -143,13 +174,19 @@ class _Panel(QWidget):
                          QImage.Format_RGBA8888).copy()
             self.chart.setText("")
             self.chart.setPixmap(QPixmap.fromImage(img))
+            self.chart.setFixedHeight(img.height())
+            self._chart_width = img.width()
         except Exception:
             self.chart.setPixmap(QPixmap())
             self.chart.setText("Chart unavailable (matplotlib missing)")
+            self.chart.setFixedHeight(240)
+            self._chart_width = 0
 
     def _draw_list(self) -> None:
-        while self.list_layout.count():
-            item = self.list_layout.takeAt(0)
+        # Clear the rows but keep the chart: it is item 0 of this same layout
+        # and scrolls with the list. Removing from the end keeps index 0 safe.
+        while self.list_layout.count() > 1:
+            item = self.list_layout.takeAt(self.list_layout.count() - 1)
             w = item.widget()
             if w is not None:
                 w.setParent(None)
@@ -246,132 +283,3 @@ def build_benchmarks_page(win) -> QWidget:
     btn.clicked.connect(load)
     win._bench_refresh = load
     return w
-
-
-def build_newmodels_page(win) -> QWidget:
-    """News about upcoming models — cards, not charts, not tables.
-
-    Three sources, ranked by how well they answer "what is coming":
-
-    1. **Artificial Analysis** — every model it scores that no provider
-       sells yet (score without pricing). This is the only feed that knows
-       a model *before* it ships.
-    2. **Hacker News search** — real articles, asked for by model name,
-       because the top/new lists rarely carry announcements.
-    3. **The app's own news feeds** — articles already loaded that happen
-       to mention one of those models.
-
-    No chart: a bar chart answers "which model scores highest", which the
-    Benchmarks page already does. Here the question is "what changed".
-    """
-    w = QWidget()
-    v = QVBoxLayout(w)
-    v.setContentsMargins(18, 16, 18, 12)
-    v.setSpacing(10)
-
-    head = QHBoxLayout()
-    t = QLabel("New models")
-    t.setObjectName("pagehead")
-    head.addWidget(t, 1)
-    btn = QPushButton("↻ Refresh")
-    head.addWidget(btn, 0, Qt.AlignVCenter)
-    v.addLayout(head)
-
-    scroll, lay = win._scroll_with_layout()
-    v.addWidget(scroll, 1)
-
-    def paint(res):
-        cards, articles = res
-        while lay.count():
-            item = lay.takeAt(0)
-            wd = item.widget()
-            if wd is not None:
-                wd.setParent(None)
-
-        if not cards:
-            lay.addWidget(win._empty_label(
-                "No data — add an Artificial Analysis key in Settings."))
-            lay.addWidget(win._empty_label(BD.AA_ATTR))
-            return
-
-        sec = QLabel(f"Upcoming — announced, not yet served ({len(cards)})")
-        sec.setObjectName("sectionhead")
-        lay.addWidget(sec)
-        for c in cards[:80]:
-            lay.addWidget(_news_card(c))
-
-        if articles:
-            sec2 = QLabel(f"News & articles ({len(articles)})")
-            sec2.setObjectName("sectionhead")
-            lay.addWidget(sec2)
-            for n in articles[:40]:
-                lay.addWidget(_news_card(n, from_news=True))
-
-        lay.addWidget(win._empty_label(
-            f"{BD.AA_ATTR} · Articles: Hacker News search · "
-            f"{BD.OR_ATTR}"))
-
-    def load():
-        def job():
-            aa_raw = BD.fetch_aa()
-            cards = BD.model_news_cards(aa_raw)
-            articles = BD.model_articles(aa_raw)
-            seen = BD.seen_hit_ids(articles)
-            for n in BD.related_coverage(cards, getattr(win, "news", []) or []):
-                nid = str(n.get("id") or n.get("url") or "")
-                if nid and nid not in seen:
-                    seen.add(nid)
-                    articles.append(n)
-            return cards, articles
-        win._run(job, paint, modal=False)
-
-    btn.clicked.connect(load)
-    win._newmodels_refresh = load
-    return w
-
-
-def _news_card(item: dict, from_news: bool = False) -> QWidget:
-    """One news/model card, matching the News page's visual language."""
-    card = QFrame()
-    card.setObjectName("card")
-    lay = QVBoxLayout(card)
-    lay.setContentsMargins(12, 10, 12, 10)
-    lay.setSpacing(3)
-
-    url = str(item.get("url") or "")
-    title = str(item.get("title") or "?")
-    if url:
-        t = QLabel(f"<a href='{url}' style='text-decoration:none;color:#F2F4F8'>{title}</a>")
-        t.setOpenExternalLinks(True)
-        t.setToolTip("Open in browser")
-    else:
-        t = QLabel(f"<span style='color:#F2F4F8'>{title}</span>")
-    t.setObjectName("title")
-    t.setWordWrap(True)
-    lay.addWidget(t)
-
-    meta_bits = []
-    if item.get("source"):
-        meta_bits.append(str(item["source"]))
-    if item.get("when"):
-        meta_bits.append(str(item["when"]))
-    if item.get("score") is not None:
-        meta_bits.append(f"intelligence {float(item['score']):.1f}")
-    if from_news:
-        if item.get("matched"):
-            meta_bits.append(f"about {item['matched']}")
-        if item.get("author"):
-            meta_bits.append(str(item["author"]))
-        if item.get("points"):
-            meta_bits.append(f"▲ {item['points']}")
-    meta = QLabel(" · ".join(meta_bits))
-    meta.setObjectName("meta")
-    meta.setWordWrap(True)
-    lay.addWidget(meta)
-
-    if item.get("desc"):
-        d = QLabel(str(item["desc"])[:260])
-        d.setObjectName("desc")
-        d.setWordWrap(True)
-        lay.addWidget(d)
-    return card

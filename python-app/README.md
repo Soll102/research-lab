@@ -173,27 +173,27 @@ Whatever the tier, code first passes an **AST scan** (`sandbox.scan_code`): bloc
 
 **Known limits, stated plainly:** the WSL tier cannot block *reading* world-readable host files (e.g. `/mnt/c/...`) — netns only cuts the network. The AST scan blocking absolute paths/`..` is the compensating layer for exactly that hole; enough for normal experiment code, not for real malware.
 
-## Benchmarks & New models pages (2026-10-18)
+## Benchmarks page (2026-10-18)
 
-Two pages fed by two providers that do **not** overlap (`core/bench_data.py`, measured 2026-10-18):
+Two providers that do **not** overlap (`core/bench_data.py`, measured 2026-10-18):
 
 | provider | endpoint | what only it knows |
 |---|---|---|
 | **Artificial Analysis** | `/api/v2/data/llms/models` (free key, Settings) | models **nobody sells yet**: 268 of 694 scored rows have an intelligence index but *no pricing* — the "announced, not released" set |
-| **OpenRouter** | `/api/v1/benchmarks`, `/api/v1/datasets/rankings-daily` (existing key) | real traffic and real `:free` usage; `/benchmarks` returns **zero** `:free` rows, so the app's own models are scored from AA and the gap is labelled, not hidden |
+| **OpenRouter** | `/api/v1/datasets/rankings-daily` (existing key) | real traffic and real `:free` usage; `/benchmarks` returns **zero** `:free` rows, so the page is built from the daily rankings instead |
 
-**Benchmarks** — one tab per provider (same style as the Labs page's Progress/Report/Artifacts). Side-by-side panels squeezed 694 rows + a chart into half a window each: unreadable; one provider per full-width tab fixes it. The AA tab holds every scored model (~700) in one scrollable list. **The OpenRouter tab shows only `:free` models** — the app's own free models first (scored by Artificial Analysis; OpenRouter publishes no `:free` benchmark rows), then every other free model the daily rankings saw, with real weekly traffic in the tooltip. The paid `/benchmarks` leaderboard is deliberately not shown: the app only runs free models. Window default is 1920×1080 and starts maximized.
+**One tab per provider** (same style as the Labs page's Progress/Report/Artifacts) — side-by-side panels squeezed 694 rows + a chart into half a window each: unreadable.
 
-**Rendering rule (learned the hard way):** the Benchmarks/New-models pages fetch in a worker thread but **paint on the GUI thread**. When `show_rows()` ran inside the worker, the labels were built off-thread, the scroll body's layout never activated — every row collapsed onto the first and the scrollbar stayed at 0, so the AA list could not be scrolled no matter how many models it held.
+**Each tab is one scroll flow: [chart, full ranking].** The chart is item 0 of the scroll body, not a fixed block above it: at full window width a 20-bar pixmap is ~640px tall, and as a fixed label it left the model list a 4-row sliver and could not itself be scrolled. The figure width follows the visible panel width (redrawn, debounced, after show/resize) and the label height is pinned to the rendered pixmap — with only a minimum height the layout squeezed it to 240px and cropped the bars.
 
-**New models** — a news feed, **no charts and no tables**: a leaderboard says which model scores highest, never *what changed*. Sections:
+- **AA tab** — every scored model (~700), newest first, scrollable.
+- **OpenRouter tab** — only `:free` models: the app's own free models first (scored by AA), then every other free model the daily rankings saw, with real weekly traffic in the tooltip. The paid `/benchmarks` leaderboard is deliberately not shown: the app only runs free models.
 
-1. **Upcoming — announced, not yet served** (AA): one card per unreleased model, linking to its AA model page. AA evaluates a model the day it is announced, so this is the only feed that answers "what is coming" before any provider sells it.
-2. **News & articles**: real articles asked for by model name via **Hacker News search** (`hn.algolia.com`, no key — the top/new lists almost never carry announcements), plus anything already in the app's HN/Dev.to feeds that mentions an upcoming model. Matching is on model-name keys with a digit boundary ("Nemotron 3.5" never lights up on "Nemotron 3.0"); names without a version digit become no query at all (a bare "GPT" returns hundreds of stories about models that already shipped).
+The old **New models** tab (AA "announced" cards + HN search articles) was removed on request; its data helpers went with it. Window default is 1920×1080 and starts maximized.
 
-Attribution is carried through everywhere: AA requires it, OpenRouter's data is CC BY 4.0.
+**Rendering rule (learned the hard way):** the page fetches in a worker thread but **paints on the GUI thread**. When `show_rows()` ran inside the worker, the labels were built off-thread, the scroll body's layout never activated — every row collapsed onto the first and the scrollbar stayed at 0, so the list could not be scrolled no matter how many models it held.
 
-**Where accurate "upcoming model" info comes from, ranked:** (1) the lab's own announcement (OpenAI/Anthropic/DeepMind/Meta/xAI/Mistral/Qwen/DeepSeek blogs) — the only source that is authoritative about itself; (2) Artificial Analysis — independent measurement, and uniquely the *pre-launch* scores; (3) OpenRouter rankings-daily — a model appearing there has just become publicly servable ("just shipped", not "coming"); (4) HN/Algolia + arXiv for discussion. A model on AA with **no price** = announced but not purchable — that is the "sắp ra mắt" signal the page is built on.
+Attribution is carried through: AA requires it, OpenRouter's data is CC BY 4.0.
 
 ## HITL gates (2026-10-17)
 

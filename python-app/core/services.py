@@ -70,50 +70,6 @@ def fetch_hackernews(kind: str = "top", limit: int = 25) -> list[dict]:
     return [x for x in items if x]
 
 
-def fetch_hn_search(query: str, limit: int = 8, months: int = 12) -> list[dict]:
-    """Hacker News search (Algolia) — no API key needed.
-
-    The top/new/best lists almost never carry model-announcement stories, so
-    a "new models" news feed has to *ask* for them by name. Returns items in
-    the same shape as fetch_hackernews so any page can render them.
-    """
-    if not query:
-        return []
-    since = int(time.time()) - max(1, int(months)) * 30 * 86400
-    try:
-        r = requests.get(config.HN_ALGOLIA, params={
-            "query": query,
-            "tags": "story",
-            "hitsPerPage": limit,
-            "numericFilters": f"created_at_i>{since}",
-        }, timeout=TIMEOUT)
-        r.raise_for_status()
-        hits = r.json().get("hits") or []
-    except Exception:
-        return []
-    out = []
-    for h in hits:
-        if not isinstance(h, dict):
-            continue
-        oid = h.get("objectID") or ""
-        title = h.get("title") or ""
-        if not oid or not title:
-            continue
-        ts = h.get("created_at_i")
-        out.append({
-            "id": f"hns-{oid}",
-            "source": "HackerNews",
-            "title": title,
-            "url": h.get("url") or f"https://news.ycombinator.com/item?id={oid}",
-            "points": h.get("points") or 0,
-            "comments": h.get("num_comments") or 0,
-            "author": h.get("author") or "",
-            "published": dt.datetime.fromtimestamp(ts).isoformat() if ts else "",
-            "desc": _clean_text(h.get("story_text") or "")[:300],
-        })
-    return out
-
-
 def fetch_devto(per_page: int = 20) -> list[dict]:
     r = requests.get(f"{config.DEVTO_API}?per_page={per_page}&state=rising", timeout=TIMEOUT)
     r.raise_for_status()

@@ -44,7 +44,6 @@ NAV_ITEMS = [
     ("trend", "Trending"),
     ("papers", "Papers"),
     ("bench", "Benchmarks"),
-    ("newmodels", "New models"),
     ("ai", "AI"),
     ("crew", "Labs"),
     ("saved", "Saved"),
@@ -691,7 +690,6 @@ class MainWindow(QMainWindow):
             "trend": self._build_trend_page,
             "papers": self._build_papers_page,
             "bench": self._build_bench_page,
-            "newmodels": self._build_newmodels_page,
             "ai": self._build_ai_page,
             "crew": self._build_crew_page,
             "saved": self._build_saved_page,
@@ -773,16 +771,13 @@ class MainWindow(QMainWindow):
         if key == "papers" and not self._papers_loaded:
             self._papers_loaded = True
             self.load_papers(False)  # first load when the page opens (lazy)
-        # Benchmark feeds hit the network; load each page once on first open.
-        # The refresh functions fetch in a worker and paint on the GUI thread
-        # themselves, so they are called directly here — wrapping them in
+        # The Benchmarks feed hits the network; load it once on first open.
+        # The refresh function fetches in a worker and paints on the GUI
+        # thread itself, so it is called directly here — wrapping it in
         # another _run() would build widgets off-thread (broken layouts).
         if key == "bench" and not getattr(self, "_bench_loaded", False):
             self._bench_loaded = True
             self._bench_refresh()
-        elif key == "newmodels" and not getattr(self, "_newmodels_loaded", False):
-            self._newmodels_loaded = True
-            self._newmodels_refresh()
         for k, b in self.nav.items():
             active = (k == key)
             b.setChecked(active)
@@ -2445,14 +2440,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Export error", str(e))
 
     # ---------- SAVED PAGE ----------
-    # ---------- BENCHMARKS / NEW MODELS ----------
+    # ---------- BENCHMARKS ----------
     def _build_bench_page(self) -> QWidget:
         from .bench_ui import build_benchmarks_page
         return build_benchmarks_page(self)
-
-    def _build_newmodels_page(self) -> QWidget:
-        from .bench_ui import build_newmodels_page
-        return build_newmodels_page(self)
 
     def _build_saved_page(self) -> QWidget:
         w = QWidget()
@@ -3547,10 +3538,11 @@ class MainWindow(QMainWindow):
         self.txt_aa.setText(storage.get_aa_key())
         self.txt_aa.setPlaceholderText("key from artificialanalysis.ai → account → API")
         self.txt_aa.setToolTip(
-            "Optional. Needed only for the Benchmarks and New models pages: it is the\n"
+            "Optional. Needed only for the Benchmarks page (Artificial Analysis "
+            "tab): it is the\n"
             "only source that covers models no provider serves yet.\n"
             "Free, 1,000 requests/day, attribution required.\n"
-            "The OpenRouter key above already covers the OpenRouter panels.")
+            "The OpenRouter key above already covers the OpenRouter tab.")
         v.addWidget(self.txt_aa)
 
         v.addSpacing(8)
