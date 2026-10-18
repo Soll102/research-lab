@@ -372,6 +372,88 @@ def keyword_query(question: str, limit: int = 7) -> str:
     return " ".join(w for _, _, w in chosen)
 
 
+_LEAD_STRIP = re.compile(
+    r"^\s*(?:what|whats|how|why|when|where|which|who|whom|whose|is|are|does|do|did|"
+    r"can|could|would|should|will|tell|explain|describe|compare|discuss|analyze|"
+    r"analyse|give|list|find|show|write|research|investigate|explore)\b[\s,:;-]*",
+    re.IGNORECASE)
+
+# Cut the phrase at a clause boundary. A hyphen only ends the phrase when it
+# stands alone ("attention - survey"); inside a word it is part of the term
+# (GPT-1, F1-score, cross-encoder).
+_PHRASE_TAIL = re.compile(r"[,:;?!\[\(].*$|\s[-–—]\s.*$")
+
+# Words that can end a cut-off phrase. Kept separate from `_STOPWORDS` on
+# purpose: "is" is deliberately absent from `_STOPWORDS` (the writer must keep
+# it), yet a phrase ending in "is" is obviously truncated.
+_TRAILING_DROP = frozenset(
+    "is are was were be been being do does did has have had can could would "
+    "should will shall may might must the a an of and or to in on at by for "
+    "with that this these those it its their our your".split())
+
+
+def title_probe_query(question: str, min_words: int = 3,
+                      max_words: int = 7) -> str:
+    """The phrase a scientific question opens with, kept VERBATIM.
+
+    Real case (2026-10-18): the question was
+    "what attention is all you need is, is there anyway to make small model ..."
+    `keyword_query()` drops `_STOPWORDS`, and **"all" and "you" are stopwords**,
+    so the famous title came out as *"attention is need there anyway make small"*.
+    Searching that finds nothing relevant, the 2017 Transformer paper was never
+    retrieved, and the run ended up citing PRISMA and a health-supplement paper
+    instead.
+
+    So take the opening of the question, strip only the leading interrogative,
+    cut at the first punctuation, and hand the phrase over untouched. Questions
+    that do not name a work simply return "" and cost nothing.
+    """
+    q = " ".join(str(question or "").split())
+    if not q:
+        return ""
+    prev = None
+    while prev != q:                       # "what is ...", "what are ..."
+        prev = q
+        q = _LEAD_STRIP.sub("", q, count=1)
+    q = _PHRASE_TAIL.sub("", q).strip()
+    words = q.split()
+    # Drop trailing function words left by the cut: "…all you need is" -> "…all you need"
+    while len(words) > min_words and words[-1].lower().strip(",;:?!") in _TRAILING_DROP:
+        words.pop()
+    if len(words) < min_words:
+        return ""
+    words = words[:max_words]
+    # Truncating at max_words can also leave a dangling function word
+    # ("…GPT-5 and"), so run the trim once more on the final slice.
+    while len(words) > min_words and words[-1].lower().strip(",;:?!") in _TRAILING_DROP:
+        words.pop()
+    phrase = " ".join(words)
+    # Only useful for English queries: arXiv/OpenAlex index in English, and a
+    # Vietnamese phrase truncated at max_words would be meaningless ("Nghiên cứu
+    # sự phát triển của mô"). Require at least min_words pure-latin words.
+    latin = [w for w in phrase.split()
+             if w.isascii() and any(c.isalpha() for c in w)]
+    if len(latin) < min_words:
+        return ""
+    return phrase
+
+
+def is_degenerate_query(q: str) -> bool:
+    """Queries that carry no search intent — reject before spending a request.
+
+    Observed for real: the expansion step returned ``["You research",
+    "TinyBERT research"]``. Two words, one of which is a meta-word, is not a
+    literature query; it only burns quota and pollutes the candidate pool.
+    """
+    words = [w for w in re.findall(r"[A-Za-z0-9\-]+", str(q or "").lower()) if len(w) > 1]
+    if len(words) < 3:
+        return True
+    content = [w for w in words if w not in _STOPWORDS
+               and w not in ("research", "study", "studies", "paper", "papers",
+                             "review", "overview", "topic", "article")]
+    return len(content) < 2
+
+
 def search_queries(question: str) -> list[str]:
     """2 queries: pure keywords, and keywords + an overview angle.
 
@@ -381,7 +463,14 @@ def search_queries(question: str) -> list[str]:
     kw = keyword_query(question)
     if not kw:
         return [str(question or "").strip()[:200]]
-    return [kw, f"{kw} survey review"]
+    out = [kw, f"{kw} survey review"]
+    # Keep the question's opening phrase verbatim so a named work survives the
+    # stopword filter (see title_probe_query). It goes in front because it is
+    # the most literal reading of the question.
+    probe = title_probe_query(question)
+    if probe and probe not in out:
+        out.insert(0, probe)
+    return out
 
 
 def norm_keep(pick) -> list[dict]:

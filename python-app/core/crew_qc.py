@@ -52,10 +52,19 @@ _TERMS = [
 
 
 def _mk(line: int, col: int, kind: str, excerpt: str, message: str,
-        severity: str = "low", fix_hint: str = "") -> dict:
+        severity: str = "low", fix_hint: str = "", scope: str = "text") -> dict:
+    """One QC finding.
+
+    ``scope`` separates what editing the report can fix from what it cannot:
+    ``"text"`` (prose the writer can rewrite) vs ``"corpus"`` (a broken paper
+    record — no amount of rewriting fixes a paper whose abstract belongs to a
+    different work). `crew_polish` only rewrites ``"text"`` findings, so a
+    corpus problem is reported instead of triggering a pointless LLM rewrite of
+    the whole report.
+    """
     return {"line": int(line), "col": int(col), "kind": kind,
             "excerpt": (excerpt or "")[:200], "message": message,
-            "severity": severity, "fix_hint": fix_hint}
+            "severity": severity, "fix_hint": fix_hint, "scope": scope}
 
 
 def _is_table_row(line: str) -> bool:
@@ -389,6 +398,95 @@ def report_title(text: str) -> str:
     return ""
 
 
+def _wordset(text: str) -> set:
+    from .crew_citations import norm_title
+    return {w for w in norm_title(text or "").split() if len(w) > 3}
+
+
+def scan_paper_metadata(papers: list[dict]) -> list[dict]:
+    """Papers whose own metadata is broken cannot be cited as evidence.
+
+    Real case (2026-10-18, run-20261018-101227), two kept papers were unusable:
+      * "AI-Assisted Pipeline for Dynamic Generation of Trustworthy Health
+        Supplement Content at Scale" had an abstract about *geospatial question
+        answering* — title and abstract describe different papers entirely.
+      * "Subjectivity and the Embedded Politics of Transformation..." had **no
+        abstract at all**, so nothing could judge its relevance.
+    Both were scored and kept, then cited. A relevance score computed over an
+    empty or mismatched abstract is not evidence of relevance.
+    """
+    out: list[dict] = []
+    for p in (papers or []):
+        title = str(p.get("title") or "").strip()
+        abstract = str(p.get("abstract") or p.get("summary") or "").strip()
+        if not title:
+            continue
+        if not abstract:
+            out.append(_mk(1, 1, "paper_metadata", title[:90],
+                           "Kept paper has NO abstract — it cannot be assessed for "
+                           "relevance, so citing it as evidence is unsound",
+                           severity="high",
+                           fix_hint="drop this paper, or re-fetch its metadata",
+                           scope="corpus"))
+            continue
+        tw, aw = _wordset(title), _wordset(abstract)
+        # Need enough text on both sides before claiming a mismatch, otherwise a
+        # perfectly good paper with a 3-word abstract gets flagged.
+        if len(aw) >= 5 and len(tw) >= 2:
+            if not (tw & aw):
+                out.append(_mk(1, 1, "paper_metadata", title[:90],
+                               "Title and abstract describe different works (no "
+                               "shared topic words) — this record is mismatched",
+                               severity="high",
+                               fix_hint="drop this paper, or re-fetch its metadata",
+                               scope="corpus"))
+    return out
+
+
+_ETAL_RE = re.compile(r"\b([A-Z][A-Za-z\-]{2,})\s+et\s+al\.?\s*\((\d{4}[a-z]?)\)")
+
+
+def scan_uncited_names(text: str) -> list[dict]:
+    """"X et al. (YYYY)" in the body whose work is not in the reference list.
+
+    The `[n]` audit cannot see these: it validates numbered markers, not author
+    names written in prose. Real case: the abstract credited "Vaswani et al.
+    (2017)" while the reference list held 8 completely different papers — the
+    famous Transformer paper had never been retrieved.
+    """
+    from .crew_citations import norm_title
+    lines = (text or "").splitlines()
+    cut = len(lines)
+    for i, ln in enumerate(lines):
+        if ln.startswith("## ") and ("references" in ln.lower()
+                                     or "sources" in ln.lower()
+                                     or "bibliography" in ln.lower()):
+            cut = i
+            break
+    body = "\n".join(lines[:cut])
+    refs = norm_title("\n".join(lines[cut:]))
+    ref_tokens = set(refs.split())
+    out: list[dict] = []
+    seen: set[str] = set()
+    for m in _ETAL_RE.finditer(body):
+        name, year = m.group(1), m.group(2)
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        surname = key.split()[-1]
+        # surname (or initial+surname) appears anywhere in the reference list?
+        if surname in ref_tokens or f"{name[0].lower()} {surname}" in ref_tokens \
+                or name.lower() in ref_tokens:
+            continue
+        out.append(_mk(1, m.start(), "uncited_name", m.group(0),
+                       f'"{m.group(0)}" is discussed in the text but that work is '
+                       f"NOT in the reference list — an uncited source",
+                       severity="high",
+                       fix_hint=f"add {name} ({year}) to References, or remove the mention"))
+    return out
+
+
 def scan_title_grounding(text: str, papers: list[dict]) -> list[dict]:
     """The report title must be justified by the retrieved corpus.
 
@@ -450,7 +548,9 @@ def scan(text: str, papers: list[dict] | None = None,
     out = scan_numbers(text, jargon)
     out += scan_claim_drift(text)
     out += scan_text(text, jargon, base_dir)
+    out += scan_uncited_names(text)
     if papers is not None:
         out += scan_citation(text, papers)
         out += scan_title_grounding(text, papers)
+        out += scan_paper_metadata(papers)
     return _sort(out)

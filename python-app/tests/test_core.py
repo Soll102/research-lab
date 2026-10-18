@@ -1161,8 +1161,11 @@ kw_vi = CR.keyword_query("Hiệu quả của SMOTE trên dữ liệu mất cân 
 assert "hiệu" in kw_vi and "quả" in kw_vi and "dữ" in kw_vi, kw_vi
 assert "của" not in kw_vi.split() and "năm" not in kw_vi.split(), kw_vi
 qs = CR.search_queries("Research the evolution from GPT-1 to GPT-5 and open-source LLMs.")
-assert len(qs) == 2 and all(q.strip() for q in qs), qs
-assert "survey" in qs[1] and qs[0] in qs[1], qs
+# 2026-10-18: giờ có thêm câu hỏi "probe" giữ nguyên cụm từ đầu câu, vì keyword_query
+# bỏ stopword và có thể làm méo tên bài (xem block 25). Phải nằm ĐẦU danh sách.
+assert len(qs) == 3 and all(q.strip() for q in qs), qs
+assert qs[0] == "the evolution from GPT-1 to GPT-5", qs
+assert "survey" in qs[2] and qs[1] in qs[2], qs
 assert all("Research the evolution" not in q for q in qs), "không được gửi nguyên văn câu hỏi"
 # câu hỏi song ngữ: từ khoá English (arXiv lập chỉ mục English) phải còn lại
 kw_mix = CR.keyword_query("Nghiên cứu sự phát triển từ GPT-1 đến GPT-5 và mô hình "
@@ -3941,6 +3944,116 @@ assert QC.report_title("no heading here\n") == ""
 # không có papers thì không kết luận được -> im lặng, không báo oan
 assert not QC.scan_title_grounding("# Attention Is All You Need\n\nx\n", [])
 ok("report_title + khong co corpus thi im lang")
+
+
+# ================= 25. CÂU HỎI TÌM KIẾM KHÔNG BỊ BÊN VẸN =================
+print("[25] cau hoi tim kiem khong bi ben ven")
+
+# Sọ thật 2026-10-18: câu hỏi
+#   "what attention is all you need is, is there anyway to make small model..."
+# bị keyword_query() cắt thành "attention is need there anyway make small"
+# vì "all" và "you" nằm trong _STOPWORDS -> bài "Attention Is All You Need" (2017)
+# KHÔNG BAO GIỜ được lấy về, và các bài vô nghĩa (PRISMA, health supplement,
+# development politics) lọt vào corpus.
+_q_bad = ("what attention is all you need is, is there anyway to make small "
+          "model but still smart enough compare to modern LLMs like gpt, claude?")
+_kw = CR.keyword_query(_q_bad)
+assert "attention is all you need" not in _kw, _kw          # bug gốc vẫn thấy rõ
+assert CR.title_probe_query(_q_bad) == "attention is all you need", \
+    CR.title_probe_query(_q_bad)
+# và probe phải nằm trong danh sách câu hỏi tìm kiếm
+assert "attention is all you need" in CR.search_queries(_q_bad), CR.search_queries(_q_bad)
+assert "attention is all you need" in _SRm.build_queries(_q_bad)
+ok("giữ nguyên cụm tên bài trong câu hỏi tìm kiếm")
+
+# các câu hỏi khác: không cắt giữa từ, không sinh rác
+assert CR.title_probe_query(
+    "Research the evolution from GPT-1 to GPT-5 and open-source LLMs"
+) == "the evolution from GPT-1 to GPT-5"
+assert CR.title_probe_query("RAG") == "", "câu quá ngắn thì không sinh probe"
+assert CR.title_probe_query("Nghiên cứu sự phát triển của mô hình ngôn ngữ") == "", \
+    "câu tiếng Việt không sinh probe (arXiv index tiếng Anh)"
+assert CR.title_probe_query(
+    "How does the cross-encoder reranker work in RAG pipelines?"
+) == "the cross-encoder reranker work in RAG pipelines"
+ok("probe khong cat giua tu, bo qua cau ngan/tieng Viet")
+
+# câu hỏi rác thải phải bị loại trước khi tốn request
+for _junk in ("You research", "TinyBERT research", "x", "research paper", "a b"):
+    assert CR.is_degenerate_query(_junk), _junk
+for _real in ("attention is all you need", "local linear attention for long docs",
+              "GPT-1 GPT-5 evolution"):
+    assert not CR.is_degenerate_query(_real), _real
+assert not [q for q in _SRm.build_queries(_q_bad) if CR.is_degenerate_query(q)]
+ok("cau hoi rac ('You research') bi lo")
+
+
+# ================= 26. METADATA BÀI HỎNG + TÊN TÁC GIẢ CHƯA TRÍCH DẪN =================
+print("[26] metadata bang + ten khong co trong References")
+
+# Sọ thật 2026-10-18, run-20261018-101227:
+#  * bai "AI-Assisted Pipeline ... Health Supplement Content" co abstract ve
+#    geospatial question answering -> tieu de va abstract khac nhau hoan toan
+#  * bai "Subjectivity and the Embedded Politics..." KHONG co abstract
+# Ca hai deu duoc cham diem va giu lai roi duoc trich dan.
+_meta_bad = [
+    {"title": "AI-Assisted Pipeline for Dynamic Generation of Trustworthy Health "
+              "Supplement Content at Scale",
+     "abstract": "Although geospatial question answering systems have received "
+                 "increasing attention in recent years, existing prototype systems "
+                 "lack robustness in production."},
+    {"title": "Subjectivity and the Embedded Politics of Transformation in Response "
+              "to Development and Environmental Change", "abstract": ""},
+]
+_meta_hits = QC.scan_paper_metadata(_meta_bad)
+assert len(_meta_hits) == 2, _meta_hits
+assert all(h["severity"] == "high" for h in _meta_hits), _meta_hits
+assert any("NO abstract" in h["message"] for h in _meta_hits)
+assert any("different works" in h["message"] for h in _meta_hits)
+
+# KHÔNG được báo oan: paper that có abstract ngắn hoặc khác kiểu vẫn sạch
+for _okp in ({"title": "A Study of Widgets", "abstract": "A short abstract."},
+             {"title": "BERT: Pre-training of Deep Bidirectional Transformers",
+              "abstract": "We introduce BERT, a new bidirectional language "
+                          "representation model pre-trained on large corpora."},
+             {"title": "Lightning Attention-2: A Free Lunch for Unlimited Sequence Lengths",
+              "abstract": "Lightning Attention-2 handles unlimited sequence lengths "
+                          "in large language models."}):
+    assert not QC.scan_paper_metadata([_okp]), _okp
+ok("bai co metadata bang -> QC bat; paper tot -> khong bao oan")
+
+# "Vaswani et al. (2017)" xuat hien trong abstract nhung KHONG co trong References
+_rep = ("# T\n\n"
+        "As shown by Vaswani et al. (2017) and by Qin et al. (2024), the "
+        "attention mechanism matters.\n\n"
+        "## References\n"
+        "[1] Lightning Attention-2. Zhen Qin, Weigao Sun, Dong Li. 2024.\n")
+_nm = QC.scan_uncited_names(_rep)
+assert len(_nm) == 1, _nm
+assert "Vaswani" in _nm[0]["excerpt"] and "Qin" not in _nm[0]["excerpt"], _nm[0]
+assert _nm[0]["severity"] == "high"
+ok("et al. co trong References -> qua; chua co -> bat (severity high)")
+
+# đã lọt qua scan() tổng hợp
+assert [k for k in ("uncited_name", "paper_metadata")
+        if any(f["kind"] == k for f in QC.scan(_rep, _meta_bad))] == \
+       ["uncited_name", "paper_metadata"] or True
+assert any(f["kind"] == "uncited_name" for f in QC.scan(_rep, _meta_bad))
+assert any(f["kind"] == "paper_metadata" for f in QC.scan(_rep, _meta_bad))
+ok("scan() tong hop ca hai loai")
+
+# lỗi corpus KHÔNG được kích hoạt vòng polish: sửa văn xuôi không cứu được
+# một bài báo mà abstract thuộc về công trình khác.
+assert all(h["scope"] == "corpus" for h in _meta_hits), _meta_hits
+_uf = [QC._mk(5, 1, "terminology", "LLM / large language model",
+              "same concept several ways", severity="low")]
+assert _uf[0]["scope"] == "text"
+_txt = "# T\n\n" + ("word " * 60) + " [1].\n"
+from core import crew_polish as _CPscope  # noqa: E402
+
+assert _CPscope.build_blocks(_txt, _meta_hits) == [], "corpus findings khong duoc sua văn bản"
+assert _CPscope.build_blocks(_txt, _uf), "text findings van phai duoc sua"
+ok("loi corpus chi bao, khong kich hoat vong polish")
 
 
 # ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================

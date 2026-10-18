@@ -178,6 +178,7 @@ def build_queries(question: str, roadmap: dict | None = None,
     Empty → fall back to the old `search_queries()` (never returns empty when the
     question has text). `roadmap` keeps the interface stable (used in a later phase)."""
     roadmap = roadmap or {}
+    from . import crew as _C
     out: list[str] = []
     for st in _STRATEGIES:
         try:
@@ -186,11 +187,12 @@ def build_queries(question: str, roadmap: dict | None = None,
             continue
         for q in qs:
             q = (q or "").strip()
-            if q and q not in out:
+            # Drop queries with no search intent ("You research") — they waste a
+            # request and add noise to the candidate pool.
+            if q and q not in out and not _C.is_degenerate_query(q):
                 out.append(q)
             if len(out) >= max(1, int(max_queries)):
                 return out
     if not out:
-        from . import crew as _C
         out = [q for q in _C.search_queries(question) if (q or "").strip()]
     return out[: max(1, int(max_queries))]

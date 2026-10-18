@@ -307,11 +307,19 @@ def _tex_escape_preserve(s: str) -> str:
 
 
 def build_blocks(text: str, findings: list[dict]) -> list[tuple[int, int, str]]:
-    """Merge finding neighbourhoods into (start, end, content) blocks (1-based)."""
+    """Merge finding neighbourhoods into (start, end, content) blocks (1-based).
+
+    Only ``scope == "text"`` findings are considered. A ``scope == "corpus"``
+    finding (a kept paper with a missing or mismatched abstract) points at the
+    bibliography, not at prose — rewriting the paragraph next to it cannot repair
+    a paper record, it only burns requests and risks damaging good text.
+    """
     lines = (text or "").split("\n")
     n = len(lines)
     spans: list[tuple[int, int]] = []
     for f in findings or []:
+        if (f.get("scope") or "text") != "text":
+            continue
         try:
             ln = int(f.get("line") or 1)
         except Exception:
@@ -490,16 +498,19 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
     except Exception as e:  # noqa: BLE001
         warnings.append(f"Citation audit skipped: {e}")
 
-    # 0 findings -> no LLM call at all
+    # 0 findings -> no LLM call at all. Corpus-scope findings (broken paper
+    # records) are reported but never trigger a rewrite: no amount of editing
+    # prose repairs a paper whose abstract belongs to a different work.
+    text_findings = [f for f in findings if (f.get("scope") or "text") == "text"]
     rounds = 0
-    if findings:
-        prev_sig, prev_weight = None, QC.severity_weight(findings)
+    if text_findings:
+        prev_sig, prev_weight = None, QC.severity_weight(text_findings)
         while rounds < max_rounds:
             if stop is not None and stop():
                 break
             rounds += 1
             prev_report = report
-            new_text = polish(crew, report, findings, lang=lang)
+            new_text = polish(crew, report, text_findings, lang=lang)
             if new_text is None:
                 crew._log("cham-sua", "Polish reply malformed — keeping previous version", ok=False)
                 break
