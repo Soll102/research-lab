@@ -107,12 +107,13 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
     #   * Community tests: coding "fails broadly" (browser OS/calculator/terminal/
     #     3D demo), infinite output loops under strict formatting, API unstable
     #     ("thinks, then returns nothing"); basic logic (24-point, lock) passes.
-    #   => Keep it as the long-output / stability fallback, never slot 1: no
-    #      independent measurement, and the strongest free models now score 22-26.
+    #   => No independent score, so it does not lead any role. User decision
+    #      2026-10-18: it still ranks ABOVE nemotron-3-ultra (slot 2 in every
+    #      chain ultra appears in) — 460k output + 7/7 stability in this app.
     ModelInfo("dots-studio/dots-3-note-preview:free", "Dots3-Note Preview", 512_000, 460_800,
               vision=True, note="no AA score (verified 2026-10-18); 7/7 stable in real "
-                                "runs and the largest output (460k) — stability/long-output "
-                                "fallback, not slot 1"),
+                                "runs and the largest output (460k) — slot 2, above "
+                                "nemotron-3-ultra by user decision"),
     ModelInfo("xingchen-agi/xing4.0-29b-a4b:free", "Xing 4.0 29B-A4B", 262_144, 235_929,
               note="not scored by AA; 235k output fits long-writing fallback"),
     ModelInfo("poolside/laguna-s-2.1:free", "Laguna S 2.1 (Poolside)", 262_144, 32_768,
@@ -130,9 +131,10 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
 # Priority order per role — REDESIGNED 2026-10-18 around the benchmark score.
 #
 # Rule: slot 1 = the highest Artificial Analysis intelligence index among the
-# :free models, slot 2 = the next measured model, slot 3 = an app-proven model
-# that AA does not score (kept for stability and long output). Measured that day
-# through the app's own AA feed (Benchmarks page → Artificial Analysis tab):
+# :free models, slot 2 = dots-3-note (user decision 2026-10-18: it outranks
+# nemotron-3-ultra everywhere — 460k output + 7/7 stability beat ultra's 22.9
+# in this app's real runs), then the remaining measured models. Measured that
+# day through the app's own AA feed (Benchmarks page → Artificial Analysis tab):
 #
 #   26.5  nvidia/nemotron-3.5-super-vl     1M ctx / 131k out, vision
 #   25.7  thinkingmachines/inkling-small   EXCLUDED — 403 on ordinary calls
@@ -148,8 +150,9 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
 # AA has no row for it (704 rows, 0 matches), OpenRouter's benchmark feed has
 # none either, its IMO 42/42 came from an internal branch + custom harness (not
 # this checkpoint), and community tests report broken coding and infinite output
-# loops. With three free models now scoring 22-26, a model with no independent
-# score does not lead any role — it stays as the long-output (460k) fallback.
+# loops. It therefore does not lead any role. The user then decided it must still
+# rank ABOVE nemotron-3-ultra (slot 2 everywhere ultra appears): 460k output and
+# 7/7 stability in this app outweigh ultra's 22.9 benchmark score.
 #
 # Every role still needs ≥2 choices: free models 429 under load, and the whole
 # pool shares one 1,000-request/day quota, so a fallback chain is the safety net.
@@ -163,10 +166,11 @@ ROLE_MODELS: dict[str, list[str]] = {
     # off-topic papers and the report follows (seen: 14 candidates → kept 2, one
     # about healthcare). Highest-scored model, never lfm.
     "extract": ["nvidia/nemotron-3.5-super-vl:free",
-                "nvidia/nemotron-3-ultra-550b-a55b:free",
-                "dots-studio/dots-3-note-preview:free"],
+                "dots-studio/dots-3-note-preview:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # method synthesis: read many abstracts + write long
     "synthesize": ["nvidia/nemotron-3.5-super-vl:free",
+                   "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free",
                    "xingchen-agi/xing4.0-29b-a4b:free"],
     # planning + critic: structured JSON / markdown.
@@ -175,14 +179,14 @@ ROLE_MODELS: dict[str, list[str]] = {
     # no parameter → 33s, reasoning 12,665 chars → empty (broken). Always send
     # an explicit effort (see _reasoning_field + FALLBACK_EFFORT in services.py).
     "planner": ["nvidia/nemotron-3.5-super-vl:free",
-                "nvidia/nemotron-3-ultra-550b-a55b:free",
-                "dots-studio/dots-3-note-preview:free"],
+                "dots-studio/dots-3-note-preview:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "critic": ["nvidia/nemotron-3.5-super-vl:free",
-               "nvidia/nemotron-3-ultra-550b-a55b:free",
-               "dots-studio/dots-3-note-preview:free"],
+               "dots-studio/dots-3-note-preview:free",
+               "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "analyst": ["nvidia/nemotron-3.5-super-vl:free",
-                "nvidia/nemotron-3-ultra-550b-a55b:free",
-                "dots-studio/dots-3-note-preview:free"],
+                "dots-studio/dots-3-note-preview:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # code: AA's headline index is general, not a coding score — the code-tuned
     # model stays first, the strongest generalist is the fallback, then laguna.
     "coder": ["cohere/north-mini-code:free",
@@ -193,15 +197,15 @@ ROLE_MODELS: dict[str, list[str]] = {
                "nvidia/nemotron-3.5-super-vl:free",
                "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
-    # reporting: super-vl writes 131k, ultra 65k, dots 460k as the long tail
+    # reporting: super-vl writes 131k, dots 460k, ultra 65k as the tail
     "reporter": ["nvidia/nemotron-3.5-super-vl:free",
-                 "nvidia/nemotron-3-ultra-550b-a55b:free",
-                 "dots-studio/dots-3-note-preview:free"],
+                 "dots-studio/dots-3-note-preview:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # ---- DAG diagram (crew_graph.py) ----
     # manager: roadmap JSON + large context → strongest model, 1M ctx
     "manager": ["nvidia/nemotron-3.5-super-vl:free",
-                "nvidia/nemotron-3-ultra-550b-a55b:free",
-                "dots-studio/dots-3-note-preview:free"],
+                "dots-studio/dots-3-note-preview:free",
+                "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # data: synthesize from tools, short output — same reason as search:
     # super-vl measured faster AND stronger than lightning on 2026-10-18
     "data": ["nvidia/nemotron-3.5-super-vl:free",
@@ -209,45 +213,53 @@ ROLE_MODELS: dict[str, list[str]] = {
              "liquid/lfm-2.5-2.6b:free"],
     # evidence: anti-hallucination gate — faithful reading, sentence↔quote JSON
     "evidence": ["nvidia/nemotron-3.5-super-vl:free",
-                 "nvidia/nemotron-3-ultra-550b-a55b:free",
-                 "dots-studio/dots-3-note-preview:free"],
+                 "dots-studio/dots-3-note-preview:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # idea: long text, finds patterns and gaps
     "idea": ["nvidia/nemotron-3.5-super-vl:free",
+             "dots-studio/dots-3-note-preview:free",
              "nvidia/nemotron-3-ultra-550b-a55b:free",
              "xingchen-agi/xing4.0-29b-a4b:free"],
     # writer/reviewer: 1M context reads the whole report + figures without truncating
     "writer": ["nvidia/nemotron-3.5-super-vl:free",
+               "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free",
                "xingchen-agi/xing4.0-29b-a4b:free"],
     "reviewer": ["nvidia/nemotron-3.5-super-vl:free",
-                 "nvidia/nemotron-3-ultra-550b-a55b:free",
-                 "dots-studio/dots-3-note-preview:free"],
+                 "dots-studio/dots-3-note-preview:free",
+                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # synthesizer: reads many abstracts + contracts + evidence; 1M ctx helps
     "synthesizer": ["nvidia/nemotron-3.5-super-vl:free",
+                    "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free",
                     "xingchen-agi/xing4.0-29b-a4b:free"],
     # ---- Tiered model selection (Idea 6) ----
     "taxonomy": ["nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free"],
     "deep_reader": ["nvidia/nemotron-3.5-super-vl:free",
+                    "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "verifier": ["nvidia/nemotron-3.5-super-vl:free",
+                 "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "reflection": ["nvidia/nemotron-3.5-super-vl:free",
+                   "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # inventory is pure code (0 requests) so it is NOT in ROLE_MODELS —
     # tests require every role to have ≥2 models; [] would fail the collection.
     "judge": ["nvidia/nemotron-3.5-super-vl:free",
+              "dots-studio/dots-3-note-preview:free",
               "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # analyzer (M3): batch metadata extraction + claims cross-checking — JSON
     "analyzer": ["nvidia/nemotron-3.5-super-vl:free",
+                 "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # QC & polish (2026-10-17): same ranking rule
     "polish": ["nvidia/nemotron-3.5-super-vl:free",
-               "nvidia/nemotron-3-ultra-550b-a55b:free",
-               "dots-studio/dots-3-note-preview:free"],
+               "dots-studio/dots-3-note-preview:free",
+               "nvidia/nemotron-3-ultra-550b-a55b:free"],
     "polish_reviewer": ["nvidia/nemotron-3.5-super-vl:free",
-                        "nvidia/nemotron-3-ultra-550b-a55b:free",
-                        "dots-studio/dots-3-note-preview:free"],
+                        "dots-studio/dots-3-note-preview:free",
+                        "nvidia/nemotron-3-ultra-550b-a55b:free"],
 }
 
 ROLE_LABEL = {

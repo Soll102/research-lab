@@ -113,16 +113,16 @@ All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
 - **Refresh quota** button reads the real number from `GET /api/v1/key` and takes the **larger** value (the key may have been used elsewhere).
 - Breakdown by model / stage / role shown at the top of the page.
 
-**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — ranked by **measurement**, not intuition: 9 `:free` models, every role has ≥2 fallbacks because free models often return `429 temporarily rate-limited upstream`. The ranking rule (2026-10-18): slot 1 = highest AA intelligence index among `:free` models, slot 2 = next measured model, slot 3 = an app-proven model AA does not score.
+**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — ranked by **measurement**, not intuition: 9 `:free` models, every role has ≥2 fallbacks because free models often return `429 temporarily rate-limited upstream`. The ranking rule (2026-10-18): slot 1 = highest AA intelligence index among `:free` models; **slot 2 = dots-3-note in every chain that also offers nemotron-3-ultra** (user decision: 460k output + 7/7 stability beat ultra's 22.9 in this app); the rest follow by score.
 
 | AA score | model | why it is where it is |
 |---|---|---|
 | 26.5 | `nvidia/nemotron-3.5-super-vl:free` | highest free score; 1M ctx / 131k out; slot 1 of every reasoning role |
-| 22.9 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 550B-A55B MoE, 1M ctx; slot 2 |
+| — | `dots-studio/dots-3-note-preview:free` | **no AA score** (704 AA rows, 0 matches; no OpenRouter benchmark row). Vendor's IMO 42/42 came from an internal branch + harness, not this checkpoint; community tests report broken coding and infinite output loops. **Slot 2 by user decision** — above nemotron-3-ultra — for its 460k output and 7/7 stability. |
+| 22.9 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 550B-A55B MoE, 1M ctx; slot 3 |
 | 12.9 | `nvidia/nemotron-3.5-lightning:free` | 1M ctx; live probe 2026-10-18: alive but 25.7s cold (super-vl 1.4s) → fallback, not the fast path |
 | 9.9 | `cohere/north-mini-code:free` | code-specialized, 4/4 real code turns — slot 1 for coder/runner |
 | 8.4 | `liquid/lfm-2.5-2.6b:free` | only 8,192 output tokens — short work only |
-| — | `dots-studio/dots-3-note-preview:free` | **no AA score** (704 AA rows, 0 matches; no OpenRouter benchmark row). Vendor's IMO 42/42 came from an internal branch + harness, not this checkpoint; community tests report broken coding and infinite output loops. Kept as the long-output (460k) and stability (7/7) fallback. |
 | — | `xingchen-agi/xing4.0-29b-a4b:free` | 235k output — long-writing fallback |
 | — | `poolside/laguna-s-2.1`, `laguna-xs-2.1` | code backups |
 

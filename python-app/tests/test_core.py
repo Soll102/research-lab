@@ -1477,6 +1477,14 @@ assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["writer"]
 assert roles["reporter"][0] == "nvidia/nemotron-3.5-super-vl:free"
 assert "dots-studio/dots-3-note-preview:free" in roles["reporter"], \
     "dots vẫn phải là dự phòng output dài"
+# 2026-10-18 (user decision): dots-3-note xếp TRÊN nemotron-3-ultra ở mọi vai
+# trò có ultra — không phải theo điểm AA (dots không có điểm) mà theo output
+# 460k + 7/7 ổn định thực tế.
+_D, _U = "dots-studio/dots-3-note-preview:free", "nvidia/nemotron-3-ultra-550b-a55b:free"
+for _r, _ms in roles.items():
+    if _U in _ms:
+        assert _D in _ms, f"{_r}: có ultra thì phải có dots"
+        assert _ms.index(_D) < _ms.index(_U), f"{_r}: dots phải đứng trên ultra"
 # mọi vai trò vẫn phải có dự phòng
 for _r, _ms in roles.items():
     assert len(_ms) >= 2, _r
