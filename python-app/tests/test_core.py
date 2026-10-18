@@ -3846,6 +3846,52 @@ finally:
 ok("ô tìm kiếm rỗng -> danh sách bài mới nhất")
 
 
+# ================= 23. PDF CANH HAI MÉP (JUSTIFY) =================
+print("[23] PDF canh hai mep")
+
+# Đo thực tế trên Qt 6: CSS "text-align: justify" BỊ IGNORE (lệch 57.5pt),
+# chỉ setAlignment(Qt.AlignJustify) trên block mới căn được (lệch 0.6pt).
+_jm = ("# T\n\n## Abstract\n\n"
+       "Abstract body that must stay centred and never stretched to both "
+       "margins because the rule above and below marks it as its own block.\n\n"
+       "## Intro\n\n"
+       + ("Retrieval augmented generation combines a dense retriever with a "
+          "generative decoder so the model can consult external documents at "
+          "inference time and trace every factual claim back to a retrieved "
+          "passage which keeps the answer grounded in verifiable sources. ") * 2
+       + "\n\n```python\nx = 1\n```\n")
+_jp = str(Path(tempfile.mkdtemp()) / "just.pdf")
+ui_main.report_to_pdf(_jm, _jp)
+import fitz as _fitz3  # noqa: E402
+_jd = _fitz3.open(_jp)
+_jpage = _jd[0]
+_RM = _jpage.rect.width - 15 * 72 / 25.4
+_MID = _jpage.rect.width / 2
+_rows = []
+for _blk in _jpage.get_text("dict")["blocks"]:
+    for _ln in _blk.get("lines", []):
+        _t = "".join(_s["text"] for _s in _ln["spans"]).strip()
+        if _t:
+            _rows.append((_ln["bbox"][0], _ln["bbox"][2], _t))
+
+_flush = [r for l, r, t in _rows if abs(l - 42.5) < 1 and r > _RM - 8]
+assert len(_flush) >= 4, f"thieu dong canh hai mep: {len(_flush)}"
+for _r in _flush[:-1]:
+    assert abs(_r - _RM) < 4, f"dong body chua canh toi mep phai: {_r:.1f} vs {_RM:.1f}"
+ok(f"doan van canh hai mep ({len(_flush)} dong flush, lech toi da <4pt)")
+
+# tiêu đề markdown KHÔNG được giãn (giãn tiêu đề nhìn rất xấu)
+assert any(t == "Intro" and l < 100 for l, r, t in _rows), "thieu tieu de Intro"
+assert not [1 for l, r, t in _rows if t == "Intro" and r > _RM - 8], \
+    "tieu de bi justify"
+# khối abstract vẫn căn giữa
+_abs = [l for l, r, t in _rows if t.startswith("Abstract body")]
+assert _abs, "thieu khoi abstract"
+assert abs((_abs[0] + [r for l, r, t in _rows if t.startswith("Abstract body")][0]) / 2
+           - _MID) < 6, "abstract khong con canh giua"
+ok("tieu de canh trai, abstract van canh giua")
+
+
 # ================= 13. QC & POLISH (Phase A) + LATEX (Phase D) =================
 print("[13] QC & polish + latex export")
 from core import crew_polish as CP  # noqa: E402

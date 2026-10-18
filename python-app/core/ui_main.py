@@ -348,6 +348,54 @@ def _center_abstract_html(body_html: str) -> str:
     return body_html[:m.start()] + f'<div class="abstract">{head}{inner}</div>' + body_html[m.end():]
 
 
+def _apply_justified(doc, markdown_text: str) -> None:
+    """Căn hai mép (justify) cho các đoạn văn của PDF.
+
+    Phải làm bằng `QTextBlockFormat.setAlignment(Qt.AlignJustify)` chứ không
+    dùng CSS `text-align: justify`. Đo thực tế trên Qt 6 + QTextDocument:
+
+        text-align: justify (qua setDefaultStyleSheet)  -> mép phải lệch 57.5pt
+        <p style='text-align:justify'>                   -> mép phải lệch 57.5pt
+        setAlignment(Qt.AlignJustify)                    -> lệch 0.6pt (đúng)
+
+    Tức là Qt bỏ qua justify trong CSS (kể cả HTML attribute) nhưng vẫn thực
+    hiện được khi set trực tiếp trên block. Các khối giữ nguyên canh cũ:
+    - đã căn giữa/phải (tiêu đề h1, khối abstract)
+    - tiêu đề markdown (# / ## / ###) — giãn chữ tiêu đề nhìn rất xấu
+    - khối rỗng
+    """
+    headings = set()
+    in_fence = False
+    for raw in (markdown_text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        if line.startswith("#"):
+            h = line.lstrip("#").strip()
+            if h:
+                headings.add(h)
+    # QTextBlock không có setBlockFormat() trong PySide6 — phải đi qua cursor.
+    try:
+        from PySide6.QtGui import QTextCursor
+    except Exception:
+        return
+    cur = QTextCursor(doc)
+    block = doc.firstBlock()
+    while block.isValid():
+        txt = block.text().strip()
+        al = block.blockFormat().alignment()
+        centered_or_right = bool(al & Qt.AlignHCenter) or bool(al & Qt.AlignRight)
+        if txt and not centered_or_right and txt not in headings:
+            bf = block.blockFormat()
+            bf.setAlignment(Qt.AlignJustify)
+            cur.setPosition(block.position())
+            cur.setBlockFormat(bf)
+        block = block.next()
+
+
 def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> str:
     """Markdown report -> PDF file, right inside the app (nothing else to install).
 
@@ -386,13 +434,31 @@ def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> 
     from PySide6.QtCore import QMarginsF
     from PySide6.QtGui import QPageLayout, QTextDocument
     from PySide6.QtPrintSupport import QPrinter
+    printer = QPrinter(QPrinter.HighResolution)
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(path)
+    printer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter)
+
     body = _md.markdown(markdown_text or "", extensions=["fenced_code", "tables"])
     doc = QTextDocument()
+    # Phải chốt kích thước trang theo VÙNG IN ĐƯỢC của printer. Nếu để
+    # QTextDocument tự lo (-1), nó bố trí chữ trên một trang mặc định nhỏ hơn
+    # (~396pt thay vì 510pt): khối chữ lệch cả hai mép, mà justify chỉ canh
+    # trong khối đó nên PDF vẫn nhìn lệch mép phải.
+    doc.setPageSize(printer.pageRect(QPrinter.Point).size())
+    doc.setDocumentMargin(0)
     doc.setDefaultStyleSheet(
-        f"body{{font-family:{_pdf_serif_css()};font-size:11pt;line-height:1.35}}"
-        "h1{font-size:18pt}h2{font-size:14pt}h3{font-size:12pt}"
-        "pre,code{font-size:9pt}blockquote{color:#555}"
+        f"body{{font-family:{_pdf_serif_css()};font-size:11pt;line-height:1.35;"
+        # Căn hai mép như bài báo: mọi dòng (trừ dòng cuối của đoạn) trải đều
+        # từ mép trái tới mép phải. Không có justify thì PDF lệch mép phải,
+        # trông như bản thảo nháp chứ không phải paper đã xuất bản.
+        "text-align:justify;text-justify:inter-word}"
+        "h1{font-size:18pt;text-align:center}"
+        "h2{font-size:14pt}" "h3{font-size:12pt}"
+        "pre,code{font-size:9pt;text-align:left}"
+        "blockquote{color:#555;text-align:left}"
         "table{border-collapse:collapse}td,th{padding:2px 6px;border:0.5pt solid #999}"
+        "li{text-align:justify}"
         # arXiv-style abstract: indented, centred block set slightly smaller
         # than the body, with the classic rule above and below it.
         ".abstract{text-align:center;margin:14px 8%;padding:8px 0;"
@@ -400,10 +466,7 @@ def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> 
         "font-size:10.5pt;line-height:1.3}"
         ".abstract h2{font-size:12pt;margin:0 0 6px 0}")
     doc.setHtml(f"<html><body>{_center_abstract_html(body)}</body></html>")
-    printer = QPrinter(QPrinter.HighResolution)
-    printer.setOutputFormat(QPrinter.PdfFormat)
-    printer.setOutputFileName(path)
-    printer.setPageMargins(QMarginsF(15, 15, 15, 15), QPageLayout.Millimeter)
+    _apply_justified(doc, markdown_text)
     doc.print_(printer)
     if not Path(path).is_file() or Path(path).stat().st_size == 0:
         raise RuntimeError(f"QPrinter could not write the file: {path}")
