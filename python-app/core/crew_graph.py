@@ -963,7 +963,17 @@ def _coverage_note(crew, rep: str) -> str:
 def node_reviewer(crew, ctx: dict) -> dict:
     """Peer Reviewer: scores like a peer reviewer, producing a machine-readable verdict."""
     crew._check_stop()
-    rep = (crew.report or "")[: 20000]
+    # The reviewer must see the WHOLE draft: with a 20k-char window every
+    # report (30-36k chars) was cut inside "Methodology", so the reviewer never
+    # saw the References section and always demanded "provide the complete
+    # reference list" — a false defect that also skewed citation-coverage
+    # checks. 60k covers a long report; the marker keeps truncation explicit.
+    _REVIEW_CHARS = 60000
+    rep = (crew.report or "")
+    if len(rep) > _REVIEW_CHARS:
+        rep = rep[:_REVIEW_CHARS] + "\n\n[... draft truncated for review ...]"
+    else:
+        rep = rep
     kind = getattr(crew, "task_kind", "research")
     cjk_line = ""
     if getattr(crew, "cjk_found", False):

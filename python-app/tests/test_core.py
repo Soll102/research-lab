@@ -4915,6 +4915,49 @@ assert "citation-hygiene" in _live_r and "paper-writing" not in _live_r
 storage.set_setting("crew_skills", _old_skills_setting)
 ok("skills: setting crew_skills bat/tat, skill mau paper-writing duoc nap")
 
+print("[30] reviewer doc duoc TOAN BO report (cua so 60k)")
+
+class _FakeRevCrew:
+    """Stub du cho node_reviewer: khong goi mang, ghi lai messages."""
+    def __init__(self, report):
+        self.report = report
+        self.task_kind = "research"
+        self.cjk_found = False
+        self.budget_mode = "eco"
+        self.papers = []
+        self.question = "q"
+        self.msgs = None
+
+    def _check_stop(self):
+        pass
+
+    def _log(self, *a, **k):
+        pass
+
+    def _write(self, *a, **k):
+        pass
+
+    def ask(self, role, stage, msgs, want_tokens=0):
+        self.msgs = msgs
+        return ('{"scores":{"novelty":1,"method":1,"clarity":1,"honesty":1},'
+                '"total":4,"verdict":"Accept","must_fix":[],"note":""}')
+
+_body = "x" * 30_000
+_rep40 = "# T\n\n## 1. Introduction\n" + _body + "\n\n## References\n\n[1] Real paper.\n"
+_fc = _FakeRevCrew(_rep40)
+_G.node_reviewer(_fc, {})
+_usr = _fc.msgs[1]["content"]
+assert "## References" in _usr and "[1] Real paper." in _usr, \
+    "reviewer phai thay References (cua so cu 20k cat mat)"
+assert "draft truncated for review" not in _usr
+
+_rep70 = "# T\n\n" + ("y" * 70_000)
+_fc2 = _FakeRevCrew(_rep70)
+_G.node_reviewer(_fc2, {})
+assert "draft truncated for review" in _fc2.msgs[1]["content"], \
+    "qua 60k phai danh dau ro la da cat"
+ok("reviewer nhan toan bo report <=60k (thay References), qua 60k thi danh dau cat")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 
