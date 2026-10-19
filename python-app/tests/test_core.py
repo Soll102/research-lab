@@ -937,7 +937,7 @@ ok("tự phát hiện model free + merge cuối hàng, loại trả phí/blockli
 # 2026-10-18: pool xếp lại theo điểm AA — slot 1 = model free điểm cao nhất.
 assert B.ROLE_MODELS["extract"][0] != "liquid/lfm-2.5-2.6b:free", \
     "bước lọc không nên dùng model yếu nhất"
-assert B.ROLE_MODELS["extract"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert B.ROLE_MODELS["extract"][0] == "minimax/minimax-m3.1-flash:free"
 
 # 9h. ngân sách token: theo kích thước prompt + nhớ từ lượt trước
 assert abs(B.estimate_prompt_tokens([{"content": "x" * 3500}]) - 1016) <= 2
@@ -1466,15 +1466,15 @@ assert r_skip["ran"] is False and "research" in r_skip.get("note", "").lower(), 
 
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
-assert roles["coder"][0] == "cohere/north-mini-code:free"   # model chuyên code
+assert roles["coder"][0] == "minimax/minimax-m3.1-flash:free"   # diem AA thang (42.4 vs 9.9)
 # 2026-10-18: pool xếp lại theo điểm AA — vai trò reasoning dùng model free
 # điểm cao nhất (nemotron-3.5-super-vl 26.5); dots-3-note xuống dự phòng
 # (AA không đo dots; giữ vì 7/7 ổn định + output 460k).
-assert roles["planner"][0] == "nvidia/nemotron-3.5-super-vl:free"
-assert roles["critic"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert roles["planner"][0] == "minimax/minimax-m3.1-flash:free"
+assert roles["critic"][0] == "minimax/minimax-m3.1-flash:free"
 # xing4.0 (235k output) vẫn nằm trong pool cho các vai trò viết dài
 assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["writer"]
-assert roles["reporter"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert roles["reporter"][0] == "minimax/minimax-m3.1-flash:free"
 assert "dots-studio/dots-3-note-preview:free" in roles["reporter"], \
     "dots vẫn phải là dự phòng output dài"
 # 2026-10-18 (user decision): dots-3-note xếp TRÊN nemotron-3-ultra ở mọi vai
@@ -4153,7 +4153,7 @@ assert Path(_d1, "08_report.md").read_text(encoding="utf-8") == "# T\n\nShort co
 for _r in ("polish", "polish_reviewer"):
     assert _r in B.ROLE_MODELS and len(B.ROLE_MODELS[_r]) >= 2, _r
     assert all(m.endswith(":free") for m in B.ROLE_MODELS[_r]), B.ROLE_MODELS[_r]
-    assert B.ROLE_MODELS[_r][0] == "nvidia/nemotron-3.5-super-vl:free", _r
+    assert B.ROLE_MODELS[_r][0] == "minimax/minimax-m3.1-flash:free", _r
 ok("QC & polish: BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten")
 
 

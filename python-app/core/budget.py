@@ -69,7 +69,13 @@ class ModelInfo:
 # - `z-ai/glm-5.2:free`: DIED on 2026-10-07 (no longer in /models, only the paid
 #   version remains) — already replaced with gemma/apodex in every role.
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
-    # ---- ranked by Artificial Analysis intelligence index, measured 2026-10-18 ----
+    # ---- ranked by Artificial Analysis intelligence index ----
+    # 42.4 (2026-10-19) — new #1 by a wide margin: 16 points above the next free
+    # model. 1M ctx / 512k out, supports reasoning_effort (none|low|high).
+    ModelInfo("minimax/minimax-m3.1-flash:free", "MiniMax M3.1 Flash",
+              1_000_000, 524_288,
+              note="AA 42.4 — highest free score (HLE 0.48, SciCode 0.534, LCR 0.80); "
+                   "slot 1 everywhere; reasoning_effort supported"),
     # 26.5 — best measured :free model in the pool. Live specs from
     # GET /api/v1/models (the old 262k/32k figures were stale): 1M ctx / 131k out.
     ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
@@ -136,6 +142,7 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
 # in this app's real runs), then the remaining measured models. Measured that
 # day through the app's own AA feed (Benchmarks page → Artificial Analysis tab):
 #
+#   42.4  minimax/minimax-m3.1-flash      1M ctx / 512k out, reasoning_effort
 #   26.5  nvidia/nemotron-3.5-super-vl     1M ctx / 131k out, vision
 #   25.7  thinkingmachines/inkling-small   EXCLUDED — 403 on ordinary calls
 #   22.9  nvidia/nemotron-3-ultra-550b     1M ctx / 65k out
@@ -159,17 +166,20 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
 ROLE_MODELS: dict[str, list[str]] = {
     # lookup: runs often, short output — the strongest model is also the
     # fastest in the live probe (1.4s vs 25.7s for "lightning")
-    "search": ["nvidia/nemotron-3.5-super-vl:free",
+    "search": ["minimax/minimax-m3.1-flash:free",
+               "nvidia/nemotron-3.5-super-vl:free",
                "nvidia/nemotron-3.5-lightning:free",
                "liquid/lfm-2.5-2.6b:free"],
     # Extraction: the QUALITY GATE of the whole run — a weak model here keeps
     # off-topic papers and the report follows (seen: 14 candidates → kept 2, one
     # about healthcare). Highest-scored model, never lfm.
-    "extract": ["nvidia/nemotron-3.5-super-vl:free",
+    "extract": ["minimax/minimax-m3.1-flash:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # method synthesis: read many abstracts + write long
-    "synthesize": ["nvidia/nemotron-3.5-super-vl:free",
+    "synthesize": ["minimax/minimax-m3.1-flash:free",
+                   "nvidia/nemotron-3.5-super-vl:free",
                    "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free",
                    "xingchen-agi/xing4.0-29b-a4b:free"],
@@ -178,86 +188,109 @@ ROLE_MODELS: dict[str, list[str]] = {
     # decides success or failure — effort=low → 27s, 6,290 chars (success);
     # no parameter → 33s, reasoning 12,665 chars → empty (broken). Always send
     # an explicit effort (see _reasoning_field + FALLBACK_EFFORT in services.py).
-    "planner": ["nvidia/nemotron-3.5-super-vl:free",
+    "planner": ["minimax/minimax-m3.1-flash:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "critic": ["nvidia/nemotron-3.5-super-vl:free",
+    "critic": ["minimax/minimax-m3.1-flash:free",
+               "nvidia/nemotron-3.5-super-vl:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "analyst": ["nvidia/nemotron-3.5-super-vl:free",
+    "analyst": ["minimax/minimax-m3.1-flash:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    # code: AA's headline index is general, not a coding score — the code-tuned
-    # model stays first, the strongest generalist is the fallback, then laguna.
-    "coder": ["cohere/north-mini-code:free",
+    # code: the score rule wins now — M3.1 Flash is 32 points above the code
+    # specialist (42.4 vs 9.9); north-mini-code stays as the code-tuned fallback,
+    # then laguna. The sandbox's repair loop covers code defects.
+    "coder": ["minimax/minimax-m3.1-flash:free",
+              "cohere/north-mini-code:free",
               "nvidia/nemotron-3.5-super-vl:free",
               "poolside/laguna-s-2.1:free",
               "poolside/laguna-xs-2.1:free"],
-    "runner": ["cohere/north-mini-code:free",
+    "runner": ["minimax/minimax-m3.1-flash:free",
+               "cohere/north-mini-code:free",
                "nvidia/nemotron-3.5-super-vl:free",
                "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
     # reporting: super-vl writes 131k, dots 460k, ultra 65k as the tail
-    "reporter": ["nvidia/nemotron-3.5-super-vl:free",
+    "reporter": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # ---- DAG diagram (crew_graph.py) ----
     # manager: roadmap JSON + large context → strongest model, 1M ctx
-    "manager": ["nvidia/nemotron-3.5-super-vl:free",
+    "manager": ["minimax/minimax-m3.1-flash:free",
+                "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # data: synthesize from tools, short output — same reason as search:
     # super-vl measured faster AND stronger than lightning on 2026-10-18
-    "data": ["nvidia/nemotron-3.5-super-vl:free",
+    "data": ["minimax/minimax-m3.1-flash:free",
+             "nvidia/nemotron-3.5-super-vl:free",
              "nvidia/nemotron-3.5-lightning:free",
              "liquid/lfm-2.5-2.6b:free"],
     # evidence: anti-hallucination gate — faithful reading, sentence↔quote JSON
-    "evidence": ["nvidia/nemotron-3.5-super-vl:free",
+    "evidence": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # idea: long text, finds patterns and gaps
-    "idea": ["nvidia/nemotron-3.5-super-vl:free",
+    "idea": ["minimax/minimax-m3.1-flash:free",
+             "nvidia/nemotron-3.5-super-vl:free",
              "dots-studio/dots-3-note-preview:free",
              "nvidia/nemotron-3-ultra-550b-a55b:free",
              "xingchen-agi/xing4.0-29b-a4b:free"],
     # writer/reviewer: 1M context reads the whole report + figures without truncating
-    "writer": ["nvidia/nemotron-3.5-super-vl:free",
+    "writer": ["minimax/minimax-m3.1-flash:free",
+               "nvidia/nemotron-3.5-super-vl:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free",
                "xingchen-agi/xing4.0-29b-a4b:free"],
-    "reviewer": ["nvidia/nemotron-3.5-super-vl:free",
+    "reviewer": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # synthesizer: reads many abstracts + contracts + evidence; 1M ctx helps
-    "synthesizer": ["nvidia/nemotron-3.5-super-vl:free",
+    "synthesizer": ["minimax/minimax-m3.1-flash:free",
+                    "nvidia/nemotron-3.5-super-vl:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free",
                     "xingchen-agi/xing4.0-29b-a4b:free"],
     # ---- Tiered model selection (Idea 6) ----
-    "taxonomy": ["nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free"],
-    "deep_reader": ["nvidia/nemotron-3.5-super-vl:free",
+    "taxonomy": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
+                 "cohere/north-mini-code:free"],
+    "deep_reader": ["minimax/minimax-m3.1-flash:free",
+                    "nvidia/nemotron-3.5-super-vl:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "verifier": ["nvidia/nemotron-3.5-super-vl:free",
+    "verifier": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "reflection": ["nvidia/nemotron-3.5-super-vl:free",
+    "reflection": ["minimax/minimax-m3.1-flash:free",
+                   "nvidia/nemotron-3.5-super-vl:free",
                    "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # inventory is pure code (0 requests) so it is NOT in ROLE_MODELS —
     # tests require every role to have ≥2 models; [] would fail the collection.
-    "judge": ["nvidia/nemotron-3.5-super-vl:free",
+    "judge": ["minimax/minimax-m3.1-flash:free",
+              "nvidia/nemotron-3.5-super-vl:free",
               "dots-studio/dots-3-note-preview:free",
               "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # analyzer (M3): batch metadata extraction + claims cross-checking — JSON
-    "analyzer": ["nvidia/nemotron-3.5-super-vl:free",
+    "analyzer": ["minimax/minimax-m3.1-flash:free",
+                 "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # QC & polish (2026-10-17): same ranking rule
-    "polish": ["nvidia/nemotron-3.5-super-vl:free",
+    "polish": ["minimax/minimax-m3.1-flash:free",
+               "nvidia/nemotron-3.5-super-vl:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "polish_reviewer": ["nvidia/nemotron-3.5-super-vl:free",
+    "polish_reviewer": ["minimax/minimax-m3.1-flash:free",
+                        "nvidia/nemotron-3.5-super-vl:free",
                         "dots-studio/dots-3-note-preview:free",
                         "nvidia/nemotron-3-ultra-550b-a55b:free"],
 }

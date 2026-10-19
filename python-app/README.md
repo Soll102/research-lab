@@ -89,7 +89,7 @@ All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
 
 **8 sources + 2-round rerank** (`core/crew_tools.py`, `Crew.stage1_papers`): arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (each source isolated; Vietnamese-unfriendly sources use latin keyword variants). Round A (0 requests): cheap code scoring (title keyword match ×3 + recency + venue + log citations), keeps user seeds, caps at `max_papers × 2`. Round B (LLM judge, batches of 12/request): 0–5 score + reason, merged with `scored_keep` + per-source cap (no source may exceed half).
 
-**Free model pool** (`core/budget.py`): 9 models at 0/0 price, **ranked by the Artificial Analysis intelligence index (measured 2026-10-18 through the app's own AA feed)**. Slot 1 of every reasoning role is `nvidia/nemotron-3.5-super-vl:free` (AA 26.5, 1M ctx / 131k out, vision), slot 2 `nvidia/nemotron-3-ultra-550b-a55b:free` (22.9), and `nvidia/nemotron-3.5-lightning:free` (12.9) is the short-work fallback. Code roles keep the code-specialized `cohere/north-mini-code:free` first. The app can still scan `GET /api/v1/models` from Settings (only `:free` ids at price 0); dead models removed after live checks: `z-ai/glm-5.2:free` (10/2026), `inclusionai/ling-3.0-flash-sante:free`, `apodex/apodex-1.1-mini:free` (404), `google/gemma-4-*` (repeated 429).
+**Free model pool** (`core/budget.py`): 10 models at 0/0 price, **ranked by the Artificial Analysis intelligence index**. Slot 1 everywhere is `minimax/minimax-m3.1-flash:free` (AA **42.4**, released 2026-10-19, 1M ctx / 512k out, supports `reasoning_effort`) — 16 points above the next free model. Then `nvidia/nemotron-3.5-super-vl:free` (26.5, 1M ctx / 131k out, vision), `dots-3-note` (unscored, 460k output), `nvidia/nemotron-3-ultra-550b-a55b:free` (22.9). `cohere/north-mini-code:free` (9.9) stays as the code-tuned fallback behind MiniMax. The app can still scan `GET /api/v1/models` from Settings (only `:free` ids at price 0); dead models removed after live checks: `z-ai/glm-5.2:free` (10/2026), `inclusionai/ling-3.0-flash-sante:free`, `apodex/apodex-1.1-mini:free` (404), `google/gemma-4-*` (repeated 429).
 
 **Show AI thinking** (checkbox on Labs, default OFF): turn on BEFORE running to see a detail card per step (which model, what it thought, what it returned — 3000 chars, full text in artifacts). Turning it on mid-run only shows later steps, and it costs extra tokens per request.
 
@@ -117,7 +117,8 @@ All results live in `%LOCALAPPDATA%\AILabs\crew\run-YYYYmmdd-HHMMSS\`
 
 | AA score | model | why it is where it is |
 |---|---|---|
-| 26.5 | `nvidia/nemotron-3.5-super-vl:free` | highest free score; 1M ctx / 131k out; slot 1 of every reasoning role |
+| **42.4** | `minimax/minimax-m3.1-flash:free` | **highest free score** (2026-10-19); 1M ctx / 512k out; reasons even at effort=none; slot 1 everywhere |
+| 26.5 | `nvidia/nemotron-3.5-super-vl:free` | 1M ctx / 131k out; slot 2 of every chain |
 | — | `dots-studio/dots-3-note-preview:free` | **no AA score** (704 AA rows, 0 matches; no OpenRouter benchmark row). Vendor's IMO 42/42 came from an internal branch + harness, not this checkpoint; community tests report broken coding and infinite output loops. **Slot 2 by user decision** — above nemotron-3-ultra — for its 460k output and 7/7 stability. |
 | 22.9 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 550B-A55B MoE, 1M ctx; slot 3 |
 | 12.9 | `nvidia/nemotron-3.5-lightning:free` | 1M ctx; live probe 2026-10-18: alive but 25.7s cold (super-vl 1.4s) → fallback, not the fast path |
