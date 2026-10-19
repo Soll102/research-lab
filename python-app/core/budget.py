@@ -684,8 +684,15 @@ def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[d
             if out:
                 break
             room = max(1000, limit - total)
-            content = (content[:room]
-                       + "\n\n[... the tail was cut to fit the model's context ...]")
+            # Keep BOTH ends: the old head-only cut removed the tail, and the
+            # tail is exactly where the retrieved paper list sits — the model
+            # then cited papers it could not see (fabrication by truncation).
+            head = int(room * 0.6)
+            tail = max(0, room - head - 80)
+            content = (content[:head]
+                       + "\n\n[... middle cut to fit the model's context; the "
+                         "paper list at the end is intact ...]\n\n"
+                       + content[-tail:]) if tail else content[:head]
         total += cost
         out.append({**m, "content": content})
     out.reverse()

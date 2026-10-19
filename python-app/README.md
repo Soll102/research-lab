@@ -183,6 +183,18 @@ Whatever the tier, code first passes an **AST scan** (`sandbox.scan_code`): bloc
 
 **Known limits, stated plainly:** the WSL tier cannot block *reading* world-readable host files (e.g. `/mnt/c/...`) — netns only cuts the network. The AST scan blocking absolute paths/`..` is the compensating layer for exactly that hole; enough for normal experiment code, not for real malware.
 
+## Deep reports (2026-10-19)
+
+A single writer call caps out around 5k words and truncates mid-section (every experiment run showed a cut "Methodology"). Tick **Deep report (~9k words)** on the Labs page and the writer switches to a three-stage flow (`core/crew_deep.py`):
+
+1. **Outline** (1 request) — title, thesis, per-section goal, word budget, and which papers `[n]` each section must cite. If the model returns junk, a static frame with the same budgets is used.
+2. **One call per section** (8 requests) — each section gets its own prompt: its goal, the paper list, excerpts of its cited papers, the plan and the evidence. Target 900–2,200 words per section, `want_tokens` scaled to the target. Truncation is now local to one section instead of silently cutting the report.
+3. **Assembly** (0 requests) — sections joined in order; `5. Results` and `References` are written by code (metrics only if the experiment actually ran; references from the retrieved list). `harden_report` still runs, so no fabricated numbers survive.
+
+Context safety: `fit_context` used to cut the **tail** of an oversized prompt — which is where the paper list sits, so the model could cite papers it could not see. It now keeps head **and** tail with an explicit "middle cut" marker. The reviewer window is 120k chars (a 9k-word report is ~60–70k) so References are visible during review.
+
+Cost: ~11 extra requests, ~2× tokens. It needs a model with a large output limit — MiniMax M3.1 Flash has 512k; `lfm-2.5` (8k) cannot do it.
+
 ## Skills (`python-app/skills/`)
 
 The writer and reviewer prompts load reusable guidance from `python-app/skills/` — the same `SKILL.md` folder layout as the public GitHub "agent skills" repos, so a folder can be copied in as-is (no conversion step):

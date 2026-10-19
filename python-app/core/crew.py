@@ -1115,7 +1115,8 @@ class Crew:
                  power_cap: int = 32768, power_step_timeout: int = 900,
                  chat_context: str = "", seed_papers: list | None = None,
                  task_kind: str = "research", want_reasoning: bool = False,
-                 deep: bool = False, budget_mode: str = "balanced",
+                 deep: bool = False, deep_report: bool = False,
+                 budget_mode: str = "balanced",
                  run_experiments: bool = True, max_requests: int = 0,
                  gate=None):
         self.question = (question or "").strip()
@@ -1132,6 +1133,8 @@ class Crew:
         # Deep mode: pool ~150 (18 per source) + mercury triage before the judge round.
         # Costs ~4-6 extra requests/run — only enable when deep digging is needed.
         self.deep = bool(deep)
+        # Deep report: outline -> one call per section (~9k words, ~11 requests).
+        self.deep_report = bool(deep_report)
         # Foreign-character flag: if harden finds CJK, the reviewer must have it rewritten.
         self.cjk_found = False
         self.allow_run = allow_run
@@ -2009,7 +2012,13 @@ class Crew:
                     f"{(self.reviewer_feedback or '')[:2000]}\n\n"
                     if (self.reviewer_feedback or "").strip() else "")
                  + f"[RETRIEVED PAPER LIST — cite only within this list]\n{reflist}")
-        out = self.ask(role, "bao-cao", [
+        if getattr(self, "deep_report", False):
+            # One 8k-token call truncates mid-section; the deep writer gives each
+            # section its own budget and a small prompt (see core/crew_deep.py).
+            from . import crew_deep as DEEP
+            out = DEEP.write(self)
+        else:
+            out = self.ask(role, "bao-cao", [
             {"role": "system", "content": sys
              # Abstract shape: one prose paragraph, never a bullet checklist.
              # (harden_report rewrites it when no metrics exist; both paths

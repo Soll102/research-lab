@@ -4915,7 +4915,7 @@ assert "citation-hygiene" in _live_r and "paper-writing" not in _live_r
 storage.set_setting("crew_skills", _old_skills_setting)
 ok("skills: setting crew_skills bat/tat, skill mau paper-writing duoc nap")
 
-print("[30] reviewer doc duoc TOAN BO report (cua so 60k)")
+print("[30] reviewer doc duoc TOAN BO report (cua so 120k)")
 
 class _FakeRevCrew:
     """Stub du cho node_reviewer: khong goi mang, ghi lai messages."""
@@ -4951,12 +4951,85 @@ assert "## References" in _usr and "[1] Real paper." in _usr, \
     "reviewer phai thay References (cua so cu 20k cat mat)"
 assert "draft truncated for review" not in _usr
 
-_rep70 = "# T\n\n" + ("y" * 70_000)
-_fc2 = _FakeRevCrew(_rep70)
+_rep130 = "# T\n\n" + ("y" * 130_000)
+_fc2 = _FakeRevCrew(_rep130)
 _G.node_reviewer(_fc2, {})
 assert "draft truncated for review" in _fc2.msgs[1]["content"], \
-    "qua 60k phai danh dau ro la da cat"
-ok("reviewer nhan toan bo report <=60k (thay References), qua 60k thi danh dau cat")
+    "qua 120k phai danh dau ro la da cat"
+ok("reviewer nhan toan bo report <=120k (thay References), qua 120k thi danh dau cat")
+
+print("[31] deep report writer + fit_context giu duoi")
+
+import re as _re3  # noqa: E402
+from core import crew_deep as DEEP  # noqa: E402
+
+class _FakeDeepCrew:
+    def __init__(self):
+        self.question = "Can small models beat Claude on a laptop?"
+        self.papers = [{"title": f"Paper {i}", "authors": ["A"], "published": "2026-01-01",
+                        "url": f"https://x/{i}", "abstract": "attention agent laptop"} for i in range(1, 5)]
+        self.literature = "lit " * 2000
+        self.proposal = "plan " * 500
+        self.evidence = "ev " * 200
+        self.review = "critic " * 200
+        self.results = {"ran": False, "metrics": {}}
+        self.output_lang = "English"
+        self.files = {}
+        self.calls = 0
+        self.asks = []
+
+    def _check_stop(self):
+        pass
+
+    def _log(self, *a, **k):
+        pass
+
+    def _write(self, name, text):
+        self.files[name] = text
+
+    def ask(self, role, stage, msgs, want_tokens=0):
+        self.calls += 1
+        self.asks.append((role, want_tokens, msgs[0]["content"][:80]))
+        if self.calls == 1:
+            return json.dumps({
+                "title": "T", "thesis": "small models + scaffolding can compete",
+                "sections": [{"title": t, "goal": "g", "words": w, "cites": [1, 2, 3, 4]}
+                             for t, w in DEEP.DEEP_SECTIONS]})
+        m = _re3.search(r"Target (\d+) words", msgs[0]["content"])
+        n = int(m.group(1)) if m else 300
+        title = _re3.search(r"## ([^']+)'", msgs[0]["content"])
+        return f"## {title.group(1) if title else 'Section'}\n\n" + ("word " * n)
+
+_dc = _FakeDeepCrew()
+_rep = DEEP.write(_dc)
+_words = len(_re3.findall(r"\w+", _rep))
+assert _words >= 8000, f"deep report chi {_words} tu"
+for _t, _w in DEEP.DEEP_SECTIONS:
+    assert f"## {_t}" in _rep, f"thieu muc {_t}"
+assert "[1] Paper 1." in _rep, "References phai lay tu danh sach that"
+assert "08a_outline.md" in _dc.files and "08b_02_section.md" in _dc.files, list(_dc.files)
+assert _dc.calls == 9, _dc.calls   # 1 outline + 8 muc viet (Results/References = code)
+ok(f"deep writer: outline + 8 muc -> {_words:,} tu, {_dc.calls} request, references that")
+
+# outline hong -> van du 10 muc voi ngan sach mac dinh
+class _BrokenDeep(_FakeDeepCrew):
+    def ask(self, role, stage, msgs, want_tokens=0):
+        self.calls += 1
+        raise RuntimeError("model down")
+
+_bd = _BrokenDeep()
+_ol = DEEP._normalize(None, _bd)
+assert len(_ol["sections"]) == len(DEEP.DEEP_SECTIONS)
+assert sum(s["words"] for s in _ol["sections"]) == sum(w for _, w in DEEP.DEEP_SECTIONS)
+ok("deep writer: outline loi -> fallback khung tinh, khong vo run")
+
+# fit_context: cua so nho phai giu CA DAU va DUOI (danh sach paper o cuoi)
+_big = [{"role": "user", "content": "HEAD " + ("x" * 400_000) + " PAPERLIST_TAIL"}]
+_fit = B.fit_context(_big, "liquid/lfm-2.5-2.6b:free")
+_c = _fit[0]["content"]
+assert "HEAD" in _c and "PAPERLIST_TAIL" in _c, "cat context lam mat danh sach paper"
+assert "middle cut" in _c
+ok("fit_context: giu dau + duoi (paper list con nguyen) khi phai cat")
 
 print(f"\n=== {len(PASS)} tests PASS ===")
 

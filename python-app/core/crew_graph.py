@@ -967,8 +967,9 @@ def node_reviewer(crew, ctx: dict) -> dict:
     # report (30-36k chars) was cut inside "Methodology", so the reviewer never
     # saw the References section and always demanded "provide the complete
     # reference list" — a false defect that also skewed citation-coverage
-    # checks. 60k covers a long report; the marker keeps truncation explicit.
-    _REVIEW_CHARS = 60000
+    # checks. 120k covers a deep report (~9k words); the marker keeps
+    # truncation explicit for anything longer.
+    _REVIEW_CHARS = 120000
     rep = (crew.report or "")
     if len(rep) > _REVIEW_CHARS:
         rep = rep[:_REVIEW_CHARS] + "\n\n[... draft truncated for review ...]"

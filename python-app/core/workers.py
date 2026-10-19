@@ -83,7 +83,8 @@ class CrewWorker(QThread):
                  power_step_timeout: int = 900,
                  chat_context: str = "", seed_papers: list | None = None,
                  task_kind: str = "research", want_reasoning: bool = False,
-                 deep: bool = False, budget_mode: str = "balanced",
+                 deep: bool = False, deep_report: bool = False,
+                 budget_mode: str = "balanced",
                  run_experiments: bool = True, gates_enabled: bool = False):
         super().__init__()
         self._gate_event = threading.Event()
@@ -98,6 +99,7 @@ class CrewWorker(QThread):
                         task_kind=task_kind or "research",
                         want_reasoning=bool(want_reasoning),
                         deep=bool(deep),
+                        deep_report=bool(deep_report),
                         run_experiments=bool(run_experiments),
                         gate=self._gate_cb if gates_enabled else None,
                         budget_mode=budget_mode

@@ -1828,6 +1828,16 @@ class MainWindow(QMainWindow):
             lambda on: storage.set_setting("crew_deep", bool(on)))
         opts2.addWidget(self.chk_deep)
 
+        self.chk_deep_report = QCheckBox("Deep report (~9k words)")
+        self.chk_deep_report.setToolTip(
+            "OFF (default): one writer call, ~3-8k words. ON: outline + one call per "
+            "section (about 11 extra requests), ~9k words with per-paper subsections. "
+            "Needs a model with a large output limit — MiniMax M3.1 Flash has 512k.")
+        self.chk_deep_report.setChecked(
+            bool(storage.get_setting("crew_deep_report", False)))
+        self.chk_deep_report.toggled.connect(
+            lambda on: storage.set_setting("crew_deep_report", bool(on)))
+
         self.chk_reason = QCheckBox("Show AI thinking")
         self.chk_reason.setToolTip(
             "OFF (default): each step shows only its title + model + tokens. ON: also show "
@@ -1869,6 +1879,12 @@ class MainWindow(QMainWindow):
         opts2.addWidget(self.spin_pow_time)
         opts2.addStretch(1)
         sv.addLayout(opts2)
+
+        opts3 = QHBoxLayout()
+        opts3.setSpacing(10)
+        opts3.addWidget(self.chk_deep_report)
+        opts3.addStretch(1)
+        sv.addLayout(opts3)
 
         def _toggle_pow(on: bool):
             self.spin_pow_cap.setEnabled(on)
@@ -2165,7 +2181,8 @@ class MainWindow(QMainWindow):
                        power=power, power_cap=power_cap, power_step_timeout=power_step,
                        chat_context=chat_ctx, seed_papers=seeds,
                        task_kind=task_kind, want_reasoning=want_reasoning,
-                       deep=deep, budget_mode=budget_mode,
+                       deep=deep, deep_report=self.chk_deep_report.isChecked(),
+                       budget_mode=budget_mode,
                        run_experiments=run_exp,
                        gates_enabled=self.chk_gate.isChecked())
         if chat_ctx or seeds:
