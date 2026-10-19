@@ -1,0 +1,7 @@
+Abstract was replaced (removing unsourced metrics).
+Removed the “Results” section because there are no metrics yet (fabricated metrics).
+Replaced the “Discussion” section (discussing nonexistent metrics).
+Replaced the “Conclusion” section (keeping the next-steps part).
+The “References” section was replaced with the papers actually retrieved.
+Thin evidence base: only 2/4 strongly relevant papers (need ≥3). Any claim beyond the scope of the papers listed under References is not considered grounded.
+Citation verification: 39 claims not supported by the paper — read evidence_verify.md before citing.

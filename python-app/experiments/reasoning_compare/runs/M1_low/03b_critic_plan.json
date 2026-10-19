@@ -1,0 +1,20 @@
+{
+  "scores": {
+    "specific": 2,
+    "falsifiable": 3,
+    "cost": 3,
+    "novel": 2
+  },
+  "total": 10,
+  "verdict": "REVISE",
+  "must_fix": [
+    "The plan is visibly truncated and does not specify the complete pipeline, classifier/retriever choices, corpus construction, tool interfaces, confidence-calibration procedure, validation rules, or experiment steps, so it cannot be executed as written.",
+    "The proposed datasets mostly evaluate classification and tabular prediction rather than contextual question understanding, instruction following, tool use, ambiguity handling, or agentic task completion. Define an agentic benchmark and explain how each sklearn dataset tests a distinct component without overgeneralizing the results.",
+    "The claim that compact agents can compete with Claude- or GPT-class systems is not tested because no matched frontier-model baseline is included and external model access is infeasible offline. Restrict conclusions to comparisons with the implemented local baselines, or explicitly frame frontier comparison as a literature synthesis rather than an experiment.",
+    "Define the safety-weighted error score, task-accuracy versus F1 selection rule, clarification/abstention precision, confidence intervals, random seeds, and train/validation/test boundaries precisely enough for independent reproduction.",
+    "Avoid leakage and unfair evaluation: manually authored examples may overlap conceptually with retrieved corpus content, and retrieval-only versus full-agent systems must receive identical information and be evaluated on identical held-out cases.",
+    "Clarify how the local source ledger for technology-news and GitHub-trending evidence is created and used. Without a reproducible retrieval protocol, this component is an unsupported qualitative element and risks conflating reported claims with experimental evidence.",
+    "The novelty argument must be grounded in at least three relevant reviewed papers and distinguish the proposed guarded-agent evaluation from the already reported retrieval, tool-selection, attention, and robustness techniques in those sources."
+  ],
+  "note": "The plan is CPU-feasible and uses only permitted libraries, but it is incomplete and its central cross-model claim is not experimentally addressed. Revising it into a reproducible component-level agent benchmark would improve rigor and reduce wasted effort."
+}

@@ -1,0 +1,107 @@
+[
+  {
+    "id": "arxiv-2604.21816v1",
+    "source": "arXiv",
+    "arxiv_id": "2604.21816v1",
+    "title": "Tool Attention Is All You Need: Dynamic Tool Gating and Lazy Schema Loading for Eliminating the MCP/Tools Tax in Scalable Agentic Workflows",
+    "authors": [
+      "Anuj Sadani",
+      "Deepak Kumar"
+    ],
+    "abstract": "The Model Context Protocol (MCP) has become a common interface for connecting large language model (LLM) agents to external tools, but its reliance on stateless, eager schema injection imposes a hidden per-turn overhead the MCP Tax or Tools Tax that practitioner reports place between roughly 10k and 60k tokens in typical multi-server deployments. This payload inflates the key-value cache, is associated with reasoning degradation as context utilization approaches published fracture points around 70%, and turns token budgets into a recurring operational cost. We introduce Tool Attention, a middleware-layer mechanism that generalizes the \"Attention Is All You Need\" paradigm from self-attention over tokens to gated attention over tools. Tool Attention combines (i) an Intent Schema Overlap (ISO) score from sentence embeddings, (ii) a state-aware gating function enforcing preconditions and access scopes, and (iii) a two-phase lazy schema loader that keeps a compact summary pool in context and promotes full JSON schemas only for top-k gated tools. We evaluate on a simulated 120-tool, six-server benchmark whose per-server token counts are calibrated to public audits of real MCP deployments. In this simulation, Tool Attention directly reduces measured per-turn tool tokens by 95.0% (47.3k -> 2.4k) and raises effective context utilization (a token-ratio quantity) from 24% to 91%. End-to-end figures for task success, latency, cost, and reasoning quality are reported as projections derived from the measured token counts combined with published deployment telemetry; they are not measured on live LLM agents, and we mark projected values explicitly throughout. Taken together, the results support a simple thesis: protocol-level efficiency, not raw context length, is a binding constraint on scalable gentic systems. The code for this work is accessible at https://github.com/asadani/tool-attention",
+    "published": "2026-04-23T16:10:00Z",
+    "updated": "2026-04-23T16:10:00Z",
+    "url": "http://arxiv.org/abs/2604.21816v1",
+    "pdf_url": "https://arxiv.org/pdf/2604.21816v1",
+    "categories": [
+      "cs.AI"
+    ],
+    "citations": 0,
+    "venue": "cs.AI",
+    "pre_score": 35.0,
+    "why": "Dynamic tool gating and lazy schema loading are directly applicable techniques for reducing a local agent's context and inference overhead while preventing unnecessary tool use.",
+    "claim": "The paper proposes lazy schema loading and dynamic tool gating to reduce the reported 10,000–60,000-token tool-context overhead in multi-server agent workflows.",
+    "score": 4,
+    "extended": "[Introduction]\n1 Introduction The past two years have seen LLM-based agents transition from isolated chat interfaces to autonomous workflow participants that read code, query databases, post to communication platforms, and orchestrate multi-step plans across hundreds of tools [ 1 , 13 , 2 ] . The operational backbone of this transition is the Model Context Protocol (MCP), an open specification introduced by Anthropic in November 2024 and now adopted by OpenAI, Google, and Microsoft [ 1 , 21 ] . MCP abstracts bespoke N × M N\\times M integrations into an N + M N+M composable surface: every agent client can discover and call any tool exposed by a compliant server via a standardized JSON-RPC 2.0 handshake [ 21 , 10 ] . Yet the very design that grants MCP its interoperability—stateless transmission of full tool schemas on every conversational turn—has opened an equally systemic wound. Because the underlying chat-completions APIs are stateless, host clients (Claude Desktop, Cursor, VS Code, Claude Code) must re-serialize the entire tool catalog on every single request [ 22 ] . Empirical audits consistently place this overhead between 15,000 and 55,000 tokens per turn in typical four-to-six-server deployments, reaching > > 150k with aggressive tool sprawl [ 22 , 14 , 18 ] . We call this recurring overhead the Tools Tax , following community usage [ 22 , 14 ] . The Tools Tax is not simply a cost-of-goods problem. It precipitates three cascading failures. First, economic : stateless re-injection inflates per-session spend by an order of magnitude; one published benchmark reports CLI-equivalent workflows at $3.20 versus MCP at $55.20 for the same 10,000 operations [ 14 , 26 ] . Second, cognitive : once context utilization crosses approximately 70 % 70\\% , LLM reasoning quality collapses—models \n\n[Conclusion]\n9 Conclusion The MCP/Tools Tax is not an inevitable cost of agentic AI; it is a protocol-design artifact born of treating every tool in a catalog as always-on context. Our analysis shows that the tax scales linearly with catalog size, dominates the effective context window past N ≈ 50 N\\approx 50 tools, and degrades reasoning, cost, and security simultaneously. Just as scaled dot-product attention liberated sequence modeling from the bottleneck of recurrent hidden state by letting every position dynamically attend only to what matters, Tool Attention liberates agentic systems from the bottleneck of eager schema injection by letting every turn dynamically load only the tools its intent requires. The mechanism is simple (three components, a few hundred lines of Python), model-agnostic (it lives in middleware), theoretically grounded (in the Total Attention Energy formalism), and empirically strong ( 95 % 95\\% token reduction, + 22 +22 pp success, 52 % 52\\% latency cut on a 120-tool benchmark). We believe that context engineering—not raw context length—is the binding constraint on the next generation of agentic systems, and that protocol-level efficiency"
+  },
+  {
+    "id": "arxiv-2104.04692v3",
+    "source": "arXiv",
+    "arxiv_id": "2104.04692v3",
+    "title": "Not All Attention Is All You Need",
+    "authors": [
+      "Hongqiu Wu",
+      "Hai Zhao",
+      "Min Zhang"
+    ],
+    "abstract": "Beyond the success story of pre-trained language models (PrLMs) in recent natural language processing, they are susceptible to over-fitting due to unusual large model size. To this end, dropout serves as a therapy. However, existing methods like random-based, knowledge-based and search-based dropout are more general but less effective onto self-attention based models, which are broadly chosen as the fundamental architecture of PrLMs. In this paper, we propose a novel dropout method named AttendOut to let self-attention empowered PrLMs capable of more robust task-specific tuning. We demonstrate that state-of-the-art models with elaborate training design may achieve much stronger results. We verify the universality of our approach on extensive natural language processing tasks.",
+    "published": "2021-04-10T06:24:52Z",
+    "updated": "2021-06-01T03:09:39Z",
+    "url": "http://arxiv.org/abs/2104.04692v3",
+    "pdf_url": "https://arxiv.org/pdf/2104.04692v3",
+    "categories": [
+      "cs.CL"
+    ],
+    "citations": 0,
+    "venue": "cs.CL",
+    "pre_score": 31.0,
+    "why": "Its focus on overfitting and attention-specific regularization in pretrained language models is directly relevant to reducing errors in compact models, although it does not compare explicitly with Claude and GPT.",
+    "claim": "The paper argues that tailored attention dropout is more effective than generic dropout for controlling overfitting in pretrained language models.",
+    "score": 4,
+    "extended": "[Introduction]\n1 Introduction Self-attention network (SAN) empowered models like Transformer [ 1 ] have achieved remarkable success in recent natural language processing, which have been broadly chosen as basic architecture in a series successful pre-trained language models (PrLMs) such as BERT [ 2 ] , RoBERTa [ 3 ] , ALBERT [ 4 ] , ELECTRA [ 5 ] , DeBERTa [ 6 ] and GPT [ 7 ] . SAN has drawn a great deal of curiosity on its conceptually simple but powerful attention mechanism. However, SAN still remains a black box and more and more works attempt to unveil its inner principle, where the biggest mystery lies in its attention matrix. Our work is inspired by several recent discoveries which turn our views up and down. [ 8 , 9 ] show that fixed Gaussian or even random alignment attention matrix may rival standard SAN, while more recently, [ 10 , 11 ] prove that SAN may encounter a rank collapse with deepening of layers. A more concrete explanation is information diffusion [ 12 ] , which states that the input vectors are progressively assimilating through continuously making self-attention. We attribute these problems to the sever co-adaption [ 13 ] between attention elements, a form of over-fitting onto SAN. As a result, self-attention empowered PrLMs hardly bring into their full play, especially for the fine-tuning stage, where task-specific data is always with limited capacity. Dropout [ 13 ] serves as a therapy to deal with the problem, by randomly shutting down a set of units during training stage. When specified on self-attention, dropout is equivalent to adding attention mask to the attention matrix. However, random-based dropout methods like vanilla Dropout [ 13 ] or DropConnect [ 14 ] are all subject to a pre-defined distribution like Bernoulli or Gaussian, longing for exhaustive \n\n[Conclusion]\n8 Conclusion This paper focuses on the co-adaption problem of deep self-attention networks, and presents a novel dropout method onto self-attention empowered pre-trained language models. Extensive experiments on multiple natural language processing tasks demonstrate that our proposed approach is universal and qualified to enable more robust task-specific tuning, which contributes to much stronger state-of-the-arts. We probe into the learned dropout patterns on different tasks, which empirically guide us to the very needed dynamic attention dropout design."
+  },
+  {
+    "id": "arxiv-2501.05730v1",
+    "source": "arXiv",
+    "arxiv_id": "2501.05730v1",
+    "title": "Element-wise Attention Is All You Need",
+    "authors": [
+      "Guoxin Feng"
+    ],
+    "abstract": "The self-attention (SA) mechanism has demonstrated superior performance across various domains, yet it suffers from substantial complexity during both training and inference. The next-generation architecture, aiming at retaining the competitive performance of SA while achieving low-cost inference and efficient long-sequence training, primarily focuses on three approaches: linear attention, linear RNNs, and state space models. Although these approaches achieve reduced complexity than SA, they all have built-in performance degradation factors, such as diminished âspikinessâ and compression of historical information. In contrast to these approaches, we propose a novel element-wise attention mechanism, which uses the element-wise squared Euclidean distance, instead of the dot product operation, to compute similarity and approximates the quadratic complexity term $\\exp(q_{ic}k_{jc})$ with a Taylor polynomial. This design achieves remarkable efficiency: during training, the element-wise attention has a complexity of $\\mathcal{O}(tLD)$, making long-sequence training both computationally and memory efficient, where $L$ is the sequence length, $D$ is the feature dimension, and $t$ is the highest order of the polynomial; during inference, it can be reformulated as recurrent neural networks, achieving a inference complexity of $\\mathcal{O}(tD)$. Furthermore, the element-wise attention circumvents the performance degradation factors present in these approaches and achieves performance comparable to SA in both causal and non-causal forms.",
+    "published": "2025-01-10T05:54:04Z",
+    "updated": "2025-01-10T05:54:04Z",
+    "url": "http://arxiv.org/abs/2501.05730v1",
+    "pdf_url": "https://arxiv.org/pdf/2501.05730v1",
+    "categories": [
+      "cs.LG",
+      "cs.AI"
+    ],
+    "citations": 0,
+    "venue": "cs.LG, cs.AI",
+    "pre_score": 33.0,
+    "why": "Element-wise and other efficient attention variants are relevant to reducing the computational cost of small local models, but the paper does not directly evaluate agent reliability.",
+    "claim": "The paper reviews or develops attention mechanisms intended to retain competitive self-attention performance at lower training and inference cost.",
+    "score": 3,
+    "extended": "[Introduction]\n1 Introduction Traditional deep learning methods have significant limitations: Convolutional Neural Networks (CNNs) struggle to capture long-range dependencies, while traditional Recurrent Neural Networks (RNNs) ( Hochreiter 1997 ; Chung et al. 2014 ) do not support parallel training and are prone to exploding or vanishing gradients. In contrast, the self-attention (SA) ( Vaswani 2017 ) mechanism overcomes these limitations and has demonstrated superior performance across various domains ( Dai et al. 2019 ; Dosovitskiy 2020 ; Brown et al. 2020 ) , including natural language processing (NLP), computer vision (CV), and time-series analysis. Despite its superior performance, SA incurs significant complexity in both training and inference. During inference, the KV-caching ( Pope et al. 2023 ) technique stores historical key and value matrices, leading to an inference complexity of 𝒪 ⁡ ( L ​ D ) \\mathcal{O}(LD) , where L L is the sequence length and D D is the feature dimension. Consequently, the inference cost grows with the sequence length. During training, SA has computational and memory complexities of 𝒪 ⁡ ( L 2 ) \\mathcal{O}(L^{2}) , which makes training on long sequences both time-consuming and memory-intensive. Significant efforts have been devoted to developing the next-generation architecture, aiming at simultaneously achieving low-cost inference, efficient long-sequence training, and SA-comparable performance, i.e., breaking the “impossible triangle”. Current research can be classified into three main categories. First, linear attention (LA) ( Katharopoulos et al. 2020 ; Sun et al. 2023 ; Yang et al. 2024 ; Yang et al. 2025 ) employs kernels φ ⁡ ( q i ) ⋅ φ ⁡ ( k j T ) \\varphi(q_{i})\\cdot\\varphi(k_{j}^{T}) to approximate the e ​ x ​ p ​ ( q i ​ k j T ) exp(q_{i}k_{\n\n[Conclusion]\n5 Conclusion In this work, we propose an element-wise attention mechanism as a replacement for SA. The mechanism substitutes the dot-product operation with element-wise operation for similarity computation and approximates the quadratic complexity term using a Taylor polynomial. By doing so, it simultaneously achieves SA-comparable performance and incredible efficiency (a training complexity of 𝒪 ⁡ ( t ​ L ​ D ) \\mathcal{O}(tLD) and an inference complexity of 𝒪 ⁡ ( t ​ D ) \\mathcal{O}(tD) . The proposed model offers a foundation for the next-generation architecture and may have significant impact across various domains."
+  },
+  {
+    "id": "oa-https://openalex.org/W4224308101",
+    "source": "OpenAlex",
+    "arxiv_id": "2204.02311",
+    "title": "PaLM: Scaling Language Modeling with Pathways",
+    "authors": [
+      "Aakanksha Chowdhery",
+      "Sharan Narang",
+      "Jacob Devlin",
+      "Maarten Bosma",
+      "Gaurav Mishra",
+      "Adam Roberts",
+      "Paul Barham",
+      "Hyung Won Chung"
+    ],
+    "abstract": "Large language models have been shown to achieve remarkable performance across a variety of natural language tasks using few-shot learning, which drastically reduces the number of task-specific training examples needed to adapt the model to a particular application. To further our understanding of the impact of scale on few-shot learning, we trained a 540-billion parameter, densely activated, Transformer language model, which we call Pathways Language Model PaLM. We trained PaLM on 6144 TPU v4 chips using Pathways, a new ML system which enables highly efficient training across multiple TPU Pods. We demonstrate continued benefits of scaling by achieving state-of-the-art few-shot learning results on hundreds of language understanding and generation benchmarks. On a number of these tasks, PaLM 540B achieves breakthrough performance, outperforming the finetuned state-of-the-art on a suite of multi-step reasoning tasks, and outperforming average human performance on the recently released BIG-bench benchmark. A significant number of BIG-bench tasks showed discontinuous improvements from model scale, meaning that performance steeply increased as we scaled to our largest model. PaLM also has strong capabilities in multilingual tasks and source code generation, which we demonstrate on a wide array of benchmarks. We additionally provide a comprehensive analysis on bias and toxicity, and study the extent of training data memorization with respect to model scale. Finally, we discuss the ethical considerations related to large language models and discuss potential mitigation strategies.",
+    "published": "2022-04-05",
+    "updated": "",
+    "url": "https://doi.org/10.48550/arxiv.2204.02311",
+    "pdf_url": "https://arxiv.org/pdf/2204.02311",
+    "categories": [],
+    "citations": 2555,
+    "venue": "arXiv (Cornell University)",
+    "pre_score": 11.41,
+    "why": "PaLM directly examines the scaling of large language models and their few-shot capabilities, providing useful context for comparing modern LLMs with smaller models, though it does not itself design a laptop-sized agent.",
+    "claim": "PaLM is a 540-billion-parameter densely activated Transformer demonstrating strong few-shot performance across diverse language tasks.",
+    "score": 3,
+    "extended": "[Introduction]\n1 Introduction Over the last few years, very large neural networks trained for language understanding and generation have achieved astonishing results across a wide array of tasks. Many of these models, such as BERT ( Devlin et al. 2019 ) and T5 ( Raffel et al. 2020 ) , are trained with encoder-only or encoder-decoder architectures using an infilling (“masked LM” or “span corruption”) pre-training objective on a large corpus of text, and are typically then adapted to one or more specific tasks through finetuning. Although these models have achieved near universal state of the art across thousands of natural language tasks, the downside is that they require a significant number of task-specific training examples to finetune the model. Additionally, at least a portion of the model parameters must be updated to fit the task, adding complexity from model finetuning and deployment. GPT-3 ( Brown et al. 2020 ) demonstrated that extremely large autoregressive language models (LMs) can be used for few-shot predictions, where the model is only given a natural language task description and (optionally) a handful of exemplars demonstrating how the task should be completed. This class of models is trained with a decoder-only architecture and a standard left-to-right language modeling objective on a large text corpus, where the objective is to predict the next token given the preceding tokens in the example. Few-shot evaluation has been shown to achieve very strong results without the need for large-scale task-specific data collection or model parameter updating. Since GPT-3, a number of other large autoregressive language models have been developed which have continued to push the state of the art forward. The most powerful of these post-GPT-3 models are GLaM ( Du et al. 2021 ) , G\n\n[Conclusion]\n14 Conclusion In this work, we continue to push the boundaries of few-shot language understanding and generation by training PaLM, a 540B parameter dense Transformer language model trained on 780B tokens of high-quality, diverse text. Our evaluations in Section 6.1 demonstrate outstanding few-shot performance, achieving state-of-the-art results on 28 out of the 29 most widely evaluated English NLP tasks when compared to the best per-task result from any previous large language model. On BIG-bench (Section 6.2 ), a recently developed benchmark containing 150+ challenging new language tasks, PaLM 5-shot achieves higher performance than the average performance score of humans who were asked to complete the same tasks. Additional state-of-the-art performance is demonstrated on source code understanding/generation (Section 6.4 ), multilingual NLP (Section 6.6 and Section 6.7 ), and machine translation (Section 6.5 ). Another critical takeaway from this work is the breakthrough performance on reasoning tasks, which require multi-step logical inference. Our few-shot results match or exceed the finetuned state of the art across a number of different arithmetic"
+  }
+]

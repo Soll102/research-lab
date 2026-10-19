@@ -1,0 +1,477 @@
+{
+  "total_claims": 102,
+  "verified": [
+    {
+      "claim": "1. the original Transformer architecture [2];",
+      "text": "1. the original Transformer architecture ;",
+      "citations": [
+        2
+      ],
+      "line_no": 7,
+      "verdict": "SUPPORTS",
+      "reason": "The cited paper is the seminal “Attention Is All You Need” work introducing the original Transformer architecture.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "2. large-scale scaling through PaLM [4];",
+      "text": "2. large-scale scaling through PaLM ;",
+      "citations": [
+        4
+      ],
+      "line_no": 8,
+      "verdict": "SUPPORTS",
+      "reason": "The cited PaLM paper directly describes large-scale language-model training and scaling, including the Pathways architecture.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "3. an attention mechanism intended to reduce training and inference cost [3];",
+      "text": "3. an attention mechanism intended to reduce training and inference cost ;",
+      "citations": [
+        3
+      ],
+      "line_no": 9,
+      "verdict": "SUPPORTS",
+      "reason": "The paper explicitly motivates a new attention architecture by self-attention’s training and inference costs and states the goal of achieving low-cost inference and efficient long-sequence training.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "4. dynamic tool gating intended to reduce agent-context and tool-schema overhead [1].",
+      "text": "4. dynamic tool gating intended to reduce agent-context and tool-schema overhead .",
+      "citations": [
+        1
+      ],
+      "line_no": 10,
+      "verdict": "SUPPORTS",
+      "reason": "The cited paper’s title and introduction explicitly present dynamic tool gating and lazy schema loading as methods for eliminating the recurring tool-schema and MCP overhead.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- The supplied material does not report CPU-only inference latency, peak inference memory, energy consumption, or laptop-level throughput [2].",
+      "text": "- The supplied material does not report CPU-only inference latency, peak inference memory, energy consumption, or laptop-level throughput .",
+      "citations": [
+        2
+      ],
+      "line_no": 41,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied material does not report CPU-only inference latency, peak inference memory, energy consumption, or laptop-level throughput.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- Strong controlled translation results within a common experimental framework [2].",
+      "text": "- Strong controlled translation results within a common experimental framework .",
+      "citations": [
+        2
+      ],
+      "line_no": 45,
+      "verdict": "SUPPORTS",
+      "reason": "The paper evaluates the Transformer on controlled machine-translation benchmarks, reporting strong translation quality under a common experimental setup.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "- Greater parallelizability and shorter training time than the preceding recurrent and convolutional designs [2].",
+      "text": "- Greater parallelizability and shorter training time than the preceding recurrent and convolutional designs .",
+      "citations": [
+        2
+      ],
+      "line_no": 46,
+      "verdict": "SUPPORTS",
+      "reason": "The paper explains that recurrent models cannot be parallelized within training examples and reports that the Transformer is substantially more parallelizable and requires less training time.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- Provides the architectural basis for later compact-model, scaling, efficient-attention, and tool-gating approaches [1][2][3][4].",
+      "text": "- Provides the architectural basis for later compact-model, scaling, efficient-attention, and tool-gating approaches .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 47,
+      "verdict": "SUPPORTS",
+      "reason": "The cited works demonstrate that Transformer and self-attention architectures provided a foundation for subsequent scaling, efficient-attention, and dynamic tool-gating developments.",
+      "confidence": 0.87
+    },
+    {
+      "claim": "- The experiments concern machine translation rather than instruction following, tool use, contextual question answering, or abstention [2].",
+      "text": "- The experiments concern machine translation rather than instruction following, tool use, contextual question answering, or abstention .",
+      "citations": [
+        2
+      ],
+      "line_no": 51,
+      "verdict": "SUPPORTS",
+      "reason": "The paper's principal experimental results are for machine translation and do not evaluate instruction following, tool use, contextual question answering, or abstention.",
+      "confidence": 0.94
+    },
+    {
+      "claim": "- The abstract does not establish CPU-only deployment feasibility or error rates in ambiguous, out-of-domain, or safety-critical requests [2].",
+      "text": "- The abstract does not establish CPU-only deployment feasibility or error rates in ambiguous, out-of-domain, or safety-critical requests .",
+      "citations": [
+        2
+      ],
+      "line_no": 52,
+      "verdict": "SUPPORTS",
+      "reason": "The paper's abstract reports translation results but does not establish CPU-only deployment feasibility or error rates for ambiguous, out-of-domain, or safety-critical requests.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "**Papers following this approach.** The original Transformer is presented in [2]. PaLM uses a densely activated Transformer language model and therefore belongs to the Transformer-family line of work [4]. Element-wise Attention seeks to retain the advantages of self-attention while reducing its computational burden [3]. Tool Attention conceptually extends attention from tokens to tools but adds a middleware layer rather than replacing the underlying language model [1].",
+      "text": "**Papers following this approach.** The original Transformer is presented in . PaLM uses a densely activated Transformer language model and therefore belongs to the Transformer-family line of work . Element-wise Attention seeks to retain the advantages of self-attention while reducing its computational burden . Tool Attention conceptually extends attention from tokens to tools but adds a middleware layer rather than replacing the underlying language model .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 55,
+      "verdict": "SUPPORTS",
+      "reason": "Taken together, the papers place the original Transformer, PaLM, Element-wise Attention, and Tool Attention in or adjacent to the Transformer-attention line of work, with the stated distinctions concerning dense activation, computational burden, and tool-oriented middleware.",
+      "confidence": 0.91
+    },
+    {
+      "claim": "**Method description.** PaLM scales a densely activated Transformer language model to 540 billion parameters and studies how scale affects few-shot language understanding and generation [4]. Its training infrastructure, Pathways, is designed to coordinate computation across TPU Pods [4].",
+      "text": "**Method description.** PaLM scales a densely activated Transformer language model to 540 billion parameters and studies how scale affects few-shot language understanding and generation . Its training infrastructure, Pathways, is designed to coordinate computation across TPU Pods .",
+      "citations": [
+        4
+      ],
+      "line_no": 61,
+      "verdict": "SUPPORTS",
+      "reason": "PaLM describes a densely activated 540-billion-parameter Transformer, investigates scaling and few-shot performance, and uses the Pathways infrastructure to coordinate TPU Pods.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "**Reported results.** PaLM 540B achieves state-of-the-art few-shot results across hundreds of language-understanding and generation benchmarks and outperforms fine-tuned state-of-the-art systems on a number of tasks [4].",
+      "text": "**Reported results.** PaLM 540B achieves state-of-the-art few-shot results across hundreds of language-understanding and generation benchmarks and outperforms fine-tuned state-of-the-art systems on a number of tasks .",
+      "citations": [
+        4
+      ],
+      "line_no": 63,
+      "verdict": "SUPPORTS",
+      "reason": "The PaLM paper reports state-of-the-art few-shot results across a broad set of language-understanding and generation tasks and superiority over strong fine-tuned systems on some tasks.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "**Datasets and benchmarks.** The paper evaluates hundreds of language-understanding and generation benchmarks [4]. The supplied abstract does not enumerate their names, sizes, or contamination controls [4].",
+      "text": "**Datasets and benchmarks.** The paper evaluates hundreds of language-understanding and generation benchmarks . The supplied abstract does not enumerate their names, sizes, or contamination controls .",
+      "citations": [
+        4
+      ],
+      "line_no": 65,
+      "verdict": "SUPPORTS",
+      "reason": "The PaLM paper evaluates hundreds of language benchmarks, while the supplied abstract does not list their individual names, dataset sizes, or contamination-control procedures.",
+      "confidence": 0.94
+    },
+    {
+      "claim": "**Metrics.** The supplied material refers to few-shot learning results and state-of-the-art benchmark performance but does not provide a complete metric list, confidence intervals, or calibration measures [4].",
+      "text": "**Metrics.** The supplied material refers to few-shot learning results and state-of-the-art benchmark performance but does not provide a complete metric list, confidence intervals, or calibration measures .",
+      "citations": [
+        4
+      ],
+      "line_no": 69,
+      "verdict": "SUPPORTS",
+      "reason": "The excerpt mentions few-shot evaluation and state-of-the-art results but provides no complete metric list, confidence intervals, or calibration measures.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "**Memory and latency.** The abstract provides no inference-memory footprint, CPU latency, token-generation throughput, or local-device measurements [4]. Consequently, the evidence is **not enough data** to compare PaLM’s operational cost directly with compact local models.",
+      "text": "**Memory and latency.** The abstract provides no inference-memory footprint, CPU latency, token-generation throughput, or local-device measurements . Consequently, the evidence is **not enough data** to compare PaLM’s operational cost directly with compact local models.",
+      "citations": [
+        4
+      ],
+      "line_no": 73,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied abstract excerpt contains no inference-memory, latency, throughput, or local-device measurements, so it cannot support a direct operational-cost comparison with compact local models.",
+      "confidence": 0.94
+    },
+    {
+      "claim": "- Evaluates a broad set of language tasks rather than a single translation benchmark [4].",
+      "text": "- Evaluates a broad set of language tasks rather than a single translation benchmark .",
+      "citations": [
+        4
+      ],
+      "line_no": 78,
+      "verdict": "SUPPORTS",
+      "reason": "The paper describes evaluation across a wide array of language tasks, including thousands of natural-language tasks and few-shot evaluation on diverse tasks.",
+      "confidence": 0.91
+    },
+    {
+      "claim": "- A 540-billion-parameter model trained on 6,144 TPU v4 chips cannot be inferred from the supplied evidence to run efficiently on a CPU-only laptop [4].",
+      "text": "- A 540-billion-parameter model trained on 6,144 TPU v4 chips cannot be inferred from the supplied evidence to run efficiently on a CPU-only laptop .",
+      "citations": [
+        4
+      ],
+      "line_no": 83,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied passage contains no information about a 540-billion-parameter model, 6,144 TPU v4 chips, or CPU-only laptop inference efficiency.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- The supplied material does not report a controlled head-to-head comparison with GPT or Claude [4].",
+      "text": "- The supplied material does not report a controlled head-to-head comparison with GPT or Claude .",
+      "citations": [
+        4
+      ],
+      "line_no": 85,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied passage mentions GPT-3 only as prior work and does not report a controlled head-to-head comparison with GPT or Claude.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "**Papers following this approach.** PaLM is the principal controlled scaling study in the supplied corpus [4]. The original Transformer provides the underlying architecture [2], while the compactness and efficiency objectives in [3] and the tool-context overhead problem in [1] can be viewed as responses to the resource demands of scaling.",
+      "text": "**Papers following this approach.** PaLM is the principal controlled scaling study in the supplied corpus . The original Transformer provides the underlying architecture , while the compactness and efficiency objectives in  and the tool-context overhead problem in  can be viewed as responses to the resource demands of scaling.",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 87,
+      "verdict": "SUPPORTS",
+      "reason": "The cited papers collectively identify PaLM as a large-scale language-model scaling study, the Transformer as the underlying attention architecture, Element-wise Attention as an efficiency-focused response to self-attention costs, and Tool Attention as a response to tool-schema overhead.",
+      "confidence": 0.87
+    }
+  ],
+  "contradicted": [
+    {
+      "claim": "Tool Attention provides the only supplied study that directly discusses operational memory pressure: eager tool-schema injection inflates the key-value cache by an estimated 10,000–60,000 tokens per turn in typical multi-server deployments [1]. Its lazy loading is intended to reduce this overhead [1]. The original Transformer, PaLM, and Element-wise Attention abstracts do not provide comparable laptop-memory or context-consumption measurements [2][3][4].",
+      "text": "Tool Attention provides the only supplied study that directly discusses operational memory pressure: eager tool-schema injection inflates the key-value cache by an estimated 10,000–60,000 tokens per turn in typical multi-server deployments . Its lazy loading is intended to reduce this overhead . The original Transformer, PaLM, and Element-wise Attention abstracts do not provide comparable laptop-memory or context-consumption measurements .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 191,
+      "verdict": "CONTRADICTS",
+      "reason": "The Tool Attention extract estimates 15,000–55,000 tokens per turn in typical four-to-six-server deployments and over 150,000 with tool sprawl, rather than the claimed 10,000–60,000 KV-cache inflation, while the other extracts do not provide comparable measurements.",
+      "confidence": 0.91
+    }
+  ],
+  "not_mentioned": [
+    {
+      "claim": "For the core question, the evidence is therefore **not enough data** to establish that small models can beat modern LLMs. The most defensible conclusion is that compact-model design should be evaluated jointly on task accuracy, memory, latency, context handling, tool-selection reliability, and calibrated abstention rather than on benchmark quality alone [1][2][3][4].",
+      "text": "For the core question, the evidence is therefore **not enough data** to establish that small models can beat modern LLMs. The most defensible conclusion is that compact-model design should be evaluated jointly on task accuracy, memory, latency, context handling, tool-selection reliability, and calibrated abstention rather than on benchmark quality alone .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 12,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The cited excerpts do not present evidence comparing small models with modern LLMs or establish the claimed multi-dimensional evaluation framework including calibrated abstention.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "**Method description.** Vaswani et al. replace recurrent and convolutional sequence-transduction components with an encoder–decoder architecture based solely on attention [2]. The model is trained as a single sequence-to-sequence system, and its quality is evaluated through machine-translation BLEU scores [2].",
+      "text": "**Method description.** Vaswani et al. replace recurrent and convolutional sequence-transduction components with an encoder–decoder architecture based solely on attention . The model is trained as a single sequence-to-sequence system, and its quality is evaluated through machine-translation BLEU scores .",
+      "citations": [
+        2
+      ],
+      "line_no": 20,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt discusses recurrent sequence models and attention but does not describe an attention-only encoder–decoder, single sequence-to-sequence training, or BLEU evaluation.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "**Reported results.** On WMT 2014 English-to-German translation, the Transformer obtains 28.4 BLEU, exceeding the previous best result—including ensembles—by more than 2 BLEU [2]. On WMT 2014 English-to-French translation, it obtains 41.8 BLEU as a single model [2].",
+      "text": "**Reported results.** On WMT 2014 English-to-German translation, the Transformer obtains 28.4 BLEU, exceeding the previous best result—including ensembles—by more than 2 BLEU . On WMT 2014 English-to-French translation, it obtains 41.8 BLEU as a single model .",
+      "citations": [
+        2
+      ],
+      "line_no": 22,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided excerpt does not report the 28.4 or 41.8 BLEU scores or the claimed comparison with previous best results and ensembles.",
+      "confidence": 1.0
+    },
+    {
+      "claim": "**Compute and training cost.** The English-to-French model is trained for 3.5 days on eight GPUs [2]. The Transformer is more parallelizable than the recurrent and convolutional alternatives and requires significantly less training time [2].",
+      "text": "**Compute and training cost.** The English-to-French model is trained for 3.5 days on eight GPUs . The Transformer is more parallelizable than the recurrent and convolutional alternatives and requires significantly less training time .",
+      "citations": [
+        2
+      ],
+      "line_no": 24,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt notes the parallelization advantage of avoiding recurrence but gives no 3.5-day, eight-GPU training time or comparison of training costs with convolutional alternatives.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- WMT 2014 English-to-German translation [2].",
+      "text": "- WMT 2014 English-to-German translation .",
+      "citations": [
+        2
+      ],
+      "line_no": 28,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided excerpt mentions machine translation generally but does not mention the WMT 2014 English-to-German translation dataset.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- WMT 2014 English-to-French translation [2].",
+      "text": "- WMT 2014 English-to-French translation .",
+      "citations": [
+        2
+      ],
+      "line_no": 29,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided excerpt mentions machine translation generally but does not mention the WMT 2014 English-to-French translation dataset.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "**Baselines.** The paper compares the Transformer with recurrent and convolutional encoder–decoder models and with the previous best translation results, including ensembles [2].",
+      "text": "**Baselines.** The paper compares the Transformer with recurrent and convolutional encoder–decoder models and with the previous best translation results, including ensembles .",
+      "citations": [
+        2
+      ],
+      "line_no": 31,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text discusses recurrent and encoder-decoder approaches generally but does not explicitly describe comparisons with convolutional models, prior best translation results, or ensembles.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- BLEU for translation quality [2].",
+      "text": "- BLEU for translation quality .",
+      "citations": [
+        2
+      ],
+      "line_no": 35,
+      "verdict": "NOT_MENTIONED",
+      "reason": "BLEU is not mentioned in the supplied text.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- Training time and parallelization are additionally discussed as efficiency properties [2].",
+      "text": "- Training time and parallelization are additionally discussed as efficiency properties .",
+      "citations": [
+        2
+      ],
+      "line_no": 36,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The text discusses training parallelization and computational efficiency but does not mention training time as a reported efficiency property.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "- Eight GPUs for the reported 3.5-day English-to-French training run [2].",
+      "text": "- Eight GPUs for the reported 3.5-day English-to-French training run .",
+      "citations": [
+        2
+      ],
+      "line_no": 40,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text does not report the number of GPUs or a 3.5-day English-to-French training run.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- The reported eight-GPU training setup does not demonstrate that the original model can be trained or operated as a small local agent on a laptop [2].",
+      "text": "- The reported eight-GPU training setup does not demonstrate that the original model can be trained or operated as a small local agent on a laptop .",
+      "citations": [
+        2
+      ],
+      "line_no": 53,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The paper reports large-scale Transformer training but does not discuss whether the original model can operate as a small local agent on a laptop.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "**Baselines.** Comparisons include fine-tuned state-of-the-art systems and the effect of model scale on few-shot performance [4].",
+      "text": "**Baselines.** Comparisons include fine-tuned state-of-the-art systems and the effect of model scale on few-shot performance .",
+      "citations": [
+        4
+      ],
+      "line_no": 67,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt discusses fine-tuning and few-shot learning but does not report comparisons with fine-tuned state-of-the-art systems or model-scale effects on few-shot performance.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "**Hardware and training cost.** PaLM 540B is trained on 6,144 TPU v4 chips using Pathways [4]. This is a large-scale training configuration rather than evidence of laptop-level deployment [4].",
+      "text": "**Hardware and training cost.** PaLM 540B is trained on 6,144 TPU v4 chips using Pathways . This is a large-scale training configuration rather than evidence of laptop-level deployment .",
+      "citations": [
+        4
+      ],
+      "line_no": 71,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied excerpt does not state that PaLM 540B was trained on 6,144 TPU v4 chips or discuss training cost.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- Offers controlled evidence that increasing model scale can improve few-shot performance [4].",
+      "text": "- Offers controlled evidence that increasing model scale can improve few-shot performance .",
+      "citations": [
+        4
+      ],
+      "line_no": 77,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt notes that extremely large language models can perform strong few-shot predictions, but it does not present controlled evidence that increasing model scale improves few-shot performance.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- Demonstrates substantial infrastructure for distributed training [4].",
+      "text": "- Demonstrates substantial infrastructure for distributed training .",
+      "citations": [
+        4
+      ],
+      "line_no": 79,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied passage does not describe PaLM's distributed-training infrastructure or its scale.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- Benchmark quality alone does not establish robustness, calibration, contextual fidelity, or safe abstention [4].",
+      "text": "- Benchmark quality alone does not establish robustness, calibration, contextual fidelity, or safe abstention .",
+      "citations": [
+        4
+      ],
+      "line_no": 84,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied passage does not discuss robustness, calibration, contextual fidelity, or safe abstention.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "**Method description.** Element-wise Attention replaces the dot-product similarity used in self-attention with element-wise squared Euclidean distance and approximates the quadratic exponential term in the usual attention calculation [3]. The motivation is to preserve competitive self-attention performance while reducing the complexity of training and inference and improving long-sequence training efficiency [3].",
+      "text": "**Method description.** Element-wise Attention replaces the dot-product similarity used in self-attention with element-wise squared Euclidean distance and approximates the quadratic exponential term in the usual attention calculation . The motivation is to preserve competitive self-attention performance while reducing the complexity of training and inference and improving long-sequence training efficiency .",
+      "citations": [
+        3
+      ],
+      "line_no": 93,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied Element-wise Attention excerpt motivates lower-cost attention but does not state that it uses squared Euclidean distance or approximates an exponential attention term.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "The abstract identifies linear attention, linear recurrent neural networks, and state-space models as alternative low-cost families [3]. Their stated weakness is performance degradation associated with reduced “spikiness” and compression of historical information [3]. Element-wise Attention is presented as a possible way to avoid those specific degradation mechanisms [3].",
+      "text": "The abstract identifies linear attention, linear recurrent neural networks, and state-space models as alternative low-cost families . Their stated weakness is performance degradation associated with reduced “spikiness” and compression of historical information . Element-wise Attention is presented as a possible way to avoid those specific degradation mechanisms .",
+      "citations": [
+        3
+      ],
+      "line_no": 95,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied excerpt does not identify linear attention, linear recurrent neural networks, or state-space models as alternative families or discuss reduced spikiness and compressed historical information.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "**Baselines.** The relevant baseline families are self-attention, linear attention, linear recurrent models, and state-space models [3]. The supplied text does not provide exact model sizes, baseline checkpoint names, or implementation details [3].",
+      "text": "**Baselines.** The relevant baseline families are self-attention, linear attention, linear recurrent models, and state-space models . The supplied text does not provide exact model sizes, baseline checkpoint names, or implementation details .",
+      "citations": [
+        3
+      ],
+      "line_no": 99,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied excerpt discusses self-attention but does not enumerate the claimed baseline families or provide model sizes, checkpoint names, and implementation details.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- Is potentially relevant to local agents because sequence-processing cost affects context length and interaction delay [3].",
+      "text": "- Is potentially relevant to local agents because sequence-processing cost affects context length and interaction delay .",
+      "citations": [
+        3
+      ],
+      "line_no": 112,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The paper establishes that inference cost grows with sequence length, but it does not discuss local agents, context-length limits, or interaction delay.",
+      "confidence": 0.97
+    }
+  ],
+  "not_verified": [],
+  "verification_rate": 0.5098039215686274
+}

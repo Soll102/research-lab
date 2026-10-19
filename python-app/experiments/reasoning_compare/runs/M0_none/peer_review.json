@@ -1,0 +1,18 @@
+{
+  "scores": {
+    "novelty": 17,
+    "method": 21,
+    "clarity": 15,
+    "honesty": 24
+  },
+  "total": 77,
+  "verdict": "Revise",
+  "must_fix": [
+    "Complete the abruptly truncated end of Section 3.6 and provide the remaining methodology, including error-analysis procedures, statistical analysis, repetitions or confidence intervals, and the final state-transition and scoring definitions.",
+    "Add the complete References section with titles, authors, years, and URLs exactly as supplied in the retrieved paper list; verify that every citation number matches the intended entry and that each of the four papers is cited.",
+    "Separate sourced findings from proposed design choices more consistently: the retrieval, typed-tool, validation, retry, and escalation recommendations are engineering proposals, not consequences demonstrated by references [1]–[4].",
+    "Provide a reproducible protocol for the proposed benchmark, including task-generation criteria, annotation procedure, inter-rater agreement, exact compact-model candidates, hardware and quantization settings, tool schemas, and frozen prompts.",
+    "Answer the question directly: the present corpus cannot establish that small models outperform Claude or GPT, so state this limitation prominently and avoid implying that the proposed architecture has already been validated."
+  ],
+  "note": "The draft is unusually transparent about the absence of experimental results and avoids presenting the normative architecture as an established contribution. Its strongest feature is the disciplined distinction among model capability, agent-system capability, and deployment suitability; however, the manuscript is unfinished, and its central comparative claim remains untested."
+}

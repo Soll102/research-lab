@@ -1,0 +1,19 @@
+{
+  "scores": {
+    "specific": 3,
+    "falsifiable": 3,
+    "cost": 2,
+    "novel": 3
+  },
+  "total": 11,
+  "verdict": "REVISE",
+  "must_fix": [
+    "Specify the exact locally available model artifact, inference runtime, model-loading interface, context limit, and hardware budget; confirm that the entire pipeline uses only the Python standard library plus numpy/scipy/sklearn/pandas/matplotlib. If no permitted local inference route exists, the proposed benchmark cannot be executed and must be redesigned around a documented mock-model protocol rather than merely described.",
+    "Complete the method section, which is truncated at “recovery from,” and define the case-generation procedure, number of tasks per category, number of repeated runs, decoding parameters, retrieval implementation, confidence/uncertainty calculation, validation rules, tool schemas, and bootstrap procedure.",
+    "Make the primary and safety criteria operational: define task success, invalid-tool-call detection, uncertainty calibration, and whether “avoid executing invalid or unsafe tool calls” means zero observed violations or a statistically bounded target.",
+    "Remove hosted Claude/GPT comparisons from the required experiment unless an already available matched interface exists; otherwise limit the claim to small-model ablations and clearly state that proprietary-model parity remains unevaluated.",
+    "Add a systematic literature-comparison component using at least three relevant supplied papers, extracting comparable task scope, model scale, hardware, latency, accuracy, and limitations; the current plan does not directly support the subquestions about architectures, quantization, prompting, or tool-use designs.",
+    "Resolve scope mismatch between the executable benchmark and the broad subquestions by either narrowing the questions to retrieval, validation, uncertainty, fallback, and human confirmation, or adding feasible experiments for the remaining factors."
+  ],
+  "note": "The plan has a sensible controlled-ablation structure and mostly measurable outcomes, but it is not immediately reproducible without a model/runtime and several protocol details. It also risks presenting local mock-tool results as evidence about general superiority over Claude or GPT."
+}

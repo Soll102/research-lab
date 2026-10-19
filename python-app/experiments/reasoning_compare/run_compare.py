@@ -1,14 +1,18 @@
-"""Reasoning vs non-reasoning models on the same question — 5 runs.
+"""MiniMax M3.1 Flash effort levels vs a non-reasoning model — 5 runs.
 
-Arm M (reasoning): minimax/minimax-m3.1-flash first everywhere. The probe on
-2026-10-19 showed it emits reasoning tokens even with effort="none" (279 tokens),
-so "off" is not a real arm for this model — the comparison is model-class.
+Arms (same question, same settings: eco, research, no experiments, code roles
+identical):
+  M0_none   MiniMax first, ROLE_EFFORT = none   (probe: still reasons ~490 tok)
+  M1_low    MiniMax first, ROLE_EFFORT = low
+  M2_high   MiniMax first, ROLE_EFFORT = high
+  M3_max    MiniMax first, ROLE_EFFORT = max    (probe: ~1,600 reasoning tok)
+  S0_super  super-vl first, no MiniMax, effort none  (non-reasoning baseline)
 
-Arm S (non-reasoning): nemotron-3.5-super-vl first, MiniMax absent from the
-chain. Same question, same settings (eco, research, no experiments), code roles
-identical.
+Effort is patched on B.ROLE_EFFORT for the whole run and restored afterwards —
+`Crew.ask` reads it per request, so this isolates the effort knob without
+touching the power mode (which would also change max_tokens and timeouts).
 
-Usage: python experiments/reasoning_compare/run_compare.py [M1 M2 ...]
+Usage: python experiments/reasoning_compare/run_compare.py [M0_none M3_max ...]
 """
 from __future__ import annotations
 
@@ -21,22 +25,35 @@ APP = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / "experiments" / "pool_compare"))
 
-import run_compare as RC          # noqa: E402  (reuses run_pool + metrics)
+import run_compare as RC          # noqa: E402
+from core import budget as B      # noqa: E402
 
 MINI = "minimax/minimax-m3.1-flash:free"
 SUPER = "nvidia/nemotron-3.5-super-vl:free"
 DOTS = "dots-studio/dots-3-note-preview:free"
 ULTRA = "nvidia/nemotron-3-ultra-550b-a55b:free"
 
-# 3 reasoning runs vs 2 non-reasoning runs: the extra sample goes to the new
-# model (unknown variance) and keeps the total at 5 runs / ~1 hour.
+MINI_CHAIN = lambda role: [MINI, SUPER, DOTS, ULTRA]      # noqa: E731
+BASE_CHAIN = lambda role: [SUPER, DOTS, ULTRA]            # noqa: E731
+
 ARMS = {
-    "M1_minimax": ("reasoning", lambda role: [MINI, SUPER, DOTS, ULTRA]),
-    "M2_minimax": ("reasoning", lambda role: [MINI, SUPER, DOTS, ULTRA]),
-    "M3_minimax": ("reasoning", lambda role: [MINI, SUPER, DOTS, ULTRA]),
-    "S1_supervl": ("non-reasoning", lambda role: [SUPER, DOTS, ULTRA]),
-    "S2_supervl": ("non-reasoning", lambda role: [SUPER, DOTS, ULTRA]),
+    "M0_none": ("minimax · effort none", MINI_CHAIN, "none"),
+    "M1_low": ("minimax · effort low", MINI_CHAIN, "low"),
+    "M2_high": ("minimax · effort high", MINI_CHAIN, "high"),
+    "M3_max": ("minimax · effort max", MINI_CHAIN, "max"),
+    "S0_super": ("super-vl · no reasoning", BASE_CHAIN, "none"),
 }
+
+
+def run_arm(name: str, chain, effort: str, root: Path) -> dict:
+    saved = dict(B.ROLE_EFFORT)
+    try:
+        for role in B.ROLE_EFFORT:
+            B.ROLE_EFFORT[role] = effort
+        return RC.run_pool(name, chain, root / "runs")
+    finally:
+        B.ROLE_EFFORT.clear()
+        B.ROLE_EFFORT.update(saved)
 
 
 def main(argv: list[str]) -> int:
@@ -52,11 +69,12 @@ def main(argv: list[str]) -> int:
             results = {}
 
     for name in names:
-        arm, chain = ARMS[name]
-        print(f"\n=== {name} ({arm}) ===", flush=True)
+        label, chain, effort = ARMS[name]
+        print(f"\n=== {name} ({label}) ===", flush=True)
         t0 = time.time()
-        m = RC.run_pool(name, chain, root / "runs")
-        m["arm"] = arm
+        m = run_arm(name, chain, effort, root)
+        m["arm"] = label
+        m["effort"] = effort
         m["wall_seconds"] = round(time.time() - t0, 1)
         results[name] = m
         path.write_text(json.dumps(results, ensure_ascii=False, indent=2),

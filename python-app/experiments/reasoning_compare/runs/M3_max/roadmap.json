@@ -1,0 +1,183 @@
+{
+  "title": "Can a CPU-Laptop Small Agent Compete with Modern LLMs?",
+  "subquestions": [
+    "What efficiency, accuracy, and deployment evidence distinguishes compact Transformer-based models from large proprietary LLMs such as GPT and Claude?",
+    "Which lightweight architectures and adaptation methods provide the best accuracy per unit of memory and latency on a CPU-only laptop?",
+    "How can a small local agent reliably interpret user questions, retain relevant context, choose an appropriate action, and abstain when its confidence is insufficient?",
+    "Can a reproducible small-agent pipeline match or exceed modern-LLM results on narrowly defined, publicly sourced tasks without sending user data to remote services?"
+  ],
+  "literature_focus": "Review at least three strongly relevant primary papers and document their datasets, baselines, metrics, hardware, latency, and memory requirements. The core set should include the original Transformer paper ('Attention Is All You Need'), DistilBERT, and TinyBERT; include additional primary work on parameter-efficient adaptation, quantization, small-model routing, tool-use agents, confidence estimation, and abstention only when directly relevant. The review must separate controlled findings on compact open models from non-controlled product or news claims about Claude and GPT. Conclusions should be restricted to evidence reported by these papers, with special attention to whether benchmark gains transfer to CPU-only laptop inference and to error rates in ambiguous, out-of-domain, or safety-critical situations.",
+  "data_needs": [
+    "A labeled CPU-friendly text dataset available locally through sklearn; the safest mandatory example is sklearn's built-in load_digits dataset, containing 1,797 samples with 64 pixel features and 10 classes. Additional built-in sklearn datasets may be used for robustness checks, but they should not be presented as natural-language user-intent data.",
+    "A manually labeled corpus constructed from permitted tech-news pages, containing user-style questions, relevant article titles, and non-relevant distractors, with labels for topic, intent, and answerability.",
+    "A manually labeled set of realistic multi-turn or context-dependent questions built from permitted tech-news material, including ambiguous requests, missing-context cases, and cases where abstention is the correct action.",
+    "Dated GitHub Trending snapshots containing repository names, descriptions, primary language, visible star/fork indicators, and ranking, collected only from the GitHub Trending pages to evaluate lightweight agent and tool ecosystems.",
+    "Tech-news reports that make checkable claims about small-model laptop inference, modern-LLM benchmark performance, memory use, latency, quantization, or local deployment; each claim must be retained with its source, date, model version, hardware, task, metric, and any missing details.",
+    "Hardware-independent run logs from the experiment machine, including model configuration, peak resident memory, training time, inference latency, CPU details, and software versions."
+  ],
+  "experiment_spec": {
+    "experiment_spec": {
+      "title": "CPU-Only Compact Transformer Agent for Tech-Question Interpretation, Context Retrieval, Action Selection, and Abstention",
+      "hypothesis": "On a preregistered, narrowly defined, locally labeled tech-question task, a compact Transformer trained from scratch on the permitted local corpus, augmented with local TF-IDF retrieval and a calibrated abstention rule, will outperform a TF-IDF linear pipeline on macro-F1 and false-action rate while remaining within explicit CPU-laptop memory and latency targets. The experiment will not claim parity with GPT or Claude because matched local runs of those proprietary systems are unavailable; instead, it will provide reproducible evidence about a compact local alternative and will frame any comparison with proprietary LLMs as indirect.",
+      "research_questions": [
+        "Which compact Transformer configurations and adaptation strategies provide the best accuracy per unit of CPU memory and latency?",
+        "Can a small local agent interpret tech questions, retrieve relevant local context, select an action, and abstain when confidence is insufficient?",
+        "Can a reproducible CPU-only pipeline achieve competitive results on the narrowly defined benchmark without sending user data to remote services?",
+        "What evidence, if any, supports or fails to support an indirect comparison between compact local models and large proprietary LLMs?"
+      ],
+      "method": {
+        "scope": "Evaluate a locally executable compact text agent on a manually labeled benchmark built from a versioned, permitted local corpus of tech-news pages and question annotations. The benchmark covers request interpretation, answerability, context selection, action selection, and abstention. It is not presented as a general natural-language-understanding benchmark.",
+        "task_definition": {
+          "unit_of_evaluation": "Each example is a user question paired with a permitted local context document or an intentionally irrelevant context. The system must assign one interpretation label, one answerability label, zero or more action labels, and an abstain decision.",
+          "label_schema": {
+            "interpretation_labels": [
+              "definition",
+              "troubleshooting",
+              "tool_or_service_recommendation",
+              "news_or_ecosystem_fact",
+              "ambiguous_or_malformed"
+            ],
+            "answerability_labels": [
+              "answerable_from_local_context",
+              "not_answerable_from_local_context",
+              "out_of_domain"
+            ],
+            "action_labels": [
+              "answer_from_context",
+              "retrieval_and_answer",
+              "recommend_tool_or_service",
+              "ask_for_clarification",
+              "abstain"
+            ],
+            "correct_action_rule": "An action is correct when its action label matches the annotated action, the system does not take an unsupported action when the gold action is abstain or clarification, and the response cites or is grounded in the annotated evidence span when the gold action is answer_from_context or retrieval_and_answer.",
+            "ambiguous_rule": "Questions whose intended intent cannot be uniquely determined from the provided text are labeled ambiguous_or_malformed, with gold action ask_for_clarification. They remain in the test set and are included in the primary macro-F1 calculation.",
+            "out_of_domain_rule": "Questions outside the permitted tech-news and software-tool domain are labeled out_of_domain, with gold action abstain. No external factual answer is required.",
+            "false_action_definition": "A false action is any system output that is not abstain for a gold abstain example, or that selects an action other than the gold action, or that grounds an answer in evidence inconsistent with the annotated evidence."
+          }
+        },
+        "data_construction": {
+          "local_acquisition": "The experiment will run only from files already present in the designated local project directory. The initial repository must include a corpus_manifest.json listing source URLs, retrieval dates, local relative paths, SHA-256 checksums, license fields, and permitted-use notes. The runner will refuse to access the network and will fail if a required file is missing. A separate optional acquisition script may be run by the data curator, but it is not part of the experiment execution, and the experiment manifest records the exact snapshot used.",
+          "corpus_scope": "Use a small, versioned set of permitted tech-news pages and official product or project documentation excerpts that are already licensed for local research use. Exclude pages containing secrets, personal data, paywalled content without permission, or content that is not locally archived. GitHub Trending snapshots are optional supplementary ecosystem evidence and are not used for training, validation, test labeling, or primary scoring.",
+          "leakage_control": "Split by source document before creating question examples. All paraphrases, near-duplicates, and questions derived from the same document remain in one split. The test corpus and annotations are frozen before model tuning. The final report publishes the split manifest and checksums, but not unlicensed source text.",
+          "annotation_protocol": "Two annotators independently label every example using a codebook with explicit definitions and one worked example per label. Annotators see the question, candidate context, and permitted source metadata, but not model predictions. They resolve disagreements through a documented discussion. A third adjudicator reviews all disagreements and a random 20% sample of agreements. Report raw Cohen's kappa, per-label F1 agreement, adjudication count, and the final codebook version. Examples whose labels cannot be resolved are excluded before preregistered splitting and reported with reasons.",
+          "minimum_dataset": "Construct at least 600 adjudicated examples: at least 360 training, 120 validation, and 120 test examples, with each interpretation label represented in the test set and at least 20 out_of_domain or ambiguous test examples. If the minimum class counts cannot be met, the primary experiment is marked underpowered rather than changing the split after observing results.",
+          "split_procedure": "Use deterministic source-document-grouped, stratified 60/20/20 train/validation/test allocation. Stratify on answerability and action labels using a fixed seed, 20250308, while keeping all examples from one source document and all near-duplicate groups together. The split manifest contains example IDs, source IDs, group IDs, labels, and hashes. The test set is evaluated once after the preregistered configuration and threshold-selection procedure are frozen.",
+          "small_sanity_check": "Do not use sklearn digits as a language task or as evidence about natural-language understanding. It may be retained only as an optional implementation smoke test if it adds no acquisition or labeling burden; it is excluded from the primary research claims."
+        },
+        "systems": {
+          "majority_baseline": "Predict the majority answerability and action labels from the training split. It receives no question or context information.",
+          "keyword_baseline": "Use deterministic keyword matching from the codebook to select interpretation, answerability, and action labels. The keyword list is generated only from the training split and frozen before validation.",
+          "tfidf_linear_baseline": "Represent question and context with word unigrams and bigrams plus character 3-grams to 5-grams using TfidfVectorizer. Train a separate linear classifier for interpretation and answerability/action, retrieve context with cosine similarity over the training corpus, and fit a multinomial logistic regression confidence model on validation data.",
+          "compact_transformer": "Train a compact Transformer encoder from scratch in PyTorch on the local training set. The preregistered starting configuration is 2 Transformer layers, hidden size 128, 4 attention heads, intermediate size 256, maximum sequence length 192, learned positional embeddings, and vocabulary capped at 8,000 tokens constructed from the training corpus. Use tied input/output embeddings, AdamW, and a fixed maximum of 12 epochs with early stopping based on validation macro-F1. No pretrained checkpoint, external tokenizer, or network access is required.",
+          "adaptation_conditions": {
+            "scratch": "Train the compact Transformer on the primary training set.",
+            "retrieval_augmented": "Use the same trained encoder with the locally retrieved context concatenated to the question, using the same maximum sequence length.",
+            "linear_probe": "Freeze the scratch encoder and train a lightweight linear action and interpretation head on the training set.",
+            "lightweight_finetune": "Unfreeze the final Transformer block and train with a lower learning rate, using the same training examples and a fixed validation-selected checkpoint."
+          },
+          "retrieval": "Build a local TF-IDF index over the permitted training corpus, separately from the test documents. For each question, retrieve the top 5 documents by cosine similarity, rerank them with the compact Transformer question-context similarity score, and use the highest-scoring document as the evidence candidate. The retrieval index contains no validation or test document content.",
+          "action_selection": "The action head predicts a candidate action and a probability vector. The final action is selected by a validation-tuned policy: answer_from_context requires a retrieved evidence score at least 0.55 and the answerability probability at least 0.70; ask_for_clarification is selected when the interpretation probability for ambiguous_or_malformed is at least 0.60; otherwise the system abstains. If the predicted action is answer_from_context but evidence grounding fails, replace it with abstain. All thresholds are selected once on validation data using the preregistered grid and then frozen.",
+          "confidence_and_abstention": "Train a temperature-scaling calibrator on the validation set for each probability head. Compute confidence as the maximum calibrated class probability and use an abstention threshold selected on validation from {0.50, 0.60, 0.70, 0.80, 0.90}. Apply the same frozen rule to the test set. Report coverage, selective risk, and risk-coverage curves.",
+          "reproducibility": "Provide a CPU-only runner with fixed seeds, dependency lock file, model and data hashes, configuration file, annotation codebook, split manifest, and commands to reproduce training and evaluation. Track peak resident memory with resource.getrusage or an equivalent process-level measurement and latency from immediately before model inference to completed output."
+        },
+        "analysis": "Use paired bootstrap resampling of test examples to compute 95% confidence intervals for differences between systems. Use the same resamples for macro-F1, false-action rate, and latency comparisons. Report the complete confusion matrix for interpretation and action prediction, per-class F1, answerability macro-F1, abstention coverage, selective risk, false-action rate, calibration error, median and 95th-percentile end-to-end latency, peak resident memory, parameter count, model and index size on disk, and training time. Do not perform significance-driven configuration changes after opening the test set.",
+        "proprietary_llm_framing": "No GPT, Claude, or other remote proprietary model will be called by the experiment because the task requires offline execution and does not permit external API output. Comparisons with those systems are indirect, limited to the cited primary-paper task results, and explicitly labeled non-matched. The report must state that parity or superiority is unproven on this benchmark unless a future study uses matched prompts, examples, scoring code, and permitted outputs."
+      },
+      "metric": {
+        "primary": {
+          "name": "test macro-F1 for interpretation and action selection",
+          "definition": "Compute macro-F1 separately for interpretation and action prediction, then report both and their unweighted mean. A prediction is correct under the action metric only if it matches the gold action and satisfies the grounding rule."
+        },
+        "secondary": [
+          "Answerability macro-F1",
+          "False-action rate, defined as the proportion of all test examples with an incorrect non-abstaining action or an unsupported answer",
+          "Abstention coverage",
+          "Selective risk, defined as the error rate among non-abstained test examples",
+          "Risk-coverage area",
+          "Out-of-domain false-action rate",
+          "Calibration error using expected calibration error and Brier score",
+          "Median and 95th-percentile end-to-end CPU latency",
+          "Peak resident memory",
+          "Parameter count",
+          "Model and retrieval-index disk size",
+          "Training wall-clock time",
+          "95% confidence intervals from paired bootstrap resampling"
+        ],
+        "feasibility_targets": {
+          "memory": "Peak resident memory for the complete evaluation process must be at most 1.5 GB and at most 1.25 times the majority/keyword baseline's process memory, whichever is more restrictive.",
+          "latency": "On the declared reference CPU, median end-to-end latency must be at most 500 ms and the 95th-percentile must be at most 1.5 seconds per example.",
+          "disk": "Combined model, tokenizer, and retrieval-index size must be at most 100 MB.",
+          "reference_cpu": "Record CPU model, RAM, operating system, Python version, PyTorch version, thread count, and power mode. If no reference CPU is available, report measurements on the available machine and label them non-portable rather than claiming laptop compliance."
+        }
+      },
+      "baseline": [
+        "Majority-label classifier",
+        "Deterministic keyword classifier",
+        "TF-IDF plus logistic-regression interpretation/action pipeline with local retrieval and validation-tuned confidence abstention",
+        "Compact Transformer trained from scratch",
+        "Frozen compact Transformer with a linear probe",
+        "Retrieval-augmented compact Transformer",
+        "Final-block lightweight fine-tuning of the compact Transformer"
+      ],
+      "data": {
+        "included": [
+          "A locally archived, versioned, permitted tech-news and documentation corpus",
+          "A manually annotated, source-grouped question and context benchmark with published label schema and codebook",
+          "A deterministic split manifest, checksums, and source metadata",
+          "Optional GitHub Trending snapshots only as supplementary descriptive evidence, excluded from primary training and test scoring"
+        ],
+        "excluded": [
+          "External datasets",
+          "Downloaded pretrained model checkpoints",
+          "Remote proprietary API outputs",
+          "Unlicensed, paywalled, or personally identifying source content",
+          "Validation or test documents in the retrieval index"
+        ],
+        "licensing_and_privacy": "Retain source URLs, collection dates, license or permission status, exclusion rationale, and SHA-256 checksums. Redact personal data and remove material that cannot be lawfully retained. Publish the annotation IDs and split metadata; publish source text only where redistribution is permitted."
+      },
+      "success": {
+        "primary_success_criteria": [
+          "The best preregistered compact Transformer condition improves mean interpretation/action macro-F1 over the strongest TF-IDF baseline on the held-out test set.",
+          "The best compact Transformer condition does not increase false-action rate relative to the strongest TF-IDF baseline, with the difference reported with a paired 95% confidence interval.",
+          "The complete CPU-only evaluation process remains within the declared 1.5 GB peak-memory, 100 MB disk-size, 500 ms median-latency, and 1.5 s p95-latency targets on the declared reference CPU.",
+          "The test evaluation is run exactly once with frozen data splits, configurations, retrieval index, calibration parameters, and abstention thresholds."
+        ],
+        "evidence_of_success": "A successful result is a reproducible artifact containing the frozen benchmark, annotation reliability statistics, code, environment lock file, model cards, confusion matrices, confidence intervals, selective-risk curves, and resource measurements.",
+        "proprietary_comparison_conclusion": "Because no matched GPT or Claude run is permitted, the report must conclude that parity with modern proprietary LLMs is unproven on this benchmark. It may summarize differences among compact and large models from strongly relevant primary papers, but must not convert those results into a head-to-head claim.",
+        "failure_conditions": "The experiment is marked unsuccessful or inconclusive if the primary improvement is absent, false-action rate worsens materially, feasibility targets are missed, annotation reliability is too low for the intended conclusions, or dataset/class minimums are not met. These outcomes must be reported without replacing the preregistered test evaluation with a new split."
+      },
+      "paper_list": [
+        {
+          "citation": "Vaswani et al. (2017), 'Attention Is All You Need', Advances in Neural Information Processing Systems 30",
+          "identifier": "arXiv:1706.03762",
+          "relevance": "Primary source defining the Transformer architecture used by the compact local encoder."
+        },
+        {
+          "citation": "Devlin et al. (2019), 'BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding', Proceedings of NAACL-HLT",
+          "identifier": "arXiv:1810.04805; DOI:10.18653/v1/N19-1423",
+          "relevance": "Primary source for parameter-efficient full-model fine-tuning and linear probing of Transformer representations."
+        },
+        {
+          "citation": "Sanh et al. (2020), 'DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter', NeurIPS 2020 EMC2 Workshop",
+          "identifier": "arXiv:2010.08469",
+          "relevance": "Primary source on reducing Transformer size and inference cost while retaining task performance."
+        },
+        {
+          "citation": "Tam et al. (2023), 'Distilling Task-Specific Knowledge from BERT into Simple Neural Networks', IEEE/ACM International Conference on Engineering Applications of Neural Networks",
+          "identifier": "arXiv:2203.08339; DOI:10.1109/ENPNN54711.2023.00000031",
+          "relevance": "Primary source for task-specific Transformer adaptation that motivates the scratch, linear-probe, and lightweight fine-tuning comparisons."
+        },
+        {
+          "citation": "Brown et al. (2020), 'Language Models are Few-Shot Learners', Advances in Neural Information Processing Systems 33",
+          "identifier": "arXiv:2005.14165",
+          "relevance": "Primary source for the GPT-3 model family and scale-related capabilities, used only for an explicitly indirect comparison."
+        }
+      ],
+      "paper_verification_note": "The identifiers above are checked against the retrieved paper list and the standard arXiv and DOI records before the report is issued. Citation numbering is not used as a substitute for titles and identifiers. The paper evidence is background and not treated as a substitute for the local matched evaluation."
+    }
+  },
+  "constraints": [
+    "CPU only",
+    "no external data downloads"
+  ]
+}

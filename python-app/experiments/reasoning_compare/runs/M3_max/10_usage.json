@@ -1,0 +1,117 @@
+{
+  "run": {
+    "id": "run-20261019-211807",
+    "question": "Attention Is All You Need: Can Small Models beats Modern LLMs like claude and gpt? how to make strong small agent that can work in a laptop with least error and understand user question, context and know what to do in every situations.",
+    "ts": "20261019-211807",
+    "status": "ok",
+    "error": "",
+    "papers": 4
+  },
+  "totals": {
+    "calls": 37,
+    "tokens": 188698,
+    "tokens_in": 122171,
+    "tokens_out": 66527,
+    "reasoning_tokens": 12231,
+    "reasoning_share": 6.5,
+    "avg_per_call": 5100,
+    "seconds": 610.9
+  },
+  "input_output_split_recorded": true,
+  "by_model": [
+    {
+      "key": "minimax/minimax-m3.1-flash:free",
+      "calls": 37,
+      "tokens": 188698,
+      "seconds": 543.8000000000002
+    }
+  ],
+  "by_stage": [
+    {
+      "key": "verifier",
+      "calls": 21,
+      "tokens": 92071,
+      "seconds": 132.4
+    },
+    {
+      "key": "bao-cao",
+      "calls": 16,
+      "tokens": 29077,
+      "seconds": 129.6
+    },
+    {
+      "key": "phan-bien",
+      "calls": 4,
+      "tokens": 10493,
+      "seconds": 16.5
+    },
+    {
+      "key": "tong-hop-cao",
+      "calls": 1,
+      "tokens": 9640,
+      "seconds": 49.2
+    },
+    {
+      "key": "chung-cu",
+      "calls": 3,
+      "tokens": 9570,
+      "seconds": 20.9
+    },
+    {
+      "key": "critic",
+      "calls": 2,
+      "tokens": 7830,
+      "seconds": 29.200000000000003
+    },
+    {
+      "key": "tim-paper",
+      "calls": 4,
+      "tokens": 7611,
+      "seconds": 137.6
+    },
+    {
+      "key": "tong-hop",
+      "calls": 1,
+      "tokens": 6901,
+      "seconds": 47.6
+    },
+    {
+      "key": "de-xuat",
+      "calls": 1,
+      "tokens": 5598,
+      "seconds": 34.0
+    },
+    {
+      "key": "quan-ly",
+      "calls": 1,
+      "tokens": 3871,
+      "seconds": 27.0
+    },
+    {
+      "key": "y-tuong",
+      "calls": 1,
+      "tokens": 3350,
+      "seconds": 24.3
+    },
+    {
+      "key": "du-lieu",
+      "calls": 1,
+      "tokens": 2686,
+      "seconds": 13.8
+    },
+    {
+      "key": "tang",
+      "calls": 8,
+      "tokens": 0,
+      "seconds": 0.0
+    }
+  ],
+  "retries": {
+    "model_steps": 37,
+    "requests": 37,
+    "retried": 0
+  },
+  "models_declared": {
+    "minimax/minimax-m3.1-flash:free": 37
+  }
+}

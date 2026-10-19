@@ -1,0 +1,55 @@
+{
+  "checks": [
+    {
+      "claim": "The foundational approach replaces recurrence and convolution with an architecture based solely on attention.",
+      "paper_idx": 1,
+      "quote": "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
+      "verdict": "supported",
+      "quote_found": true
+    },
+    {
+      "claim": "The strongest directly relevant paper in the supplied corpus proposes concentrating a smaller model’s limited capacity on a particular task rather than expecting broad capabilities to emerge solely through scale [2].",
+      "paper_idx": 2,
+      "quote": "We propose model specialization, to specialize the\nmodel's ability towards a target task.",
+      "verdict": "supported",
+      "quote_found": false
+    },
+    {
+      "claim": "It reports that multi-step reasoning capabilities demonstrated by GPT-3.5, described in the paper as approximately 175 billion parameters, can be distilled into T5 variants of at most 11 billion parameters [2].",
+      "paper_idx": 2,
+      "quote": "such abilities can, in fact, be distilled down from GPT-3.5 (ge 175B) to T5\nvariants (le 11B).",
+      "verdict": "supported",
+      "quote_found": false
+    },
+    {
+      "claim": "The proposed approach has two reported components: distilling reasoning behavior from a larger model and specializing the smaller model toward a target task [2].",
+      "paper_idx": 2,
+      "quote": "We show that\nsuch abilities can, in fact, be distilled down from GPT-3.5 (ge 175B) to T5\nvariants (le 11B). We propose model specialization, to specialize the\nmodel's ability towards a target task.",
+      "verdict": "supported",
+      "quote_found": false
+    },
+    {
+      "claim": "The rationale is that large models distribute capacity across many capabilities, whereas smaller models may perform better when their limited capacity is concentrated on a clearly defined objective [2].",
+      "paper_idx": 2,
+      "quote": "The hypothesis is that large models\n(commonly viewed as larger than 100B) have strong modeling power, but are\nspread on a large spectrum of tasks. Small models (commonly viewed as smaller\nthan 10B) have limited model capacity, but if we concentrate their capacity on\na specific target",
+      "verdict": "supported",
+      "quote_found": false
+    },
+    {
+      "claim": "The fourth paper investigates audio understanding without Transformers, convolution, recurrent networks, attention, BERT, or related architectures.",
+      "paper_idx": 4,
+      "quote": "This paper presents a way of doing large scale audio understanding without\ntraditional state of the art neural architectures.",
+      "verdict": "supported",
+      "quote_found": false
+    },
+    {
+      "claim": "The reported motivation is to obtain large-scale audio-understanding performance while avoiding the dominant neural architectures [4].",
+      "paper_idx": 4,
+      "quote": "This paper presents a way of doing large scale audio understanding without\ntraditional state of the art neural architectures.",
+      "verdict": "supported",
+      "quote_found": false
+    }
+  ],
+  "supported": 1,
+  "uncertain": 6
+}

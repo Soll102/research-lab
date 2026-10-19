@@ -1,0 +1,102 @@
+[
+  {
+    "id": "oa-https://openalex.org/W2626778328",
+    "source": "OpenAlex",
+    "arxiv_id": "",
+    "title": "Attention Is All You Need",
+    "authors": [
+      "Ashish Vaswani",
+      "Noam Shazeer",
+      "Niki Parmar",
+      "Jakob Uszkoreit",
+      "Llion Jones",
+      "Aidan N. Gomez",
+      "Łukasz Kaiser",
+      "Illia Polosukhin"
+    ],
+    "abstract": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over the existing best results, including ensembles by over 2 BLEU. On the WMT 2014 English-to-French translation task, our model establishes a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs, a small fraction of the training costs of the best models from the literature. We show that the Transformer generalizes well to other tasks by applying it successfully to English constituency parsing both with large and limited training data.",
+    "published": "2025-08-23",
+    "updated": "",
+    "url": "https://doi.org/10.65215/2q58a426",
+    "pdf_url": "https://langtaosha.org.cn/index.php/lts/preprint/download/10/108",
+    "categories": [],
+    "citations": 78007,
+    "venue": "",
+    "pre_score": 38.89,
+    "why": "This foundational Transformer paper provides the attention architecture and scaling ideas that can be adapted to build smaller, efficient language-model agents.",
+    "claim": "The Transformer replaces recurrence and convolution with attention-based encoder-decoder processing and achieves strong sequence-transduction performance.",
+    "score": 4
+  },
+  {
+    "id": "hf-2301.12726",
+    "source": "HF Papers",
+    "arxiv_id": "2301.12726",
+    "title": "Specializing Smaller Language Models towards Multi-Step Reasoning",
+    "authors": [
+      "Yao Fu",
+      "Hao Peng",
+      "Litu Ou",
+      "Ashish Sabharwal",
+      "Tushar Khot"
+    ],
+    "abstract": "The surprising ability of Large Language Models (LLMs) to perform well on\ncomplex reasoning with only few-shot chain-of-thought prompts is believed to\nemerge only in very large-scale models (100+ billion parameters). We show that\nsuch abilities can, in fact, be distilled down from GPT-3.5 (ge 175B) to T5\nvariants (le 11B). We propose model specialization, to specialize the\nmodel's ability towards a target task. The hypothesis is that large models\n(commonly viewed as larger than 100B) have strong modeling power, but are\nspread on a large spectrum of tasks. Small models (commonly viewed as smaller\nthan 10B) have limited model capacity, but if we concentrate their capacity on\na specific target task, the model can achieve a decent improved performance. We\nuse multi-step math reasoning as our testbed because it is a very typical\nemergent ability. We show two important aspects of model abilities: (1). there\nexists a very complex balance/ tradeoff between language models'\nmulti-dimensional abilities; (2). by paying the price of decreased generic\nability, we can clearly lift up the scaling curve of models smaller than 10B\ntowards a specialized multi-step math reasoning ability. We further give\ncomprehensive discussions about important design choices for better\ngeneralization, including the tuning data format, the start model checkpoint,\nand a new model selection method. We hope our practice and discoveries can\nserve as an important attempt towards specialized smaller models in the new\nresearch paradigm set by LLMs.",
+    "published": "2023-01-30T08:51:19.000Z",
+    "updated": "",
+    "url": "https://huggingface.co/papers/2301.12726",
+    "pdf_url": "https://arxiv.org/pdf/2301.12726.pdf",
+    "categories": [],
+    "citations": 0,
+    "upvotes": 0,
+    "venue": "HuggingFace Papers",
+    "pre_score": 23.0,
+    "why": "It directly provides a method for distilling multi-step reasoning from GPT-3.5 into much smaller T5 models, making it immediately relevant to building capable laptop-scale models.",
+    "claim": "Model specialization can transfer multi-step reasoning abilities from GPT-3.5 to T5 variants with 11 billion or fewer parameters.",
+    "score": 4,
+    "extended": "[Introduction]\n1 Introduction Recently, the field of NLP is significantly impressed by large language models’ strong abilities ( Brown et al. 2020 ; Chowdhery et al. 2022 ) . Wei et al. 2022a discuss the emergent abilities of large language models – abilities that seems to only exist in large models (more than 100B parameters), but not in small models. A very typical example (also the first discovered emergent ability) is to perform multi-step reasoning on math word problems by chain-of-thought (CoT) prompting ( Wei et al. 2022b ) where the authors let the model generate a step-by-step reasoning chain to help get the final answer. The existence of such abilities has a very deep, profound influence on the community: on the positive side, such abilities open countless opportunities for new research directions; on the negative side, very few organizations have the compute to even fine-tune 100B-scale models, making the accessibility of such abilities extremely hard. It would be ideal if smaller models can also obtain emergent abilities like math CoT reasoning, so they can be accessed by a larger range of researchers and practitioners. However, preliminary results of Wei et al. 2022a show that if the model scale is small (empirically less than 100B parameters), CoT exhibits flat, sometimes even near zero scaling curve ( Wei et al. 2022b ) . Later smaller models’ scaling curve is partially improved in Chung et al. 2022 , but still worse than large models. These results so far are rather pessimistic since they suggest increasing CoT performance for smaller models can be challenging. At the current stage, the community is eager to know to what extent such abilities can be further improved in smaller models. This paper addresses the problem of CoT reasoning for smaller models by model special\n\n[Conclusion]\n5 Conclusion In this work, we study the problem of specializing smaller language models toward multi-step reasoning using chain-of-thought prompting. We show that it is indeed possible to concentrate the small models’ ability from generic directions to the target math reasoning task. After specialization, we show that the model exhibits a log-linear scaling curve where model performance increases smoothly as model scale increases, this is a correction of the previous hypothesis which believes small models have a flat scaling curve that does not increase with model scale. We show the importance of using the instruction-tuned checkpoints as the base model because their generalization performance is better than the raw pretrained checkpoints. Mutiple tradeoff happens during model specialization, including the loss of BBH performance, the balance between in-distribution and out-of-distribution generalization, and the balance of in-context learning and zero-shot generalization ability. We hope our practice and discoveries can serve as an important attempt towards specialized smaller models in the new research paradigm set by LLMs"
+  },
+  {
+    "id": "cr-10.1007/978-3-031-84300-6_13",
+    "source": "Crossref",
+    "arxiv_id": "",
+    "title": "Is Attention All You Need?",
+    "authors": [
+      "Patrick Mineault"
+    ],
+    "abstract": "",
+    "published": "2025-01-01",
+    "updated": "",
+    "url": "https://doi.org/10.1007/978-3-031-84300-6_13",
+    "pdf_url": "",
+    "categories": [],
+    "citations": 55,
+    "venue": "From Human Attention to Computational Attention",
+    "doi": "10.1007/978-3-031-84300-6_13",
+    "pre_score": 28.75,
+    "why": "This newer scholarly chapter directly examines whether attention mechanisms are necessary, offering relevant conceptual context for efficient agent architectures.",
+    "claim": "The chapter critically examines the relationship between human attention and computational attention.",
+    "score": 3
+  },
+  {
+    "id": "hf-2110.03183",
+    "source": "HF Papers",
+    "arxiv_id": "2110.03183",
+    "title": "Attention is All You Need? Good Embeddings with Statistics are\n  enough:Large Scale Audio Understanding without Transformers/ Convolutions/\n  BERTs/ Mixers/ Attention/ RNNs or ....",
+    "authors": [
+      "Prateek Verma"
+    ],
+    "abstract": "This paper presents a way of doing large scale audio understanding without\ntraditional state of the art neural architectures. Ever since the introduction\nof deep learning for understanding audio signals in the past decade,\nconvolutional architectures have been able to achieve state of the art results\nsurpassing traditional hand-crafted features. In the recent past, there has\nbeen a similar shift away from traditional convolutional and recurrent neural\nnetworks towards purely end-to-end Transformer architectures. We, in this work,\nexplore an approach, based on Bag-of-Words model. Our approach does not have\nany convolutions, recurrence, attention, transformers or other approaches such\nas BERT. We utilize micro and macro level clustered vanilla embeddings, and use\na MLP head for classification. We only use feed-forward encoder-decoder models\nto get the bottlenecks of spectral envelops, spectral patches and slices as\nwell as multi-resolution spectra. A classification head (a feed-forward layer),\nsimilar to the approach in SimCLR is trained on a learned representation. Using\nsimple codes learned on latent representations, we show how we surpass\ntraditional convolutional neural network architectures, and come strikingly\nclose to outperforming powerful Transformer architectures. This work hopefully\nwould pave way for exciting advancements in the field of representation\nlearning without massive, end-to-end neural architectures.",
+    "published": "2021-10-07T05:00:26.000Z",
+    "updated": "",
+    "url": "https://huggingface.co/papers/2110.03183",
+    "pdf_url": "https://arxiv.org/pdf/2110.03183.pdf",
+    "categories": [],
+    "citations": 0,
+    "upvotes": 0,
+    "venue": "HuggingFace Papers",
+    "pre_score": 31.0,
+    "why": "The study suggests that strong non-Transformer representations can sometimes replace attention-based architectures, which is indirectly useful when designing resource-efficient models.",
+    "claim": "The paper reports large-scale audio-understanding performance using statistical embeddings without Transformers, convolutions, RNNs, or attention.",
+    "score": 2,
+    "extended": "[Introduction]\nI Introduction Audio understanding is a widely studied problem in domains such as signal processing, machine learning, and perception. It is to teach computers to hear as humans do, and the goal is to help develop a human-level perception in machines. With the advancement in machine learning, there has been rapid progress in making these systems reach almost human-level performance. For this paper, we would pose the problem as that of understanding the categories of sound present in an input signal. CNN architectures have become a standard way of learning these mappings, as shown in [ 3 , 4 , 5 ] . Further, with the recent success of Transformer architectures in computer vision [ 6 , 7 , 8 ] , NLP [ 9 , 10 ] , [ 11 ] and audio [ 12 , 13 , 14 ] , there has been a pivot recently on improvements on the core architecture, and adapting it for acoustic scene understanding [ 15 ] . There have been in the past approaches inspired by natural language processing such as computing a bag-of-words model [ 16 ] on features such as MFCC [ 17 ] yielding surprising strong results. We in this work take inspiration from the traditional bag-of-words model along with the powerfulness of neural net models, taking in some ways the best of two worlds. The current work is also based on the idea of learning codebook and doing some statistics on these learned code words as shown in [ 18 ] , [ 19 ] , [ 20 ] . In problems such as unsupervised learning/one-shot learning [ 21 ] , the goal is to learn a latent representation for an input signal and use this latent representation for a variety of applications using a classification head [ 22 , 23 ] , [ 8 ] . Audio embeddings have been powerful to aid in a variety of applications such as speech recognition and audio understanding [ 24 , 25 ] , [ 26 ] , \n\n[Conclusion]\nV Conclusion and Future Work We show the power of vanilla embeddings followed by code-book learning to yield representations in clustered space of the signal of interest. We achieve this by modeling the envelopes across different frequency bins, spectral envelops, patches as well as the overall spectrogram at a coarser scale. This idea can be strengthened in the future by deploying more sophisticated clustering algorithms than k-means, such as UMAP [ 33 ] , DBSCAN [ 42 ] or better end to end learned code-book such as neural discrete representation learning [ 28 ] . Due to the sheer number of parameters and limited computing resources, we could not achieve large-scale hyper-parameter tuning beyond what is reported, although it would certainly help improving mAP scores. Further, bringing temporally statistics such as n-grams will help boost the performance too, similar to gains showed over a simple bag of words approach in natural language processing [ 43 ] ."
+  }
+]

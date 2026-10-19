@@ -1,0 +1,62 @@
+{
+  "checks": [
+    {
+      "claim": "PaLM trained a 540-billion-parameter, densely activated Transformer language model and used the Pathways system to train it across 6,144 TPU v4 chips [3].",
+      "paper_idx": 3,
+      "quote": "we trained a 540-billion parameter, densely activated, Transformer language model, which we call Pathways Language Model PaLM. We trained PaLM on 6144 TPU v4 chips using Pathways",
+      "verdict": "supported",
+      "quote_found": true
+    },
+    {
+      "claim": "The study evaluates the relationship between model scale and few-shot language understanding and generation performance across hundreds of benchmarks [3].",
+      "paper_idx": 3,
+      "quote": "To further our understanding of the impact of scale on few-shot learning, we trained a 540-billion parameter, densely activated, Transformer language model",
+      "verdict": "uncertain",
+      "quote_found": true
+    },
+    {
+      "claim": "PaLM 540B achieved state-of-the-art few-shot results on numerous language-understanding and generation benchmarks and outperformed the previous fine-tuned state of the art on a suite of tasks [3].",
+      "paper_idx": 3,
+      "quote": "We demonstrate continued benefits of scaling by achieving state-of-the-art few-shot learning resu",
+      "verdict": "supported",
+      "quote_found": true
+    },
+    {
+      "claim": "The reported system required 6,144 TPU v4 chips, so it does not establish laptop-level efficiency, local CPU inference feasibility, or the operational characteristics of small agents [3].",
+      "paper_idx": 3,
+      "quote": "We trained PaLM on 6144 TPU v4 chips using Pathways, a new ML system which enables highly efficient training across multiple TPU Pods.",
+      "verdict": "supported",
+      "quote_found": true
+    },
+    {
+      "claim": "The supplied corpus includes a 2026 preprint titled *One Vector Is All You Need for O(1) Self-Attention: The Ocean State*, but it provides no abstract or extract [2].",
+      "paper_idx": 2,
+      "quote": "",
+      "verdict": "uncertain",
+      "quote_found": false
+    },
+    {
+      "claim": "Its attention model weights receptor features projected through a VAE, while the intermediate GCN approach aims to combine the attention model’s accuracy with the counting method’s simplicity [4].",
+      "paper_idx": 4,
+      "quote": "The attention model is based on the projection of TCRs using a Variational AutoEncoder (VAE).",
+      "verdict": "uncertain",
+      "quote_found": true
+    },
+    {
+      "claim": "Within the reported biomedical setting, both counting and attention-based prediction outperform the compared leading algorithms, and the GCN is presented as an intermediate solution combining accuracy and simplicity [4].",
+      "paper_idx": 4,
+      "quote": "Both counting and attention algorithms predict better than current leading algorithms whether the host had CMV and its HLA alleles.",
+      "verdict": "uncertain",
+      "quote_found": true
+    },
+    {
+      "claim": "The counting, VAE-attention, and GCN methods illustrate that a simpler method can sometimes perform competitively with a more complex model in a specialized domain [4].",
+      "paper_idx": 4,
+      "quote": "We here show that the counting method outperforms two leading algorithms. We then show that the counting can be further improved using a novel attention model to weigh the different TCRs.",
+      "verdict": "supported",
+      "quote_found": true
+    }
+  ],
+  "supported": 4,
+  "uncertain": 4
+}

@@ -1,0 +1,481 @@
+{
+  "total_claims": 64,
+  "verified": [
+    {
+      "claim": "The supplied evidence does not support a universal claim that small models outperform frontier models [1][2][3][4]. Instead, it suggests a task-dependent design problem in which attention efficiency, selective tool loading, regularization, and model scale may each contribute to performance [1][2][3][4].",
+      "text": "The supplied evidence does not support a universal claim that small models outperform frontier models . Instead, it suggests a task-dependent design problem in which attention efficiency, selective tool loading, regularization, and model scale may each contribute to performance .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 5,
+      "verdict": "SUPPORTS",
+      "reason": "Collectively, the papers present task- and design-dependent factors—tool gating, attention efficiency, regularization, and model scale—without establishing that small models universally outperform frontier models.",
+      "confidence": 0.91
+    },
+    {
+      "claim": "**Method description.** PaLM scales a densely activated Transformer to 540 billion parameters and uses the Pathways system to train it across large TPU pod configurations [4]. The study evaluates scaling through few-shot learning, emphasizing strong performance with limited task-specific examples [4].",
+      "text": "**Method description.** PaLM scales a densely activated Transformer to 540 billion parameters and uses the Pathways system to train it across large TPU pod configurations . The study evaluates scaling through few-shot learning, emphasizing strong performance with limited task-specific examples .",
+      "citations": [
+        4
+      ],
+      "line_no": 13,
+      "verdict": "SUPPORTS",
+      "reason": "PaLM scales a dense decoder-only Transformer to 540B parameters using Pathways across TPU pods and evaluates the model through few-shot learning with limited task-specific examples.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- The reported results include state-of-the-art few-shot performance on hundreds of language-understanding and generation benchmarks [4].",
+      "text": "- The reported results include state-of-the-art few-shot performance on hundreds of language-understanding and generation benchmarks .",
+      "citations": [
+        4
+      ],
+      "line_no": 17,
+      "verdict": "SUPPORTS",
+      "reason": "The PaLM paper reports state-of-the-art few-shot results across hundreds of language-understanding and generation tasks.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "- Continued improvements with scale support the use of large models for broad, heterogeneous tasks rather than building a separate model for every task [4].",
+      "text": "- Continued improvements with scale support the use of large models for broad, heterogeneous tasks rather than building a separate model for every task .",
+      "citations": [
+        4
+      ],
+      "line_no": 18,
+      "verdict": "SUPPORTS",
+      "reason": "The introduction states that very large language models achieve results across a wide array of tasks and can perform few-shot predictions from task descriptions, supporting their use for diverse tasks without a separate model for each task.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "**Papers following this approach.** PaLM is the supplied representative of large-scale general-purpose language modeling [4].",
+      "text": "**Papers following this approach.** PaLM is the supplied representative of large-scale general-purpose language modeling .",
+      "citations": [
+        4
+      ],
+      "line_no": 27,
+      "verdict": "SUPPORTS",
+      "reason": "The cited paper is PaLM and explicitly describes very large language models trained for general language understanding and generation across diverse tasks.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- The approach directly addresses the “Tools Tax,” which practitioner reports in the source place at roughly 10,000–60,000 tokens in typical multi-server deployments [1].",
+      "text": "- The approach directly addresses the “Tools Tax,” which practitioner reports in the source place at roughly 10,000–60,000 tokens in typical multi-server deployments .",
+      "citations": [
+        1
+      ],
+      "line_no": 35,
+      "verdict": "SUPPORTS",
+      "reason": "The paper directly targets the Tools Tax and reports typical overhead of 15,000–55,000 tokens per turn, which is reasonably represented by the claimed approximate 10,000–60,000-token range.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- The abstract excerpt does not provide end-to-end accuracy, latency, cost, hallucination, or recovery results for laptop-sized models [1].",
+      "text": "- The abstract excerpt does not provide end-to-end accuracy, latency, cost, hallucination, or recovery results for laptop-sized models .",
+      "citations": [
+        1
+      ],
+      "line_no": 44,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied excerpt contains no end-to-end accuracy, latency, cost, hallucination, or recovery results for laptop-sized models.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "**Papers following this approach.** Tool Attention is the supplied representative of dynamic tool gating and lazy schema loading [1].",
+      "text": "**Papers following this approach.** Tool Attention is the supplied representative of dynamic tool gating and lazy schema loading .",
+      "citations": [
+        1
+      ],
+      "line_no": 47,
+      "verdict": "SUPPORTS",
+      "reason": "The paper's title explicitly identifies Tool Attention as a method for dynamic tool gating and lazy schema loading.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- The proposed mechanism explicitly targets reduced inference cost and efficient long-sequence training [3].",
+      "text": "- The proposed mechanism explicitly targets reduced inference cost and efficient long-sequence training .",
+      "citations": [
+        3
+      ],
+      "line_no": 73,
+      "verdict": "SUPPORTS",
+      "reason": "The paper explicitly states that its architectural goal is to achieve low-cost inference and efficient long-sequence training.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- The supplied abstract does not report the resulting accuracy, memory use, speedup, context length, or comparison with compact standard Transformers [3].",
+      "text": "- The supplied abstract does not report the resulting accuracy, memory use, speedup, context length, or comparison with compact standard Transformers .",
+      "citations": [
+        3
+      ],
+      "line_no": 79,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied excerpt contains no resulting accuracy, memory-use, speedup, tested context-length, or compact-Transformer comparison results.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- It does not demonstrate improved question understanding, instruction following, retrieval accuracy, or error recovery [3].",
+      "text": "- It does not demonstrate improved question understanding, instruction following, retrieval accuracy, or error recovery .",
+      "citations": [
+        3
+      ],
+      "line_no": 80,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied excerpt reports no experiments demonstrating improved question understanding, instruction following, retrieval accuracy, or error recovery.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "The methods address different layers of the problem. PaLM addresses general capability and broad few-shot performance through extreme scale and distributed training [4]. AttendOut addresses robustness during task-specific adaptation [2]. Element-wise Attention addresses architectural inference complexity, particularly for long sequences [3]. Tool Attention addresses context and cost inflation caused by indiscriminately exposing an agent to many tool schemas [1].",
+      "text": "The methods address different layers of the problem. PaLM addresses general capability and broad few-shot performance through extreme scale and distributed training . AttendOut addresses robustness during task-specific adaptation . Element-wise Attention addresses architectural inference complexity, particularly for long sequences . Tool Attention addresses context and cost inflation caused by indiscriminately exposing an agent to many tool schemas .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 89,
+      "verdict": "SUPPORTS",
+      "reason": "The excerpts characterize the methods at different layers: PaLM as a broadly capable few-shot language model, AttendOut as addressing attention overfitting during fine-tuning, Element-wise Attention as targeting efficient long-sequence attention, and Tool Attention as reducing tool-schema context and cost overhead.",
+      "confidence": 0.88
+    },
+    {
+      "claim": "Regarding context constraints, dynamic tool gating has the clearest supplied connection to reducing context inflation, while element-wise attention targets long-sequence efficiency [1][3]. Regarding latency and cost, both directions are relevant, but their supplied abstracts do not report matched CPU or laptop measurements [1][3].",
+      "text": "Regarding context constraints, dynamic tool gating has the clearest supplied connection to reducing context inflation, while element-wise attention targets long-sequence efficiency . Regarding latency and cost, both directions are relevant, but their supplied abstracts do not report matched CPU or laptop measurements .",
+      "citations": [
+        1,
+        3
+      ],
+      "line_no": 95,
+      "verdict": "SUPPORTS",
+      "reason": "The tool-attention paper directly links tool-schema overhead to context inflation, the element-wise paper targets long-sequence computational and memory efficiency, and neither provided excerpt reports matched CPU or laptop measurements.",
+      "confidence": 0.87
+    },
+    {
+      "claim": "Regarding tool use, dynamic gating is the only supplied method that directly addresses tool selection, schema loading, and preconditions [1]. Regarding instruction following and contextual accuracy, the supplied evidence is not enough data because the relevant methods do not report those measures in the provided material [1][2][3][4].",
+      "text": "Regarding tool use, dynamic gating is the only supplied method that directly addresses tool selection, schema loading, and preconditions . Regarding instruction following and contextual accuracy, the supplied evidence is not enough data because the relevant methods do not report those measures in the provided material .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 97,
+      "verdict": "SUPPORTS",
+      "reason": "Only the tool-attention paper explicitly concerns tool selection and schema loading, and the supplied excerpts report no instruction-following or contextual-accuracy measurements for these methods.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "Regarding reasoning depth and error recovery, the supplied corpus does not evaluate a self-consistency, verification, or self-correction method against GPT- or Claude-class systems, so no defensible comparison is possible [1][2][3][4].",
+      "text": "Regarding reasoning depth and error recovery, the supplied corpus does not evaluate a self-consistency, verification, or self-correction method against GPT- or Claude-class systems, so no defensible comparison is possible .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 99,
+      "verdict": "SUPPORTS",
+      "reason": "None of the supplied excerpts describes or evaluates a self-consistency, verification, or self-correction method against GPT- or Claude-class systems.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "1. **Missing compact-versus-frontier evaluations.** No supplied paper directly compares a small instruction-tuned model with a GPT- or Claude-class model on identical tasks, contexts, tools, hardware, and budgets [1][2][3][4].",
+      "text": "1. **Missing compact-versus-frontier evaluations.** No supplied paper directly compares a small instruction-tuned model with a GPT- or Claude-class model on identical tasks, contexts, tools, hardware, and budgets .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 103,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied excerpts contain no matched comparison of a small instruction-tuned model against a GPT- or Claude-class model across identical tasks, contexts, tools, hardware, and budgets.",
+      "confidence": 0.94
+    },
+    {
+      "claim": "2. **Missing instruction-following and contextual-accuracy evidence.** The supplied abstracts report broad language tasks, few-shot performance, or architectural properties, but not enough comparative data for instruction compliance, context utilization, retrieval faithfulness, or tool-argument correctness [1][2][3][4].",
+      "text": "2. **Missing instruction-following and contextual-accuracy evidence.** The supplied abstracts report broad language tasks, few-shot performance, or architectural properties, but not enough comparative data for instruction compliance, context utilization, retrieval faithfulness, or tool-argument correctness .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 105,
+      "verdict": "SUPPORTS",
+      "reason": "The excerpts emphasize broad language tasks, few-shot evaluation, and attention architecture properties without comparative evidence on instruction compliance, context use, retrieval faithfulness, or tool-argument correctness.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "3. **Missing laptop measurements.** The corpus does not report CPU-only latency, peak memory, energy consumption, model-loading time, or throughput for the compact architectures [1][2][3][4].",
+      "text": "3. **Missing laptop measurements.** The corpus does not report CPU-only latency, peak memory, energy consumption, model-loading time, or throughput for the compact architectures .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 107,
+      "verdict": "SUPPORTS",
+      "reason": "None of the supplied excerpts reports CPU-only latency, peak memory, energy use, model-loading time, or laptop-scale throughput for the compact architectures.",
+      "confidence": 0.92
+    },
+    {
+      "claim": "4. **Missing end-to-end agent evaluations.** Tool Attention is the only supplied source specifically concerned with tool-using agents, but its supplied excerpt does not provide complete task-success, failure-recovery, or cost results [1].",
+      "text": "4. **Missing end-to-end agent evaluations.** Tool Attention is the only supplied source specifically concerned with tool-using agents, but its supplied excerpt does not provide complete task-success, failure-recovery, or cost results .",
+      "citations": [
+        1
+      ],
+      "line_no": 109,
+      "verdict": "SUPPORTS",
+      "reason": "Tool Attention is the only agent-focused source, while its excerpt gives token-overhead motivation rather than a complete end-to-end evaluation of task success, failure recovery, and costs.",
+      "confidence": 0.88
+    },
+    {
+      "claim": "5. **Missing self-consistency and self-correction evidence.** None of the supplied abstracts evaluates majority voting, verifier-guided reranking, reflection, critique-and-repair loops, or rollback after failed tool execution [1][2][3][4].",
+      "text": "5. **Missing self-consistency and self-correction evidence.** None of the supplied abstracts evaluates majority voting, verifier-guided reranking, reflection, critique-and-repair loops, or rollback after failed tool execution .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 111,
+      "verdict": "SUPPORTS",
+      "reason": "The supplied excerpts do not describe evaluations of majority voting, verifier-guided reranking, reflection, critique-and-repair, or rollback after failed tool calls.",
+      "confidence": 0.94
+    }
+  ],
+  "contradicted": [],
+  "not_mentioned": [
+    {
+      "claim": "The central question is whether compact, locally deployable language models can match or exceed GPT- and Claude-class general-purpose systems under explicit constraints on context length, tool use, reasoning depth, latency, and cost, and which architecture can provide reliable question understanding, contextual grounding, instruction following, tool selection, validation, and error recovery on a laptop [1][2][3][4].",
+      "text": "The central question is whether compact, locally deployable language models can match or exceed GPT- and Claude-class general-purpose systems under explicit constraints on context length, tool use, reasoning depth, latency, and cost, and which architecture can provide reliable question understanding, contextual grounding, instruction following, tool selection, validation, and error recovery on a laptop .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 3,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The papers discuss tool-schema overhead, attention architectures, and large-scale language modeling, but do not frame their work around the stated laptop-level comparison with GPT- and Claude-class systems under all listed constraints.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "The strongest available scaling evidence concerns PaLM 540B, which was trained on 6,144 TPU v4 chips and achieved state-of-the-art few-shot results across hundreds of language-understanding and generation benchmarks, but this is not evidence of laptop-level or cost-equivalent performance [4]. The remaining sources address architectural and middleware techniques that may reduce the feasibility gap, but their supplied abstracts do not provide sufficient direct comparisons with current GPT- or Claude-class systems [1][2][3].",
+      "text": "The strongest available scaling evidence concerns PaLM 540B, which was trained on 6,144 TPU v4 chips and achieved state-of-the-art few-shot results across hundreds of language-understanding and generation benchmarks, but this is not evidence of laptop-level or cost-equivalent performance . The remaining sources address architectural and middleware techniques that may reduce the feasibility gap, but their supplied abstracts do not provide sufficient direct comparisons with current GPT- or Claude-class systems .",
+      "citations": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "line_no": 7,
+      "verdict": "NOT_MENTIONED",
+      "reason": "Although the sources concern scaling and efficiency techniques, the supplied PaLM text does not state the 540B parameter count, 6,144 TPU v4 configuration, or laptop-level and cost-equivalence distinction.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- The Pathways infrastructure demonstrates how large-scale distributed training can make extensive parameter counts computationally practical in data-center environments [4].",
+      "text": "- The Pathways infrastructure demonstrates how large-scale distributed training can make extensive parameter counts computationally practical in data-center environments .",
+      "citations": [
+        4
+      ],
+      "line_no": 19,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text discusses the benefits and capabilities of very large language models but does not describe the Pathways training infrastructure or its ability to make extensive parameter counts computationally practical.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- Training on 6,144 TPU v4 chips places the reported system far outside ordinary laptop hardware budgets in terms of hardware, energy, and cost [4].",
+      "text": "- Training on 6,144 TPU v4 chips places the reported system far outside ordinary laptop hardware budgets in terms of hardware, energy, and cost .",
+      "citations": [
+        4
+      ],
+      "line_no": 23,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text does not mention training on 6,144 TPU v4 chips or quantify the associated hardware, energy, and cost.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- Few-shot benchmark results do not establish performance under long context, strict latency limits, tool errors, or local deployment [4].",
+      "text": "- Few-shot benchmark results do not establish performance under long context, strict latency limits, tool errors, or local deployment .",
+      "citations": [
+        4
+      ],
+      "line_no": 24,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text discusses few-shot evaluation generally but does not assess or disclaim performance under long context, strict latency, tool-error, or local-deployment conditions.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- The supplied abstract does not provide a direct comparison between a compact model and a current GPT- or Claude-class model under matched task, context, and hardware constraints [4].",
+      "text": "- The supplied abstract does not provide a direct comparison between a compact model and a current GPT- or Claude-class model under matched task, context, and hardware constraints .",
+      "citations": [
+        4
+      ],
+      "line_no": 25,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied text mentions BERT, T5, and GPT-3 but provides no matched comparison of a compact model with a current GPT- or Claude-class model under identical task, context, and hardware constraints.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "**Method description.** Tool Attention places a middleware layer between an agent and its tools, replacing eager injection of every tool schema with gated attention over tools [1]. It combines an Intent Schema Overlap score based on sentence embeddings with a state-aware gating function, while also targeting unnecessary inference and reasoning costs [1].",
+      "text": "**Method description.** Tool Attention places a middleware layer between an agent and its tools, replacing eager injection of every tool schema with gated attention over tools . It combines an Intent Schema Overlap score based on sentence embeddings with a state-aware gating function, while also targeting unnecessary inference and reasoning costs .",
+      "citations": [
+        1
+      ],
+      "line_no": 31,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt mentions dynamic tool gating and lazy schema loading but does not describe a middleware layer, sentence-embedding Intent Schema Overlap score, or a state-aware gating function.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "- Lazy schema loading can preserve more of the usable context for the user request and tool results rather than filling the context with irrelevant schemas [1].",
+      "text": "- Lazy schema loading can preserve more of the usable context for the user request and tool results rather than filling the context with irrelevant schemas .",
+      "citations": [
+        1
+      ],
+      "line_no": 36,
+      "verdict": "NOT_MENTIONED",
+      "reason": "Although the title indicates lazy schema loading, the provided excerpt does not explicitly state that this preserves usable context for requests and results by excluding irrelevant schemas.",
+      "confidence": 0.94
+    },
+    {
+      "claim": "- State-aware gating is intended to enforce tool preconditions, which is relevant to agents that must select an appropriate action from several available tools [1].",
+      "text": "- State-aware gating is intended to enforce tool preconditions, which is relevant to agents that must select an appropriate action from several available tools .",
+      "citations": [
+        1
+      ],
+      "line_no": 37,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided excerpt does not discuss state-aware gating, enforcement of tool preconditions, or their role in selecting among available tools.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- Middleware-level deployment may allow the gating policy to be changed without requiring retraining the underlying language model, although the supplied abstract does not report implementation or training details sufficient to verify this property [1].",
+      "text": "- Middleware-level deployment may allow the gating policy to be changed without requiring retraining the underlying language model, although the supplied abstract does not report implementation or training details sufficient to verify this property .",
+      "citations": [
+        1
+      ],
+      "line_no": 38,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt discusses dynamic tool gating and schema overhead but does not state that middleware gating policies can be changed without retraining the underlying language model.",
+      "confidence": 0.95
+    },
+    {
+      "claim": "- The 10,000–60,000-token estimate is attributed to practitioner reports rather than established by the supplied benchmark description [1].",
+      "text": "- The 10,000–60,000-token estimate is attributed to practitioner reports rather than established by the supplied benchmark description .",
+      "citations": [
+        1
+      ],
+      "line_no": 42,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt instead cites empirical audits for a 15,000–55,000-token range and does not report the claimed 10,000–60,000-token practitioner estimate or its attribution.",
+      "confidence": 0.93
+    },
+    {
+      "claim": "- The claimed association between high context utilization and reasoning degradation around 70% is based on reported “fracture points,” but the supplied material does not include enough experimental detail to independently assess generality [1].",
+      "text": "- The claimed association between high context utilization and reasoning degradation around 70% is based on reported “fracture points,” but the supplied material does not include enough experimental detail to independently assess generality .",
+      "citations": [
+        1
+      ],
+      "line_no": 43,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The supplied excerpt does not discuss a 70% context-utilization threshold, reasoning degradation, or reported fracture points.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- It does not demonstrate that a small model can surpass Claude or GPT on broad agentic tasks; it demonstrates a strategy for reducing tool-context overhead [1].",
+      "text": "- It does not demonstrate that a small model can surpass Claude or GPT on broad agentic tasks; it demonstrates a strategy for reducing tool-context overhead .",
+      "citations": [
+        1
+      ],
+      "line_no": 45,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt presents tool-context overhead as the central problem but does not compare a small model against Claude or GPT on broad agentic tasks.",
+      "confidence": 0.91
+    },
+    {
+      "claim": "**Method description.** AttendOut introduces a dropout method specifically for self-attention-based models, intended to improve robustness during task-specific fine-tuning [2]. The motivation is that unusually large pre-trained models can overfit, while existing random-, knowledge-, and search-based dropout methods may be less effective for self-attention architectures [2].",
+      "text": "**Method description.** AttendOut introduces a dropout method specifically for self-attention-based models, intended to improve robustness during task-specific fine-tuning . The motivation is that unusually large pre-trained models can overfit, while existing random-, knowledge-, and search-based dropout methods may be less effective for self-attention architectures .",
+      "citations": [
+        2
+      ],
+      "line_no": 51,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt discusses dropout for self-attention pre-trained models and overfitting during fine-tuning, but does not specifically identify AttendOut or compare random-, knowledge-, and search-based dropout methods.",
+      "confidence": 0.84
+    },
+    {
+      "claim": "- The method targets the interaction between model scale and overfitting rather than assuming that the largest available model is always the best after adaptation [2].",
+      "text": "- The method targets the interaction between model scale and overfitting rather than assuming that the largest available model is always the best after adaptation .",
+      "citations": [
+        2
+      ],
+      "line_no": 55,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The provided excerpt does not report results about model scale or whether a smaller model outperforms larger models after adaptation.",
+      "confidence": 0.96
+    },
+    {
+      "claim": "- Its reported evaluation spans multiple natural-language-processing tasks, providing broader task coverage than a single tool-use or question-understanding benchmark [2].",
+      "text": "- Its reported evaluation spans multiple natural-language-processing tasks, providing broader task coverage than a single tool-use or question-understanding benchmark .",
+      "citations": [
+        2
+      ],
+      "line_no": 56,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt does not describe the evaluation tasks or provide evidence that multiple NLP tasks were covered.",
+      "confidence": 0.97
+    },
+    {
+      "claim": "- The paper claims that the approach is broadly applicable to self-attention-based pre-trained models, which makes it potentially relevant to compact instruction-tuned Transformers [2].",
+      "text": "- The paper claims that the approach is broadly applicable to self-attention-based pre-trained models, which makes it potentially relevant to compact instruction-tuned Transformers .",
+      "citations": [
+        2
+      ],
+      "line_no": 57,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt mentions self-attention-based pre-trained models generally but does not claim that AttendOut is broadly applicable or address compact instruction-tuned Transformers.",
+      "confidence": 0.9
+    },
+    {
+      "claim": "- The supplied abstract does not identify the model sizes, parameter counts, instruction-following metrics, contextual-accuracy metrics, inference latency, or deployment hardware used in the experiments [2].",
+      "text": "- The supplied abstract does not identify the model sizes, parameter counts, instruction-following metrics, contextual-accuracy metrics, inference latency, or deployment hardware used in the experiments .",
+      "citations": [
+        2
+      ],
+      "line_no": 61,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt discusses self-attention and dropout but does not report or address model sizes, parameter counts, instruction-following or contextual-accuracy metrics, latency, or deployment hardware.",
+      "confidence": 0.98
+    },
+    {
+      "claim": "- It does not establish that AttendOut improves tool selection, retrieval grounding, factual correctness, or self-correction [2].",
+      "text": "- It does not establish that AttendOut improves tool selection, retrieval grounding, factual correctness, or self-correction .",
+      "citations": [
+        2
+      ],
+      "line_no": 62,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt does not mention AttendOut or provide evidence about tool selection, retrieval grounding, factual correctness, or self-correction.",
+      "confidence": 0.99
+    },
+    {
+      "claim": "- The evidence is therefore insufficient to conclude that it closes the practical gap between laptop models and frontier systems [2].",
+      "text": "- The evidence is therefore insufficient to conclude that it closes the practical gap between laptop models and frontier systems .",
+      "citations": [
+        2
+      ],
+      "line_no": 63,
+      "verdict": "NOT_MENTIONED",
+      "reason": "The excerpt does not discuss laptop models, frontier systems, or whether any practical performance gap is closed.",
+      "confidence": 0.99
+    }
+  ],
+  "not_verified": [],
+  "verification_rate": 0.390625
+}
