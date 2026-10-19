@@ -878,6 +878,22 @@ def clean_headings(report: str) -> tuple[str, int]:
     return "\n".join(out_lines), n[0]
 
 
+# A sentence claims a measurement ("we measured", "45%", "p < 0.05") — the marker
+# harden_report uses to decide whether a Discussion/Conclusion may survive when
+# no experiment ran. Literature-only prose passes; measured claims do not.
+_RESULT_CLAIM = re.compile(
+    r"\b\d+(?:\.\d+)?\s?%|\bp\s*[<=>]\s*0?\.\d+|"
+    r"\b(?:we|the experiment|our run)\s+(?:measured|observed|found|achieved|obtained)\b|"
+    r"\bresults?\s+(?:show|shows|showed|confirm|confirms|confirmed|demonstrate|"
+    r"demonstrated|cho thấy)\b|"
+    # Vietnamese reports are first-class here (detect_lang): "kết quả đã khẳng
+    # định", "đã chứng minh" are measurement claims even without a number.
+    r"\b(?:kết quả|results?)\s+(?:thực tế\s+)?(?:đã\s+)?"
+    r"(?:khẳng định|chứng minh|xác nhận)\b|"
+    r"\bđã\s+(?:khẳng định|chứng minh|xác nhận)\b",
+    re.I)
+
+
 def harden_report(report: str, results: dict, papers: list[dict], question: str = "",
                   task_kind: str = "research") -> tuple[str, list[str]]:
     """Ensure the report contains no fabricated metrics and no fabricated citations.
@@ -936,22 +952,41 @@ def harden_report(report: str, results: dict, papers: list[dict], question: str 
         report, done = replace_subsection(report, _sec("ket_qua")["match"], no_run)
         if done:
             warns.append("Removed the “Results” subsection nested inside another section (fabricated metrics).")
-        # Without metrics there can be no discussion/conclusion about findings — replace
-        # both, because the model wrote "the actual results confirmed both hypotheses"
-        # while stdout contained only a single ERROR line.
-        stub_discuss = ("**No metrics yet, so findings cannot be discussed.** "
-                        "This section will be rewritten after the experiment runs successfully.")
-        report, done = replace_section(report, _sec("thao_luan")["match"], stub_discuss)
-        if done:
-            warns.append("Replaced the “Discussion” section (discussing nonexistent metrics).")
+        # Without metrics, a Discussion that talks about measured findings is
+        # fabrication — but a literature-only discussion is legitimate and is the
+        # whole point of a deep report. Keep it when it carries no result claims,
+        # with an explicit disclaimer; stub it otherwise.
+        lines = report.splitlines()
+        b = section_bounds(lines, _sec("thao_luan")["match"])
+        disc_body = "\n".join(lines[b[0] + 1:b[1]]) if b else ""
+        if disc_body.strip() and not _RESULT_CLAIM.search(disc_body):
+            report, done = replace_section(
+                report, _sec("thao_luan")["match"],
+                "> No experiment has run yet: this section discusses the literature "
+                "and the proposed plan, not measured results.\n\n" + disc_body.strip())
+            if done:
+                warns.append("Discussion kept (literature-only) with a no-metrics disclaimer.")
+        else:
+            stub_discuss = ("**No metrics yet, so findings cannot be discussed.** "
+                            "This section will be rewritten after the experiment runs successfully.")
+            report, done = replace_section(report, _sec("thao_luan")["match"], stub_discuss)
+            if done:
+                warns.append("Replaced the “Discussion” section (discussing nonexistent metrics).")
         lines = report.splitlines()
         b = section_bounds(lines, "conclusion")
         if b:
             s, e = b
-            new_body = _stub_conclusion_body(lines[s + 1:e])
+            body = lines[s + 1:e]
+            body_txt = "\n".join(body)
+            if body_txt.strip() and not _RESULT_CLAIM.search(body_txt):
+                new_body = ["", "> No experiment has run yet: this conclusion covers the "
+                                "literature and the plan only.", ""] + body
+                warns.append("Conclusion kept with a no-metrics disclaimer.")
+            else:
+                new_body = _stub_conclusion_body(body)
+                warns.append("Replaced the “Conclusion” section (keeping the next-steps part).")
             report = ("\n".join(lines[:s] + [lines[s], ""] + new_body + [""] + lines[e:])
                       .strip() + "\n")
-            warns.append("Replaced the “Conclusion” section (keeping the next-steps part).")
         report = ("\n".join([
             "> ⚠ **REPORT HAS NO EXPERIMENTAL METRICS.** The experiment did not run "
             "successfully, so there is no quantitative conclusion. The remaining parts are "

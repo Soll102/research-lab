@@ -5031,6 +5031,24 @@ assert "HEAD" in _c and "PAPERLIST_TAIL" in _c, "cat context lam mat danh sach p
 assert "middle cut" in _c
 ok("fit_context: giu dau + duoi (paper list con nguyen) khi phai cat")
 
+print("[32] harden: Discussion/Conclusion chi ve literature duoc giu")
+
+_md_lit = ("# T\n\n## Abstract\n\nx\n\n## 6. Discussion\n\n"
+           "The retrieved papers suggest that scaffolding matters more than size, "
+           "but none measures a laptop agent end to end.\n\n"
+           "## 8. Conclusion and Future Work\n\nA CPU-only baseline is the next step.\n")
+_out, _w = CR.harden_report(_md_lit, {"ran": False}, [{"title": "P1"}], "q", "research")
+assert "scaffolding matters" in _out, "Discussion literature-only bi xoa oan"
+assert "discusses the literature" in _out, "thieu disclaimer"
+assert "A CPU-only baseline" in _out, "Conclusion bi xoa oan"
+assert "covers the literature and the plan only" in _out
+
+_md_num = _md_lit.replace("scaffolding matters more than size", "we measured 45% accuracy")
+_out2, _ = CR.harden_report(_md_num, {"ran": False}, [{"title": "P1"}], "q", "research")
+assert "45%" not in _out2, "so do bia phai bi xoa"
+assert "No metrics yet" in _out2
+ok("harden: Discussion/Conclusion literature-only duoc giu + disclaimer; claim so do -> stub")
+
 print(f"\n=== {len(PASS)} tests PASS ===")
 
 
