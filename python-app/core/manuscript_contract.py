@@ -1,0 +1,166 @@
+"""Explicit scientific support and canonical asset contracts, not novelty proof."""
+from __future__ import annotations
+
+import copy
+import json
+import re
+
+from . import research_results as R
+from .research_project import identifier,sha
+from .venue_profiles import profile_sha256
+
+TABLE_PLACEHOLDER=re.compile(r'(?m)^<!-- labs-table:([a-z0-9-]+) -->[ \t]*$')
+TABLE_BLOCK=re.compile(r'(?m)^<!-- labs-table:([a-z0-9-]+):start sha256:[a-f0-9]{64} -->\n[\s\S]*?^<!-- labs-table:\1:end -->[ \t]*$')
+NUMBER=re.compile(r'(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![\w.])')
+
+
+def _ids(value,label):
+    if not isinstance(value,list) or any(not isinstance(x,str) for x in value) or len(set(value))!=len(value):
+        raise ValueError('Invalid '+label+' IDs')
+    return value
+
+
+def validate_contributions(entries:list[dict],source_ids:set[str],observation_ids:set[str])->dict:
+    if not isinstance(entries,list) or len(entries)>100:raise ValueError('Invalid contribution list')
+    normalized=[]; seen=set()
+    for entry in entries:
+        if not isinstance(entry,dict) or set(entry)-{'id','type','statement','source_ids','observation_ids','limitations'}:
+            raise ValueError('Invalid contribution fields')
+        sid=identifier(entry.get('id'),'Contribution ID')
+        if sid in seen:raise ValueError('Duplicate contribution ID')
+        seen.add(sid)
+        kind=entry.get('type')
+        if kind not in ('published_synthesis','empirical','hypothesis'):raise ValueError('Unknown contribution type')
+        if not isinstance(entry.get('statement'),str) or not entry['statement'].strip():raise ValueError('Contribution statement required')
+        sources=_ids(entry.get('source_ids',[]),'source'); obs=_ids(entry.get('observation_ids',[]),'observation')
+        if set(sources)-source_ids or set(obs)-observation_ids:raise ValueError('Unbound contribution support ID')
+        limits=entry.get('limitations')
+        if not isinstance(limits,list) or not limits or any(not isinstance(x,str) or not x.strip() for x in limits):
+            raise ValueError('Explicit contribution limitations required')
+        if kind=='empirical' and not obs:raise ValueError('Empirical contribution requires approved observations')
+        if kind=='published_synthesis' and not sources:raise ValueError('Published synthesis requires exact source IDs')
+        normalized.append({**copy.deepcopy(entry),'source_ids':list(sources),'observation_ids':list(obs),
+            'status':'proposed_hypothesis' if kind=='hypothesis' else 'support_bound',
+            'novelty_established':False})
+    result={'schema':1,'entries':normalized,'scope':'Support binding does not establish scientific validity or novelty.'}
+    result['sha256']=sha(result); return result
+
+
+def canonical_tables(registry:dict,approval:dict)->dict[str,str]:
+    R.verify_approval(registry,approval,approval['inventory_sha256'])
+    table=R.render_observations(registry,approval['selected_ids'])
+    return {'results':table+'\n\nFull supplied decimal precision; no averaging, rounding or inferred error bars.\n\n'
+            +'Supplied adverse trial scope (unselected numeric values excluded):\n'
+            +json.dumps(approval['trial_context'],ensure_ascii=False,sort_keys=True)}
+
+
+def bind_sections(outline:dict,contributions:dict,registry:dict,approval:dict,venue:dict)->dict:
+    R.verify_approval(registry,approval,approval['inventory_sha256'])
+    if contributions.get('sha256')!=sha({k:v for k,v in contributions.items() if k!='sha256'}):raise ValueError('Contribution contract changed')
+    entries={c['id']:c for c in contributions['entries']}; tables=canonical_tables(registry,approval)
+    selected=set(approval['selected_ids']); sections=[]; seen=set()
+    figures=copy.deepcopy(outline.get('figures',{}))
+    if not isinstance(figures,dict):raise ValueError('Invalid figure registry')
+    for fid,figure in figures.items():
+        identifier(fid,'Figure ID')
+        if not isinstance(figure,dict) or figure.get('record_sha256')!=sha({k:v for k,v in figure.items() if k!='record_sha256'}):
+            raise ValueError('Unbound figure lineage record')
+        if figure.get('lineage_status')=='verified_render':
+            if figure.get('registry_sha256')!=registry['sha256'] or set(figure.get('observation_hashes',{}))-selected:
+                raise ValueError('Figure references unapproved measurements')
+        elif figure.get('lineage_status')!='unverified_supplied':raise ValueError('Unknown figure lineage status')
+    if not isinstance(outline.get('sections'),list):raise ValueError('Section plan required')
+    for index,section in enumerate(outline['sections']):
+        if not isinstance(section,dict) or not isinstance(section.get('title'),str):raise ValueError('Invalid section')
+        sid=identifier(section.get('id',f'section-{index+1}'),'Section ID')
+        if sid in seen:raise ValueError('Duplicate section ID')
+        seen.add(sid)
+        cids=_ids(section.get('contribution_ids',[]),'contribution')
+        obs=_ids(section.get('observation_ids',[]),'observation')
+        sources=_ids(section.get('source_ids',[]),'source')
+        tids=_ids(section.get('table_ids',[]),'table'); fids=_ids(section.get('figure_ids',[]),'figure')
+        known_sources=set(outline.get('source_ids',[])) | {x for c in entries.values() for x in c['source_ids']}
+        if set(cids)-entries.keys() or set(obs)-selected or set(tids)-tables.keys() or set(sources)-known_sources:
+            raise ValueError('Section references an unbound or unapproved support ID')
+        if set(fids)-figures.keys():raise ValueError('Figure IDs require explicit validated figure records; no implicit figures')
+        words=section.get('words',0)
+        if type(words) is not int or words<0:raise ValueError('Invalid target space')
+        sections.append({'id':sid,'title':section['title'],'contribution_ids':cids,'observation_ids':obs,
+                         'source_ids':sources,'table_ids':tids,'figure_ids':fids,'target_words':words,
+                         'scope':'Bound support; scientific validity remains subject to review.'})
+    result={'schema':1,'registry_sha256':registry['sha256'],'approval_sha256':approval['sha256'],
+            'venue_sha256':profile_sha256(venue),'contributions_sha256':contributions['sha256'],
+            'selected_ids':list(approval['selected_ids']),'sections':sections,'tables':tables,'figures':figures,
+            'abstract_order':'after_body','rounding':'full supplied decimal precision'}
+    result['sha256']=sha(result); return result
+
+
+def replace_bound_tables(document:str,tables:dict[str,str])->str:
+    if not isinstance(document,str) or not isinstance(tables,dict):raise ValueError('Invalid table input')
+    for sid,table in tables.items():
+        identifier(sid,'Table ID')
+        if not isinstance(table,str):raise ValueError('Invalid table content')
+    seen=set()
+    def block(sid):
+        if sid not in tables or sid in seen:raise ValueError('Unknown or duplicate table binding')
+        seen.add(sid)
+        return '<!-- labs-table:'+sid+':start sha256:'+sha(tables[sid])+' -->\n'+tables[sid]+'\n<!-- labs-table:'+sid+':end -->'
+    # Use opaque tokens so restored blocks cannot be mistaken for fresh placeholders.
+    restored={}
+    def restore(match):
+        token='\x00BOUND_TABLE_'+str(len(restored))+'\x00'; restored[token]=block(match[1]); return token
+    text=TABLE_BLOCK.sub(restore,document)
+    text=TABLE_PLACEHOLDER.sub(lambda m:block(m[1]),text)
+    # Any malformed/unknown leftover marker is an error, never an accepted table.
+    if re.search(r'(?m)^<!-- labs-table:',TABLE_BLOCK.sub('',text)):
+        raise ValueError('Malformed table marker')
+    if set(tables)-seen:raise ValueError('Missing required table placeholder or bound table')
+    for token,value in restored.items():text=text.replace(token,value)
+    return text
+
+
+def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
+    R.verify_registry(registry)
+    allowed=set(contract.get('selected_ids',[])); bank={r['id']:r for r in registry['observations'] if r['id'] in allowed}
+    issues=[]; checked=0; detected=0
+    def add(code,excerpt,severity='error'):
+        issues.append({'code':code,'severity':severity,'excerpt':excerpt[:1000]})
+    for match in TABLE_BLOCK.finditer(document):
+        expected=contract.get('tables',{}).get(match[1])
+        if expected is None or match.group()!=replace_bound_tables('<!-- labs-table:'+match[1]+' -->',{match[1]:expected}):
+            add('canonical_table_drift',match.group())
+        else:checked+=1
+        detected+=1
+    text=TABLE_BLOCK.sub('',document)
+    for table in re.findall(r'(?m)^\|.*(?:\n\|.*)*',text):
+        if NUMBER.search(table):add('unbound_numeric_table',table);detected+=1
+    text=re.sub(r'(?m)^\|.*(?:\n\|.*)*','',text)
+    for caption,path in re.findall(r'!\[([^\]]*)\]\(([^)]+)\)',text):
+        figure=next((f for f in contract.get('figures',{}).values() if f.get('path')==path),None)
+        if figure is None:add('unbound_figure',caption+' '+path)
+        elif figure.get('lineage_status')!='verified_render':add('unverified_figure_lineage',caption,'warning')
+        elif set(NUMBER.findall(caption))-set(figure.get('x_values',[]))-set(figure.get('y_values',[])):
+            add('caption_numeric_mismatch',caption)
+        detected+=1
+    text=re.sub(r'```[\s\S]*?```|(?m:^#+[^\n]*)','',text)
+    for paragraph in text.split('\n\n'):
+        ids=re.findall(r'\[observation:([a-z0-9-]+)\]',paragraph)
+        clean=re.sub(r'\[observation:[^\]]+\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
+        numbers=NUMBER.findall(clean)
+        if not numbers and not ids:continue
+        detected+=1
+        if not ids:
+            add('unbound_numeric_claim',paragraph,'warning'); continue
+        valid=True
+        for sid in ids:
+            row=bank.get(sid)
+            if row is None:add('unapproved_observation',paragraph);valid=False
+            elif row['value'] is None or row['value'] not in numbers:
+                add('numeric_mismatch',paragraph);valid=False
+        # Extra numbers are not silently vouched for by one matching observation.
+        if set(numbers)-{bank[s]['value'] for s in ids if s in bank}:
+            add('unresolved_numeric_derivation',paragraph,'warning');valid=False
+        if valid:checked+=1
+    return {'schema':1,'report_sha256':sha(document.encode('utf8')),'registry_sha256':registry['sha256'],'detected':detected,'checked':checked,'unresolved':max(0,detected-checked),
+            'passed':not any(i['severity']=='error' for i in issues),'issues':issues,'exhaustive':False,
+            'scope':'Heuristic numeric/caption detection and literal binding; not exhaustive semantic or scientific verification.'}

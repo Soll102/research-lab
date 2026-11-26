@@ -1,0 +1,74 @@
+"""Conference style integrity, bibliography, tables and protected export paths."""
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core import crew_latex as L, crew_polish as P
+
+PAPERS = [{"title": "A Paper", "authors": ["Alice Author"], "published": "2022-01-01"}]
+REPORT = "# A comparison\n\n## Abstract\n\nA study [1].\n\n## 1. Introduction\n\nText [1].\n\n| Method | Value |\n|---|---|\n| A | $x^2$ |\n\n## References\n\n[1] A Paper."
+
+
+@pytest.mark.parametrize("template,style", [("cvpr", "cvpr.sty"), ("iclr", "iclr2026_conference.sty")])
+def test_official_styles_and_actual_bibliography_are_exported(tmp_path, template, style):
+    result = L.export_project(REPORT, PAPERS, tmp_path / "paper", template)
+    base = Path(result["project"])
+    assert (base / style).is_file() and "A Paper" in (base / "references.bib").read_text()
+    tex = (base / "main.tex").read_text()
+    assert "\\section{Introduction}" in tex and "\\begin{tabularx}" in tex
+    assert "$x^2$" in tex and "\\begin{abstract}" in tex and "\\cite{" in tex
+    assert "NewsReports" not in tex and "\\section{References}" not in tex
+    assert "source_urls" not in tex
+
+
+def test_export_never_overwrites_an_existing_user_document(tmp_path):
+    (tmp_path / "main.tex").write_text("User document")
+    with pytest.raises(ValueError, match="existing sources"):
+        L.export_project(REPORT, PAPERS, tmp_path)
+    assert (tmp_path / "main.tex").read_text() == "User document"
+
+
+def test_unknown_citations_and_file_commands_fail_closed():
+    with pytest.raises(ValueError, match="out-of-range"):
+        L.document("# T\n\nText [99].", PAPERS)
+    with pytest.raises(ValueError, match="Unsafe TeX"):
+        L.document("# T\n\n$\\input{secret}$", [])
+
+
+def test_compile_does_not_accept_a_pdf_when_the_process_failed(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(L.shutil, "which", lambda c: "tectonic")
+    def compile(*a, **kw):
+        (tmp_path / "main.pdf").write_bytes(b"old or partial PDF")
+        return SimpleNamespace(returncode=1, stdout="", stderr="LaTeX Error: failed")
+    monkeypatch.setattr(L.subprocess, "run", compile)
+    result = L.compile_project(tmp_path)
+    assert result["status"] == "error" and result["pdf"] is None
+
+
+def test_conference_choice_is_connected_to_the_public_exporter():
+    assert "\\usepackage[review]{cvpr}" in P.to_latex(REPORT, PAPERS, [1], template="cvpr")
+    assert "iclr2026_conference" in P.to_latex(REPORT, PAPERS, [1], template="iclr")
+
+
+def test_project_zip_contains_sources_without_unrelated_runtime_files(tmp_path):
+    import zipfile
+    project = tmp_path / "project"
+    L.export_project(REPORT, PAPERS, project)
+    (project / "private_prompt.txt").write_text("Not a generated source")
+    L.package_project(project, tmp_path / "paper.zip")
+    with zipfile.ZipFile(tmp_path / "paper.zip") as archive:
+        names = set(archive.namelist())
+    assert {"main.tex", "references.bib", "cvpr.sty", "manifest.json"} <= names
+    assert "private_prompt.txt" not in names
+
+
+def test_project_zip_rejects_changed_generated_source(tmp_path):
+    project = tmp_path / "project"
+    L.export_project(REPORT, PAPERS, project)
+    (project / "main.tex").write_text("Changed after generation")
+    with pytest.raises(ValueError, match="changed"):
+        L.package_project(project, tmp_path / "paper.zip")

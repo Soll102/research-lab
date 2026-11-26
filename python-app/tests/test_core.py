@@ -86,6 +86,25 @@ def check(x):
 # ---------- stub mạng ----------
 TMP_DIR = Path(tempfile.mkdtemp())          # 1 thư mục cho cả test, không phải mỗi lần gọi
 storage._db_path = lambda: TMP_DIR / "store.json"
+# Test runs must not create experiment folders in the user's real workspace.
+from core import workspace as _test_ws
+_test_root = TMP_DIR / "workspace"
+_test_root.mkdir()
+_test_ws.set_root(_test_root)
+from core import sandbox as _test_sb
+_test_real_sandbox_run = _test_sb.run
+
+
+def _fixture_sandbox_run(code, workdir, **kwargs):
+    # Only this handwritten offline fixture uses the host subprocess. Product
+    # Crew calls must request isolation; its fail-closed behavior has dedicated
+    # tests in test_research_pipeline.py.
+    if kwargs.pop("require_isolation", False) and not os.environ.get("RUN_LIVE"):
+        kwargs["backend"] = "subprocess"
+    return _test_real_sandbox_run(code, workdir, **kwargs)
+
+
+_test_sb.run = _fixture_sandbox_run
 storage.set_setting("openrouter_key", "k")
 
 captured = {"messages": [], "max_tokens": None, "stop_calls": 0, "delay": 0.0}
@@ -145,10 +164,15 @@ app.processEvents()
 
 
 def spin(ms=600):
-    t0 = time.time()
-    while time.time() - t0 < ms / 1000:
+    # Worker completion can precede the queued chat renderer and history commit.
+    # Default waits for the finite fake response; explicit short waits still
+    # exercise Stop and in-progress UI behavior.
+    if ms == 600 and services.chat_stream is fake_stream and win._ai_busy:
+        ms = 5000
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < ms / 1000:
         app.processEvents()
-        if not win._workers:
+        if not win._workers and not win._ai_busy:
             time.sleep(0.002)
             break
         time.sleep(0.004)
@@ -233,6 +257,12 @@ ok("im lặng → chốt đoạn, nhưng không cắt khi đang dang dấu **")
 
 # ================= 3. CHAT: KHÔNG IN TỪNG CHỮ =================
 print("[3] chat hiển thị theo đoạn")
+# Drain startup's stub news fetch before installing the selected-item fixture.
+# Its queued completion must not replace NEWS with [] during the first stream.
+win._startup_work.stop()
+spin(5000)
+assert not win._workers, "startup workers did not finish within the fixture deadline"
+app.processEvents()
 win.news = NEWS
 win.sel_news = {"n1"}
 win._update_count()
@@ -335,7 +365,12 @@ ok("lỗi AI hiện ngay trong khung trả lời, không treo nút gửi")
 # Retry: gỡ lượt hỏng + tin nhắn user, gửi lại, không lặp câu hỏi
 services.chat_stream = fake_stream
 win._retry_last()
-spin()
+retry_deadline = time.monotonic() + 5.0
+while time.monotonic() < retry_deadline:
+    retry_messages = storage.get_conversation(win.conv_id)["messages"]
+    if not win._ai_busy and retry_messages and retry_messages[-1]["role"] == "assistant":
+        break
+    spin(50)
 msgs = storage.get_conversation(win.conv_id)["messages"]
 assert [m["role"] for m in msgs[-2:]] == ["user", "assistant"], [m["role"] for m in msgs]
 last = captured["messages"][-1]
@@ -371,8 +406,8 @@ assert len(storage.get_conversation(win.conv_id)["messages"]) == n_before, \
     "Shift+Enter phải xuống dòng, không được gửi"
 ok("Enter gửi · Shift+Enter xuống dòng")
 assert win.txt_chat.verticalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
-assert win.txt_question.verticalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
-ok("ô nhập chat + crew ẩn thanh cuộn dọc (lăn chuột vẫn cuộn được)")
+assert win.txt_question.verticalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+ok("chat giấu thanh cuộn; Labs giữ nội dung dài truy cập được bằng thanh cuộn")
 
 # ================= 5. LỊCH SỬ CHAT =================
 print("[5] lịch sử chat")
@@ -444,6 +479,7 @@ ok("xóa cuộc trò chuyện → tự mở chat còn lại")
 saved_current = storage.current_conversation_id()
 saved_n = len(storage.get_conversation(saved_current)["messages"])
 win2 = ui_main.MainWindow()
+win2._set_page("ai")
 win2.show()
 spin(300)
 assert win2.conv_id == saved_current, (win2.conv_id, saved_current)
@@ -463,6 +499,7 @@ old_store["chats"] = []
 old_store["chat_current"] = ""
 (TMP_DIR / "store.json").write_text(json.dumps(old_store, ensure_ascii=False), encoding="utf-8")
 win3 = ui_main.MainWindow()
+win3._set_page("ai")
 win3.show()
 spin(300)
 convs = storage.get_conversations()
@@ -471,6 +508,7 @@ assert [m["text"] for m in convs[0]["messages"][:2]] == ["Hỏi cũ", "Trả l�
     "thứ tự phải cũ → mới, và user/assistant đi cặp"
 assert storage.get_history() == [], "lịch sử cũ phải được dọn sau khi chuyển"
 win4 = ui_main.MainWindow()   # chạy lần 2: không được tạo thêm cuộc trò chuyện
+win4._set_page("ai")
 win4.show()
 spin(200)
 assert len(storage.get_conversations()) == 1
@@ -552,7 +590,12 @@ services.search_repos = lambda q, lang="", n=25, token="", sort="stars": [dict(
 win._set_page("trend")
 win.txt_repo_search.setText("rag")
 win.on_search_repos()
-spin()
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
+    spin(20)
+    visible = [win.trend_layout.itemAt(i).widget() for i in range(win.trend_layout.count())]
+    if any(c and any("o/rag" in label.text() for label in c.findChildren(QLabel)) for c in visible):
+        break
 assert win.trend_query == "rag"
 assert win.btn_repo_clear.isVisible()
 assert "rag" in win.lbl_trend_hint.text()
@@ -671,7 +714,7 @@ _real_post = services.requests.post
 services.requests.post = lambda *a, **kw: FakeSSE(payload)
 try:
     got = ""
-    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "m"):
+    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free"):
         got = part
 finally:
     services.requests.post = _real_post
@@ -686,7 +729,7 @@ stats = {}
 services.requests.post = lambda *a, **kw: FakeSSE(list_payload)
 try:
     got = ""
-    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "m", stats=stats):
+    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free", stats=stats):
         got = part
 finally:
     services.requests.post = _real_post
@@ -806,6 +849,7 @@ ok(f"tự chờ để không vượt {B.FREE_RPM - B.RPM_MARGIN} request/phút "
 # 9c. số thật từ server được lấy max với số đếm cục bộ
 b4 = new_budget(day_cap=1000)
 b4._local["calls"] = 10
+b4._server_local_calls = 10     # these calls were already included at server sync
 b4._server_used = 300
 assert b4.day_used == 300, "phải lấy số lớn hơn (key có thể dùng ở chỗ khác)"
 b4._server_used = 3
@@ -937,7 +981,7 @@ ok("tự phát hiện model free + merge cuối hàng, loại trả phí/blockli
 # 2026-10-18: pool xếp lại theo điểm AA — slot 1 = model free điểm cao nhất.
 assert B.ROLE_MODELS["extract"][0] != "liquid/lfm-2.5-2.6b:free", \
     "bước lọc không nên dùng model yếu nhất"
-assert B.ROLE_MODELS["extract"][0] == "minimax/minimax-m3.1-flash:free"
+assert B.ROLE_MODELS["extract"][0] == "baidu/ernie-5.5-flash-preview:free"
 
 # 9h. ngân sách token: theo kích thước prompt + nhớ từ lượt trước
 assert abs(B.estimate_prompt_tokens([{"content": "x" * 3500}]) - 1016) <= 2
@@ -1037,7 +1081,7 @@ class _FakeDec:
 _seen_dec = {}
 
 
-def _fake_post(url, headers=None, json=None, timeout=None):
+def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
     _seen_dec["url"] = url
     _seen_dec["model"] = (json or {}).get("model")
     return _FakeDec(json)
@@ -1045,14 +1089,14 @@ def _fake_post(url, headers=None, json=None, timeout=None):
 
 services.requests.post = _fake_post
 try:
-    d = services.decide_call("m/x:free", {"ping": 1},
+    d = services.decide_call("particle-ai/particle-1:free", {"ping": 1},
                              {"relevant": {"type": "noul"}}, "k")
     assert d["answers"]["relevant"]["noul"] == 0.85, d
     assert d["usage"]["cost"] == 0
     assert _seen_dec["url"].endswith("/api/alpha/decisions"), _seen_dec
-    p = services.probe_decisions("respan/span-01-lite:free", "k")
+    p = services.probe_decisions("particle-ai/particle-1:free", "k")
     assert p["ok"] and "cost=0" in p["text"], p
-    assert _seen_dec["model"] == "respan/span-01-lite:free", _seen_dec
+    assert _seen_dec["model"] == "particle-ai/particle-1:free", _seen_dec
 finally:
     services.requests.post = _real_post
 ok("decide_call + probe_decisions: typed answers, cost 0, đúng endpoint")
@@ -1358,7 +1402,7 @@ reviewer_state = {"text": ('{"scores":{"novelty":20,"method":20,"clarity":20,"ho
 
 def fake_complete(messages, api_key, model, max_tokens=3000, should_stop=None, stats=None,
                   effort="none", retry_on_empty=True, exclude_reasoning=True,
-                  timeout=(20, 300)):
+                  timeout=(20, 300), before_retry=None, deadline=None):
     calls["n"] += 1
     calls["models"].append(model)
     blob = str(messages).lower()          # trigger không phân biệt hoa/thường
@@ -1372,6 +1416,11 @@ def fake_complete(messages, api_key, model, max_tokens=3000, should_stop=None, s
                 '"data_needs":["tin tức về RAG"],"experiment_spec":{"hypothesis":"Reranker tốt hơn",'
                 '"method":"chạy benchmark","metric":"nDCG","baseline":"dense thuần",'
                 '"data":"sklearn","success":"nDCG tăng"},"constraints":["chỉ dùng CPU"]}')
+    elif "you verify citations in research literature" in blob:
+        payload = messages[-1]["content"].split("Claims to verify:\n", 1)[1]
+        assigned = [item["index"] for item in json.JSONDecoder().raw_decode(payload)[0]]
+        text = json.dumps({"verifications": [{"claim_index": i, "verdict": "NOT_MENTIONED",
+            "reason": "Offline fixture does not establish source support", "confidence": 0.0} for i in assigned]})
     elif "you synthesize real-world data" in blob:
         text = "## Dữ kiện thu thập được\n- chưa có dữ liệu nào.\n## Limitations dữ liệu\nThiếu."
     elif "you verify evidence" in blob:
@@ -1393,6 +1442,19 @@ def fake_complete(messages, api_key, model, max_tokens=3000, should_stop=None, s
     elif "you are a strict critic" in blob:
         text = ('{"scores":{"specific":4,"falsifiable":4,"cost":4,"novel":3},'
                 '"total":15,"verdict":"OK","must_fix":[],"note":"Ổn"}')
+    elif "design a falsifiable cpu experiment" in blob:
+        text = json.dumps({**{key: "Concrete " + key for key in
+            ("hypothesis", "method", "metric", "baseline", "data", "success")},
+            "controls": {key: "Explicit " + key for key in
+                ("split", "seeds", "leakage_prevention", "uncertainty", "failure_policy")}})
+    elif "review the actual python implementation before execution" in blob:
+        payload = json.JSONDecoder().raw_decode(messages[-1]["content"])[0]
+        text = json.dumps({"verdict": "OK", "must_fix": [], "checks": [
+            {"requirement_id": item["id"], "status": "pass", "reason": "Mock implementation assessed",
+             "code_ref": "L1"} for item in payload["requirements"]]})
+    elif "review the proposed experiment before execution" in blob:
+        text = ('{"scores":{"specific":4,"falsifiable":4,"cost":4,"novel":3},'
+                '"total":15,"verdict":"OK","must_fix":[],"note":"Method reviewed"}')
     elif "you analyze experiment results" in blob:
         text = "Results ủng hộ giả thuyết: ACC 0.812."
     elif "write the final research report" in blob:
@@ -1435,7 +1497,7 @@ c = CR.Crew("Reranker cho RAG Vietnamese", "k", out_dir=run_dir,
 summary = c.run()
 print("     -> status:", summary["status"], "| calls:", summary["calls"],
       "| tokens:", f"{summary['tokens']:,}", "| papers:", summary["papers"])
-assert summary["status"] == "ok", summary.get("error")
+assert summary["status"] == "needs_review", summary.get("error")
 assert summary["papers"] == 1, "lọc phải giữ đúng 1 paper theo quyết định của model"
 assert summary["calls"] >= 10, f"số call thấp bất thường: {summary['calls']}"
 for name in ("00_question.md", "roadmap.json", "01_papers.json", "01b_pool.json",
@@ -1448,7 +1510,7 @@ rep = (run_dir / "REPRODUCE.md").read_text(encoding="utf-8")
 assert "python experiment.py" in rep and "05_results.json" in rep, rep[:300]
 assert summary["verdict"] == "Accept", summary.get("verdict")
 assert summary["revise_rounds"] == 0
-ok(f"chạy trọn DAG 11 node: {summary['calls']} request, {summary['tokens']:,} token, "
+ok(f"chạy trọn DAG 13 node: {summary['calls']} request, {summary['tokens']:,} token, "
    f"verdict {summary['verdict']}, đủ {len(list(run_dir.glob('*')))} artifact")
 res = json.loads((run_dir / "05_results.json").read_text(encoding="utf-8"))
 # Hợp đồng mới: chạy thật khi allow_run=True VÀ run_experiments=True (mặc định).
@@ -1466,15 +1528,17 @@ assert r_skip["ran"] is False and "research" in r_skip.get("note", "").lower(), 
 
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
-assert roles["coder"][0] == "minimax/minimax-m3.1-flash:free"   # diem AA thang (42.4 vs 9.9)
+assert roles["coder"][0] == "particle-ai/particle-1:free"  # user priority 2026-11-15
 # 2026-10-18: pool xếp lại theo điểm AA — vai trò reasoning dùng model free
 # điểm cao nhất (nemotron-3.5-super-vl 26.5); dots-3-note xuống dự phòng
 # (AA không đo dots; giữ vì 7/7 ổn định + output 460k).
-assert roles["planner"][0] == "minimax/minimax-m3.1-flash:free"
-assert roles["critic"][0] == "minimax/minimax-m3.1-flash:free"
+assert roles["planner"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert roles["critic"][0] == "baidu/ernie-5.5-flash-preview:free"
 # xing4.0 (235k output) vẫn nằm trong pool cho các vai trò viết dài
 assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["writer"]
-assert roles["reporter"][0] == "minimax/minimax-m3.1-flash:free"
+assert roles["reporter"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert roles["writer"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert "recursive/flint-v1.0:free" in roles["reporter"], "flint remains a writer fallback"
 assert "dots-studio/dots-3-note-preview:free" in roles["reporter"], \
     "dots vẫn phải là dự phòng output dài"
 # 2026-10-18 (user decision): dots-3-note xếp TRÊN nemotron-3-ultra ở mọi vai
@@ -1507,7 +1571,7 @@ for _bad in ("", "thesis", None):
     assert _ck.task_kind == "research", _bad
 assert CR.Crew("Phân tích tương lai AI engineer", "k",
                out_dir=Path(tempfile.mkdtemp()) / "run-kind-fc",
-               task_kind="forecast").output_lang == "Vietnamese"
+               task_kind="forecast").output_lang == "English"
 assert "Scenarios" in CR.report_structure_text("forecast")
 assert "Literature Overview" in CR.report_structure_text("paper")
 assert "Experiments" in CR.report_structure_text(), "research mặc định không đổi"
@@ -1515,8 +1579,8 @@ _fn = _G.nodes_for_kind("forecast")
 assert "experiment" not in [n.name for n in _fn]
 _ev = next(n for n in _fn if n.name == "evidence")
 assert "experiment" not in _ev.deps
-assert len(_G.nodes_for_kind("research")) == len(_G.NODES) == 11, \
-    "research DAG 11 node (10 cũ + verify; verify tự skip ở eco/balanced)"
+assert len(_G.nodes_for_kind("research")) == len(_G.NODES) == 13, \
+    "research DAG separates final design and result analysis"
 _arts = [n for _, n in _G.artifacts_for_kind("forecast")]
 assert "04_experiment.py" not in _arts and "08_report.md" in _arts
 assert len(_G.artifacts_for_kind("paper")) == len(_G.GRAPH_ARTIFACTS)
@@ -1524,7 +1588,7 @@ assert len(_G.artifacts_for_kind("paper")) == len(_G.GRAPH_ARTIFACTS)
 # (bài báo thuần phân tích tài liệu — không cần sandbox, tiết kiệm ~3 request)
 _nc = _G.nodes_for_kind("research", allow_code=False)
 assert "experiment" not in [n.name for n in _nc], _nc
-assert len(_nc) == len(_G.NODES) - 1, _nc
+assert len(_nc) == len(_G.NODES) - 2, _nc
 assert len(_G.nodes_for_kind("paper", allow_code=False)) == len(_nc)
 _evnc = next(n for n in _nc if n.name == "evidence")
 assert "experiment" not in _evnc.deps
@@ -1573,7 +1637,7 @@ cfc = CR.Crew("Phân tích tương lai của AI engineer trong 5 năm tới", "k
               out_dir=run_fc, allow_run=False, timeout_s=30, max_papers=4,
               task_kind="forecast")
 sfc = cfc.run()
-assert sfc["status"] == "ok", sfc.get("error")
+assert sfc["status"] == "needs_review", sfc.get("error")
 assert sfc["task_kind"] == "forecast"
 assert not (run_fc / "04_experiment.py").exists(), "forecast không được sinh code"
 _repfc = (run_fc / "08_report.md").read_text(encoding="utf-8")
@@ -1588,7 +1652,7 @@ csv = CR.Crew("Tổng quan các phương pháp reranker cho RAG Vietnamese", "k"
               out_dir=run_sv, allow_run=False, timeout_s=30, max_papers=4,
               task_kind="survey")
 ssv = csv.run()
-assert ssv["status"] == "ok" and ssv["task_kind"] == "survey", ssv.get("error")
+assert ssv["status"] == "needs_review" and ssv["task_kind"] == "survey", ssv.get("error")
 assert not (run_sv / "04_experiment.py").exists(), "survey không được sinh code"
 _repsv = (run_sv / "08_report.md").read_text(encoding="utf-8")
 assert "Analysis and Comparison" in _repsv, _repsv[:400]
@@ -1606,7 +1670,7 @@ cpp = CR.Crew("T\u1ed5ng quan reranker cho RAG ti\u1ebfng Vi\u1ec7t", "k",
               out_dir=run_pp, allow_run=True, timeout_s=30, max_papers=4,
               task_kind="paper")
 spp = cpp.run()
-assert spp["status"] == "ok" and spp["task_kind"] == "paper", spp.get("error")
+assert spp["status"] == "needs_review" and spp["task_kind"] == "paper", spp.get("error")
 assert (run_pp / "04_experiment.py").exists(), "paper giữ nhánh code như research"
 assert spp["calls"] == summary["calls"], (spp["calls"], summary["calls"])
 ok("chạy paper trọn DAG: giữ nhánh code, cùng số request với research")
@@ -1626,14 +1690,17 @@ pos = {n.name: i for i, L in enumerate(layers) for n in L}
 for n in G.NODES:
     for d in n.deps:
         assert pos[d] < pos[n.name], f"{n.name} chạy trước dep {d}"
-assert [n.name for n in layers[1]] == ["literature", "data", "experiment"], names[1]
+assert [n.name for n in layers[1]] == ["literature", "data"], names[1]
 assert [n.name for n in layers[2]] == ["evidence"], names[2]
 # verify node (Phase 2): sau evidence, trước synthesizer — tự skip ở eco/balanced
 assert [n.name for n in layers[3]] == ["verify"], names[3]
 assert [n.name for n in layers[4]] == ["synthesizer"], names[4]
-assert [n.name for n in layers[5]] == ["critic", "idea"], names[5]
-assert [n.name for n in layers[6]] == ["writer"], names[6]
-assert [n.name for n in layers[7]] == ["reviewer"], names[7]
+assert [n.name for n in layers[5]] == ["design"], names[5]
+assert [n.name for n in layers[6]] == ["critic"], names[6]
+assert [n.name for n in layers[7]] == ["experiment", "idea"], names[7]
+assert [n.name for n in layers[8]] == ["analysis"], names[8]
+assert [n.name for n in layers[9]] == ["writer"], names[9]
+assert [n.name for n in layers[10]] == ["reviewer"], names[10]
 try:
     G._layers([G.Node("a", "x", "A", ["b"], lambda c, x: {}),
                G.Node("b", "x", "B", ["a"], lambda c, x: {})])
@@ -1689,9 +1756,9 @@ services.chat_complete = lambda *a, **k: "bản thảo hay lắm, duyệt!"
 c_rv = CR.Crew("Test reviewer hỏng", "k", out_dir=Path(tempfile.mkdtemp()) / "run-rv")
 c_rv.report = "# Report\nNội dung."
 out_rv = G.node_reviewer(c_rv, {})
-assert out_rv["verdict"] == "Accept", out_rv
+assert out_rv["verdict"] == "Revise", out_rv
 assert any("parse failed" in (s.title or "") for s in c_rv.steps)
-ok("reviewer parse hỏng → mặc định Accept kèm cảnh báo")
+ok("reviewer parse hỏng → Revise, không chấp nhận bản nháp")
 
 # vòng revise: Revise lần 1 → writer chạy lại → Accept, đúng 1 vòng
 rev_state = {"n": 0}
@@ -1715,7 +1782,7 @@ B.BUDGET = new_budget(day_cap=1000)
 c_rev = CR.Crew("Test revise", "k", out_dir=Path(tempfile.mkdtemp()) / "run-rev",
                 allow_run=True, timeout_s=30, max_papers=4)
 s_rev = c_rev.run()
-assert s_rev["status"] == "ok", s_rev.get("error")
+assert s_rev["status"] == "needs_review", s_rev.get("error")
 assert s_rev["revise_rounds"] == 1, s_rev.get("revise_rounds")
 assert s_rev["verdict"] == "Accept", s_rev.get("verdict")
 # writer (role reporter, có model) phải chạy 2 lần: bản đầu + bản sau revise
@@ -1728,7 +1795,7 @@ _rev_n = {"n": 0}
 
 
 def _revise_new_demand(*a, **k):
-    if "reviewer" in str(a[0]).lower():
+    if "you are a scientific peer reviewer" in str(a[0][0]["content"]).lower():
         _rev_n["n"] += 1
         return ('{"scores":{"novelty":1,"method":1,"clarity":1,"honesty":1},"total":4,'
                 f'"verdict":"Revise","must_fix":["lam lai lan {_rev_n["n"]}"],'
@@ -1743,7 +1810,7 @@ c_rev2 = CR.Crew("Test revise 2 vong", "k", out_dir=Path(tempfile.mkdtemp()) / "
 s_rev2 = c_rev2.run()
 assert s_rev2["revise_rounds"] == 2, s_rev2.get("revise_rounds")
 assert s_rev2["verdict"] == "Revise", "het 2 vong thi chiu, khong lap nua"
-assert s_rev2["status"] == "ok"
+assert s_rev2["status"] == "needs_review"
 ok("reviewer doi moi moi vong -> dung sau dung 2 vong")
 
 # reviewer lap DUNG yeu cau cu -> dung ngay sau 1 vong, khoi ton request vo ich
@@ -1751,14 +1818,14 @@ ok("reviewer doi moi moi vong -> dung sau dung 2 vong")
 services.chat_complete = lambda *a, **k: (
     '{"scores":{"novelty":5,"method":5,"clarity":5,"honesty":5},"total":20,'
     '"verdict":"Revise","must_fix":["chay thi nghiem that"],"note":"Thieu so lieu"}'
-    if "reviewer" in str(a[0]).lower()
+    if "you are a scientific peer reviewer" in str(a[0][0]["content"]).lower()
     else fake_complete(*a, **k))
 B.BUDGET = new_budget(day_cap=1000)
 c_rev3 = CR.Crew("Test revise lap", "k", out_dir=Path(tempfile.mkdtemp()) / "run-rev3",
                  allow_run=True, timeout_s=30, max_papers=4)
 s_rev3 = c_rev3.run()
 assert s_rev3["revise_rounds"] == 1, s_rev3.get("revise_rounds")
-assert s_rev3["status"] == "ok"
+assert s_rev3["status"] == "needs_review"
 writes3 = [s for s in c_rev3.steps if s.stage == "bao-cao" and s.model]
 assert len(writes3) == 2, f"writer phai chay 2 lan, dang {len(writes3)}"
 ok("reviewer lap lai yeu cau -> dung sau 1 vong thay vi dot het 2 vong")
@@ -1797,12 +1864,20 @@ for _s in CR.REPORT_SECTIONS:
     assert f"## {_s['title']}" in _full, f"thiếu mục {_s['title']} trong prompt writer"
 ok("tên mục báo cáo single-source: prompt và harden không thể lệch nhau")
 # bật "Experiments thật" → chạy thật, figure.png được copy về thư mục run
-_cfig = CR.Crew("Test figure", "k", out_dir=Path(tempfile.mkdtemp()) / "run-fig",
-                allow_run=True, run_experiments=True, timeout_s=30)
+_cfig_dir = Path(tempfile.mkdtemp())
+_cfig = CR.Crew("Test figure", "k", out_dir=_cfig_dir / "run-fig",
+                workspace_base=_cfig_dir, allow_run=True, run_experiments=True, timeout_s=30)
 _cfig.code = ("open('figure.png', 'wb').write(bytes.fromhex('89504e470d0a1a0a'))\n"
               "print('ACC: 0.5')\nprint('DONE: ok')\n")
 B.BUDGET = new_budget(day_cap=1000)
-_rfig = _cfig.stage5_run()
+# This regression exercises the local subprocess, not installed WSL/Docker services.
+from core import sandbox as _fig_sb
+_fig_detect = _fig_sb.detect_backends
+_fig_sb.detect_backends = lambda *a, **k: ["subprocess"]
+try:
+    _rfig = _cfig.stage5_run()
+finally:
+    _fig_sb.detect_backends = _fig_detect
 assert _rfig["ran"] is True and _rfig["has_figure"] is True, _rfig
 assert (_cfig.dir / "figure.png").exists(), "figure.png phải copy về thư mục run"
 # tắt "Experiments thật" → không chạy, không sinh figure
@@ -1815,10 +1890,15 @@ assert _rfig_skip["ran"] is False and "has_figure" not in _rfig_skip, _rfig_skip
 assert not (_cfig_skip.dir / "work" / "figure.png").exists(), \
     "tat thi nghiem thi khong chay code, khong sinh figure"
 # chạy thật nhưng không vẽ figure → metrics vẫn parse được
-_cfig2 = CR.Crew("Test nofig", "k", out_dir=Path(tempfile.mkdtemp()) / "run-nofig",
-                 allow_run=True, run_experiments=True, timeout_s=30)
+_cfig2_dir = Path(tempfile.mkdtemp())
+_cfig2 = CR.Crew("Test nofig", "k", out_dir=_cfig2_dir / "run-nofig",
+                 workspace_base=_cfig2_dir, allow_run=True, run_experiments=True, timeout_s=30)
 _cfig2.code = "print('ACC: 0.5')\nprint('DONE: ok')\n"
-_rfig2 = _cfig2.stage5_run()
+_fig_sb.detect_backends = lambda *a, **k: ["subprocess"]
+try:
+    _rfig2 = _cfig2.stage5_run()
+finally:
+    _fig_sb.detect_backends = _fig_detect
 assert _rfig2["ran"] is True and _rfig2["has_figure"] is False, _rfig2
 assert _rfig2["metrics"].get("ACC") == 0.5, _rfig2["metrics"]
 ok("stage5: bat thi nghiem -> chay that + copy figure; tat -> bo qua em")
@@ -1942,7 +2022,7 @@ assert merged[0]["source"] == "arXiv", "bản ghi đầu tiên thắng"
 assert merged[0]["abstract"] == "Abstract that co.", "lấy abstract bổ sung từ S2"
 assert T.paper_keys(p_arxiv) and set(T.paper_keys(p_arxiv)) & set(T.paper_keys(p_s2))
 assert set(T.paper_keys(p_s2)) & set(T.paper_keys(p_oa)), "nối qua DOI"
-assert T.merge_papers([[{"title": "x"}], [{"title": ""}]]) == [{"title": "x"}]
+assert T.merge_papers([[{"title": "x"}], [{"title": ""}]]) == [{"title": "x", "authors": []}]
 ok("khử trùng 3 nguồn: bỏ version arXiv, nối DOI, tiêu đề hoa-thường")
 
 # tool_search_papers: 4 nguồn gộp lại, nguồn lỗi không làm hỏng cả lượt
@@ -2123,6 +2203,7 @@ class _R2:
 
     def __init__(self, payload):
         self._p = payload
+        self.text = json.dumps(payload)
 
     def json(self):
         return self._p
@@ -2147,7 +2228,7 @@ services._post = _post_twice
 services.chat_complete = _real_chat_complete0  # dùng hàm thật, không phải stub
 try:
     _st = {}
-    _t = services.chat_complete([{"role": "user", "content": "x"}], "k", "m/x",
+    _t = services.chat_complete([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free",
                                 max_tokens=100, stats=_st, exclude_reasoning=False)
     assert _t == "đáp án" and _st.get("retried") is True
     assert _st.get("reasoning_text") == "nghĩ mới dài hơn", _st.get("reasoning_text")
@@ -2391,9 +2472,9 @@ c_cr = CR.Crew("Test critic lech kieu", "k",
                task_kind="forecast")
 c_cr.proposal = "spec"
 out_cr = G.node_critic(c_cr, {"roadmap": {}, "synthesis": "syn"})
-assert out_cr["plan_verdict"] == "?", out_cr
+assert out_cr["plan_verdict"] == "SCOPE_CHECKED", out_cr
 services.chat_complete = fake_complete
-ok("critic parse hỏng (list thay object) → bỏ qua, lượt chạy tiếp tục")
+ok("forecast dùng scope checks không chấm kế hoạch execution không áp dụng")
 
 # chữ lạ (chữ Hán do model glitch): harden thay marker + reviewer bắt viết lại
 assert CR.scrub_cjk("Tieng Viet sach")[1] == 0
@@ -2460,7 +2541,7 @@ services.fetch_doaj = lambda *a, **k: []
 run_dir2 = Path(tempfile.mkdtemp()) / "run-dry"
 c2 = CR.Crew("Test dry run", "k", out_dir=run_dir2, allow_run=False)
 s2 = c2.run()
-assert s2["status"] == "ok"
+assert s2["status"] == "needs_review"
 res2 = json.loads((run_dir2 / "05_results.json").read_text(encoding="utf-8"))
 assert res2["ran"] is False and "research" in res2["note"].lower()
 ok("mặc định KHÔNG chạy code do AI viết (chỉ-đọc)")
@@ -2648,7 +2729,7 @@ B.BUDGET = new_budget(day_cap=1000)
 run_dir5 = Path(tempfile.mkdtemp()) / "run-fallback"
 c5 = CR.Crew("Fallback", "k", out_dir=run_dir5)
 s5 = c5.run()
-assert s5["status"] == "ok", s5.get("error")
+assert s5["status"] == "needs_review", s5.get("error")
 assert len(set(calls["models"])) > 1, f"phải thử nhiều model: {calls['models']}"
 ok(f"model 1 lỗi → tự chuyển model sau ({len(set(calls['models']))} model được dùng)")
 
@@ -2769,11 +2850,11 @@ from PySide6.QtWidgets import QVBoxLayout as _VB, QWidget as _W  # noqa: E402
 # 1. nút → Crew chỉ hiện khi có callback, bấm gọi đúng answer
 _probe = _W()
 _a0 = ui_main.AiAnswer(_VB(_probe))
-assert not [w for w in _a0.frame.findChildren(QPushButton) if w.text() == "→ Labs"]
+assert not [w for w in _a0.frame.findChildren(QPushButton) if w.text() == "Labs"]
 _hit = []
 _probe2 = _W()
 _a1 = ui_main.AiAnswer(_VB(_probe2), "m", on_crew=lambda a: _hit.append(a))
-_btns = [w for w in _a1.frame.findChildren(QPushButton) if w.text() == "→ Labs"]
+_btns = [w for w in _a1.frame.findChildren(QPushButton) if w.text() == "Labs" and not w.icon().isNull()]
 assert len(_btns) == 1
 _btns[0].click()
 app.processEvents()
@@ -2848,7 +2929,7 @@ _seen_mgr = {}
 
 def _cap_mgr(messages, api_key, model, max_tokens=3000, should_stop=None, stats=None,
              effort="none", retry_on_empty=True, exclude_reasoning=True,
-             timeout=(20, 300)):
+             timeout=(20, 300), before_retry=None, deadline=None):
     if "you are a research manager" in str(messages).lower():
         _seen_mgr["msg"] = str(messages[-1]["content"])
     return fake_complete(messages, api_key, model, max_tokens, should_stop, stats,
@@ -2865,7 +2946,7 @@ _cdir = Path(tempfile.mkdtemp()) / "run-handoff"
 _cc = CR.Crew("Reranker?", "k", out_dir=_cdir, allow_run=False, timeout_s=20,
               max_papers=8, chat_context=_ctx, seed_papers=_seed)
 _s = _cc.run()
-assert _s["status"] == "ok", _s.get("error")
+assert _s["status"] == "needs_review", _s.get("error")
 _p = _cdir / "00_chat_context.md"
 assert _p.exists() and "Reranker có hơn dense không?" in _p.read_text(encoding="utf-8")
 assert "CONTEXT FROM PREVIOUS CONVERSATION" in _seen_mgr.get("msg", ""), \
@@ -2881,14 +2962,14 @@ _cc2 = CR.Crew("Reranker?", "k", out_dir=_c2dir, allow_run=False, timeout_s=20,
                max_papers=4)
 _s2 = _cc2.run()
 assert not (_c2dir / "00_chat_context.md").exists()
-assert _s2["status"] == "ok"
+assert _s2["status"] == "needs_review"
 ok("không có ngữ cảnh thì chạy như cũ, không sinh artifact thừa")
 
 # ================= 10f. LAYOUT TRANG CREW =================
 print("[10f] layout trang crew")
 # tên mới của chế độ suy nghĩ tối đa
-assert win.chk_power.text() == "max", win.chk_power.text()
-assert "max" in win.spin_pow_cap.toolTip() and "max" in win.spin_pow_time.toolTip()
+assert win.chk_power.text() == "Max effort", win.chk_power.text()
+assert "max" in win.spin_pow_cap.toolTip().lower() and "timeout" in win.spin_pow_time.toolTip().lower()
 # tick max → 2 combo ngân sách/thời gian bật; bỏ tick → mờ đi (đỡ bấm nhầm)
 win.chk_power.setChecked(True)
 app.processEvents()
@@ -2898,35 +2979,20 @@ app.processEvents()
 assert not win.spin_pow_cap.isEnabled() and not win.spin_pow_time.isEnabled()
 ok("checkbox max + 2 combo đi theo (bật/tắt cùng nhau)")
 
-# hàng tùy chọn tách 2 dòng: sandbox ở hàng 1, max ở hàng 2 (không dồn 1 hàng)
-from PySide6.QtWidgets import QHBoxLayout as _HB  # noqa: E402
-
-
-def _hbox_cua(widget):
-    for lay in widget.parentWidget().findChildren(_HB):
-        for i in range(lay.count()):
-            if lay.itemAt(i).widget() is widget:
-                return lay
-    return None
-
-
-row1 = _hbox_cua(win.btn_crew_run)
-row2 = _hbox_cua(win.chk_power)
-assert row1 is not None and row2 is not None and row1 is not row2, \
-    "2 hàng tùy chọn phải là 2 layout khác nhau"
-assert _hbox_cua(win.cbo_kind) is row1
-assert _hbox_cua(win.chk_deep) is row2
-assert _hbox_cua(win.spin_pow_cap) is row2
-assert _hbox_cua(win.chk_exp) is row2
-# checkbox "Experiments thật (sandbox)" — mặc định TẮT
-assert win.chk_exp.text() == "Experiments"
+# Setup is now a scrollable pane; execution and advanced settings remain separate.
+assert win.labs_setup_scroll.widget() is not None
+assert win.labs_advanced.isAncestorOf(win.chk_power)
+assert win.labs_advanced.isAncestorOf(win.chk_deep)
+assert not win.labs_advanced.isAncestorOf(win.chk_exp)
+assert "Experiments" in win.chk_exp.text()
 assert not win.chk_exp.isChecked(), "mặc định TẮT: bài báo không cần sandbox"
 assert "sandbox" in win.chk_exp.toolTip().lower()
 # vùng kết quả 3 tab: Progress / Report / Results
 assert win.crew_tabs.count() == 3, win.crew_tabs.count()
 assert [win.crew_tabs.tabText(i) for i in range(3)] == ["Progress", "Report", "Artifacts"]
 assert hasattr(win, "lbl_sandbox")
-assert win.cbo_latex_tpl.count() == 4 and win.cbo_latex_tpl.currentData() == "plain"
+assert {win.cbo_latex_tpl.itemData(i) for i in range(win.cbo_latex_tpl.count())} == {"plain", "neurips", "iclr", "icml", "cvpr"}
+assert win.cbo_latex_tpl.currentData() == "plain"
 assert [win.cbo_latex_tpl.itemData(i) for i in range(4)] == \
     ["plain", "neurips", "iclr", "icml"]
 assert not hasattr(win, "cbo_sandbox"), "đã bỏ cbo_sandbox"
@@ -3208,7 +3274,7 @@ try:
     _ce = CR.Crew("Reranker cho RAG tieng Viet", "k", out_dir=_edir,
                   allow_run=False, timeout_s=30, max_papers=4, budget_mode="eco")
     _se = _ce.run()
-    assert _se["status"] == "ok", _se.get("error")
+    assert _se["status"] == "needs_review", _se.get("error")
     assert _smart_hit["n"] == 0, "eco khong duoc goi code moi"
     assert not (_edir / "01e_clusters.json").exists()
     assert (_edir / "01_papers.json").exists()
@@ -3223,7 +3289,7 @@ _cap = {}
 _ccap = CR.Crew("Test guards", "k", out_dir=Path(tempfile.mkdtemp()) / "run-guard")
 
 
-def _cap_ask(role, stage, messages, want_tokens=3000, max_try=4):
+def _cap_ask(role, stage, messages, want_tokens=3000, max_try=4, **kwargs):
     _cap.setdefault(role, []).append(str(messages[0].get("content", "")))
     if role == "critic":
         return ('{"scores":{"specific":4,"falsifiable":4,"cost":4,"novel":3},'
@@ -3233,9 +3299,15 @@ def _cap_ask(role, stage, messages, want_tokens=3000, max_try=4):
 
 _ccap.ask = _cap_ask
 _ccap.proposal = "spec"
-G.node_critic(_ccap, {"roadmap": {}, "synthesis": "syn"})
-assert len(_cap.get("critic") or []) >= 2, "plan critic + stage7 deu phai chay"
-assert all("must ABSOLUTELY NOT offer a replacement" in s for s in _cap["critic"]), \
+_guard_spec = {**{key: "Concrete " + key for key in
+    ("hypothesis", "method", "metric", "baseline", "data", "success")},
+    "controls": {key: "Explicit " + key for key in
+        ("split", "seeds", "leakage_prevention", "uncertainty", "failure_policy")}}
+G.node_critic(_ccap, {"roadmap": {"experiment_spec": _guard_spec}, "synthesis": "syn"})
+_ccap.stage7_critic()
+assert len(_cap.get("critic") or []) == 2, "method and result review stay separate"
+assert all("must ABSOLUTELY NOT offer a replacement" in s or "Do not invent replacement citations" in s
+           for s in _cap["critic"]), \
     "critic khong duoc tu dien ma arXiv thay the tu tri nho"
 _cw = CR.Crew("Test writer guard", "k",
               out_dir=Path(tempfile.mkdtemp()) / "run-guard-w",
@@ -3353,7 +3425,7 @@ try:
                   allow_run=False, timeout_s=30, max_papers=4,
                   budget_mode="balanced")
     _s6 = _c6.run()
-    assert _s6["status"] == "ok", _s6.get("error")
+    assert _s6["status"] == "needs_review", _s6.get("error")
     assert _s6["calls"] <= 60, f"smart phai <= 60 requests, dang {_s6['calls']}"
     for _a in ("01_papers.json", "01b_pool.json", "01e_clusters.json",
                "01f_timeline.json", "01g_validation.json", "01h_metadata.json",
@@ -4153,7 +4225,7 @@ assert Path(_d1, "08_report.md").read_text(encoding="utf-8") == "# T\n\nShort co
 for _r in ("polish", "polish_reviewer"):
     assert _r in B.ROLE_MODELS and len(B.ROLE_MODELS[_r]) >= 2, _r
     assert all(m.endswith(":free") for m in B.ROLE_MODELS[_r]), B.ROLE_MODELS[_r]
-    assert B.ROLE_MODELS[_r][0] == "minimax/minimax-m3.1-flash:free", _r
+    assert B.ROLE_MODELS[_r][0] == "baidu/ernie-5.5-flash-preview:free", _r
 ok("QC & polish: BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten")
 
 
@@ -4184,7 +4256,7 @@ _gdir = Path(tempfile.mkdtemp()) / "run-gates"
 _cg = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=_gdir,
               allow_run=False, timeout_s=30, max_papers=4, gate=_gate_ok)
 _sg = _cg.run()
-assert _sg["status"] == "ok", _sg.get("error")
+assert _sg["status"] == "needs_review", _sg.get("error")
 assert _gseen == ["literature", "plan", "quality"], _gseen
 _lit = dict(_gpayloads)["literature"]
 assert _lit["title"] and _lit["summary"], _lit
@@ -4220,7 +4292,7 @@ _gdir3 = Path(tempfile.mkdtemp()) / "run-nogate"
 _cg3 = CR.Crew("Reranker cho RAG tiếng Việt", "k", out_dir=_gdir3,
                allow_run=False, timeout_s=30, max_papers=4)
 _sg3 = _cg3.run()
-assert _sg3["status"] == "ok", _sg3.get("error")
+assert _sg3["status"] == "needs_review", _sg3.get("error")
 assert not [x for x in _cg3.steps if x.stage == "gate"], "no gate without callback"
 
 # UI: checkbox + panel + decide
@@ -4268,8 +4340,10 @@ class _RC:
 
     def __init__(self):
         self.written = {}
+        self.workspace_base = Path(tempfile.mkdtemp())
+        self.run_id = "run-repair-test"
 
-    def ask(self, role, stage, messages, want_tokens=0):
+    def ask(self, role, stage, messages, want_tokens=0, **kwargs):
         return "```python\nprint('ACC: 0.81')\nprint('DONE: ok')\n```"
 
     def _write(self, n, t):
@@ -4634,7 +4708,7 @@ _md = BENCH.to_markdown([{"topic": "T", "score": 70,
                           "components": {"completed": 15}, "words": 3000}], _agg)
 assert "| 1 | T | **70** |" in _md and "mean 80.0" in _md, _md
 
-_topics = BENCH.load_topics(Path("experiments/bench/topics.json"))
+_topics = BENCH.load_topics(Path(__file__).resolve().parents[1] / "experiments/bench/topics.json")
 assert len(_topics) == 10 and all(t["question"] for t in _topics), len(_topics)
 assert _topics[0]["kind"] == "paper" and _topics[-1]["kind"] == "survey"
 ok("bench: score components, zero/full cases, aggregate, markdown, 10 topics")
@@ -4937,10 +5011,13 @@ class _FakeRevCrew:
     def _write(self, *a, **k):
         pass
 
-    def ask(self, role, stage, msgs, want_tokens=0):
+    def ask(self, role, stage, msgs, want_tokens=0, response_validator=None):
         self.msgs = msgs
-        return ('{"scores":{"novelty":1,"method":1,"clarity":1,"honesty":1},'
-                '"total":4,"verdict":"Accept","must_fix":[],"note":""}')
+        output = ('{"scores":{"novelty":1,"method":1,"clarity":1,"honesty":1},'
+                  '"total":4,"verdict":"Accept","must_fix":[],"note":""}')
+        if response_validator is not None:
+            response_validator(output)
+        return output
 
 _body = "x" * 30_000
 _rep40 = "# T\n\n## 1. Introduction\n" + _body + "\n\n## References\n\n[1] Real paper.\n"
@@ -4953,10 +5030,13 @@ assert "draft truncated for review" not in _usr
 
 _rep130 = "# T\n\n" + ("y" * 130_000)
 _fc2 = _FakeRevCrew(_rep130)
-_G.node_reviewer(_fc2, {})
-assert "draft truncated for review" in _fc2.msgs[1]["content"], \
-    "qua 120k phai danh dau ro la da cat"
-ok("reviewer nhan toan bo report <=120k (thay References), qua 120k thi danh dau cat")
+try:
+    _G.node_reviewer(_fc2, {})
+    raise AssertionError("oversized draft must not receive a partial review")
+except CR.CrewError as exc:
+    assert "exceeds review capacity" in str(exc)
+assert _fc2.msgs is None and _fc2.report == _rep130
+ok("reviewer nhan toan bo report <=120k; qua tran thi giu draft va yeu cau Long run review")
 
 print("[31] deep report writer + fit_context giu duoi")
 
@@ -4987,7 +5067,7 @@ class _FakeDeepCrew:
     def _write(self, name, text):
         self.files[name] = text
 
-    def ask(self, role, stage, msgs, want_tokens=0):
+    def ask(self, role, stage, msgs, want_tokens=0, response_validator=None):
         self.calls += 1
         self.asks.append((role, want_tokens, msgs[0]["content"][:80]))
         if self.calls == 1:
@@ -4998,7 +5078,10 @@ class _FakeDeepCrew:
         m = _re3.search(r"Target (\d+) words", msgs[0]["content"])
         n = int(m.group(1)) if m else 300
         title = _re3.search(r"## ([^']+)'", msgs[0]["content"])
-        return f"## {title.group(1) if title else 'Section'}\n\n" + ("word " * n)
+        output = f"## {title.group(1) if title else 'Section'}\n\n" + ("word " * n)
+        if response_validator is not None:
+            response_validator(output)
+        return output
 
 _dc = _FakeDeepCrew()
 _rep = DEEP.write(_dc)
@@ -5013,7 +5096,7 @@ ok(f"deep writer: outline + 8 muc -> {_words:,} tu, {_dc.calls} request, referen
 
 # outline hong -> van du 10 muc voi ngan sach mac dinh
 class _BrokenDeep(_FakeDeepCrew):
-    def ask(self, role, stage, msgs, want_tokens=0):
+    def ask(self, role, stage, msgs, want_tokens=0, response_validator=None):
         self.calls += 1
         raise RuntimeError("model down")
 

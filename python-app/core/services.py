@@ -3,14 +3,17 @@ from __future__ import annotations
 import datetime as dt
 import html
 import json
+import math
 import re
+import socket
 import threading
 import time
+from uuid import uuid4
 import xml.etree.ElementTree as _ET
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote as _quote
 import requests
-from . import config
+from . import config, storage
 
 TIMEOUT = 15
 HEADERS_GH = {"Accept": "application/vnd.github+json", "User-Agent": "AI-Labs"}
@@ -1074,20 +1077,43 @@ def fetch_research(source: str, query: str, limit: int = 25, year_range="") -> l
     return fetch_arxiv(query, max_results=limit, year_range=year_range)
 
 
-def _http_error(status: int, body: str) -> str:
-    """Turn OpenRouter HTTP errors into clear, understandable messages."""
+class ProviderRelayError(RuntimeError):
+    """The OpenRouter relay rejected the request before any model output."""
+
+
+def _raise_http_error(status: int, body: str, provider: str = "OpenRouter") -> None:
+    if status == 400 and provider == "OpenRouter":
+        try:
+            error = json.loads(body).get("error", {})
+        except (ValueError, AttributeError, TypeError):
+            error = {}
+        if isinstance(error, dict) and error.get("message") == "Request path cannot be relayed":
+            raise ProviderRelayError(
+                "OpenRouter relay unavailable (400: Request path cannot be relayed). "
+                "No model output was received. Check the OpenRouter account/service and network route; "
+                "retry after a minimal chat request succeeds. Model fallback has been stopped for this run."
+            )
+    raise RuntimeError(_http_error(status, body, provider))
+
+
+def _http_error(status: int, body: str, provider: str = "OpenRouter") -> str:
+    """Turn provider HTTP errors into clear, understandable messages."""
     if status == 429:
-        return ("The model is being rate-limited (429) — the provider is temporarily out of quota. "
+        return (f"{provider} is rate-limiting this request (429) — the provider is temporarily out of quota. "
                 "Switch models in the top-right combo on the AI page (e.g.: cohere/north-mini-code:free) or wait a few minutes.")
     if status == 401:
-        return "API key is invalid or expired (401) — re-check it in Settings."
+        return f"{provider} API key is invalid or expired (401) — re-check it in Settings."
     if status == 402:
-        return "The OpenRouter account is out of credit (402) — top up or pick a model with the :free suffix."
+        return f"The {provider} account is out of credit (402) — check provider billing or model access."
     if status == 404:
-        return f"Model not found (404) — re-check the model ID: {body[:120]}"
+        return f"{provider} model not found (404) — re-check the model ID: {body[:120]}"
+    if status == 400 and provider == "OpenRouter" and "Request path cannot be relayed" in (body or ""):
+        return ("OpenRouter rejected this request at its relay (400: Request path cannot be relayed). "
+                "This is not a model-ID error. Check the OpenRouter service/network route, or configure "
+                "another OpenAI-compatible provider in Settings.")
     if 500 <= status < 600:
-        return f"OpenRouter is having issues on their side ({status}) — try again in a few minutes."
-    return f"OpenRouter error {status}: {body[:200]}"
+        return f"{provider} is having issues on the provider side ({status}) — try again in a few minutes."
+    return f"{provider} error {status}: {body[:200]}"
 
 
 # ================================ AI LAYER ================================
@@ -1119,15 +1145,26 @@ FORMAT_RULES = (
 # rather than nothing — measured with the real planner prompt, dropping the
 # parameter entirely is the slowest and most fragile option (reasoning balloons
 # then RETURNS EMPTY while effort=low produces content in 27s).
-_NO_DISABLE_REASONING: set[str] = set()
+# Pre-seeded with recursive/flint-v1.0:free: /models declares
+# reasoning.mandatory = true for it (checked 2026-10-23), so effort="none"
+# would 400 on the first attempt — skip that wasted request.
+_NO_DISABLE_REASONING: set[str] = {
+    "recursive/flint-v1.0:free", "baidu/ernie-5.5-flash-preview:free",
+    "liquid/lfm-3-1.7b:free",
+}
+# /models 2026-11-15: ERNIE accepts only high; generic low would return 400.
+_MODEL_REQUIRED_EFFORT = {"baidu/ernie-5.5-flash-preview:free": "high"}
 FALLBACK_EFFORT = "low"
 
 
 def _reasoning_field(model: str, effort: str, exclude: bool = True) -> dict:
     if model in _NO_DISABLE_REASONING:
-        return {"reasoning": {"effort": FALLBACK_EFFORT, "exclude": exclude}}
+        return {"reasoning": {"effort": _MODEL_REQUIRED_EFFORT.get(model, FALLBACK_EFFORT),
+                              "exclude": exclude}}
     if not effort:
         return {}
+    if effort == "none":
+        return {"reasoning": {"effort": "none", "enabled": False, "exclude": exclude}}
     return {"reasoning": {"effort": effort, "exclude": exclude}}
 
 
@@ -1137,36 +1174,256 @@ def _mandatory_reasoning(r, model: str) -> bool:
 
 
 def _post(messages: list[dict], api_key: str, model: str, max_tokens: int, stream: bool,
-          effort: str = "", exclude_reasoning: bool = True, timeout=(20, 300)):
-    if not api_key:
-        raise RuntimeError("No OpenRouter API key yet. Go to Settings to enter a key.")
-    body = {"model": model, "messages": messages, "max_tokens": int(max_tokens)}
+          effort: str = "", exclude_reasoning: bool = True, timeout=(20, 300), generation_options=None,
+          provider_config=None):
+    from .model_policy import authorize_chat_request, zero_price_provider
+    route = authorize_chat_request(model, messages, provider_config)
+    from urllib.parse import urlsplit
+    local = urlsplit(route["endpoint"]).hostname in {"localhost", "127.0.0.1", "::1"}
+    if not api_key and not (route["provider"] == "custom" and local):
+        raise RuntimeError("API key is missing. Configure the selected provider in Settings.")
+    body = {"model": model, "messages": messages,
+            route.get("token_parameter", "max_tokens"): int(max_tokens)}
+    if route["provider"] == "openrouter":
+        body["provider"] = zero_price_provider()
+    from .model_policy import generation_options as validate_generation_options
+    body.update(validate_generation_options(generation_options))
+    if generation_options and route["provider"] == "openrouter":
+        body['provider']['require_parameters'] = True
     if stream:
         body["stream"] = True
-    if effort:
-        # Reasoning models generate reasoning BEFORE the answer, and reasoning
-        # tokens COUNT TOWARD max_tokens. Without a cap, one easy question eats
-        # the whole limit → content = null → "AI returned no content" even though the
-        # request still returned 200. This bug was seen for real.
-        # effort: none = off, low = think a little, high = at full capacity ("power" mode).
-        # exclude: on = reasoning not returned (keeps things clean); off = returned so
-        # we can measure how much the model thinks (only used in full-capacity mode).
+    # Reasoning consumes the output budget before producing an answer. Cached
+    # mandatory endpoints need effort=low even when the caller omits effort
+    # (including an empty-content retry); others keep the requested effort.
+    if route["provider"] == "openrouter":
         body.update(_reasoning_field(model, effort, exclude_reasoning))
-    return requests.post(config.OPENROUTER_ENDPOINT, timeout=timeout,
-                         headers={"Content-Type": "application/json",
-                                  "Authorization": f"Bearer {api_key}",
-                                  "HTTP-Referer": "https://ailabs.local",
-                                  "X-Title": "AI Labs"},
-                         json=body, stream=stream)
+    # `stream` controls the API's SSE protocol, not requests' body buffering.
+    # Always leave body consumption to the caller so complete responses can be
+    # byte-capped and interrupted even when the server keeps dripping bytes.
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if route["provider"] == "openrouter":
+        headers.update({"HTTP-Referer": "https://ailabs.local", "X-Title": "AI Labs"})
+    return requests.post(route["endpoint"], timeout=timeout, headers=headers,
+                         json=body, stream=True, allow_redirects=False)
+
+
+# requests' read timeout is an INACTIVITY timeout, not a wall-clock deadline.
+# Bound both the caller's wait and the number of transport workers: DNS, a
+# custom adapter, or response headers can block before a Response is available
+# to interrupt. Such workers retain their slot until they really finish; never
+# replace a stuck worker with unlimited new reader threads.
+MAX_MODEL_RESPONSE_BYTES = 8 * 1024 * 1024
+_COMPLETE_HTTP_WORKERS = 8
+_COMPLETE_HTTP_SLOTS = threading.BoundedSemaphore(_COMPLETE_HTTP_WORKERS)
+_REQUEST_POLL_SECONDS = 0.05
+
+
+class RequestCancelled(RuntimeError):
+    """A complete model request was cancelled; do not retry it as a model error."""
+
+
+class RequestDeadlineExceeded(RuntimeError):
+    """The absolute deadline for a complete model request expired."""
+
+
+def _timeout_parts(timeout) -> tuple[float, float]:
+    parts = timeout if isinstance(timeout, (tuple, list)) else (timeout, timeout)
+    if len(parts) != 2:
+        raise ValueError("Model timeout must be a number or (connect, read) pair.")
+    try:
+        connect, read = (float(x) for x in parts)
+    except (TypeError, ValueError) as e:
+        raise ValueError("Model timeouts must be finite positive numbers.") from e
+    if not all(math.isfinite(x) and x > 0 for x in (connect, read)):
+        raise ValueError("Model timeouts must be finite positive numbers.")
+    return connect, read
+
+
+def _check_request(deadline: float, should_stop, stats: dict) -> float:
+    if should_stop is not None and should_stop():
+        stats["stopped"] = True
+        raise RequestCancelled("Stopped.")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        stats["timed_out"] = True
+        raise RequestDeadlineExceeded("Model response deadline exceeded.")
+    return remaining
+
+
+def _interrupt_response(r) -> None:
+    """Wake urllib3's blocked read without blocking on Response.close's lock.
+
+    The worker owns close(). Closing a Response from another thread can itself
+    hang on BufferedReader's read lock. shutdown() wakes recv first. The two
+    paths cover urllib3's active connection and CPython's HTTPResponse socket.
+    Unrecognized/custom transports remain bounded by the worker-slot cap.
+    """
+    raw = getattr(r, "raw", None)
+    conn = getattr(raw, "_connection", None)
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        fp = getattr(getattr(raw, "_fp", None), "fp", None)
+        sock = getattr(getattr(fp, "raw", None), "_sock", None)
+    if isinstance(sock, socket.socket):
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+def _close_response(r) -> None:
+    try:
+        r.close()
+    except Exception:
+        pass
+
+
+def _buffer_response(r, cancelled: threading.Event) -> int:
+    """Read at most the byte cap, including decompressed bodies and HTTP errors."""
+    try:
+        declared = int((getattr(r, "headers", None) or {}).get("Content-Length", 0))
+    except (TypeError, ValueError):
+        declared = 0
+    if declared > MAX_MODEL_RESPONSE_BYTES:
+        raise RuntimeError("Model response exceeds the response byte limit.")
+    data = bytearray()
+    if hasattr(r, "iter_content"):
+        for chunk in r.iter_content(chunk_size=16384):
+            if cancelled.is_set():
+                raise RequestCancelled("Stopped.")
+            if len(data) + len(chunk) > MAX_MODEL_RESPONSE_BYTES:
+                raise RuntimeError("Model response exceeds the response byte limit.")
+            data.extend(chunk)
+        # Cache only the bounded body. r.text/r.json cannot resume reading from
+        # the network after the worker closes the transport.
+        r._content = bytes(data)
+        r._content_consumed = True
+    else:
+        # Compatibility with simple injected transports that return an already
+        # buffered response (no requests/urllib3 reader).
+        data.extend((r.text or "").encode("utf-8"))
+        if len(data) > MAX_MODEL_RESPONSE_BYTES:
+            raise RuntimeError("Model response exceeds the response byte limit.")
+    return len(data)
+
+
+def _complete_post(messages, api_key, model, max_tokens, effort,
+                    exclude_reasoning, timeout, deadline, should_stop, stats,
+                    production_budget=None, before_post=None, budget_changed=None, generation_options=None,
+                    provider_config=None):
+    """Bound a full HTTP exchange and JSON decoding; late results are discarded."""
+    slots = _COMPLETE_HTTP_SLOTS
+    while True:
+        remaining = _check_request(deadline, should_stop, stats)
+        if slots.acquire(timeout=min(_REQUEST_POLL_SECONDS, remaining)):
+            break
+    cancelled = threading.Event()
+    done = threading.Event()
+    lock = threading.Lock()
+    state = {}
+
+    def worker():
+        r = None
+        try:
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                return
+            r = _post(messages, api_key, model, max_tokens, False, effort=effort,
+                      exclude_reasoning=exclude_reasoning, timeout=timeout,
+                      **({'provider_config': provider_config} if provider_config is not None else {}),
+                      **({'generation_options':generation_options} if generation_options else {}))
+            with lock:
+                state["response"] = r
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                return
+            size = _buffer_response(r, cancelled)
+            j = r.json() if r.status_code == 200 else None
+            state["result"] = (r, j, size)
+        except Exception as e:  # network / JSON errors keep their original type
+            state["error"] = e
+        finally:
+            if r is not None:
+                _close_response(r)
+            slots.release()
+            done.set()
+
+    request_id = uuid4().hex
+    reserved = False
+    try:
+        remaining = _check_request(deadline, should_stop, stats)
+        # Admission runs before any credential-bearing network operation.
+        from .model_policy import authorize_chat_request
+        authorize_chat_request(model, messages, provider_config)
+        if production_budget is not None:
+            from .run_budget import prompt_upper_bound
+            production_budget.reserve(request_id, prompt_upper_bound(messages), max_tokens)
+            reserved = True
+        if before_post is not None:
+            before_post(request_id)
+        _check_request(deadline, should_stop, stats)
+        if budget_changed is not None:
+            budget_changed()
+        timeout = tuple(min(x, remaining) for x in _timeout_parts(timeout))
+        thread = threading.Thread(target=worker, name="ai-labs-complete-http", daemon=True)
+        thread.start()
+    except BaseException:
+        try:
+            if reserved:
+                production_budget._discard_unsent(request_id)
+                if budget_changed is not None:
+                    budget_changed()
+        finally:
+            slots.release()
+        raise
+    receipt = {"request_id": request_id, "model": model, "usage_complete": False, "usage": None}
+    stats.setdefault("request_receipts", []).append(receipt)
+    stats["http_attempts"] += 1
+    try:
+        while not done.wait(min(_REQUEST_POLL_SECONDS,
+                                _check_request(deadline, should_stop, stats))):
+            pass
+        _check_request(deadline, should_stop, stats)
+        if "error" in state:
+            raise state["error"]
+        r, j, size = state["result"]
+        stats["response_bytes"] += size
+        usage = _usage_of(j) if isinstance(j, dict) else None
+        receipt.update(usage=usage, usage_complete=bool(usage and usage["usage_complete"]))
+        if reserved:
+            production_budget.settle(request_id, usage)
+        return r, j
+    finally:
+        cancelled.set()
+        try:
+            if reserved:
+                # Main-thread settlement only: a late worker cannot refund the
+                # allowance or mutate a checkpoint after cancellation/deadline.
+                production_budget.settle(request_id, None)
+                if budget_changed is not None:
+                    budget_changed()
+        finally:
+            if not done.is_set():
+                with lock:
+                    r = state.get("response")
+                if r is not None:
+                    _interrupt_response(r)
 
 
 def _usage_of(j: dict) -> dict:
     """Real token counts, including reasoning tokens (if the provider reports them)."""
-    u = j.get("usage") or {}
-    comp = int(u.get("completion_tokens") or 0)
-    rt = int((u.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
-    return {"prompt": int(u.get("prompt_tokens") or 0), "completion": comp,
-            "reasoning": rt, "total": comp + rt}
+    u = j.get("usage") if isinstance(j, dict) else None
+    u = u if isinstance(u, dict) else {}
+    valid = lambda x: type(x) is int and x >= 0
+    prompt, comp = u.get("prompt_tokens"), u.get("completion_tokens")
+    complete = valid(prompt) and valid(comp)
+    details = u.get("completion_tokens_details")
+    rt = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    prompt, comp, rt = (x if valid(x) else 0 for x in (prompt, comp, rt))
+    # OpenAI-compatible completion_tokens already includes reasoning details.
+    # Do not add that subset a second time. Preserve raw detail for diagnostics.
+    return {"prompt": prompt, "completion": comp,
+            "reasoning": min(rt, comp), "total": comp, "usage_complete": complete}
 
 
 def _content_of(delta_or_msg) -> str:
@@ -1179,9 +1436,56 @@ def _content_of(delta_or_msg) -> str:
     return str(c or "")
 
 
+def _diagnostic_text(value, api_key: str, limit: int = 240) -> str:
+    """Small provider-error text only; never keep raw metadata/body or secrets."""
+    if not isinstance(value, (str, int, float, bool)):
+        return ""
+    # Include enough lookahead to redact a credential that crosses the retained
+    # prefix boundary. Provider responses are already byte-capped at this point.
+    text = str(value)[:limit + len(api_key) + 256]
+    if api_key:
+        text = text.replace(api_key, "[redacted]")
+    text = re.sub(r"(?i)\bBearer\s+[^\s\"',;}]+", "Bearer [redacted]", text)
+    text = re.sub(r"\bsk-[A-Za-z0-9_-]+", "[redacted]", text)
+    text = re.sub(
+        r"(?i)(\b(?:api[_ -]?key|authorization|token|password|secret)[\"']?\s*[=:]\s*[\"']?)[^\s\"',;}\]]+",
+        r"\1[redacted]", text)
+    return text[:limit]
+
+
+def _empty_response_summary(j: dict, ch: dict, text: str, api_key: str,
+                            usage: dict, attempt: int) -> dict:
+    """Bounded shape facts for an empty HTTP 200, without article/reasoning text."""
+    choices = j.get("choices")
+    message = ch.get("message")
+    msg = message if isinstance(message, dict) else {}
+    error = j.get("error") or ch.get("error")
+    err = error if isinstance(error, dict) else {}
+    return {
+        "http_status": 200,
+        "http_attempt": attempt,
+        "choices_type": type(choices).__name__,
+        "choices_count": len(choices) if isinstance(choices, list) else 0,
+        "first_choice_type": type(choices[0]).__name__ if isinstance(choices, list) and choices else "missing",
+        "message_type": type(message).__name__,
+        "content_type": type(msg.get("content")).__name__,
+        "content_chars": len(text),
+        "finish": _diagnostic_text(ch.get("finish_reason"), api_key, 80),
+        "refusal_present": bool(msg.get("refusal")),
+        "tool_calls_count": len(msg["tool_calls"]) if isinstance(msg.get("tool_calls"), list) else 0,
+        "delta_present": isinstance(ch.get("delta"), dict),
+        "completion_tokens": usage["completion"],
+        "reasoning_tokens": usage["reasoning"],
+        "error_present": bool(error),
+        "error_code": _diagnostic_text(err.get("code"), api_key, 80),
+        "error_type": _diagnostic_text(err.get("type"), api_key, 80),
+        "error_message": _diagnostic_text(err.get("message") if err else error, api_key),
+    }
+
+
 def chat_stream(messages: list[dict], api_key: str, model: str,
-                max_tokens: int = 3000, should_stop=None, stats: dict | None = None,
-                effort: str = ""):
+                 max_tokens: int = 3000, should_stop=None, stats: dict | None = None,
+                effort: str = "", provider_config=None):
     """SSE generator — yields the whole accumulated text after each received segment.
 
     `should_stop()` → the user pressed Stop: close the stream and return what we
@@ -1190,51 +1494,62 @@ def chat_stream(messages: list[dict], api_key: str, model: str,
     """
     if stats is None:
         stats = {}
-    r = _post(messages, api_key, model, max_tokens, True, effort=effort)
-    if _mandatory_reasoning(r, model):
-        _NO_DISABLE_REASONING.add(model)
-        r = _post(messages, api_key, model, max_tokens, True, effort=FALLBACK_EFFORT)
-    if r.status_code != 200:
-        raise RuntimeError(_http_error(r.status_code, r.text))
-    acc = ""
-    buf = b""
-    # Read raw bytes then decode UTF-8 ourselves: requests' iter_lines(decode_unicode=True)
-    # decodes SSE as latin-1 (stream has no charset) → without this, non-ASCII text is mangled (mojibake).
-    for chunk in r.iter_content(chunk_size=1024):
-        if should_stop is not None and should_stop():
-            stats["stopped"] = True
-            break
-        buf += chunk
-        while b"\n" in buf:
-            line_b, buf = buf.split(b"\n", 1)
-            line = line_b.decode("utf-8", errors="replace").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                if not acc.strip():
-                    raise RuntimeError("AI returned no content.")
-                return
-            try:
-                j = json.loads(data)
-            except Exception:
-                continue
-            piece = ""
-            for ch in (j.get("choices") or [{}]):
-                if not isinstance(ch, dict):
-                    continue
-                if ch.get("finish_reason"):
-                    stats["finish"] = ch["finish_reason"]
-                piece += _content_of((ch.get("delta") or {}).get("content"))
-            if piece:
-                acc += piece
-                yield acc
+    from . import providers
+    provider_config = provider_config or providers.current_config()
+    r = _post(messages, api_key, model, max_tokens, True, effort=effort, provider_config=provider_config)
     try:
-        r.close()
-    except Exception:
-        pass
-    if not acc.strip():
-        raise RuntimeError("AI returned no content (the model was blocked or does not support it).")
+        if r.status_code != 200:
+            _buffer_response(r, threading.Event())
+        if provider_config.kind == "openrouter" and _mandatory_reasoning(r, model):
+            _NO_DISABLE_REASONING.add(model)
+            _close_response(r)
+            r = _post(messages, api_key, model, max_tokens, True, effort=FALLBACK_EFFORT,
+                      provider_config=provider_config)
+            if r.status_code != 200:
+                _buffer_response(r, threading.Event())
+        if r.status_code != 200:
+            _raise_http_error(r.status_code, r.text,
+                              "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider")
+        acc = ""
+        buf = b""
+        received = 0
+        # Decode UTF-8 ourselves: charset-free SSE otherwise becomes latin-1.
+        for chunk in r.iter_content(chunk_size=1024):
+            if should_stop is not None and should_stop():
+                stats["stopped"] = True
+                break
+            received += len(chunk)
+            if received > MAX_MODEL_RESPONSE_BYTES:
+                raise RuntimeError("Model response exceeds the response byte limit.")
+            buf += chunk
+            while b"\n" in buf:
+                line_b, buf = buf.split(b"\n", 1)
+                line = line_b.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    if not acc.strip():
+                        raise RuntimeError("AI returned no content.")
+                    return
+                try:
+                    j = json.loads(data)
+                except Exception:
+                    continue
+                piece = ""
+                for ch in (j.get("choices") or [{}]):
+                    if not isinstance(ch, dict):
+                        continue
+                    if ch.get("finish_reason"):
+                        stats["finish"] = ch["finish_reason"]
+                    piece += _content_of((ch.get("delta") or {}).get("content"))
+                if piece:
+                    acc += piece
+                    yield acc
+        if not acc.strip():
+            raise RuntimeError("AI returned no content (the model was blocked or does not support it).")
+    finally:
+        _close_response(r)
 
 
 def _clip(items: list, n: int) -> list:
@@ -1328,15 +1643,18 @@ def decide_call(model: str, state, questions: dict, api_key: str,
     {noul 0..1 | choice | score} with probabilities + usage.cost (USD).
     Returns {"answers", "usage", "model"} — raises RuntimeError on HTTP error.
     """
+    from .model_policy import require_free_model, require_endpoint, zero_price_provider
+    require_free_model(model)
+    require_endpoint(DECISIONS_ENDPOINT, decisions=True)
     if not (api_key or "").strip():
         raise RuntimeError("Decisions: missing API key.")
     r = requests.post(DECISIONS_ENDPOINT,
                       headers={"Authorization": f"Bearer {api_key}",
                                "Content-Type": "application/json",
                                "User-Agent": "AI-Labs/1.0"},
-                      json={"model": (model or "").strip(), "state": state,
-                            "questions": questions or {}},
-                      timeout=timeout)
+                      json={"model": model, "state": state,
+                            "questions": questions or {}, "provider": zero_price_provider()},
+                      timeout=timeout, allow_redirects=False)
     if r.status_code != 200:
         raise RuntimeError(f"Decisions error {r.status_code}: {(r.text or '')[:300]}")
     try:
@@ -1410,65 +1728,104 @@ def probe_model(model_id: str, api_key: str, timeout=(20, 60)) -> dict:
 def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: int = 3000,
                   should_stop=None, stats: dict | None = None, effort: str = "none",
                   retry_on_empty: bool = True, exclude_reasoning: bool = True,
-                  timeout=(20, 300)) -> str:
-    """One complete call, returns text + fills `stats['usage']`.
+                  timeout=(20, 300), before_retry=None, deadline: float | None = None,
+                  production_budget=None, before_post=None, budget_changed=None, generation_options=None,
+                  provider_config=None) -> str:
+    """Return a complete, bounded response, with usage/finish/reasoning stats.
 
-    The crew uses this instead of `chat_stream` because: (1) it needs `usage` to
-    measure the cost of each request, (2) each crew step is a big job, no need to
-    show every segment.
+    `deadline` is an absolute time.monotonic() value. Without it, the finite
+    connect + read timeout is also the total wall-clock budget. The earlier
+    bound wins, and ALL internal retries share it (they do not reset the clock).
+    Socket inactivity timeouts alone cannot bound a slow-dripping response.
+    `should_stop` is polled while waiting for headers/body/JSON, not just before
+    POST. Retry-reservation callbacks must themselves remain cooperative.
 
-    `effort` toggles reasoning (see `_post`). If the model still returns empty
-    content — because it used the whole limit thinking, or because it tried to
-    reserve room for thinking — retry once: turn reasoning completely off and
-    double max_tokens. Without this step, one medium question breaks the whole run.
+    Existing `usage` describes the last decoded response; `usage_attempts`
+    retains earlier empty responses without changing that legacy contract.
+    `empty_response_diagnostics` keeps at most two small shape/error summaries,
+    with credential-redacted error snippets but no raw bodies or metadata.
+    `before_retry` reserves exactly one request before each extra HTTP attempt,
+    including mandatory-reasoning negotiation and optional empty-response retry.
     """
+    from .model_policy import generation_options as validate_generation_options
+    from . import providers
+    provider_config = provider_config or providers.current_config()
+    generation_options = validate_generation_options(generation_options)
     if stats is None:
         stats = {}
-    if should_stop is not None and should_stop():
-        raise RuntimeError("Stopped.")
-    r = _post(messages, api_key, model, max_tokens, False, effort=effort,
-              exclude_reasoning=exclude_reasoning, timeout=timeout)
-    if _mandatory_reasoning(r, model):
-        # This endpoint mandates reasoning → cannot be disabled (400). Remember and
-        # retry at "low" instead of dropping the parameter entirely: see FALLBACK_EFFORT.
-        _NO_DISABLE_REASONING.add(model)
-        r = _post(messages, api_key, model, max_tokens, False, effort=FALLBACK_EFFORT,
-                  exclude_reasoning=exclude_reasoning, timeout=timeout)
-    if r.status_code != 200:
-        raise RuntimeError(_http_error(r.status_code, r.text))
-    j = r.json()
-    ch = (j.get("choices") or [{}])[0]
-    text = _content_of((ch.get("message") or {}).get("content"))
-    stats["usage"] = _usage_of(j)
-    stats["usage"]["model"] = j.get("model") or model
-    stats["finish"] = ch.get("finish_reason") or ""
-    stats["reasoning_len"] = len((ch.get("message") or {}).get("reasoning") or "")
-    # Raw thinking text — only present when the caller asks (exclude_reasoning=False, e.g.
-    # the crew enables "Show AI thinking"). Kept separate from the answer text so it
-    # never leaks into the report.
-    stats["reasoning_text"] = "" if exclude_reasoning else _content_of(
-        (ch.get("message") or {}).get("reasoning"))
+    connect, read = _timeout_parts(timeout)
+    default_deadline = time.monotonic() + connect + read
+    if not math.isfinite(default_deadline):
+        raise ValueError("Combined model timeout must be finite.")
+    if deadline is not None:
+        deadline = float(deadline)
+        if not math.isfinite(deadline):
+            raise ValueError("Model response deadline must be finite.")
+    deadline = min(default_deadline, deadline) if deadline is not None else default_deadline
+    stats["http_attempts"] = 0
+    stats["response_bytes"] = 0
+    stats["usage_attempts"] = []
+    stats["request_receipts"] = []
+    stats["empty_response_diagnostics"] = []
+    _check_request(deadline, should_stop, stats)
+
+    def reserve_retry():
+        _check_request(deadline, should_stop, stats)
+        if before_retry is not None:
+            before_retry()
+        _check_request(deadline, should_stop, stats)
+
+    def request(tokens, requested_effort, retry=False):
+        if retry:
+            reserve_retry()
+        r, j = _complete_post(messages, api_key, model, tokens, requested_effort,
+                              exclude_reasoning, (connect, read), deadline,
+                              should_stop, stats, production_budget, before_post, budget_changed,
+                              provider_config=provider_config,
+                              **({'generation_options':generation_options} if generation_options else {}))
+        if provider_config.kind == "openrouter" and _mandatory_reasoning(r, model):
+            _NO_DISABLE_REASONING.add(model)
+            reserve_retry()
+            stats["mandatory_reasoning_retried"] = True
+            r, j = _complete_post(messages, api_key, model, tokens, FALLBACK_EFFORT,
+                                  exclude_reasoning, (connect, read), deadline,
+                                  should_stop, stats, production_budget, before_post, budget_changed,
+                                  provider_config=provider_config,
+                                  **({'generation_options':generation_options} if generation_options else {}))
+        if r.status_code != 200:
+            _raise_http_error(r.status_code, r.text,
+                              "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider")
+        if not isinstance(j, dict):
+            raise RuntimeError("Model response is not a JSON object.")
+        choices = j.get("choices")
+        ch = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        message = ch.get("message")
+        msg = message if isinstance(message, dict) else {}
+        text = _content_of(msg.get("content"))
+        stats["usage"] = _usage_of(j)
+        stats["usage"]["model"] = j.get("model") or model
+        stats["usage"]["request_id"] = stats["request_receipts"][-1]["request_id"]
+        stats["usage_attempts"].append(dict(stats["usage"]))
+        stats["finish"] = ch.get("finish_reason") or ""
+        stats["reasoning_len"] = len(msg.get("reasoning") or "")
+        # Thinking stays separate from article text, and is refreshed on retry.
+        stats["reasoning_text"] = "" if exclude_reasoning else _content_of(msg.get("reasoning"))
+        if not text.strip():
+            diagnostics = _empty_response_summary(j, ch, text, api_key,
+                                                  stats["usage"], stats["http_attempts"])
+            stats["empty_response_diagnostics"].append(diagnostics)
+            stats["empty_response_diagnostics"] = stats["empty_response_diagnostics"][-2:]
+        _check_request(deadline, should_stop, stats)
+        return text
+
+    text = request(max_tokens, effort)
     if not text.strip():
         if retry_on_empty and (stats["reasoning_len"] or stats["finish"] == "length"):
-            r2 = _post(messages, api_key, model, int(max_tokens) * 2, False,
-                       effort="none" if effort != "none" else "",
-                       exclude_reasoning=exclude_reasoning, timeout=timeout)
-            if r2.status_code == 200:
-                j2 = r2.json()
-                c2 = (j2.get("choices") or [{}])[0]
-                t2 = _content_of((c2.get("message") or {}).get("content"))
-                if t2.strip():
-                    stats["usage"] = _usage_of(j2)
-                    stats["usage"]["model"] = j2.get("model") or model
-                    stats["finish"] = c2.get("finish_reason") or ""
-                    stats["retried"] = True
-                    # Refresh reasoning per the successful turn — keeping the old
-                    # number of the empty turn is wrong (the viewer would show the thinking of a different answer).
-                    stats["reasoning_len"] = len(
-                        (c2.get("message") or {}).get("reasoning") or "")
-                    stats["reasoning_text"] = "" if exclude_reasoning else _content_of(
-                        (c2.get("message") or {}).get("reasoning"))
-                    return t2
+            text = request(int(max_tokens) * 2,
+                           "none" if effort != "none" else "", retry=True)
+            if text.strip():
+                stats["retried"] = True
+                return text
         if stats["reasoning_len"]:
             raise RuntimeError("The model only thought, did not answer (out of max_tokens).")
         raise RuntimeError("AI returned no content.")

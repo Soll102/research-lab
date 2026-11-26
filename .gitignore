@@ -40,3 +40,19 @@ python-app/data/
 
 # kết quả benchmark sinh ra lúc chạy (tái chạy lại được bằng run_bench.py)
 python-app/experiments/bench/results/
+
+# Generated LabsPaperBench runs include prompts and attached input snapshots.
+python-app/benchmarks/labs/results/
+python-app/benchmarks/paper_writing/cache/
+python-app/benchmarks/paper_writing/results/
+.venv/
+tmp/pdfs/
+output/pdf/
+
+# Local diagnostics, generated experiments and tool previews.
+output/
+python-app/experiments/
+.pytest_cache/
+.hallmark/
+ui-concepts/
+tmp/

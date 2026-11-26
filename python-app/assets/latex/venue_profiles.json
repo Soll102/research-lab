@@ -1,0 +1,35 @@
+{
+  "generic": {
+    "schema": 1,
+    "id": "generic",
+    "template": null,
+    "review": true,
+    "anonymous": true,
+    "page_rule": null,
+    "rules_status": "rules_unverified",
+    "rules_sources": [],
+    "source_record_sha256": null
+  },
+  "cvpr-2027-review": {
+    "schema": 1,
+    "id": "cvpr-2027-review",
+    "template": "cvpr",
+    "review": true,
+    "anonymous": true,
+    "page_rule": null,
+    "rules_status": "rules_unverified",
+    "rules_sources": [],
+    "source_record_sha256": "b2b783712ba0d03e672ac9f0b9d6686664be1d8e717a11ef1da70624b3cc7a66"
+  },
+  "iclr-2026-review": {
+    "schema": 1,
+    "id": "iclr-2026-review",
+    "template": "iclr",
+    "review": true,
+    "anonymous": true,
+    "page_rule": null,
+    "rules_status": "rules_unverified",
+    "rules_sources": [],
+    "source_record_sha256": "fac56bc64b38a59f0240e4e4adabc5fc326691fbf2181dcd31209c23762e60c2"
+  }
+}

@@ -1,0 +1,407 @@
+"""Durable long-run state. JSON only; never serialize credentials or callbacks.
+
+A checkpoint is committed after each DAG node and each revision step. Writing
+has its own per-part checkpoint, so resuming a writer does not pay for old parts.
+Completed peers in an interrupted parallel layer are reused; unfinished nodes may run again.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import copy
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from . import workspace as WS, crew_protocol as PROTOCOL
+
+SCHEMA = 1
+MAX_STATE_BYTES = 32 * 1024 * 1024
+OPTIONS = ("question", "task_kind", "timeout_s", "max_papers", "power", "power_cap",
+           "power_step_timeout", "chat_context", "seed_papers", "want_reasoning",
+           "deep", "deep_report", "budget_mode", "run_experiments", "long_run",
+           "article_words", "context_chars", "section_words", "role_models")
+STATE = ("ts", "run_id", "papers", "literature", "proposal", "code", "results",
+         "analysis", "review", "report", "ideas", "data_text", "evidence",
+         "reviewer_feedback", "warnings", "cjk_found", "local_inputs", "local_context",
+         "experiment_workdir", "calls", "tokens", "tokens_in", "tokens_out",
+         "reasoning_tokens", "models_used")
+
+
+USAGE = ("calls", "tokens", "tokens_in", "tokens_out", "reasoning_tokens", "models_used")
+
+
+def save_usage(crew) -> None:
+    if getattr(crew, "long_run", False):
+        # Caller holds the crew lock; a late response cannot overwrite a newer count.
+        record = {key: getattr(crew, key) for key in USAGE}
+        if getattr(crew, "production_budget", None) is not None:
+            record["production_budget"] = crew.production_budget.snapshot()
+        crew._write("context/usage_checkpoint.json", json.dumps(
+            record, ensure_ascii=False, indent=2))
+
+
+def read_json(base: Path, name: str) -> dict:
+    p = WS._jail(name, base=base)
+    with p.open("rb") as f:
+        raw = f.read(MAX_STATE_BYTES + 1)
+    if len(raw) > MAX_STATE_BYTES:
+        raise ValueError(f"Saved state is too large: {name}")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid saved state: {name}")
+    return data
+
+
+def checkpoint(crew, ctx: dict, **progress) -> None:
+    if not getattr(crew, "long_run", False):
+        return
+    current = dict(getattr(crew, "_progress", {}))
+    current.update(progress)
+    crew._progress = current
+    record = {
+        "schema": SCHEMA,
+        "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+        "status": ("needs_review" if current.get("phase") == "complete" and ctx.get("validation_passed") is False
+                   else "complete" if current.get("phase") == "complete" else "paused"),
+        "workspace_root": str(crew.workspace_base),
+        "options": {key: getattr(crew, key) for key in OPTIONS},
+        "research_cutoff": getattr(crew, "research_cutoff", None),
+        "state": {key: getattr(crew, key) for key in STATE},
+        "context": ctx, "progress": current,
+        "article_quality": getattr(crew, "article_quality", False),
+        "provider": crew.provider_config.public(),
+        "revision_request": getattr(crew, "revision_request", {}),
+        "article_audit": getattr(crew, "article_audit", None),
+        "max_run_seconds": getattr(crew, "max_run_seconds", 0),
+        "production_budget": (crew.production_budget.snapshot()
+                              if getattr(crew, "production_budget", None) is not None else None),
+    }
+    from .research_project import project_checkpoint
+    typed=project_checkpoint(crew)
+    if typed is not None:
+        record['research_project']=typed
+        record['research_project']['state_sha256']=PROTOCOL.digest(record['state'])
+        record['research_project']['context_sha256']=PROTOCOL.digest(record['context'])
+    crew._write("context/checkpoint.json", json.dumps(record, ensure_ascii=False, indent=2))
+    # The GUI reads only this small marker, not a potentially 32 MB source record.
+    crew._write("context/resume.json", json.dumps({
+        "schema": SCHEMA, "status": record["status"],
+        "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+        "question": crew.question, "task_kind": crew.task_kind,
+        "progress": current, "calls": crew.calls,
+    }, ensure_ascii=False, indent=2))
+
+
+def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
+           should_stop=None, log=None, gate=None, max_requests: int = 0,
+           power_step_timeout: int = 900, allow_completed: bool = False):
+    """Rehydrate only known data fields. Execution permission is NEVER restored.
+
+    max_requests is a fresh session allowance; total call/token counters survive.
+    Validate the frozen inputs before changing anything in the existing run.
+    """
+    from .crew import Crew
+    from . import crew_protocol as PROTOCOL
+
+    base = Path(run_dir).resolve()
+    record = read_json(base, "context/checkpoint.json")
+    if record.get("workflow_version") != PROTOCOL.WORKFLOW_VERSION:
+        raise ValueError("This checkpoint uses an older research workflow. Keep the draft and start a new run.")
+    review_retry = ((record.get("context") or {}).get("validation_passed") is False and
+                    bool((record.get("state") or {}).get("report")))
+    if record.get("schema") != SCHEMA or (record.get("status") == "complete" and not review_retry and not allow_completed):
+        raise ValueError("This run has no resumable checkpoint (or is already complete).")
+    if review_retry:
+        record["status"] = "needs_review"
+    options, state = record.get("options"), record.get("state")
+    if not isinstance(options, dict) or not isinstance(state, dict):
+        raise ValueError("Incomplete checkpoint; start a new run instead.")
+    if not all(key in options for key in OPTIONS) or not all(key in state for key in STATE):
+        raise ValueError("Checkpoint is missing required fields.")
+    from . import providers
+    provider = providers.current_config()
+    saved_provider = record.get("provider")
+    if saved_provider is None:
+        if provider.kind != "openrouter":
+            raise ValueError("This older checkpoint uses OpenRouter. Select OpenRouter before resuming.")
+    elif (saved_provider.get("kind"), saved_provider.get("endpoint"), saved_provider.get("profile_id")) != (
+            provider.kind, provider.endpoint, provider.profile_id):
+        raise ValueError("Select this run's original provider profile and endpoint before resuming.")
+    workspace = Path(record["workspace_root"]).resolve()
+    if not workspace.is_dir():
+        raise FileNotFoundError("The original workspace is unavailable; restore it before resuming.")
+    from .research_project import validate_project_resume
+    typed=validate_project_resume(base,record)
+    if typed is not None:
+        binding=record['research_project']
+        if binding.get('state_sha256')!=PROTOCOL.digest(state) or binding.get('context_sha256')!=PROTOCOL.digest(record.get('context')):
+            raise ValueError('Typed research state/context changed')
+    for item in state["local_inputs"]:
+        p = WS._jail(item["snapshot"], base=base)
+        with p.open("rb") as f:
+            data = f.read(WS.MAX_READ_BYTES + 1)
+        if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+            raise ValueError(f"Input snapshot changed: {item['snapshot']}. Start a new run.")
+    kwargs = {key: options[key] for key in OPTIONS}
+    if typed is not None:
+        kwargs.update(project_file=typed['project_file'],research_mode=typed['mode'])
+        if typed['mode']!='new_experiment': allow_run=False
+    kwargs["power_step_timeout"] = power_step_timeout
+    kwargs["article_quality"] = bool(record.get("article_quality", False))
+    kwargs["research_cutoff"] = record.get("research_cutoff")
+    kwargs["max_run_seconds"] = int(record.get("max_run_seconds", 0))
+    usage = (read_json(base, "context/usage_checkpoint.json")
+             if WS._jail("context/usage_checkpoint.json", base=base).is_file() else {})
+    saved_budget = usage.get("production_budget", record.get("production_budget"))
+    if record.get("production_budget") is not None and usage and usage.get("production_budget") is None:
+        raise ValueError("Production budget is missing from the usage checkpoint")
+    if saved_budget is not None:
+        from .run_budget import RunBudget
+        prior = record.get("production_budget")
+        if prior is not None:
+            RunBudget.restore(prior, deadline=None)
+            if (saved_budget.get("max_tokens"), saved_budget.get("max_requests")) != (prior["max_tokens"], prior["max_requests"]):
+                raise ValueError("Production budget caps changed since checkpoint")
+            old_ids = {r["request_id"] for r in prior["receipts"]}
+            if not old_ids <= {r.get("request_id") for r in saved_budget.get("receipts", [])}:
+                raise ValueError("Production budget lost earlier requests")
+            current = {r["request_id"]: r for r in saved_budget["receipts"]}
+            for old in prior["receipts"]:
+                now = current[old["request_id"]]
+                if (old["prompt_bound"], old["max_output"]) != (now["prompt_bound"], now["max_output"]):
+                    raise ValueError("Production request bounds changed since checkpoint")
+                if old["usage_complete"] and old != now:
+                    raise ValueError("Settled production receipt changed since checkpoint")
+        kwargs["production_budget"] = RunBudget.restore(saved_budget, deadline=None)
+    crew = Crew(api_key=api_key, out_dir=base, workspace_base=workspace,
+                allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
+                max_requests=max_requests, **kwargs)
+    if saved_provider and provider.kind == "custom":
+        from dataclasses import replace
+        crew.provider_config = replace(provider, model=saved_provider["model"],
+            models={row["id"]: providers.model_record(row) for row in saved_provider["models"].values()},
+            token_parameter=saved_provider["token_parameter"])
+    for key in STATE:
+        if key == "papers":
+            from . import crew_tools as T
+            setattr(crew, key, [T.normalize_paper(p) for p in state[key]])
+        else:
+            setattr(crew, key, state[key])
+    if usage:
+        for key in USAGE:
+            if key in usage:
+                setattr(crew, key, usage[key])
+    crew.revision_request = record.get("revision_request") or {}
+    if typed is not None:
+        crew.research_project=typed['project']; crew.material_inventory=typed['inventory']
+        crew.results_registry=typed['registry']; crew.research_approval=typed['approval']
+        crew._research_original_grants=typed['sharing']
+        crew.research_grants=typed.get('generated_sharing',typed['sharing'])
+        if 'venue' in typed:crew.venue_profile=typed['venue']
+        if 'manuscript_contract' in typed:crew.manuscript_contract=typed['manuscript_contract']
+        from . import crew_research
+        crew_research.refresh(crew)
+    crew.article_audit = record.get("article_audit")
+    crew.research_protocol = (record.get("context") or {}).get("research_protocol")
+    crew._resume_checkpoint = record
+    crew._progress = record.get("progress") or {}
+    crew._log("resume", "Resumed saved research state", ok=True,
+              note="Completed nodes and writing parts reused; execution requires current permission.")
+    return crew
+
+
+def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwargs):
+    """Explicitly retry design or execution, preserving discovery and prior evidence.
+
+    Only incomplete current-workflow runs with valid per-node receipts are
+    supported. This never restores execution permission: resume's current
+    allow_run argument applies. All invalidated artifacts are archived before
+    their active copies and checkpoints are replaced.
+    """
+    from . import crew_graph as G
+
+    if node_name not in {"design", "experiment", "writer", "reviewer"}:
+        raise ValueError("Retry supports design, experiment, writer or reviewer")
+    base = Path(run_dir).resolve()
+    original = read_json(base, "context/checkpoint.json")
+    options = original.get("options") or {}
+    nodes = G.nodes_for_kind(options.get("task_kind", "research"),
+                            allow_code=bool(options.get("run_experiments", False)),
+                            research_mode=(original.get('research_project') or {}).get('mode'))
+    layers = G._layers(nodes)
+    names = {node.name for node in nodes}
+    if node_name not in names:
+        raise ValueError(f"Retry node {node_name} is unavailable in this run")
+    progress = original.get("progress") or {}
+    signature = PROTOCOL.digest([(node.name, node.deps) for node in nodes])
+    if progress.get("graph_signature") != signature:
+        raise ValueError("Saved DAG differs from this workflow; start a new run")
+    completed = set(progress.get("completed_nodes") or [])
+    if not completed <= names:
+        raise ValueError("Checkpoint contains unknown completed nodes")
+    affected = {node_name}
+    for layer in layers:
+        for node in layer:
+            if any(dep in affected for dep in node.deps):
+                affected.add(node.name)
+    retained = completed - affected
+    receipts = (original.get("context") or {}).get("node_receipts") or {}
+    context = {"question": options.get("question", "")}
+    retained_receipts = {}
+    for layer in layers:
+        for node in layer:
+            if node.name not in retained:
+                continue
+            receipt = receipts.get(node.name) or {}
+            output = receipt.get("output")
+            if (receipt.get("state") != "complete" or not isinstance(output, dict)
+                    or receipt.get("workflow_version") != PROTOCOL.WORKFLOW_VERSION
+                    or receipt.get("output_sha256") != PROTOCOL.digest(output)
+                    or any(dep not in retained for dep in node.deps)):
+                raise ValueError(f"Cannot retain invalid or incomplete receipt: {node.name}")
+            context.update(copy.deepcopy(output))
+            retained_receipts[node.name] = copy.deepcopy(receipt)
+    if any(dep not in retained for node in nodes if node.name == node_name for dep in node.deps):
+        raise ValueError("Retry requires completed predecessor nodes")
+    context["node_receipts"] = retained_receipts
+    if options.get("chat_context"):
+        context["has_chat_context"] = True
+    # Resume validates schema, workflow, input bytes and current permissions
+    # before the archive or any active artifact is changed.
+    crew = resume(base, api_key, allow_completed=node_name in {"writer", "reviewer"}, **resume_kwargs)
+    if not crew.long_run:
+        raise ValueError("Retry requires a checkpointed long run")
+    report_bytes = None
+    if node_name == "reviewer":
+        if (base / "08_report.md").is_symlink():
+            raise ValueError("Review retry cannot retain a linked article")
+        report_path = WS._jail("08_report.md", base=base)
+        report_bytes = report_path.read_bytes()
+        if not crew.report or WS.read_text("08_report.md", base=base) != crew.report:
+            raise ValueError("Current report differs from its checkpoint; preserve it and reconcile before review retry")
+        context["report"] = crew.report
+
+    def invalidated_artifact(relative):
+        if node_name!='reviewer' and relative in {'research/contributions.json','research/manuscript_contract.json'}:
+            return True
+        if relative in {"context/checkpoint.json", "context/resume.json"}:
+            return True
+        if node_name == "reviewer":
+            return (relative == "context/revision_checkpoint.json" or relative.startswith("context/revisions/")
+                    or relative in {"08g_article_review.json", "08d_article_audit.json", "08d_claim_assignment.json",
+                        "08f_validation.json", "08e_revision_summary.json", "08_revision_draft.md", "peer_review.json",
+                        "source_use.json", "readiness.json", "run.json", "lab_observational_assessment.json"})
+        if relative.startswith("context/"):
+            return relative in {"context/writing_checkpoint.json", "context/revision_checkpoint.json",
+                                "context/research.json", "context/coverage.json", "context/article_ledger.md",
+                                "context/writing_evidence.json"} \
+                or relative.startswith(("context/drafts/", "context/revisions/",
+                                        "context/section_cleanup/", "context/section_rejected/",
+                                        "context/article_audits/"))
+        if "/" in relative:
+            return False
+        if node_name == "writer":
+            return relative.startswith("08") or relative in {
+                "07_review.md", "peer_review.json", "source_use.json", "readiness.json", "run.json",
+                "REPRODUCE.md", "10_usage.json", "10_usage.md", "lab_observational_assessment.json"}
+        if relative.startswith(("04", "05", "06", "08", "figure.", "stats.")):
+            return True
+        if relative in {"07_review.md", "execution_manifest.json", "peer_review.json", "source_use.json",
+                        "readiness.json", "run.json", "REPRODUCE.md", "10_usage.json", "10_usage.md",
+                        "lab_observational_assessment.json"}:
+            return True
+        if "design" in affected and (relative.startswith(("03a", "03b")) or relative in {
+                "research_protocol.json", "roadmap.json", "03_proposal.md"}):
+            return True
+        return "idea" in affected and relative == "ideas.md"
+
+    files = []
+    for path in sorted(base.rglob("*")):
+        relative = path.relative_to(base).as_posix()
+        if not path.is_file() or not invalidated_artifact(relative):
+            continue
+        if path.is_symlink() or WS._jail(relative, base=base) != path.absolute():
+            raise ValueError(f"Retry cannot archive linked artifacts: {relative}")
+        files.append((relative, path))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + uuid4().hex[:8]
+    archive_rel = f"context/retries/{stamp}"
+    archive = WS._jail(archive_rel, base=base)
+    archive.mkdir(parents=True, exist_ok=False)
+    archived = []
+    for relative, source in files:
+        data = source.read_bytes()
+        target = WS._jail(relative, base=archive)
+        WS.atomic_write(target, data)
+        archived.append({"path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    if report_bytes is not None:
+        WS.atomic_write(archive / "08_report.md", report_bytes)
+        archived.append({"path":"08_report.md", "bytes":len(report_bytes),
+                         "sha256":hashlib.sha256(report_bytes).hexdigest(), "retained_active":True})
+    manifest = {"schema": 1, "created_utc": datetime.now(timezone.utc).isoformat(), "retry_from": node_name,
+                "invalidated_nodes": sorted(affected), "retained_nodes": sorted(retained),
+                "prior_experiment_workdir": crew.experiment_workdir, "files": archived,
+                "status": "prepared", "scope": "Prior attempt artifacts; not the active retry results."}
+    if node_name == "reviewer":
+        manifest["prior_revision_rounds"] = int(progress.get("prior_revision_rounds",0))+int(progress.get("revise_rounds",0))
+        manifest["base_report_sha256"] = PROTOCOL.digest(crew.report)
+    WS.atomic_write(archive / "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+    # Copies are durable first. If checkpoint replacement fails, restore every
+    # original active artifact from that archive; the prior attempt remains usable.
+    try:
+        for relative, path in files:
+            if hashlib.sha256(path.read_bytes()).hexdigest() != next(
+                    item["sha256"] for item in archived if item["path"] == relative):
+                raise ValueError(f"Artifact changed while preparing retry: {relative}")
+        for _, path in files:
+            path.unlink()
+        if report_bytes is not None and WS._jail("08_report.md", base=base).read_bytes() != report_bytes:
+            raise ValueError("Current article changed while preparing the review cycle")
+        if node_name != "reviewer":
+            crew.report = ""
+        if node_name not in {"writer", "reviewer"}:
+            crew.code, crew.results, crew.analysis = "", {}, ""
+            crew.experiment_workdir = ""
+        crew.review, crew.reviewer_feedback = "", ""
+        crew.revision_request, crew.article_audit, crew.validation = {}, None, {}
+        crew.warnings, crew.cjk_found = [], False
+        crew.research_protocol = context.get("research_protocol")
+        if "design" in affected:
+            crew.proposal = ""
+        else:
+            crew.proposal = G.spec_text(context.get("roadmap") or {})
+            method_review = (crew.research_protocol or {}).get("method_review")
+            if node_name in {"writer", "reviewer"}:
+                crew.review = context.get("result_review") or ""
+            elif method_review:
+                crew.review = json.dumps(method_review, ensure_ascii=False)
+                crew._write("07_review.md", crew.review)
+        if "idea" in affected:
+            crew.ideas = ""
+        completed_layer = -1
+        for index, layer in enumerate(layers):
+            if not all(node.name in retained for node in layer):
+                break
+            completed_layer = index
+        crew._progress = {}
+        cycle = {}
+        if node_name == "reviewer":
+            cycle = {"review_cycle":int(progress.get("review_cycle",0))+1,
+                     "prior_revision_rounds":int(progress.get("prior_revision_rounds",0))+int(progress.get("revise_rounds",0)),
+                     "base_report_sha256":PROTOCOL.digest(crew.report),
+                     "prior_review_archive":archive_rel}
+        checkpoint(crew, context, completed_layer=completed_layer, phase="layers", pending_gates=[],
+                   completed_nodes=sorted(retained), graph_signature=signature, retry_from=node_name,
+                   retry_archive=archive_rel, revise_rounds=0, revision_pending="", **cycle)
+    except Exception:
+        for relative, _ in files:
+            WS.atomic_write(WS._jail(relative, base=base), WS._jail(relative, base=archive).read_bytes())
+        raise
+    manifest["status"] = "committed"
+    WS.atomic_write(archive / "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+    crew._resume_checkpoint = read_json(base, "context/checkpoint.json")
+    crew._graph_context = context
+    crew.retry_archive = str(archive)
+    crew._log("retry", f"Retrying from {node_name}", ok=True,
+              note=f"Retained {len(retained)} completed nodes; previous artifacts archived.")
+    return crew

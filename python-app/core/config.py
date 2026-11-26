@@ -5,11 +5,12 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AILabs"
+DISTRIBUTION = "openrouter-free"
 # The product was renamed from NewsReports to AI Labs on 2026-10-17. The data
 # folder used to be %LOCALAPPDATA%/NewsReports, so that name is kept only to find
 # and migrate the old folder; everything the user sees says "AI Labs".
 LEGACY_APP_NAMES = ("NewsReports",)
-DEFAULT_MODEL = "cohere/north-mini-code:free"
+DEFAULT_MODEL = "particle-ai/particle-1:free"
 # Suggested model list for the AI page combo box (any other ID can be typed freely)
 # Suggested model list for the AI page combo box.
 # MUST stay inside the :free pool in core/budget.py — this used to list
@@ -18,6 +19,11 @@ DEFAULT_MODEL = "cohere/north-mini-code:free"
 # tests/test_core.py asserts COMMON_MODELS ⊆ budget.FREE_MODELS to stop drift.
 COMMON_MODELS = [
     DEFAULT_MODEL,
+    "baidu/ernie-5.5-flash-preview:free",
+    "inclusionai/ling-3.2-flash:free",
+    "cohere/north-mini-code:free",
+    "liquid/lfm-3-1.7b:free",
+    "recursive/flint-v1.0:free",
     "dots-studio/dots-3-note-preview:free",
     "xingchen-agi/xing4.0-29b-a4b:free",
     "nvidia/nemotron-3.5-super-vl:free",

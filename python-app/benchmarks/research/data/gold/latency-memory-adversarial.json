@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "visibility": "EVALUATOR_ONLY",
+  "case_id": "latency-memory-adversarial",
+  "expected_codes": [
+    "mixed_units"
+  ],
+  "exact_values": {
+    "o-1": "0.125000000000000001",
+    "o-2": "125",
+    "memory-1": "32"
+  },
+  "fulltext_probe": {
+    "source_id": "ocr-limitations",
+    "field": "extended",
+    "question": "What language is the reported post-OCR study limited to?",
+    "answer": "English"
+  }
+}

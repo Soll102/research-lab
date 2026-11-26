@@ -1,0 +1,312 @@
+"""Explicit retries preserve discovery and archive superseded execution evidence."""
+import copy
+import hashlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core import budget as B, crew_graph as G, crew_protocol as P, crew_state as CS
+from core import services, storage, workspace as WS
+from core.crew import Crew
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
+    monkeypatch.setattr(B, "BUDGET", B.Budget())
+    monkeypatch.setattr(services, "chat_complete", lambda *a, **k: pytest.fail("Retry must not call models"))
+    monkeypatch.setattr(services.requests, "get", lambda *a, **k: pytest.fail("Unexpected network"))
+    monkeypatch.setattr(services.requests, "post", lambda *a, **k: pytest.fail("Unexpected network"))
+
+
+def saved_attempt(tmp_path):
+    WS.write_text("data/input.csv", "id,vote\n1,tie\n", base=tmp_path)
+    crew = Crew("Archived vote replication", "never-save-this-key", workspace_base=tmp_path,
+                out_dir=tmp_path / "runs" / "test", long_run=True, run_experiments=True,
+                allow_run=True, workspace_files=["data/input.csv"])
+    crew._prepare_workspace_inputs()
+    crew.papers = [{"id": "p", "title": "Seed paper", "abstract": "Recorded source evidence", "url": "https://example.org"}]
+    crew.literature, crew.data_text, crew.evidence = "Retained source review", "Frozen file inventory", "Supported source"
+    spec = {**{key: "Final " + key for key in P.SPEC_FIELDS},
+            "controls": {key: "Final " + key for key in P.CONTROL_FIELDS}}
+    manager = {"title": "Provisional manager scope", "experiment_spec": {"method": "Provisional method"}}
+    final = {"title": "Final design", "experiment_spec": spec}
+    protocol = P.build(crew, {}, spec)
+    protocol.update(status="approved", method_review={"verdict": "OK", "total": 15, "must_fix": []})
+    protocol = P.save(crew, protocol)
+    outputs = {
+        "manager": {"roadmap": manager}, "literature": {"papers": crew.papers},
+        "data": {"data_text": crew.data_text}, "evidence": {"evidence": {"supported": 1}},
+        "verify": {"verify": {"coverage_complete": True}}, "synthesizer": {"synthesis": "Retained synthesis"},
+        "design": {"roadmap": final, "research_protocol": protocol},
+        "critic": {"roadmap": final, "research_protocol": protocol, "plan_verdict": "OK", "plan_total": 15},
+        "experiment": {"ran": True}, "analysis": {"analysis": "Old result analysis", "result_review": "Old result review"},
+        "idea": {"ideas": "Independent future hypothesis"},
+    }
+    nodes = G.nodes_for_kind("research", allow_code=True)
+    context = {"question": crew.question}
+    for layer in G._layers(nodes):
+        for node in layer:
+            if node.name in outputs:
+                context.update(copy.deepcopy(outputs[node.name]))
+    context.update(verdict="Revise", review={"total": 90}, validation_passed=False,
+                   revision_blocked=True, node_receipts={name: {
+                       "state": "complete", "workflow_version": P.WORKFLOW_VERSION,
+                       "output": copy.deepcopy(out), "output_sha256": P.digest(out),
+                       "input_sha256": "saved-input-hash"} for name, out in outputs.items()})
+    crew.code, crew.results, crew.analysis = "old code", {"ran": True, "metrics": {"old": 7}}, "Old result analysis"
+    crew.report, crew.review, crew.ideas = "# Stale article", "Old result review", "Independent future hypothesis"
+    crew.proposal = G.spec_text(final)
+    crew.reviewer_feedback, crew.revision_request, crew.article_audit = "Stale revision", {"must_fix": ["old"]}, {"issues": 1}
+    crew.calls = 7
+    for name, text in {"04_experiment.py": "old code", "05_results.json": '{"old":7}',
+                       "08_report.md": crew.report, "08d_article_audit.json": '{"issues":1}',
+                       "roadmap.json": json.dumps(final), "03_proposal.md": crew.proposal,
+                       "07_review.md": crew.review, "ideas.md": crew.ideas,
+                       "02_literature.md": crew.literature, "search_log.json": '{"selected":1}',
+                       "context/drafts/old/checkpoint.json": '{"stale":true}',
+                       "context/drafts/old/08b_part.md": "stale writing part",
+                       "context/revisions/old/checkpoint.json": '{"stale":true}',
+                       "context/writing_checkpoint.json": '{"stale":true}'}.items():
+        crew._write(name, text)
+    CS.checkpoint(crew, context, completed_layer=8, phase="layers", completed_nodes=sorted(outputs),
+                  pending_gates=[], graph_signature=P.digest([(n.name, n.deps) for n in nodes]),
+                  revise_rounds=2, revision_pending="writer", prev_sig="old")
+    CS.save_usage(crew)
+    return crew, outputs, nodes
+
+
+@pytest.mark.parametrize("selected", ["design", "experiment"])
+def test_retry_archives_old_outputs_and_keeps_discovery_and_usage(tmp_path, selected):
+    old, outputs, _ = saved_attempt(tmp_path)
+    original_checkpoint = (old.dir / "context/checkpoint.json").read_bytes()
+    retried = CS.retry_from(old.dir, selected, "new-key", max_requests=20)
+    assert not retried.allow_run and retried.calls == 7 and retried.requests == 0
+    from core import crew_tools as T
+    assert retried.papers == [T.normalize_paper(p) for p in old.papers] and retried.literature == old.literature
+    assert retried.local_inputs == old.local_inputs
+    assert retried.code == "" and retried.results == {} and retried.analysis == "" and retried.report == ""
+    assert retried.article_audit is None and retried.revision_request == {} and retried.reviewer_feedback == ""
+    assert (old.dir / "02_literature.md").read_text() == old.literature
+    assert (old.dir / "search_log.json").is_file()
+    for relative in ("04_experiment.py", "05_results.json", "08_report.md", "context/writing_checkpoint.json",
+                     "context/drafts/old/checkpoint.json", "context/revisions/old/checkpoint.json"):
+        assert not (old.dir / relative).exists()
+    archive = Path(retried.retry_archive)
+    manifest = json.loads((archive / "manifest.json").read_text())
+    assert manifest["status"] == "committed" and manifest["retry_from"] == selected
+    assert (archive / "context/checkpoint.json").read_bytes() == original_checkpoint
+    for entry in manifest["files"]:
+        assert hashlib.sha256((archive / entry["path"]).read_bytes()).hexdigest() == entry["sha256"]
+    context = retried._resume_checkpoint["context"]
+    assert "verdict" not in context and "revision_blocked" not in context and "review" not in context
+    if selected == "design":
+        assert context["roadmap"] == outputs["manager"]["roadmap"]
+        assert "research_protocol" not in context and retried.research_protocol is None
+        assert retried.ideas == "" and not (old.dir / "ideas.md").exists()
+        assert not (old.dir / "roadmap.json").exists()
+    else:
+        assert context["research_protocol"]["status"] == "approved"
+        assert retried.ideas == old.ideas and (old.dir / "ideas.md").is_file()
+        assert json.loads(retried.review)["verdict"] == "OK"
+        assert (old.dir / "roadmap.json").is_file()
+    assert retried._progress["revise_rounds"] == 0 and not retried._progress["revision_pending"]
+
+
+@pytest.mark.parametrize("selected", ["design", "experiment"])
+def test_retry_runs_only_invalidated_nodes_and_dependents(tmp_path, monkeypatch, selected):
+    old, outputs, nodes = saved_attempt(tmp_path)
+    calls = []
+    def callback(name):
+        def run(crew, context):
+            calls.append(name)
+            if name == "design":
+                assert context["roadmap"] == outputs["manager"]["roadmap"]
+            if name == "experiment":
+                assert crew.code == "" and crew.results == {}
+                crew.code, crew.results = "new code", {"ran": True, "metrics": {"new": 9}}
+            if name == "writer":
+                crew.report = "# Newly written report\n\nNew evidence."
+                return {"report": crew.report}
+            if name == "reviewer":
+                return {"verdict": "Accept", "review": {"total": 80, "must_fix": []}}
+            return copy.deepcopy(outputs[name])
+        return run
+    fake_nodes = [G.Node(n.name, n.stage, n.title, n.deps, callback(n.name)) for n in nodes]
+    monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **kw: fake_nodes)
+    retried = CS.retry_from(old.dir, selected, "new-key", allow_run=True)
+    G.run_graph(retried, max_revise=0)
+    expected = {"experiment", "analysis", "writer", "reviewer"}
+    if selected == "design":
+        expected |= {"design", "critic", "idea"}
+    assert set(calls) == expected and len(calls) == len(expected)
+    assert retried.calls == 7 and retried.allow_run
+
+
+def test_unknown_retry_node_is_rejected_without_mutation(tmp_path):
+    old, _, _ = saved_attempt(tmp_path)
+    before = {p.relative_to(old.dir): p.read_bytes() for p in old.dir.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="Retry supports"):
+        CS.retry_from(old.dir, "literature", "new-key")
+    assert {p.relative_to(old.dir): p.read_bytes() for p in old.dir.rglob("*") if p.is_file()} == before
+    assert not (old.dir / "context/retries").exists()
+
+
+def test_writer_retry_preserves_measurements_code_and_independent_evidence(tmp_path, monkeypatch):
+    old, outputs, nodes = saved_attempt(tmp_path)
+    preserved = {}
+    for name in ("04_experiment.py", "05_results.json", "04c_code_conformance.json",
+                 "execution_manifest.json", "lab_independent_verification.json", "figure.png"):
+        if not (old.dir / name).exists():
+            old._write(name, "original evidence")
+        preserved[name] = (old.dir / name).read_bytes()
+    calls = []
+    def callback(name):
+        def run(crew, context):
+            calls.append(name)
+            assert crew.code == old.code and crew.results == old.results and crew.analysis == old.analysis
+            if name == "writer":
+                crew.report = "# Revised article\n\nRecorded results."
+                return {"report": crew.report}
+            return {"verdict": "Accept", "review": {"total": 80, "must_fix": []}}
+        return run
+    monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **kw: [
+        G.Node(n.name, n.stage, n.title, n.deps, callback(n.name)) for n in nodes])
+    retried = CS.retry_from(old.dir, "writer", "test-key")
+    assert retried.code == old.code and retried.results == old.results
+    G.run_graph(retried, max_revise=0)
+    assert calls == ["writer", "reviewer"]
+    assert all((old.dir / name).read_bytes() == value for name, value in preserved.items())
+    assert (Path(retried.retry_archive) / "08_report.md").is_file()
+
+
+def test_report_only_resume_requires_completed_valid_predecessors(tmp_path):
+    from types import SimpleNamespace
+    harness = Path(__file__).resolve().parents[1] / "experiments/replication_study/run_lab.py"
+    spec = importlib.util.spec_from_file_location("report_only_harness", harness)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    old, _, _ = saved_attempt(tmp_path)
+    args = SimpleNamespace(resume_run=old.dir, retry_from=None)
+    assert module.report_only_resume(args)
+    args.retry_from = "experiment"
+    assert not module.report_only_resume(args)
+    args.retry_from = "writer"
+    assert module.report_only_resume(args)
+    args.retry_from = "reviewer"
+    assert module.report_only_resume(args)
+    args.retry_from = None
+    saved = CS.read_json(old.dir, "context/checkpoint.json")
+    saved["context"]["node_receipts"]["experiment"]["output_sha256"] = "tampered"
+    old._write("context/checkpoint.json", json.dumps(saved))
+    assert not module.report_only_resume(args)
+
+
+def test_invalid_retained_receipt_is_rejected_before_archiving(tmp_path):
+    old, _, _ = saved_attempt(tmp_path)
+    record = CS.read_json(old.dir, "context/checkpoint.json")
+    record["context"]["node_receipts"]["manager"]["output"]["roadmap"]["title"] = "tampered"
+    old._write("context/checkpoint.json", json.dumps(record))
+    with pytest.raises(ValueError, match="invalid or incomplete receipt: manager"):
+        CS.retry_from(old.dir, "design", "new-key")
+    assert not (old.dir / "context/retries").exists()
+    assert (old.dir / "04_experiment.py").read_text() == "old code"
+
+
+def test_harness_requires_resume_for_retry(tmp_path, monkeypatch, capsys):
+    harness = Path(__file__).resolve().parents[1] / "experiments/replication_study/run_lab.py"
+    spec = importlib.util.spec_from_file_location("retry_harness_test", harness)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(sys, "argv", [str(harness), "--workspace", str(tmp_path),
+                        "--question-file", "notes/question.md", "--seed-paper", "seed.json", "--retry-from", "design"])
+    with pytest.raises(SystemExit) as caught:
+        module.main()
+    assert caught.value.code == 2
+    assert "--retry-from requires --resume-run" in capsys.readouterr().err
+
+
+def reviewed_attempt(tmp_path):
+    old, outputs, nodes = saved_attempt(tmp_path)
+    current = "# Current pipeline revision\n\nThe measured result and its scope are retained."
+    old.report = current
+    old._write("08_report.md",current)
+    record = CS.read_json(old.dir,"context/checkpoint.json")
+    ctx = record["context"]
+    additions = {"writer":{"report":"# Original writer article"},
+                 "reviewer":{"verdict":"Revise","review":{"total":60,"must_fix":["An unresolved finding."]}}}
+    for name,out in additions.items():
+        ctx["node_receipts"][name] = {"state":"complete","workflow_version":P.WORKFLOW_VERSION,
+            "output":out,"output_sha256":P.digest(out),"input_sha256":"prior-input"}
+    ctx.update(report=current,verdict="Revise",validation_passed=False)
+    old._write("peer_review.json",json.dumps(additions["reviewer"]["review"]))
+    CS.checkpoint(old,ctx,completed_layer=len(G._layers(nodes))-1,phase="complete",
+        completed_nodes=sorted(ctx["node_receipts"]),revise_rounds=3,revision_pending="")
+    return old,nodes
+
+
+def test_review_retry_preserves_current_article_experiment_and_prior_adverse_cycle(tmp_path,monkeypatch):
+    old,nodes = reviewed_attempt(tmp_path)
+    originals = {name:(old.dir/name).read_bytes() for name in
+                 ("08_report.md","04_experiment.py","05_results.json","context/writing_checkpoint.json")}
+    prior = (old.dir/"peer_review.json").read_bytes()
+    calls = []
+    def review(c,ctx):
+        calls.append("reviewer")
+        assert ctx["report"] == old.report and c.report == old.report
+        return {"verdict":"Revise","review":{"total":60,"must_fix":[]}}
+    monkeypatch.setattr(G,"nodes_for_kind",lambda *a,**k:[G.Node(n.name,n.stage,n.title,n.deps,
+        review if n.name=="reviewer" else lambda *a:pytest.fail("A completed predecessor was rerun")) for n in nodes])
+    retried = CS.retry_from(old.dir,"reviewer","test-key",max_requests=20)
+    assert not retried.allow_run and retried.code == old.code and retried.results == old.results
+    progress = retried._resume_checkpoint["progress"]
+    assert retried._resume_checkpoint["context"]["node_receipts"]["writer"]["output"]["report"] == "# Original writer article"
+    assert progress["revise_rounds"] == 0 and progress["prior_revision_rounds"] == 3 and progress["review_cycle"] == 1
+    archive = Path(retried.retry_archive)
+    assert (archive/"peer_review.json").read_bytes() == prior
+    assert (archive/"08_report.md").read_bytes() == originals["08_report.md"]
+    assert CS.read_json(archive,"context/checkpoint.json")["progress"]["revise_rounds"] == 3
+    G.run_graph(retried,max_revise=0)
+    assert calls == ["reviewer"]
+    assert all((old.dir/name).read_bytes()==data for name,data in originals.items())
+
+
+def test_review_retry_rejects_article_changed_since_checkpoint(tmp_path):
+    old,_ = reviewed_attempt(tmp_path)
+    old._write("08_report.md","# A newer uncheckpointed user edit")
+    checkpoint = (old.dir/"context/checkpoint.json").read_bytes()
+    with pytest.raises(ValueError,match="differs from its checkpoint"):
+        CS.retry_from(old.dir,"reviewer","test-key")
+    assert (old.dir/"context/checkpoint.json").read_bytes() == checkpoint
+    assert not list((old.dir/"context/retries").glob("*/manifest.json"))
+
+
+def test_small_allowance_is_only_valid_for_verified_report_resume(tmp_path,monkeypatch,capsys):
+    old,_,_ = saved_attempt(tmp_path)
+    WS.write_text("notes/question.md",old.question,base=tmp_path)
+    WS.write_text("seed.json",json.dumps({"id":"p","title":"Seed paper","url":"https://example.org"}),base=tmp_path)
+    harness = Path(__file__).resolve().parents[1]/"experiments/replication_study/run_lab.py"
+    spec = importlib.util.spec_from_file_location("small_report_resume",harness)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(storage,"get_api_key",lambda:"")
+    args = [str(harness),"--workspace",str(tmp_path),"--question-file","notes/question.md",
+            "--seed-paper","seed.json","--input","data/input.csv","--requests","8","--preflight"]
+    monkeypatch.setattr(sys,"argv",args+["--resume-run",str(old.dir)])
+    assert module.main() == 2  # Missing key; no model or backend probe was attempted.
+    assert "report-only resume" in capsys.readouterr().out
+    monkeypatch.setattr(sys,"argv",args)
+    with pytest.raises(SystemExit):
+        module.main()
+    assert "Use 20..100" in capsys.readouterr().err
+    record = CS.read_json(old.dir,"context/checkpoint.json")
+    record["context"]["node_receipts"]["manager"]["output_sha256"] = "stale"
+    old._write("context/checkpoint.json",json.dumps(record))
+    monkeypatch.setattr(sys,"argv",args+["--resume-run",str(old.dir)])
+    with pytest.raises(SystemExit):
+        module.main()
+    assert "Use 20..100" in capsys.readouterr().err

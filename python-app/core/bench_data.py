@@ -3,7 +3,8 @@
 Two sources, two different jobs — measured 2026-10-18, do not assume they are
 interchangeable:
 
-* **Artificial Analysis** (`/api/v2/data/llms/models`) — 704 rows. Covers models
+* **Artificial Analysis** (`/api/v2/language/models/free`) — paginated, Index v5.
+  Covers models
   that no provider serves yet: 268 of them carry an intelligence score but *no
   pricing at all*, which is exactly the "announced, not released" set. This is
   the only source that can answer "what is coming".
@@ -51,11 +52,12 @@ __all__ = [
 AA_ATTR = "Data: Artificial Analysis (artificialanalysis.ai)"
 OR_ATTR = "Source: OpenRouter (openrouter.ai/rankings) · CC BY 4.0"
 
-AA_URL = "https://artificialanalysis.ai/api/v2/data/llms/models"
+AA_URL = "https://artificialanalysis.ai/api/v2/language/models/free"
 OR_BENCH_URL = "https://openrouter.ai/api/v1/benchmarks"
 OR_RANK_URL = "https://openrouter.ai/api/v1/datasets/rankings-daily"
 
-CACHE_AA = "bench_aa_models"
+CACHE_AA = "bench_aa_models_v5"
+_AA_MAX_PAGES = 20
 CACHE_OR_BENCH = "bench_or_benchmarks"
 CACHE_OR_RANK = "bench_or_rankings"
 
@@ -90,11 +92,14 @@ def _has_price(row: dict) -> bool:
     return any(isinstance(v, (int, float)) and v for v in price.values())
 
 
-def _aa_row(row: dict) -> dict | None:
+def _aa_row(row: dict, index_version=None) -> dict | None:
     score = _num((row.get("evaluations") or {}).get(_INDEX))
     if score is None:
         return None
-    return {
+    speed = _num((row.get("performance") or {}).get("median_output_tokens_per_second"))
+    if speed is None:
+        speed = _num(row.get("median_output_tokens_per_second"))
+    out = {
         "name": row.get("name") or row.get("slug") or "",
         "slug": row.get("slug") or "",
         "creator": (row.get("model_creator") or {}).get("name") or "",
@@ -102,10 +107,13 @@ def _aa_row(row: dict) -> dict | None:
         "benchmark": _TITLE,
         "released": str(row.get("release_date") or ""),
         "available": _has_price(row),
-        "tok_s": _num(row.get("median_output_tokens_per_second")),
+        "tok_s": speed,
         "source": "aa",
         "attribution": AA_ATTR,
     }
+    if index_version is not None:
+        out["index_version"] = index_version
+    return out
 
 
 def _rows(payload) -> list[dict]:
@@ -117,14 +125,16 @@ def _rows(payload) -> list[dict]:
 
 def normalize_aa(payload) -> list[dict]:
     """AA payload -> scored models, best first. Rows without a score are dropped."""
-    out = [m for m in (_aa_row(r) for r in _rows(payload)) if m]
+    version = payload.get("intelligence_index_version") if isinstance(payload, dict) else None
+    out = [m for m in (_aa_row(r, version) for r in _rows(payload)) if m]
     out.sort(key=lambda m: -m["score"])
     return out
 
 
 def aa_unreleased(payload) -> list[dict]:
     """Scored but not publicly sold — the "coming soon" set, newest first."""
-    out = [m for m in (_aa_row(r) for r in _rows(payload)) if m]
+    version = payload.get("intelligence_index_version") if isinstance(payload, dict) else None
+    out = [m for m in (_aa_row(r, version) for r in _rows(payload)) if m]
     out = [m for m in out if not m["available"]]
     out.sort(key=lambda m: (m["released"], -m["score"]), reverse=True)
     return out
@@ -397,11 +407,41 @@ def fetch_aa(max_age_s: int = 6 * 3600):
     key = storage.get_aa_key()
     if not key:
         return None
-    return _cached(CACHE_AA, max_age_s, lambda: _get(
-        AA_URL, {"x-api-key": key, "Accept": "application/json"}))
+
+    def load():
+        headers = {"x-api-key": key, "Accept": "application/json"}
+        result = None
+        total_pages = None
+        for page in range(1, _AA_MAX_PAGES + 1):
+            payload = (_get(AA_URL, headers) if page == 1 else
+                       _get(AA_URL, headers, {"page": page}))
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                return None
+            pagination = payload.get("pagination")
+            if not isinstance(pagination, dict):
+                return None
+            if result is None:
+                total_pages = pagination.get("total_pages")
+                if type(total_pages) is not int or not 1 <= total_pages <= _AA_MAX_PAGES:
+                    return None
+                result = dict(payload, data=[])
+            if (pagination.get("page") != page
+                    or pagination.get("total_pages") != total_pages
+                    or pagination.get("has_more") is not (page < total_pages)
+                    or payload.get("intelligence_index_version") != result.get("intelligence_index_version")):
+                return None
+            result["data"].extend(payload["data"])
+            result["pagination"] = dict(pagination)
+            if page == total_pages:
+                return result
+        return None
+
+    return _cached(CACHE_AA, max_age_s, load)
 
 
 def fetch_or_bench(max_age_s: int = 12 * 3600):
+    if storage.get_api_provider() != "openrouter":
+        return None
     key = storage.get_api_key()
     if not key:
         return None
@@ -412,6 +452,8 @@ def fetch_or_bench(max_age_s: int = 12 * 3600):
 
 
 def fetch_or_rankings(max_age_s: int = 24 * 3600):
+    if storage.get_api_provider() != "openrouter":
+        return None
     key = storage.get_api_key()
     if not key:
         return None

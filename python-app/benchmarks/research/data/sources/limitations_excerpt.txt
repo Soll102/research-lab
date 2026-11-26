@@ -1,0 +1,1 @@
+This paper focuses solely on the post-OCR task for English and does not present results for other languages,

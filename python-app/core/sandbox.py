@@ -28,7 +28,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +66,17 @@ THIRD_PARTY_OK = frozenset({
 CODE_IMPORTS_HINT = ("import only: the Python standard library + "
                      + ", ".join(sorted({"numpy", "scipy", "sklearn",
                                           "pandas", "matplotlib"})))
+CODE_SOURCE_REUSE_HINT = (
+    "Attached Python files are reference source text, not installed modules. "
+    "When reference reuse is authorized, copy the needed functions and constants "
+    "into this single standalone program, preserving their computation and attribution. "
+    "If a complete compatible reference program is supplied, preserve its implementation "
+    "rather than redesigning its algorithm or changing validated control behavior. "
+    "Do not import attached modules such as reference_experiment, modify sys.path, "
+    "or load/execute their source with importlib, runpy, exec or compile. "
+    "Read the original frozen datasets at runtime and compute all measurements; "
+    "reference code or expected targets never substitute for measured outputs."
+)
 def _is_dangerous_path(s: str) -> bool:
     """Absolute path (Windows `C:\\...`, Unix `/...`) or containing `..`."""
     t = (s or "").replace("\\\\", "/")
@@ -326,7 +339,7 @@ def _wsl_uid(run) -> tuple[int, int] | None:
 
 
 def run(code: str, workdir: str | Path, timeout_s: int = 120,
-        backend: str = "auto", run=None, third_party=None) -> SandboxResult:
+        backend: str = "auto", run=None, third_party=None, require_isolation: bool = False) -> SandboxResult:
     """Run code in the sandbox. `backend`: auto/wsl/docker/subprocess.
 
     Common flow for every tier: scan first (violation → blocked, do NOT run) → run →
@@ -361,6 +374,8 @@ def run(code: str, workdir: str | Path, timeout_s: int = 120,
         return _run_wsl(code, workdir, timeout_s, run, t0)
     if want == "docker":
         return _run_docker(code, workdir, timeout_s, run, t0)
+    if require_isolation:
+        return SandboxResult(ok=False, backend="blocked", note="Generated research code requires a prepared WSL/Docker backend; subprocess cannot isolate host files or network.")
     return _run_subprocess(code, workdir, timeout_s, t0)
 
 
@@ -394,16 +409,21 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
     try:
         host_script = workdir / "experiment.py"
         host_script.write_text(code, encoding="utf-8")
-        stamp = f"{os.getpid()}-{int(time.time())}"
-        stage = f"{WSL_HOME}/runs/{stamp}"
+        stage = f"{WSL_HOME}/runs/{os.getpid()}-{uuid.uuid4().hex}"
         src = win_to_wsl(str(host_script))
-        # move the script into the jail (root copy + chown), run, read results back
-        for cmd in (
+        # Only frozen inputs, never the whole user's workspace, enter the jail.
+        commands = [
             ["wsl", "-u", "root", "mkdir", "-p", stage],
             ["wsl", "-u", "root", "cp", src, f"{stage}/experiment.py"],
+        ]
+        if (workdir / "inputs").is_dir():
+            commands.append(["wsl", "-u", "root", "cp", "-r",
+                             win_to_wsl(str(workdir / "inputs")), f"{stage}/inputs"])
+        commands += [
             ["wsl", "-u", "root", "chown", "-R", f"{uid}:{gid}", stage],
             ["wsl", "-u", "root", "chmod", "700", stage],
-        ):
+        ]
+        for cmd in commands:
             c, o, _ = run(cmd, 30)
             if c != 0:
                 return SandboxResult(ok=False, backend="wsl",
@@ -414,25 +434,42 @@ def _run_wsl(code: str, workdir: Path, timeout_s: int, run, t0: float) -> Sandbo
         # read results (root can read the jail user's files)
         _, out, _ = run(["wsl", "-u", "root", "cat", f"{stage}/stdout.txt"],
                         30)
-        # copy figure.png (if the code draws one) back to the host workdir via base64 — the jail is
-        # about to be deleted so we must fetch it first. Binary files cannot be cat'd as text.
+        # Collect bounded regular files, not just figure.png, before removing the jail.
+        from . import sandbox_files as SF
+        collection_note = ""
+        collected_ok = False
         try:
-            _, b64, _ = run(["wsl", "-u", "root", "base64", "-w0",
-                             f"{stage}/figure.png"], 30)
-            import base64 as _b64
-            raw = _b64.b64decode(b64.strip())
-            if raw.startswith(b"\x89PNG"):
-                (workdir / "figure.png").write_bytes(raw)
-        except Exception:
-            pass
-        run(["wsl", "-u", "root", "rm", "-rf", stage], 30)   # clean up the jail after the run
+            with tempfile.TemporaryDirectory(prefix=".collect-", dir=workdir) as temp:
+                helper = Path(temp) / "collect.py"
+                helper.write_text(SF.COLLECT_CODE, encoding="utf-8")
+                destination = Path(temp) / "outputs"
+                destination.mkdir()
+                # A script path avoids wsl.exe/shell rewriting quotes/backslashes
+                # in an inline -c program. -I prevents importing local output code.
+                rc, metadata, _ = run([
+                    "wsl", "-u", "root", "python3", "-I", win_to_wsl(str(helper)),
+                    stage, win_to_wsl(str(destination))], 90)
+                if rc:
+                    raise RuntimeError(metadata[-300:])
+                manifest = SF.persist(destination, workdir, json.loads(metadata))
+                collection_note = f"; {len(manifest['files'])} artifacts saved"
+                if manifest["skipped"]:
+                    collection_note += "; some artifacts skipped (see artifact_collection.json)"
+                collected_ok = True
+        except Exception as exc:
+            collection_note = f"; artifact transfer failed ({exc}); jail retained at {stage}"
+        if collected_ok:
+            clean, _, _ = run(["wsl", "-u", "root", "rm", "-rf", stage], 30)
+            if clean:
+                collection_note += f"; cleanup failed, jail retained at {stage}"
         # the exit of the whole chain = the exit of `timeout`: 0 = done, 124 = out of time, the
         # rest are the exit codes of the python script itself. wsl.exe passes this number through unchanged.
         timed_out = (c == 124)
         return SandboxResult(ok=(c == 0), backend="wsl", exit=c,
                              seconds=round(time.time() - t0, 2), stdout=out[-20000:],
                              timed_out=timed_out,
-                             note="WSL: network cut (unshare -n) + privileges dropped (setpriv)")
+                             note="WSL: network cut (unshare -n) + privileges dropped (setpriv)"
+                                  + collection_note)
     except Exception as e:  # noqa: BLE001
         return SandboxResult(ok=False, backend="wsl", seconds=round(time.time() - t0, 2),
                              note=f"WSL tier error: {e}")
@@ -442,13 +479,29 @@ def _run_docker(code: str, workdir: Path, timeout_s: int, run, t0: float) -> San
     (workdir / "experiment.py").write_text(code, encoding="utf-8")
     outdir = workdir / "out"
     outdir.mkdir(exist_ok=True)
+    if (workdir / "inputs").is_dir():
+        # /out is the experiment cwd; input snapshots use the same relative paths
+        # as WSL/subprocess, rather than requiring backend-specific /src paths.
+        shutil.copytree(workdir / "inputs", outdir / "inputs", dirs_exist_ok=True)
     cmd = ["docker", "run", "--rm", "--network", "none", "--read-only",
-           "--memory", "1g", "--cpus", "2", "--user", "65534:65534",
+           "--memory", "1g", "--cpus", "2", "--pids-limit", "128", "--cap-drop", "ALL",
+           "--security-opt", "no-new-privileges", "--user", "65534:65534",
            "-v", f"{workdir}:/src:ro", "-v", f"{outdir}:/out:rw",
            "-w", "/out", "python:3.11-slim",
            "python", "/src/experiment.py"]
     c, o, timed = run(cmd, timeout_s + 60)
+    from . import sandbox_files as SF
+    collection_note = ""
+    try:
+        with tempfile.TemporaryDirectory(prefix=".collect-", dir=workdir) as temp:
+            manifest = SF.collect_local(outdir, Path(temp))
+            manifest = SF.persist(Path(temp), workdir, manifest)
+            collection_note = f"; {len(manifest['files'])} artifacts saved"
+            if manifest["skipped"]:
+                collection_note += "; some artifacts skipped (see artifact_collection.json)"
+    except Exception as exc:
+        collection_note = f"; artifact transfer failed ({exc}); originals remain in out/"
     return SandboxResult(ok=(c == 0), backend="docker", exit=c,
                          seconds=round(time.time() - t0, 2), stdout=o[-20000:],
                          timed_out=timed,
-                         note="Docker: --network none --read-only, RAM 1g, CPU 2")
+                         note="Docker: --network none --read-only, RAM 1g, CPU 2" + collection_note)

@@ -1,0 +1,2 @@
+id,experiment_id,run_id,method,dataset,split,metric,value,unit,direction,conditions,trial_status,reason,aggregation,numerator,denominator
+o-1,exp-1,run-1,Synthetic baseline,synthetic-test,test,accuracy,80,percent,higher,"{""hardware"": ""SYNTHETIC CPU"", ""software"": ""fixture-1"", ""model"": ""synthetic-model"", ""precision"": ""fp32"", ""batch_size"": 1, ""context_length"": 128, ""seed"": 7}",succeeded,,count_ratio,8,10

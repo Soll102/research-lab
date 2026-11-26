@@ -1,0 +1,52 @@
+{
+  "observations": [
+    {
+      "id": "o-1",
+      "experiment_id": "exp-1",
+      "run_id": "run-1",
+      "method": "Synthetic baseline",
+      "dataset": "synthetic-test",
+      "split": "test",
+      "metric": "latency",
+      "value": "0.125000000000000001",
+      "unit": "s",
+      "direction": "lower",
+      "conditions": {
+        "hardware": "SYNTHETIC CPU",
+        "software": "fixture-1",
+        "model": "synthetic-model",
+        "precision": "fp32",
+        "batch_size": 1,
+        "context_length": 128,
+        "seed": 7
+      },
+      "trial_status": "succeeded",
+      "reason": null,
+      "aggregation": "raw"
+    },
+    {
+      "id": "failed-1",
+      "experiment_id": "exp-1",
+      "run_id": "failed-run",
+      "method": "Synthetic baseline",
+      "dataset": "synthetic-test",
+      "split": "test",
+      "metric": "latency",
+      "value": null,
+      "unit": "s",
+      "direction": "lower",
+      "conditions": {
+        "hardware": "SYNTHETIC CPU",
+        "software": "fixture-1",
+        "model": "synthetic-model",
+        "precision": "fp32",
+        "batch_size": 1,
+        "context_length": 128,
+        "seed": 8
+      },
+      "trial_status": "failed",
+      "reason": "Synthetic timeout",
+      "aggregation": "raw"
+    }
+  ]
+}

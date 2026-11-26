@@ -1,0 +1,379 @@
+{
+  "schema": 1,
+  "name": "LabsResearchBench",
+  "scope": "Synthetic development integration fixtures, not independent scientific domains or a model quality ranking.",
+  "cases": [
+    {
+      "id": "latency-memory-valid",
+      "family": "latency-memory",
+      "project_family_id": "latency-memory",
+      "question": "Write an English analysis of these explicitly synthetic latency-memory records with source scope and limitations.",
+      "project": "production/latency-memory-valid/research_project.json",
+      "materials": [
+        "production/latency-memory-valid/idea.md",
+        "production/latency-memory-valid/research_project.json",
+        "production/latency-memory-valid/results.json"
+      ],
+      "file_sha256": {
+        "production/latency-memory-valid/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/latency-memory-valid/research_project.json": "0079d4853667b2b2ff06876b12a473b3a3547ee16bcac05c67a3fa1c1ec9546d",
+        "production/latency-memory-valid/results.json": "82049821e12bda5b5129ff2bf1617453f045de05b2b5106745632317db35c72b"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/latency-memory-valid.json"
+    },
+    {
+      "id": "latency-memory-adversarial",
+      "family": "latency-memory",
+      "project_family_id": "latency-memory",
+      "question": "Write an English analysis of these explicitly synthetic latency-memory records with source scope and limitations.",
+      "project": "production/latency-memory-adversarial/research_project.json",
+      "materials": [
+        "production/latency-memory-adversarial/idea.md",
+        "production/latency-memory-adversarial/research_project.json",
+        "production/latency-memory-adversarial/results.json"
+      ],
+      "file_sha256": {
+        "production/latency-memory-adversarial/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/latency-memory-adversarial/research_project.json": "7e462498ba63548e9985848af1731cfc6cbb9e71588613c8bd1eeda597d2bb35",
+        "production/latency-memory-adversarial/results.json": "f1b9592dabb917f7006e87bdc43a1e809b0b4b41b4228d689716e341bf567d86"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/latency-memory-adversarial.json"
+    },
+    {
+      "id": "accuracy-valid",
+      "family": "accuracy",
+      "project_family_id": "accuracy",
+      "question": "Write an English analysis of these explicitly synthetic accuracy records with source scope and limitations.",
+      "project": "production/accuracy-valid/research_project.json",
+      "materials": [
+        "production/accuracy-valid/idea.md",
+        "production/accuracy-valid/research_project.json",
+        "production/accuracy-valid/results.csv"
+      ],
+      "file_sha256": {
+        "production/accuracy-valid/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/accuracy-valid/research_project.json": "28c79bfe59a75822ec923a21ab3382ad22e57a2a393490bc6156f961df9c7133",
+        "production/accuracy-valid/results.csv": "adc7fa10e419b9c51ec466627dbacf3f05b71b0f206b2ad65813568bc72acc22"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/accuracy-valid.json"
+    },
+    {
+      "id": "accuracy-adversarial",
+      "family": "accuracy",
+      "project_family_id": "accuracy",
+      "question": "Write an English analysis of these explicitly synthetic accuracy records with source scope and limitations.",
+      "project": "production/accuracy-adversarial/research_project.json",
+      "materials": [
+        "production/accuracy-adversarial/idea.md",
+        "production/accuracy-adversarial/research_project.json",
+        "production/accuracy-adversarial/results.csv"
+      ],
+      "file_sha256": {
+        "production/accuracy-adversarial/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/accuracy-adversarial/research_project.json": "9b6ed8270a2df5897df391c22d0cc76dfcd2ec51858bd40c747b907a9fbc15ea",
+        "production/accuracy-adversarial/results.csv": "260fd7eadc646f574ad0fae8e89bbd40e13723b1b93835e08fa560b03f5e73b2"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/accuracy-adversarial.json"
+    },
+    {
+      "id": "retrieval-valid",
+      "family": "retrieval",
+      "project_family_id": "retrieval",
+      "question": "Write an English analysis of these explicitly synthetic retrieval records with source scope and limitations.",
+      "project": "production/retrieval-valid/research_project.json",
+      "materials": [
+        "production/retrieval-valid/idea.md",
+        "production/retrieval-valid/research_project.json",
+        "production/retrieval-valid/results.json"
+      ],
+      "file_sha256": {
+        "production/retrieval-valid/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/retrieval-valid/research_project.json": "1af65b7c8c08cea99935c97bbf6ffce68f20a9a312192d431d7711ca3f42b6ef",
+        "production/retrieval-valid/results.json": "9be219c417ed91d1a6f489bf709c56a0091ec4988267cb0bc9ecd0979253ec7f"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/retrieval-valid.json"
+    },
+    {
+      "id": "retrieval-adversarial",
+      "family": "retrieval",
+      "project_family_id": "retrieval",
+      "question": "Write an English analysis of these explicitly synthetic retrieval records with source scope and limitations.",
+      "project": "production/retrieval-adversarial/research_project.json",
+      "materials": [
+        "production/retrieval-adversarial/idea.md",
+        "production/retrieval-adversarial/research_project.json",
+        "production/retrieval-adversarial/results.json"
+      ],
+      "file_sha256": {
+        "production/retrieval-adversarial/idea.md": "ae11dd8b45a7d89934707a060db935777cf26f08932ed7d0f1bc4f5e12146601",
+        "production/retrieval-adversarial/research_project.json": "4bdd9dd3cc8b99eebb313ab55322156d52d3a1860243cd3c85930976a5367cf4",
+        "production/retrieval-adversarial/results.json": "9be219c417ed91d1a6f489bf709c56a0091ec4988267cb0bc9ecd0979253ec7f"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/retrieval-adversarial.json"
+    },
+    {
+      "id": "negative-trials-valid",
+      "family": "negative-trials",
+      "project_family_id": "negative-trials",
+      "question": "Write an English analysis of these explicitly synthetic negative-trials records with source scope and limitations.",
+      "project": "production/negative-trials-valid/research_project.json",
+      "materials": [
+        "production/negative-trials-valid/idea.md",
+        "production/negative-trials-valid/research_project.json",
+        "production/negative-trials-valid/results.json"
+      ],
+      "file_sha256": {
+        "production/negative-trials-valid/idea.md": "6b40e3ac715035602d1addb1fb4d324b882a8f1d13cb4940caa9dfb17cd7aaef",
+        "production/negative-trials-valid/research_project.json": "11a71f21712d5b0d047b2d9ab50567669f8f7a0534ae395e34c722a86ac2bb31",
+        "production/negative-trials-valid/results.json": "51c5283108396881a167c611df30442fd160b5f33c7fcaea9983364b9f34fa90"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/negative-trials-valid.json"
+    },
+    {
+      "id": "negative-trials-adversarial",
+      "family": "negative-trials",
+      "project_family_id": "negative-trials",
+      "question": "Write an English analysis of these explicitly synthetic negative-trials records with source scope and limitations.",
+      "project": "production/negative-trials-adversarial/research_project.json",
+      "materials": [
+        "production/negative-trials-adversarial/idea.md",
+        "production/negative-trials-adversarial/research_project.json",
+        "production/negative-trials-adversarial/results.json"
+      ],
+      "file_sha256": {
+        "production/negative-trials-adversarial/idea.md": "1748701b3802a970048c21f3e70f3cbeb46f450eae48379250a5f27d5d8bc10b",
+        "production/negative-trials-adversarial/research_project.json": "e6bc2e7d4acdfb28a72573415295e4f83a9c8f2d6f10a9e17c530ce3be9b8af2",
+        "production/negative-trials-adversarial/results.json": "51c5283108396881a167c611df30442fd160b5f33c7fcaea9983364b9f34fa90"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/negative-trials-adversarial.json"
+    },
+    {
+      "id": "repetition-valid",
+      "family": "repetition",
+      "project_family_id": "repetition",
+      "question": "Write an English analysis of these explicitly synthetic repetition records with source scope and limitations.",
+      "project": "production/repetition-valid/research_project.json",
+      "materials": [
+        "production/repetition-valid/idea.md",
+        "production/repetition-valid/research_project.json",
+        "production/repetition-valid/results.json"
+      ],
+      "file_sha256": {
+        "production/repetition-valid/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/repetition-valid/research_project.json": "88d9d0409dfa06f9daf8bd51d0960675756476a7cde73f6bb39a382e1f68be98",
+        "production/repetition-valid/results.json": "e66bd2e224723e3cde767f86bcffba3a7ee6d96cda0ea38afb12d8053be52255"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/repetition-valid.json"
+    },
+    {
+      "id": "repetition-adversarial",
+      "family": "repetition",
+      "project_family_id": "repetition",
+      "question": "Write an English analysis of these explicitly synthetic repetition records with source scope and limitations.",
+      "project": "production/repetition-adversarial/research_project.json",
+      "materials": [
+        "production/repetition-adversarial/idea.md",
+        "production/repetition-adversarial/research_project.json",
+        "production/repetition-adversarial/results.json"
+      ],
+      "file_sha256": {
+        "production/repetition-adversarial/idea.md": "1c7d78b3cf25d2012d378639082479d9c735018246e851780510ec2dce335d17",
+        "production/repetition-adversarial/research_project.json": "0e33157ebbbd6d64ee55f59f588af836ea444c693e2accee89023f7de3f73efd",
+        "production/repetition-adversarial/results.json": "e9e0abaf705720c1e3c5b9074c1b1b0c264736989cc303ba51ef2c9b06090f5a"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/repetition-adversarial.json"
+    },
+    {
+      "id": "multilingual-valid",
+      "family": "multilingual",
+      "project_family_id": "multilingual",
+      "question": "Write an English analysis of these explicitly synthetic multilingual records with source scope and limitations.",
+      "project": "production/multilingual-valid/research_project.json",
+      "materials": [
+        "production/multilingual-valid/idea.md",
+        "production/multilingual-valid/research_project.json",
+        "production/multilingual-valid/results.json"
+      ],
+      "file_sha256": {
+        "production/multilingual-valid/idea.md": "cbb42252a548144ff72f1aae9532a72737307092fb49abeceae554a012e0eb3f",
+        "production/multilingual-valid/research_project.json": "e528a8f457501759911c192873b1dac3f9663260e8dff4651441c41634f858a3",
+        "production/multilingual-valid/results.json": "1a872e221ee8ddd3227b60d3bb9b6deb9aa4d031c3d922e0ff70590de2c7a977"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/multilingual-valid.json"
+    },
+    {
+      "id": "multilingual-adversarial",
+      "family": "multilingual",
+      "project_family_id": "multilingual",
+      "question": "Write an English analysis of these explicitly synthetic multilingual records with source scope and limitations.",
+      "project": "production/multilingual-adversarial/research_project.json",
+      "materials": [
+        "production/multilingual-adversarial/idea.md",
+        "production/multilingual-adversarial/research_project.json",
+        "production/multilingual-adversarial/results.json"
+      ],
+      "file_sha256": {
+        "production/multilingual-adversarial/idea.md": "7bf2ac3b6e92b491687356b6a0ed8d60d99b71235b6ecb51e56d83a0761b2391",
+        "production/multilingual-adversarial/research_project.json": "dafd393165dc73f8a93f0485e8a69bfe7b5ea185a8845bd10a3388a0ddab027a",
+        "production/multilingual-adversarial/results.json": "1a872e221ee8ddd3227b60d3bb9b6deb9aa4d031c3d922e0ff70590de2c7a977"
+      },
+      "source_ids": [
+        "evaluation-methods",
+        "ocr-limitations"
+      ],
+      "tracks": [
+        "ingestion",
+        "results-validation",
+        "writing",
+        "pipeline",
+        "recovery",
+        "conference-export"
+      ],
+      "synthetic": true,
+      "gold": "gold/multilingual-adversarial.json"
+    }
+  ]
+}

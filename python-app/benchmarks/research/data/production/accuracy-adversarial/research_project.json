@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "project_id": "accuracy-adversarial",
+  "question": "Write an English analysis of these explicitly synthetic accuracy records with source scope and limitations.",
+  "mode": "paper_from_existing_results",
+  "venue_profile": "cvpr-2027-review",
+  "materials": [
+    {
+      "id": "idea",
+      "role": "idea",
+      "path": "idea.md"
+    },
+    {
+      "id": "measurements",
+      "role": "measurements",
+      "path": "results.csv",
+      "mapping": {
+        "id": {
+          "column": "id"
+        },
+        "experiment_id": {
+          "column": "experiment_id"
+        },
+        "run_id": {
+          "column": "run_id"
+        },
+        "method": {
+          "column": "method"
+        },
+        "dataset": {
+          "column": "dataset"
+        },
+        "split": {
+          "column": "split"
+        },
+        "metric": {
+          "column": "metric"
+        },
+        "value": {
+          "column": "value"
+        },
+        "unit": {
+          "column": "unit"
+        },
+        "direction": {
+          "column": "direction"
+        },
+        "conditions": {
+          "column": "conditions"
+        },
+        "trial_status": {
+          "column": "trial_status"
+        },
+        "reason": {
+          "column": "reason"
+        },
+        "aggregation": {
+          "column": "aggregation"
+        },
+        "numerator": {
+          "column": "numerator"
+        },
+        "denominator": {
+          "column": "denominator"
+        }
+      }
+    }
+  ]
+}

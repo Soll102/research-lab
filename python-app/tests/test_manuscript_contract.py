@@ -1,0 +1,56 @@
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from research_fixtures import observation
+
+
+def approved():
+    from core.research_results import validate_registry,approve_registry
+    r=validate_registry([observation()])
+    a=approve_registry(r,['latency-1'],reviewer='Researcher',approved_at='2026-11-21T00:00:00Z',inventory_sha256='f'*64)
+    return r,a
+
+
+def test_exact_bound_table_replacement_and_protected_revisions():
+    from core.manuscript_contract import replace_bound_tables
+    table='| Metric | Value |\n|---|---|\n| latency (s) | 0.125 |'
+    text=replace_bound_tables('## Results\n\n<!-- labs-table:t1 -->',{'t1':table})
+    assert table in text
+    rewritten=text.replace('0.125','9.99')
+    assert replace_bound_tables(rewritten,{'t1':table})==text
+    for bad in ['<!-- labs-table:unknown -->','<!-- labs-table:t1 -->\n<!-- labs-table:t1 -->','No table placeholder']:
+        with pytest.raises(ValueError,match='table'):replace_bound_tables(bad,{'t1':table})
+
+
+@pytest.mark.parametrize('kind,source,obs', [('empirical',[],['missing']),('published_synthesis',['missing'],[]),('invented',[],[])])
+def test_unbound_contributions_are_rejected(kind,source,obs):
+    from core.manuscript_contract import validate_contributions
+    with pytest.raises(ValueError):validate_contributions([{'id':'c1','type':kind,'statement':'A bounded claim',
+             'source_ids':source,'observation_ids':obs,'limitations':['Limited supplied scope']}],{'s1'},{'latency-1'})
+
+
+def test_section_contract_uses_only_approved_observations_and_binds_venue():
+    from core.manuscript_contract import validate_contributions,bind_sections,canonical_tables
+    from core.venue_profiles import resolve_profile
+    r,a=approved(); contributions=validate_contributions([{'id':'c1','type':'empirical',
+        'statement':'Supplied latency result','source_ids':[],'observation_ids':['latency-1'],'limitations':['Collection unverified']}],set(),{'latency-1'})
+    outline={'sections':[{'id':'results','title':'Results','contribution_ids':['c1'],'observation_ids':['latency-1'],
+                          'table_ids':['results'],'source_ids':[],'figure_ids':[],'words':400}]}
+    contract=bind_sections(outline,contributions,r,a,resolve_profile('generic'))
+    assert contract['approval_sha256']==a['sha256'] and contract['venue_sha256']
+    table=canonical_tables(r,a)['results']
+    assert '0.125' in table and 'Synthetic CPU' in table and 'Full supplied decimal precision' in table
+    outline['sections'][0]['observation_ids']=['unapproved']
+    with pytest.raises(ValueError):bind_sections(outline,contributions,r,a,resolve_profile('generic'))
+
+
+def test_numeric_labels_tables_and_caption_findings_stay_scoped():
+    from core.manuscript_contract import check_numeric_bindings
+    r,a=approved(); contract={'selected_ids':a['selected_ids'],'tables':{},'figures':{}}
+    result=check_numeric_bindings('Latency was 0.125 s [observation:latency-1].\n\nAnother result is 42 ms [1].',r,contract)
+    assert result['checked']==1 and result['unresolved']>=1 and not result['exhaustive']
+    wrong=check_numeric_bindings('Latency was 0.126 s [observation:latency-1].\n\n| Metric | Value |\n|---|---|\n| latency | 9 |\n\n![Observed 9 s](unknown.png)',r,contract)
+    assert {'numeric_mismatch','unbound_numeric_table','unbound_figure'} <= {i['code'] for i in wrong['issues']}

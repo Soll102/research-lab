@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/google-research/paper-orchestra",
+  "upstream_pin": "d9bae997e793a015ed38bb1605be9eb58c00284f",
+  "license": "Apache-2.0",
+  "files": {
+    "LICENSE": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "methods/paper_writer.py": "c9f7ef5a1d5f0f5befb72662912fc2e66127628bc320594984e6bc5a22ccf8a6",
+    "utils/common_utils.py": "ff356e2aa117b4aa7abbf3994a40ed6aa55982fc68990daf936c7f702a7ade23",
+    "utils/prompt_utils.py": "72b19f8adda3b870bc797c30e1260331ce5e429c346e39b05a0ad932b858df9e",
+    "autoraters/agent_review.py": "7d1cf9326d68a5fe5a2744d1c284f3333e9781db99600ed3606cf01c7e00062b",
+    "methods/agents/outline_agent.py": "bc1724362938e5ed2ff96f509c0d0a6169c55461b0ab860bb9cd52a4a0d7e169",
+    "methods/agents/literature_review_agent.py": "b0eac8f21c6a3a93af07e32aa36eedff4e9ad31a228ea8fc2fd23884cc232128",
+    "methods/agents/section_writing_agent.py": "747e150ee450a7ad6a9d50b6f4a31e20e643609d619e1183de7d28e83a6f015e",
+    "methods/agents/content_refinement_agent.py": "c6dc3e5d36d85adaae931b8036327756c630cccb8f1dddc9d9282d1eb4c1a038",
+    "methods/prompts/content_refinement_agent.py": "a1a47043aa02f7c9a47723dea76a1fd131f5ac921cfcb01bc00a92fbb4ca3158",
+    "methods/prompts/format_agent.py": "23ac6e398b55e0f5aa5dff826b50651507dc45e361d18def921a8c5ecc681fef",
+    "methods/prompts/literature_review_agent.py": "f77594cbf49bc2115acb8cf6b3ff53c3c143e01043a12a34d34ac7861eeda8c4",
+    "methods/prompts/outline_agent.py": "fb9d318dc432208cff41ee1fc340b920ca392e9db4da5dbc1d78a7493ebb2c5b",
+    "methods/prompts/section_writing_agent.py": "e222611a6f57708fe8a1b8fbee73ddcc5318eac774cd46f03478118345d3a383"
+  },
+  "adaptations": [
+    "Replace all imported provider utility aliases before importing agents.",
+    "Replace grounded discovery with frozen host sources, retain identities in source map.",
+    "Fixed isolated TeX compilation and bounded PDF rendering; no generated plotting.",
+    "Canonical results table markers are mandatory after writing and each refinement.",
+    "Use single-paper Boolean return plus fresh compile/stage/audit checks; exclude batch/original PDFs.",
+    "Retain upstream bytes and internal refinement algorithms; direct SDKs are not imported.",
+    "labs-orchestra-2: explicitly override the anti-limitations refinement instruction in memory and add supplied-evidence integrity policy.",
+    "labs-orchestra-2: stage the project's ISO cutoff; exclude future or date-ambiguous frozen sources.",
+    "labs-orchestra-2: forward validated sampling/JSON response options and allow whole-manuscript outputs up to 32768 tokens, subject to host/model/budget limits.",
+    "labs-orchestra-3: provide exact canonical blocks in generation instructions and permit one accounted structural-response repair, preserving strict validation.",
+    "labs-orchestra-3: validate the final TeX pass rather than normal first-pass citation warnings; retain bounded failed-draft/compiler diagnostics.",
+    "labs-orchestra-3: clear disabled plotting plans and reject generated figure paths outside the staged supplied-figure set.",
+    "labs-orchestra-3: retain explicitly labelled supplied full-text excerpts in the upstream compatibility text slot when no abstract is available; never invent a venue.",
+    "labs-orchestra-3: stage real title/abstract/body/bibliography placeholders and reject unfilled generated manuscripts."
+  ]
+}

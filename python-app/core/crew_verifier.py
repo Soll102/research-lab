@@ -10,6 +10,25 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from . import crew as C, budget as B, crew_context as CC
+
+
+def validate_batch(raw: str, count: int) -> list[dict]:
+    data = C.extract_json(raw, {})
+    rows = data.get("verifications") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or len(rows) != count:
+        raise ValueError("Verifier must return exactly one result for every assigned claim_index")
+    seen = set()
+    for row in rows:
+        idx = row.get("claim_index") if isinstance(row, dict) else None
+        if type(idx) is not int or idx in seen or not 0 <= idx < count:
+            raise ValueError("Verifier returned a duplicate or unknown claim_index")
+        seen.add(idx)
+        if (row.get("verdict") not in {"SUPPORTS", "CONTRADICTS", "NOT_MENTIONED"}
+                or type(row.get("confidence")) not in (int, float) or not 0 <= row["confidence"] <= 1
+                or not isinstance(row.get("reason"), str) or not row["reason"].strip()):
+            raise ValueError("Verifier needs a verdict, nonempty reason and finite confidence in 0..1")
+    return rows
 
 
 def extract_claims(literature_md: str) -> list[dict[str, Any]]:
@@ -122,11 +141,14 @@ def verify_claim_batch(
             if 1 <= cite_num <= len(papers):
                 paper = papers[cite_num - 1]
                 # Use extended (fulltext) if available, else abstract
-                content = paper.get("extended") or paper.get("abstract") or ""
+                content, coverage = CC.select_context(
+                    {"abstract": paper.get("abstract") or "", "extended": paper.get("extended") or ""},
+                    claim_text, 4000)
                 cited_papers.append({
                     "num": cite_num,
                     "title": paper.get("title", "")[:120],
-                    "content": content[:1500]  # Limit to avoid context overflow
+                    "content": content, "retrieval_coverage": coverage,
+                    "scope": "Supplied excerpts only; absent details may be outside the retrieved context"
                 })
         
         verif_items.append({
@@ -145,21 +167,27 @@ def verify_claim_batch(
         "Return JSON only:\n"
         '{"verifications": [{"claim_index": 0, "verdict": "SUPPORTS|CONTRADICTS|NOT_MENTIONED", '
         '"reason": "1 sentence", "confidence": 0.0-1.0}]}\n\n'
+        "Return exactly one verdict for EVERY assigned index, with no duplicates or extra indices. "
+        "A detail absent from the supplied excerpt is NOT_MENTIONED, not a claim about the entire paper.\n"
         f"Claims to verify:\n{json.dumps(verif_items, ensure_ascii=False, indent=2)}"
     )
     
     try:
-        from . import crew as C
         ans = crew.ask(role, "verifier", [
             {"role": "system", "content": "You verify citations in research literature."},
             {"role": "user", "content": prompt}
-        ], want_tokens=2000)
+        ], want_tokens=2000, effort_override="none",
+            response_validator=lambda raw: validate_batch(raw, len(claims_batch)),
+            include_run_memory=False, include_workspace_context=False)
         
         result = C.extract_json(ans, {})
-        return result.get("verifications", [])
+        rows = result.get("verifications", []) if isinstance(result, dict) else []
+        return rows if isinstance(rows, list) else []
     
+    except (C.CrewStopped, C.CrewError, B.BudgetExhausted):
+        raise
     except Exception:
-        # Fallback: assume all claims are valid if verifier fails
+        # Failed verification is unresolved, never supported.
         return [
             {
                 "claim_index": i,
@@ -175,7 +203,8 @@ def verify_all_claims(
     literature_md: str,
     papers: list[dict],
     crew,
-    batch_size: int = 5
+    batch_size: int = 5,
+    max_claims: int | None = None
 ) -> dict[str, Any]:
     """Verify all claims in the literature.
     
@@ -194,15 +223,21 @@ def verify_all_claims(
             "not_verified": [list of claims that failed verification]
         }
     """
+    if type(batch_size) is not int or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
     claims = extract_claims(literature_md)
-    
+    discovered_claims = len(claims)
+    if max_claims is not None:
+        claims = claims[:max(0, int(max_claims))]
+
     if not claims:
         return {
             "total_claims": 0,
             "verified": [],
             "contradicted": [],
             "not_mentioned": [],
-            "not_verified": []
+            "not_verified": [], "verification_rate": 0.0,
+            "discovered_claims": discovered_claims, "assessed": 0, "coverage_complete": False,
         }
     
     # Batch verification
@@ -210,22 +245,54 @@ def verify_all_claims(
     for i in range(0, len(claims), batch_size):
         crew._check_stop()
         batch = claims[i:i+batch_size]
-        results = verify_claim_batch(batch, papers, crew, role="verifier")
+        from . import crew_protocol as P, crew_state as CS
+        identity = P.digest({"version": 1, "batch": batch, "papers": papers, "role": "verifier"})
+        cache = f"context/verifier_batches/{identity}.json"
+        results = None
+        if getattr(crew, "dir", None) is not None:
+            try:
+                saved = CS.read_json(crew.dir, cache)
+                if saved.get("identity") == identity:
+                    results = validate_batch(json.dumps({"verifications": saved.get("results")}), len(batch))
+            except (OSError, ValueError):
+                pass
+        if results is None:
+            results = verify_claim_batch(batch, papers, crew, role="verifier")
+            try:
+                validate_batch(json.dumps({"verifications": results}), len(batch))
+            except ValueError:
+                pass
+            else:
+                if getattr(crew, "dir", None) is not None:
+                    crew._write(cache, json.dumps({"identity": identity, "results": results}, ensure_ascii=False, indent=2))
         
-        # Match results back to original claims
-        for res in results:
-            claim_idx = res.get("claim_index", 0)
-            if 0 <= claim_idx < len(batch):
-                original_claim = batch[claim_idx]
-                all_results.append({
-                    "claim": original_claim["claim"],
-                    "text": original_claim["text"],
-                    "citations": original_claim["citations"],
-                    "line_no": original_claim["line_no"],
-                    "verdict": res.get("verdict", "NOT_VERIFIED"),
-                    "reason": res.get("reason", ""),
-                    "confidence": res.get("confidence", 0.0)
-                })
+        # Exactly one well-typed verdict for each assigned index. Reject the
+        # batch on unknown/duplicate IDs; missing answers remain unresolved.
+        indexed, duplicate, malformed = {}, set(), False
+        for res in results if isinstance(results, list) else []:
+            idx = res.get("claim_index") if isinstance(res, dict) else None
+            if type(idx) is not int or not 0 <= idx < len(batch):
+                malformed = True
+                continue
+            if idx in indexed:
+                duplicate.add(idx)
+            indexed[idx] = res
+        for claim_idx, original_claim in enumerate(batch):
+            res = indexed.get(claim_idx) or {}
+            confidence = res.get("confidence", 0.0)
+            valid = (not malformed and not duplicate and
+                     res.get("verdict") in ("SUPPORTS", "CONTRADICTS", "NOT_MENTIONED") and
+                     type(confidence) in (int, float) and 0 <= confidence <= 1 and
+                     isinstance(res.get("reason", ""), str))
+            all_results.append({
+                "claim": original_claim["claim"],
+                "text": original_claim["text"],
+                "citations": original_claim["citations"],
+                "line_no": original_claim["line_no"],
+                "verdict": res["verdict"] if valid else "NOT_VERIFIED",
+                "reason": res.get("reason", "") if valid else "Missing, duplicate or invalid verification result",
+                "confidence": confidence if valid else 0.0
+            })
     
     # Categorize
     verified = [c for c in all_results if c["verdict"] == "SUPPORTS"]
@@ -235,6 +302,9 @@ def verify_all_claims(
     
     return {
         "total_claims": len(claims),
+        "discovered_claims": discovered_claims,
+        "assessed": len(claims) - len(not_verified),
+        "coverage_complete": not not_verified,
         "verified": verified,
         "contradicted": contradicted,
         "not_mentioned": not_mentioned,
@@ -248,7 +318,8 @@ def format_verification_report(verif_result: dict) -> str:
     lines = [
         "# Citation Verification Report",
         "",
-        f"Total claims checked: {verif_result['total_claims']}",
+        f"Claims assigned: {verif_result['total_claims']}",
+        f"Unresolved: {len(verif_result['not_verified'])}",
         f"Verified (SUPPORTS): {len(verif_result['verified'])}",
         f"Contradicted: {len(verif_result['contradicted'])}",
         f"Not mentioned: {len(verif_result['not_mentioned'])}",

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "project_id": "repetition-adversarial",
+  "question": "Write an English analysis of these explicitly synthetic repetition records with source scope and limitations.",
+  "mode": "paper_from_existing_results",
+  "venue_profile": "cvpr-2027-review",
+  "materials": [
+    {
+      "id": "idea",
+      "role": "idea",
+      "path": "idea.md"
+    },
+    {
+      "id": "measurements",
+      "role": "measurements",
+      "path": "results.json"
+    }
+  ]
+}

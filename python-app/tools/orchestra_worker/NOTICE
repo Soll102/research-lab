@@ -1,0 +1,19 @@
+Adapted PaperOrchestra worker
+
+Contains unchanged selected algorithms/prompts from Google Research PaperOrchestra
+revision d9bae997e793a015ed38bb1605be9eb58c00284f.
+Copyright 2026 Google LLC. Licensed under Apache License 2.0; see upstream/LICENSE.
+
+AI Labs adaptation replaces all provider, grounded discovery, PDF and compilation
+boundaries before agent imports. Calls use a scoped host pipe broker with explicit
+free model IDs. Generated plotting and batch original-paper inputs are disabled.
+Canonical measurement tables are mandatory and reinserted before each compile.
+Final source is compiled again to avoid upstream stale-PDF selection. Success,
+stage/format audits and artifacts are validated separately from process exit.
+See upstream_manifest.json for exact original hashes and the adaptation list.
+This is an adapted integration, not an unmodified upstream baseline.
+
+Adaptation labs-orchestra-2 explicitly replaces the anti-limitations instruction
+in memory, propagates the project cutoff, and forwards validated generation
+settings with a declared whole-manuscript output allowance. Original vendored
+bytes (including the knowledge-isolation prompt) remain hash-verifiable.

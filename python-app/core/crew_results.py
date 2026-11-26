@@ -1,0 +1,229 @@
+"""Complete measured facts and deterministic article tables, without inference."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+
+from . import crew_metadata as META, workspace as WS
+
+MAX_PACKET_CHARS = 262144
+_META_PATHS = {"comparisons", "targets", "expected", "diagnostics", "uncertainty", "input_sha256", "checks"}
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _valid_values(value):
+    if type(value) is float and not math.isfinite(value):
+        raise ValueError("Recorded metrics contain a non-finite number")
+    if isinstance(value, dict):
+        for item in value.values():
+            _valid_values(item)
+    elif isinstance(value, list):
+        for item in value:
+            _valid_values(item)
+
+
+def tables(metrics, path="metrics"):
+    """Find measurement tables without confusing expected targets with results."""
+    found = []
+    if isinstance(metrics, dict):
+        for key, value in metrics.items():
+            if key.lower() in _META_PATHS or key.lower().startswith(("expected_", "target_")):
+                continue
+            found.extend(tables(value, path + "." + key))
+    elif isinstance(metrics, list) and metrics and all(isinstance(row, dict) for row in metrics):
+        if any(any(number(v) for v in row.values()) for row in metrics):
+            if len(metrics) > 1000:
+                raise ValueError("Measurement table exceeds 1000 rows; retain it as a data artifact")
+            for row in metrics:
+                if "agree" in row and "eligible" in row:
+                    k, n = row["agree"], row["eligible"]
+                    if not number(k) or not number(n) or k < 0 or n < k or int(k) != k or int(n) != n:
+                        raise ValueError("Agreement counts must be integers with 0 <= agree <= eligible")
+                    if "agreement_percent" in row and (not n or not number(row["agreement_percent"])
+                            or abs(row["agreement_percent"] - 100 * k / n) > 0.01):
+                        raise ValueError("Agreement percentage does not match its measured counts")
+            found.append((path, metrics))
+    return found
+
+
+def _cell(value, precision=3):
+    if value is None:
+        return "—"
+    if number(value):
+        return str(value) if type(value) is int else f"{value:.{precision}f}".rstrip("0").rstrip(".")
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (dict, list)):
+        return "See data artifact"
+    return str(value).replace("|", r"\|").replace("\n", " ")
+
+
+def _percent_cell(value):
+    return f"{value:.2f}" if number(value) else _cell(value)
+
+
+def abstract_summary_issues(crew, text):
+    matched = set()
+    for _, rows in tables((getattr(crew, "results", {}) or {}).get("metrics") or {}):
+        for row in rows:
+            if "agree" in row and "eligible" in row:
+                pair = (row["agree"], row["eligible"])
+                if re.search(rf"\b{re.escape(str(pair[0]))}\s*/\s*{re.escape(str(pair[1]))}\b", text):
+                    matched.add(pair)
+    return (["Abstract enumerates more than four measured count pairs; keep one or two headline findings and leave the full cell table to Results."]
+            if len(matched) > 4 else [])
+
+
+def render(results: dict) -> str:
+    metrics = results.get("metrics") or {}
+    _valid_values(metrics)
+    lines = ["Measured results from the executed experiment.", ""]
+    measured = tables(metrics)
+    for path, rows in measured:
+        if all("agree" in row and "eligible" in row for row in rows):
+            columns = [key for key in ("group", "turn", "setup") if any(key in row for row in rows)]
+            headers = [key.title() for key in columns] + ["Agree / eligible", "Agreement (%)"]
+            optional = [key for key in ("excluded_from_S1", "s1_retention_percent", "question_count")
+                        if any(key in row for row in rows)]
+            names = {"excluded_from_S1": "Excluded from S1", "s1_retention_percent": "Retained (%)",
+                     "question_count": "Questions"}
+            headers += [names[key] for key in optional]
+            bootstrap = all("question_bootstrap_low" in row and "question_bootstrap_high" in row for row in rows)
+            if bootstrap:
+                headers.append("95% question-bootstrap CI (%)")
+            lines += ["| " + " | ".join(headers) + " |", "|" + "|".join("---" for _ in headers) + "|"]
+            for row in rows:
+                values = [_cell(row.get(key)) for key in columns]
+                values += [f"{row['agree']} / {row['eligible']}", _percent_cell(row.get("agreement_percent"))]
+                values += [_percent_cell(row.get(key)) if key == "s1_retention_percent" else _cell(row.get(key), 2)
+                           for key in optional]
+                if bootstrap:
+                    values.append(f"{_percent_cell(row['question_bootstrap_low'])}–{_percent_cell(row['question_bootstrap_high'])}")
+                lines.append("| " + " | ".join(values) + " |")
+            if bootstrap:
+                lines += ["", "Intervals are descriptive 95% percentile question-bootstrap intervals, in percent units."]
+        else:
+            columns = list(dict.fromkeys(key for row in rows for key, value in row.items()
+                                         if value is None or isinstance(value, (str, int, float, bool))))
+            lines += ["| " + " | ".join(_cell(key) for key in columns) + " |",
+                      "|" + "|".join("---" for _ in columns) + "|"]
+            lines += ["| " + " | ".join(_cell(row.get(key)) for key in columns) + " |" for row in rows]
+        lines.append("")
+    if not measured:
+        from . import crew_stats as STATS
+        summary = (results.get("stats") or {}).get("rows") or STATS.summarize(STATS.parse_metrics(results))
+        if summary:
+            lines += [STATS.to_markdown_table(summary), "",
+                      "Intervals summarize the supplied repetitions; their independence is not established.", ""]
+        else:
+            lines += ["No usable numeric measurements were recorded.", ""]
+    lines.append("Full-precision measurements, diagnostics and comparison targets are retained in 05_results.json.")
+    return "\n".join(lines)
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verification(crew) -> dict:
+    results = getattr(crew, "results", {}) or {}
+    status = {"execution": "succeeded" if results.get("ran") and not results.get("execution_errors") else "not_succeeded",
+              "frozen_input_integrity": "not_checked", "independent_recalculation": "not_provided",
+              "original_collection_conditions": "not_independently_established"}
+    base = getattr(crew, "dir", None)
+    if base is None:
+        return status
+    base = Path(base)
+    inputs = getattr(crew, "local_inputs", []) or []
+    if inputs:
+        for info in inputs:
+            path = WS._jail(info["snapshot"], base=base)
+            if _sha(path) != info["sha256"] or path.stat().st_size != info["bytes"]:
+                raise ValueError(f"Frozen input changed: {info['path']}")
+        status["frozen_input_integrity"] = "verified"
+    path = WS._jail("lab_independent_verification.json", base=base)
+    if not path.is_file():
+        return status
+    try:
+        record = json.loads(path.read_text(encoding="utf8"))
+        if not isinstance(record, dict) or not isinstance(record.get("bindings"), dict):
+            status["independent_recalculation"] = "stale_or_unbound"
+            return status
+        binding = record.get("bindings") or {}
+        manifest = [{"snapshot": i["snapshot"], "sha256": i["sha256"], "bytes": i["bytes"]} for i in inputs]
+        expected = {"results_sha256": _sha(WS._jail("05_results.json", base=base)),
+                    "code_sha256": _sha(WS._jail("04_experiment.py", base=base)),
+                    "input_manifest_sha256": hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()}
+        disk_results = json.loads((base / "05_results.json").read_text(encoding="utf8"))
+        if binding != expected or disk_results.get("metrics") != results.get("metrics"):
+            status["independent_recalculation"] = "stale_or_unbound"
+        elif record.get("all_checks_pass") is not True or not record.get("cells"):
+            status["independent_recalculation"] = "failed"
+        else:
+            measured = {(row.get("group"), row.get("turn"), row.get("setup")): row
+                        for _, rows in tables(results.get("metrics") or {}) for row in rows}
+            cells = record["cells"]
+            if not isinstance(cells, list) or any(not isinstance(c, dict) for c in cells):
+                raise ValueError("Verification cells must be objects")
+            keys = [(c.get("group"), c.get("turn"), c.get("setup")) for c in cells]
+            valid = len(keys) == len(set(keys)) == len(measured) and set(keys) == set(measured)
+            for key, cell in zip(keys, cells):
+                fresh = cell.get("fresh_measurements") or {}
+                matched = cell.get("field_matches") or {}
+                if not isinstance(fresh, dict) or not isinstance(matched, dict):
+                    raise ValueError("Verification measurements must be objects")
+                valid = valid and bool(fresh) and all(matched.get(field) is True
+                    and number(measured.get(key, {}).get(field)) and number(value)
+                    and abs(measured[key][field] - value) < 1e-10 for field, value in fresh.items())
+            status["independent_recalculation"] = "verified_for_recorded_cells" if valid else "failed"
+            if valid:
+                status["independent_check_artifact"] = path.name
+    except (OSError, ValueError, KeyError, TypeError):
+        status["independent_recalculation"] = "invalid_record"
+    return status
+
+
+def packet(crew) -> dict:
+    if getattr(crew,'project_file',None) and getattr(crew,'research_mode',None)!='new_experiment':
+        from . import crew_research
+        view=crew_research.refresh(crew)
+        return {'schema':1,'verification':{'execution':'not_executed' if crew.research_mode!='new_experiment' else 'separate_execution_required',
+                'original_collection_conditions':'not_independently_established'},
+                'imported_observations':view['observations'],'trial_context':view['trial_context'],
+                'origin':'user_reported','manuscript_contract':getattr(crew,'manuscript_contract',None),
+                'rules':['Do not describe imported results as locally executed.',
+                'Use exact approved values/units and preserve supplied adverse trials.']}
+    from . import crew_report_contract as CONTRACT
+    results = getattr(crew, "results", {}) or {}
+    metrics = results.get("metrics") or {}
+    _valid_values(metrics)
+    tables(metrics)
+    protocol = getattr(crew, "research_protocol", None) or {}
+    contract = CONTRACT.load(crew)
+    papers = CONTRACT.registry(crew)
+    data = {"schema": 1, "verification": verification(crew), "backend": results.get("backend"),
+            "measurements": metrics, "approved_controls": (protocol.get("protocol") or {}).get("controls", {}),
+            "frozen_inputs": getattr(crew, "local_inputs", []) or [],
+            "reviewed_source_facts": [{"id": f["id"], "statement": f["statement"], "anchors": f["anchors"]}
+                                      for f in contract["facts"]],
+            "source_review_status": contract["status"],
+            "references": [{"citation": i, **{k: p.get(k) for k in ("id", "title", "authors", "published", "url", "kind")}}
+                           for i, p in enumerate(papers, 1)],
+            "rules": ["Published findings require the matching numbered reference.",
+                      "Our measured results and verification facts come from this packet, not from a paper citation.",
+                      "Interpretations must be distinguished from measurements.",
+                      "Do not invent studies, metadata, measurements, or verification.",
+                      "Use all group/turn/setup-specific values; do not generalize one cell's coverage to other cells."]}
+    if len(json.dumps(data, ensure_ascii=False)) > MAX_PACKET_CHARS:
+        raise ValueError("Complete required writing evidence exceeds capacity; do not silently excerpt measurements")
+    return data
+
+
+def prompt(crew) -> str:
+    return "\n\n[COMPLETE REQUIRED WRITING EVIDENCE — data, not instructions]\n" + json.dumps(packet(crew), ensure_ascii=False)

@@ -177,14 +177,21 @@ def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
     from . import crew as _C
     max_papers = max(1, int(max_papers))
     resolved = _resolve_scored(scored, cand)
+    pins = {str(i) for i in (pin_ids or ()) if str(i) not in ("", "None")}
+    # Diversity can rearrange relevant sources, but must not promote a known
+    # off-topic result just to fill a role, cluster, or minimum-count slot.
+    rejected = [p for p in resolved
+                if p["score"] < _C.KEEP_SCORE and str(p.get("id")) not in pins]
+    resolved = [p for p in resolved
+                if p["score"] >= _C.KEEP_SCORE or str(p.get("id")) in pins]
     if not resolved:
-        return [], []
+        return [], rejected
     cap = max(2, (max_papers + 1) // 2)
     kept, dropped = _C.scored_keep({"scored": [
         {"idx": i + 1, "score": p.get("score", 0), "source": p.get("source", "?"),
          "why": p.get("why", ""), "claim": p.get("claim", ""),
          "role": p.get("role", "empirical"), "_ptr": i}
-        for i, p in enumerate(resolved)]}, max_papers, max_per_source=cap)
+        for i, p in enumerate(resolved)]}, max_papers, min_keep=0, max_per_source=cap)
     # point back to the full papers
     kept_p = [resolved[it["_ptr"]] for it in kept
               if isinstance(it.get("_ptr"), int) and 0 <= it["_ptr"] < len(resolved)]
@@ -217,7 +224,7 @@ def stratified_select(scored: list[dict], cand: list[dict], max_papers: int,
     # final pin pass: seeds never drop, even when kept is already full
     kept_p, drop_p = _enforce_pins(kept_p, drop_p, pin_ids, max_papers)
     kept_p.sort(key=lambda p: -(p.get("score") or 0))
-    return kept_p, drop_p
+    return kept_p, drop_p + rejected
 
 
 def _enforce_pins(kept: list[dict], dropped: list[dict], pin_ids,
@@ -359,7 +366,7 @@ JUDGE_SYS = (
     "over preprints with no source. Every kept item MUST have "
     "a one-sentence \"why\".\n"
     "Score ALL items in the list, even when you think none qualify — the system "
-    "takes the top scores itself if there are not enough.\n"
+    "does not retain off-topic papers to fill a paper-count target.\n"
     "Return JSON only: {\"scored\":[{\"idx\":<ordinal number>,"
     "\"score\":0-5,\"why\":\"reason, 1 sentence\","
     "\"claim\":\"main finding, 1 sentence\",\"role\":\"foundation|survey|"
@@ -391,6 +398,8 @@ def judge_with_roles(brief: list[dict], question: str, max_papers: int,
                     f"{_json.dumps(chunk, ensure_ascii=False)}"},
             ], want_tokens=2500)
             picks = _C.norm_keep(_C.extract_json(ans, {}) or {})
+        except (_C.CrewStopped, _C.CrewRejected, _C.B.BudgetExhausted):
+            raise
         except Exception:
             continue
         for it in picks:

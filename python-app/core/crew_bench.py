@@ -53,8 +53,10 @@ def score_run(summary: dict, qc: list | None = None, audit: dict | None = None,
     comp["verified"] = WEIGHTS["verified"] * _clamp(verified / checked) if checked else 0.0
 
     n_findings = len(qc or [])
-    comp["qc_clean"] = WEIGHTS["qc_clean"] if n_findings == 0 else \
-        max(0.0, WEIGHTS["qc_clean"] - 2.0 * n_findings)
+    # None means QC was never supplied, not that a scan found no defects.
+    comp["qc_clean"] = 0.0 if qc is None else (
+        WEIGHTS["qc_clean"] if n_findings == 0 else
+        max(0.0, WEIGHTS["qc_clean"] - 2.0 * n_findings))
 
     comp["metrics"] = WEIGHTS["metrics"] if (s.get("ran") or s.get("has_metrics")) else 0.0
 

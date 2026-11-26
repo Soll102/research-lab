@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "project_id": "negative-trials-adversarial",
+  "question": "Write an English analysis of these explicitly synthetic negative-trials records with source scope and limitations.",
+  "mode": "paper_from_existing_results",
+  "venue_profile": "cvpr-2027-review",
+  "materials": [
+    {
+      "id": "idea",
+      "role": "idea",
+      "path": "idea.md"
+    },
+    {
+      "id": "measurements",
+      "role": "measurements",
+      "path": "results.json"
+    }
+  ]
+}

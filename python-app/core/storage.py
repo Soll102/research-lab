@@ -7,6 +7,7 @@ import json
 import os
 import time
 import uuid
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from . import config as _config  # noqa: F401 — import to make sure .env has been loaded
@@ -21,6 +22,9 @@ import threading as _th
 # settings/quota lost (seen for real: sandbox backend settings "vanished" mid-test,
 # the quota counter "failed to save" even though the code wrote correctly).
 _LOCK = _th.RLock()
+_READ_CACHE_PATH = None
+_READ_CACHE_SIGNATURE = None
+_READ_CACHE_DATA = {}
 
 MAX_CHATS = 60          # keep at most 60 conversations, newest first
 MAX_CHAT_MSGS = 80      # each conversation keeps at most 80 turns
@@ -29,38 +33,126 @@ MAX_MSG_CHARS = 120_000 # truncate very long answers when saving (avoid bloating
 def _db_path() -> Path:
     return data_dir() / "store.json"
 
+def _cached_all() -> dict:
+    """Private snapshot, only read while holding _LOCK; detect external writes."""
+    global _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA
+    path = _db_path().resolve()
+    try:
+        st = path.stat()
+        signature = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+    except OSError:
+        signature = None
+    if path == _READ_CACHE_PATH and signature == _READ_CACHE_SIGNATURE:
+        return _READ_CACHE_DATA
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if signature is not None else {}
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        return {}
+    _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA = path, signature, data
+    return data
+
+
+def _selected(key: str, default=None):
+    with _LOCK:
+        return deepcopy(_cached_all().get(key, default))
+
+
 def _load_all() -> dict:
     with _LOCK:
-        try:
-            return json.loads(_db_path().read_text(encoding="utf-8"))
-        except Exception:
-            return {}
+        # Mutating callers receive their own full snapshot. Small getters below
+        # copy only the selected value instead of parsing/copying the full store.
+        return deepcopy(_cached_all())
 
 def _save_all(d: dict) -> None:
+    global _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA
     with _LOCK:
         try:
             p = _db_path()
             tmp = p.with_name(p.name + ".tmp")
             tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, p)
+            st = p.stat()
+            _READ_CACHE_PATH = p.resolve()
+            _READ_CACHE_SIGNATURE = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+            _READ_CACHE_DATA = deepcopy(d)
         except Exception:
             pass
 
 # ---- settings ----
 def get_setting(key: str, default: Any = "") -> Any:
-    return _load_all().get("settings", {}).get(key, default)
+    with _LOCK:
+        return deepcopy(_cached_all().get("settings", {}).get(key, default))
 
 def set_setting(key: str, value: Any) -> None:
+    set_settings({key: value})
+
+
+def set_settings(values: dict) -> None:
     with _LOCK:
+        current = _cached_all().get("settings", {})
+        if all(key in current and current[key] == value for key, value in values.items()):
+            return
         d = _load_all()
-        d.setdefault("settings", {})[key] = value
+        d.setdefault("settings", {}).update(values)
         _save_all(d)
 
-def get_api_key() -> str:
+def get_api_provider() -> str:
+    """Active text-generation backend. OpenRouter remains the default."""
+    if _config.DISTRIBUTION == "openrouter-free":
+        return "openrouter"
+    value = (get_setting("api_provider", "")
+             or os.environ.get("AI_LABS_API_PROVIDER", "")
+             or "openrouter")
+    return "custom" if str(value).strip().lower() in {"custom", "openai-compatible"} else "openrouter"
+
+
+def get_openrouter_api_key() -> str:
     saved = get_setting("openrouter_key", "")
-    if saved:
-        return saved
-    return os.environ.get("OPENROUTER_API_KEY", "")
+    return saved or os.environ.get("OPENROUTER_API_KEY", "")
+
+
+def get_custom_api_key() -> str:
+    return str(get_custom_api_profile().get("api_key") or "")
+
+
+def get_custom_api_profiles() -> list[dict]:
+    profiles = get_setting("custom_api_profiles", [])
+    if isinstance(profiles, list) and profiles:
+        return profiles
+    return [{"id": "legacy", "name": "Custom API",
+             "base_url": get_setting("custom_api_base_url", "") or os.environ.get("AI_LABS_API_BASE_URL", ""),
+             "api_key": get_setting("custom_api_key", "") or os.environ.get("AI_LABS_API_KEY", ""),
+             "model": get_setting("custom_api_model", "") or os.environ.get("AI_LABS_MODEL", ""),
+             "context": get_setting("custom_api_context", os.environ.get("AI_LABS_MODEL_CONTEXT", 128000)),
+             "max_output": get_setting("custom_api_max_output", os.environ.get("AI_LABS_MODEL_MAX_OUTPUT", 8192)),
+             "models": [], "role_models": {}}]
+
+
+def get_custom_api_profile() -> dict:
+    profiles = get_custom_api_profiles()
+    selected = get_setting("custom_api_profile", "")
+    return next((p for p in profiles if p.get("id") == selected), profiles[0])
+
+
+def set_custom_model(model: str) -> None:
+    profiles = get_custom_api_profiles()
+    selected = get_custom_api_profile()["id"]
+    for profile in profiles:
+        if profile["id"] == selected:
+            profile["model"] = model
+    set_settings({"custom_api_profiles": profiles, "custom_api_profile": selected,
+                  "custom_api_model": model})
+
+
+def get_api_key() -> str:
+    """Credential for the currently selected model provider."""
+    return get_custom_api_key() if get_api_provider() == "custom" else get_openrouter_api_key()
+
+
+def get_custom_api_base_url() -> str:
+    return str(get_custom_api_profile().get("base_url") or "")
 
 
 def get_aa_key() -> str:
@@ -77,23 +169,40 @@ def get_aa_key() -> str:
 
 def get_model() -> str:
     from .config import DEFAULT_MODEL
+    if get_api_provider() == "custom":
+        return str(get_custom_api_profile().get("model") or "")
     return (
         get_setting("openrouter_model", "")
         or os.environ.get("OPENROUTER_MODEL", "")
         or DEFAULT_MODEL
     )
 
+
+def get_model_context() -> int:
+    raw = get_custom_api_profile().get("context", 128000)
+    try:
+        return max(4096, min(2_000_000, int(raw)))
+    except (TypeError, ValueError):
+        return 128000
+
+
+def get_model_max_output() -> int:
+    raw = get_custom_api_profile().get("max_output", 8192)
+    try:
+        return max(512, min(256_000, int(raw)))
+    except (TypeError, ValueError):
+        return 8192
+
 def get_github_token() -> str:
     return get_setting("github_token", "") or os.environ.get("GITHUB_TOKEN", "")
 
 # ---- cache (with TTL) ----
 def get_cache(key: str, max_age_s: int) -> Any | None:
-    d = _load_all().get("cache", {}).get(key)
-    if not d:
-        return None
-    if time.time() - d.get("ts", 0) > max_age_s:
-        return None
-    return d.get("data")
+    with _LOCK:
+        d = _cached_all().get("cache", {}).get(key)
+        if not d or time.time() - d.get("ts", 0) > max_age_s:
+            return None
+        return deepcopy(d.get("data"))
 
 def set_cache(key: str, data: Any) -> None:
     with _LOCK:
@@ -103,7 +212,7 @@ def set_cache(key: str, data: Any) -> None:
 
     # ---- bookmarks ----
 def get_bookmarks() -> list:
-    return _load_all().get("bookmarks", [])
+    return _selected("bookmarks", [])
 
 def toggle_bookmark(item_id: str) -> list:
     with _LOCK:
@@ -116,7 +225,7 @@ def toggle_bookmark(item_id: str) -> list:
 
     # ---- legacy AI history (single stream, previous version) — only used to migrate once ----
 def get_history() -> list:
-    return _load_all().get("ai_history", [])
+    return _selected("ai_history", [])
 
 def migrate_legacy_history() -> str:
     with _LOCK:
@@ -126,7 +235,7 @@ def migrate_legacy_history() -> str:
         multiple conversations in `chats`. Without migrating, old history disappears
         from the app.
         """
-        if get_setting("chat_migrated_v1", False):
+        if _cached_all().get("chat_migrated_v1") or get_setting("chat_migrated_v1", False):
             return ""
         old = get_history()
         d = _load_all()
@@ -185,7 +294,7 @@ def _clean_conv(c: dict) -> dict:
 
 def get_conversations() -> list[dict]:
     """List of conversations, NEWEST FIRST."""
-    out = [_clean_conv(c) for c in (_load_all().get("chats") or []) if isinstance(c, dict)]
+    out = [_clean_conv(c) for c in (_selected("chats", []) or []) if isinstance(c, dict)]
     out.sort(key=lambda c: c["updated"] or c["created"], reverse=True)
     return out
 
@@ -241,7 +350,7 @@ def rename_conversation(cid: str, title: str) -> None:
         _save_all(d)
 
 def current_conversation_id() -> str:
-    return str(_load_all().get("chat_current") or "")
+    return str(_selected("chat_current") or "")
 
 def set_current_conversation_id(cid: str) -> None:
     with _LOCK:
@@ -265,9 +374,9 @@ USAGE_KEEP_DAYS = 7
 
 def get_usage(utc_date: str) -> dict:
     """Request usage stats for one UTC day."""
-    d = _load_all().get("usage", {})
-    v = d.get(utc_date)
-    return dict(v) if isinstance(v, dict) else {}
+    with _LOCK:
+        v = _cached_all().get("usage", {}).get(utc_date)
+        return deepcopy(v) if isinstance(v, dict) else {}
 
 
 def save_usage(utc_date: str, data: dict) -> None:
@@ -291,7 +400,7 @@ def _shift_date(utc_date: str, days: int) -> str:
 
 
 def get_crew_run(run_id: str) -> dict | None:
-    runs = _load_all().get("crew_runs", [])
+    runs = _selected("crew_runs", [])
     for r in runs:
         if isinstance(r, dict) and r.get("id") == run_id:
             return r

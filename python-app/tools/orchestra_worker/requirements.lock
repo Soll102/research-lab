@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "status": "not_prepared",
+  "base_image": null,
+  "tools": {"python3": null, "pdflatex": null, "bibtex": null},
+  "packages": {"pydantic": null, "numpy": null, "PyMuPDF": null, "tqdm": null},
+  "instructions": "Provide a separately reviewed, already-local digest-pinned base with these exact installed versions. No dependency/image installation occurs implicitly."
+}

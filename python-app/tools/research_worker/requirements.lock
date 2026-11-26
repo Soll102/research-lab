@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "status": "not_prepared",
+  "base_image": null,
+  "tools": {"python3": null, "pdflatex": null, "bibtex": null},
+  "instructions": "Supply a reviewed lock with an existing local repository@sha256 image and exact first-line tool --version strings. No digest or tool version is guessed. The base image supplies Python/TeX and fonts; its digest pins those dependencies. No pip/apt installation or image pull is performed by the builder."
+}

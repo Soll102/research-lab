@@ -1,0 +1,36 @@
+{
+  "cvpr2027": {
+    "repository": "https://github.com/cvpr-org/author-kit",
+    "commit": "a2369342011145be8c85e5ad21a9b61f9fa53473",
+    "retrieved_on": "2026-11-19",
+    "files": [
+      {
+        "file": "cvpr.sty",
+        "url": "https://raw.githubusercontent.com/cvpr-org/author-kit/a2369342011145be8c85e5ad21a9b61f9fa53473/cvpr.sty",
+        "sha256": "ae8e51adc7270b118833b2092310ca1151a19fab0c09b1ab35a485ac4004ac0f"
+      },
+      {
+        "file": "ieeenat_fullname.bst",
+        "url": "https://raw.githubusercontent.com/cvpr-org/author-kit/a2369342011145be8c85e5ad21a9b61f9fa53473/ieeenat_fullname.bst",
+        "sha256": "e38e6166bd7b1e6d23a1b79dcdb55c656e4fcdbe91bdf6b50d827e6b5d1aacfc"
+      }
+    ]
+  },
+  "iclr2026": {
+    "repository": "https://github.com/ICLR/Master-Template",
+    "commit": "46ed6f4c6cef5b175dde23639e77d44c3463b230",
+    "retrieved_on": "2026-11-19",
+    "files": [
+      {
+        "file": "iclr2026_conference.sty",
+        "url": "https://raw.githubusercontent.com/ICLR/Master-Template/46ed6f4c6cef5b175dde23639e77d44c3463b230/iclr2026/iclr2026_conference.sty",
+        "sha256": "a4852f68e080d6c5245057ca2039100b409e31727898aa93c03d78ddb84374a3"
+      },
+      {
+        "file": "iclr2026_conference.bst",
+        "url": "https://raw.githubusercontent.com/ICLR/Master-Template/46ed6f4c6cef5b175dde23639e77d44c3463b230/iclr2026/iclr2026_conference.bst",
+        "sha256": "2d67552db7ed38ccfccb5957b52f95656e25c249724761d3cf5f7922ad1844c5"
+      }
+    ]
+  }
+}

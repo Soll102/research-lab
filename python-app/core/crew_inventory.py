@@ -1,12 +1,8 @@
-"""Evidence-Based Experiment (Idea 3) - Phase 3.
+"""Candidate-resource discovery and conservative execution provenance.
 
-Before writing code: scan fulltext/abstract for datasets, APIs, benchmarks
-that are mentioned (pure code, 0 requests). The proposal + code may ONLY use resources
-from the inventory — otherwise label them SYNTHETIC. After running: label the results
-is_real true/false so harden_report attaches the correct banner (real vs simulated).
-
-By default inventory + labeling ALWAYS run (0 requests) in every mode — only the
-prompt sentence constraining "only use these resources" is mode-dependent (premium is stricter).
+Dataset mentions inform the approved plan. Successful execution never proves
+external dataset origin; absent independent provenance, results remain unknown.
+Synthetic declarations are retained separately from observed measurements.
 """
 from __future__ import annotations
 
@@ -67,40 +63,40 @@ def scan_resources(papers: list[dict]) -> dict[str, Any]:
         "datasets": [{"name": k, "mentioned_in": v} for k, v in datasets.items()],
         "apis": [{"service": k, "mentioned_in": v} for k, v in apis.items()],
         "benchmarks": benchmarks[: 12],
-        "has_real_data": bool(datasets or apis),
+        "has_real_data": False,
+        "has_candidate_resources": bool(datasets or apis),
+        "scope": "Mentions are candidate resources; availability and actual usage are unverified.",
     }
 
 
 def inventory_constraint_text(inventory: dict, strict: bool = False) -> str:
-    """The constraint sentence injected into the proposal/code prompt."""
+    """Resource mentions inform discovery; the approved design controls data use."""
     ds = (inventory or {}).get("datasets") or []
     apis = (inventory or {}).get("apis") or []
-    if not ds and not apis:
-        return ("NO public dataset/API mentioned in the papers was found. "
-                "The experiment MUST use synthetic data and the code MUST comment "
-                "'# SYNTHETIC DATA' at the start of the data-generation part.")
-    names = ", ".join(d.get("name", "") for d in ds[: 6]) or "none"
-    svcs = ", ".join(a.get("service", "") for a in apis[: 4]) or "none"
-    base = (f"Datasets mentioned in the papers: {names}. APIs: {svcs}. ")
-    if strict:
-        return (base + "You may ONLY use resources from this list. "
-                "If they cannot be used (need network/external download), you MUST use synthetic "
-                "data and comment '# SYNTHETIC DATA'. Declaring synthetic numbers as real "
-                "measurements is forbidden.")
-    return base + ("Prefer these resources; if infeasible, use "
-                   "synthetic data and comment '# SYNTHETIC DATA'.")
+    names = ", ".join(d.get("name", "") for d in ds[:6]) or "none found in supplied excerpts"
+    svcs = ", ".join(a.get("service", "") for a in apis[:4]) or "none found in supplied excerpts"
+    return (f"Candidate dataset mentions: {names}. Candidate API mentions: {svcs}. "
+            "Mentions do not establish availability, validity or actual usage. Follow the APPROVED "
+            "design's data and evaluation controls using frozen local inputs or installed sklearn built-ins. "
+            "Do not silently replace an unavailable planned dataset with a toy or synthetic dataset. "
+            "Report unavailable data as a failed experiment. Generated data are allowed only when the "
+            "approved design specifies simulation; declare them with '# SYNTHETIC DATA'. "
+            "External downloads and network access are unavailable.")
 
 
 def label_results(code: str, results: dict) -> dict:
     """Label is_real on the results after running. Pure code, 0 requests."""
     code_txt = code or ""
-    synthetic_markers = ("SYNTHETIC DATA", "np.random.randn", "np.random.rand",
-                         "random.seed", "faker", "synthetic")
+    synthetic_markers = ("SYNTHETIC DATA", "synthetic data", "make_classification(",
+                         "make_regression(", "make_blobs(")
     is_synthetic = any(m in code_txt for m in synthetic_markers)
     out = dict(results or {})
-    out["is_real"] = (not is_synthetic) and bool(out.get("ran"))
+    # Neither a successful process nor absence of synthetic markers establishes
+    # external data origin. A seed is equally normal on observational data.
+    out["is_real"] = False
     out["data_kind"] = "synthetic" if is_synthetic else (
-        "real" if out.get("ran") else "none")
+        "unknown" if out.get("ran") else "none")
+    out["provenance_status"] = "declared_synthetic" if is_synthetic else "unverified"
     return out
 
 
@@ -111,4 +107,6 @@ def result_banner(results: dict) -> str:
         return "The experiment has not run, so there are no numbers yet."
     if (results or {}).get("is_real"):
         return "Experiment on real data."
-    return "⚠️ Illustrative simulation (synthetic data — not real measurements)."
+    if results.get("data_kind") == "synthetic":
+        return "Illustrative simulation on declared synthetic data."
+    return "Experiment executed; original data-collection conditions are not independently established."

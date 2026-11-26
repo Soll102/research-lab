@@ -49,6 +49,8 @@ def _mk_app():
     from PySide6.QtWidgets import QApplication
     global _SELFTEST_APP
     if _SELFTEST_APP is None:
+        from core.ui_design import configure_font_rendering
+        configure_font_rendering()
         _SELFTEST_APP = QApplication.instance() or QApplication([])
     return _SELFTEST_APP
 
@@ -60,6 +62,7 @@ def _chk_window():
     _mk_app()
     from core.ui_main import MainWindow, enable_dark_title_bar
     w = MainWindow()
+    w._set_page("crew")
     w.show()
     _mk_app().processEvents()
     n = w.hud.refresh() or 0
@@ -72,12 +75,11 @@ def _chk_window():
 
 def _chk_chart():
     _mk_app()
-    from core.ui_main import TokenHUD
-    h = TokenHUD()
-    h.refresh()
-    if h._fig is None:
-        raise RuntimeError("matplotlib khong san sang (thieu backend?)")
-    return f"backend={type(h._canvas).__name__}"
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    canvas = FigureCanvasAgg(Figure(figsize=(2, 1)))
+    canvas.draw()
+    return f"Experiment export backend={type(canvas).__name__}; usage UI is native Qt"
 
 
 def _chk_pdf():
@@ -103,16 +105,21 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except Exception:
             pass
+    from core.ui_design import configure_font_rendering, configure_typography
+    configure_font_rendering()
     app = QApplication(sys.argv)
     app.setApplicationName("AI Labs")
     app.setApplicationDisplayName("AI Labs")
     app.setOrganizationName("AI Labs")
+    configure_typography(app)
     icon = resource_path("app.ico")
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
     qss = resource_path("core") / "theme.qss"
     if qss.exists():
-        app.setStyleSheet(qss.read_text(encoding="utf-8"))
+        from core import storage
+        from core.ui_design import theme_stylesheet
+        app.setStyleSheet(theme_stylesheet(storage.get_setting("theme", "dark") != "light"))
     else:
         # onefile exe missing data file (forgot --add-data) → fallback dark background,
         # never let the app turn white because the theme is lost

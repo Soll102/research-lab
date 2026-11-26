@@ -162,7 +162,9 @@ class TemporalStrategy(SearchStrategy):
         kw = _C.keyword_query(question) or (question or "").strip()[:200]
         if not kw:
             return []
-        return [f"{kw} recent advances 2024 2025",
+        from datetime import date
+        year = date.today().year
+        return [f"{kw} recent advances {year - 1} {year}",
                 f"{kw} foundational systematic review"]
 
 

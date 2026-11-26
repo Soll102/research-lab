@@ -29,6 +29,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Callable
 
 from . import config, storage
@@ -55,6 +56,9 @@ class ModelInfo:
     max_out: int
     vision: bool = False
     note: str = ""
+    intelligence_score: float | None = None
+    intelligence_index_version: int | None = None
+    verified_on: str = ""
 
 
 # Catalog of :free models — specs taken from GET /api/v1/models and ACTUALLY TESTED.
@@ -68,34 +72,68 @@ class ModelInfo:
 #   data, weaker code and reasoning than the remaining choices.
 # - `z-ai/glm-5.2:free`: DIED on 2026-10-07 (no longer in /models, only the paid
 #   version remains) — already replaced with gemma/apodex in every role.
+# Live refresh 2026-11-15. Intelligence scores below use AA Index v5;
+# historical scores in older entries/comments used the retired index version.
+# New unscored models are fallbacks, not assumed stronger because of context size.
 FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
-    # ---- ranked by Artificial Analysis intelligence index ----
-    # 42.4 (2026-10-19) — new #1 by a wide margin: 16 points above the next free
-    # model. 1M ctx / 512k out, supports reasoning_effort (none|low|high).
-    ModelInfo("minimax/minimax-m3.1-flash:free", "MiniMax M3.1 Flash",
-              1_000_000, 524_288,
-              note="AA 42.4 — highest free score (HLE 0.48, SciCode 0.534, LCR 0.80); "
-                   "slot 1 everywhere; reasoning_effort supported"),
+    ModelInfo("inclusionai/ling-3.2-flash:free", "Ling 3.2 Flash",
+              1_048_576, 262_144, vision=True, verified_on="2026-11-15",
+              note="AA v5 unscored; live OK, cost 0; switchable reasoning; "
+                   "1M-context general/vision fallback"),
+    ModelInfo("baidu/ernie-5.5-flash-preview:free", "ERNIE 5.5 Flash Preview",
+              1_024_000, 921_600, verified_on="2026-11-15",
+              note="AA v5 unscored; live OK, cost 0; mandatory high reasoning; "
+                   "largest output, long-writing fallback"),
+    ModelInfo("particle-ai/particle-1:free", "Particle-1",
+              1_048_576, 131_072, vision=True, verified_on="2026-11-15",
+              note="AA v5 unscored; live OK, cost 0; agentic coding specialist; "
+                   "1M-context code fallback"),
+    ModelInfo("liquid/lfm-3-1.7b:free", "LFM3-1.7B",
+              262_144, 8_192, verified_on="2026-11-15",
+              note="AA v5 unscored; live OK, cost 0; mandatory reasoning; "
+                   "8k output, short-work fallback only"),
+    # ---- slot 1: user decision 2026-10-23 ----
+    # Replaced minimax-m3.1-flash (removed from the pool the same day, user
+    # request). Brand-new coding-agent MoE (40B total, ~2.5B active); not scored
+    # by Artificial Analysis yet. Specs live from GET /api/v1/models 2026-10-23:
+    # 262k ctx / 235k out, pricing 0/0.
+    # IMPORTANT: reasoning is MANDATORY on this endpoint (reasoning.mandatory =
+    # true) — effort="none" gets a 400. services.py pre-seeds it into
+    # _NO_DISABLE_REASONING so every call goes out with effort="low" at once
+    # instead of burning one request on the 400 → retry dance.
+    ModelInfo("recursive/flint-v1.0:free", "Recursive Flint v1.0",
+              262_144, 235_929,
+              note="no AA score yet (added 2026-10-23, user decision); 40B-A2.5B "
+                   "coding-agent MoE, mandatory reasoning, 235k output — slot 1 "
+                   "everywhere, replaces minimax-m3.1-flash"),
     # 26.5 — best measured :free model in the pool. Live specs from
     # GET /api/v1/models (the old 262k/32k figures were stale): 1M ctx / 131k out.
     ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
               1_000_000, 131_072, vision=True,
-              note="AA 26.5 (highest of any :free model) — slot 1 for reasoning, "
-                   "planning, synthesis, writing, evidence; vision handles figures"),
+              intelligence_score=13.6, intelligence_index_version=5,
+              verified_on="2026-11-15",
+              note="AA v5 13.6; strongest scored callable model in this pool; "
+                   "vision handles figures; writer/reporter primary"),
     # 22.9 — 550B-A55B MoE, 1M ctx: reads a whole long report without truncating.
     ModelInfo("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B",
               1_000_000, 65_536,
-              note="AA 22.9 — slot 2 everywhere; MoE is slower than dense models"),
+              intelligence_score=11.8, intelligence_index_version=5,
+              verified_on="2026-11-15",
+              note="AA v5 11.8; 1M context; keep behind dots by prior user decision"),
     # 12.9 — 1M ctx, 65k out: the fast/cheap choice for short work.
     ModelInfo("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning",
               1_000_000, 65_536,
-              note="AA 12.9 — 1M ctx; live probe 2026-10-18: ALIVE but 25.7s cold "
+              intelligence_score=5.5, intelligence_index_version=5,
+              verified_on="2026-11-15",
+              note="AA v5 5.5 — 1M ctx; live probe 2026-10-18: ALIVE but 25.7s cold "
                    "(super-vl 1.4s), so it is a fallback for short work, not the fast path"),
     # 9.9 — code specialist: AA's headline index is general, so a code-tuned
     # model stays first for code roles (measured 4/4 code turns in the app).
     ModelInfo("cohere/north-mini-code:free", "North Mini Code", 256_000, 64_000,
-              note="AA 9.9 general, but code-specialized and 4/4 in real runs — "
-                   "slot 1 for coder/runner"),
+              intelligence_score=3.4, intelligence_index_version=5,
+              verified_on="2026-11-15",
+              note="AA v5 3.4 general; code-specialized and 4/4 in historical runs; "
+                   "code fallback"),
     # 8.4 — only 8k output: extraction/short answers only.
     ModelInfo("liquid/lfm-2.5-2.6b:free", "LFM2.5-2.6B", 65_536, 8_192,
               note="AA 8.4, ONLY returns 8k tokens — cannot write long pieces; "
@@ -166,19 +204,19 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
 ROLE_MODELS: dict[str, list[str]] = {
     # lookup: runs often, short output — the strongest model is also the
     # fastest in the live probe (1.4s vs 25.7s for "lightning")
-    "search": ["minimax/minimax-m3.1-flash:free",
+    "search": ["recursive/flint-v1.0:free",
                "nvidia/nemotron-3.5-super-vl:free",
                "nvidia/nemotron-3.5-lightning:free",
                "liquid/lfm-2.5-2.6b:free"],
     # Extraction: the QUALITY GATE of the whole run — a weak model here keeps
     # off-topic papers and the report follows (seen: 14 candidates → kept 2, one
     # about healthcare). Highest-scored model, never lfm.
-    "extract": ["minimax/minimax-m3.1-flash:free",
+    "extract": ["recursive/flint-v1.0:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # method synthesis: read many abstracts + write long
-    "synthesize": ["minimax/minimax-m3.1-flash:free",
+    "synthesize": ["recursive/flint-v1.0:free",
                    "nvidia/nemotron-3.5-super-vl:free",
                    "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -188,112 +226,150 @@ ROLE_MODELS: dict[str, list[str]] = {
     # decides success or failure — effort=low → 27s, 6,290 chars (success);
     # no parameter → 33s, reasoning 12,665 chars → empty (broken). Always send
     # an explicit effort (see _reasoning_field + FALLBACK_EFFORT in services.py).
-    "planner": ["minimax/minimax-m3.1-flash:free",
+    "planner": ["recursive/flint-v1.0:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "critic": ["minimax/minimax-m3.1-flash:free",
+    "critic": ["recursive/flint-v1.0:free",
                "nvidia/nemotron-3.5-super-vl:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "analyst": ["minimax/minimax-m3.1-flash:free",
+    "analyst": ["recursive/flint-v1.0:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # code: the score rule wins now — M3.1 Flash is 32 points above the code
     # specialist (42.4 vs 9.9); north-mini-code stays as the code-tuned fallback,
     # then laguna. The sandbox's repair loop covers code defects.
-    "coder": ["minimax/minimax-m3.1-flash:free",
+    "coder": ["recursive/flint-v1.0:free",
               "cohere/north-mini-code:free",
               "nvidia/nemotron-3.5-super-vl:free",
               "poolside/laguna-s-2.1:free",
               "poolside/laguna-xs-2.1:free"],
-    "runner": ["minimax/minimax-m3.1-flash:free",
+    "runner": ["recursive/flint-v1.0:free",
                "cohere/north-mini-code:free",
                "nvidia/nemotron-3.5-super-vl:free",
                "poolside/laguna-s-2.1:free",
                "poolside/laguna-xs-2.1:free"],
     # reporting: super-vl writes 131k, dots 460k, ultra 65k as the tail
-    "reporter": ["minimax/minimax-m3.1-flash:free",
-                 "nvidia/nemotron-3.5-super-vl:free",
+    # Live MT-Bench article audit: mandatory-reasoning flint repeatedly
+    # exhausted its output allowance or hit 150s deadlines on long drafts.
+    # super-vl completed the same writer stage in 7-37s without reasoning
+    # consuming the answer budget. Keep flint available as a fallback.
+    "reporter": ["nvidia/nemotron-3.5-super-vl:free",
+                 "recursive/flint-v1.0:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # ---- DAG diagram (crew_graph.py) ----
     # manager: roadmap JSON + large context → strongest model, 1M ctx
-    "manager": ["minimax/minimax-m3.1-flash:free",
+    "manager": ["recursive/flint-v1.0:free",
                 "nvidia/nemotron-3.5-super-vl:free",
                 "dots-studio/dots-3-note-preview:free",
                 "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # data: synthesize from tools, short output — same reason as search:
     # super-vl measured faster AND stronger than lightning on 2026-10-18
-    "data": ["minimax/minimax-m3.1-flash:free",
+    "data": ["recursive/flint-v1.0:free",
              "nvidia/nemotron-3.5-super-vl:free",
              "nvidia/nemotron-3.5-lightning:free",
              "liquid/lfm-2.5-2.6b:free"],
     # evidence: anti-hallucination gate — faithful reading, sentence↔quote JSON
-    "evidence": ["minimax/minimax-m3.1-flash:free",
+    "evidence": ["recursive/flint-v1.0:free",
                  "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # idea: long text, finds patterns and gaps
-    "idea": ["minimax/minimax-m3.1-flash:free",
+    "idea": ["recursive/flint-v1.0:free",
              "nvidia/nemotron-3.5-super-vl:free",
              "dots-studio/dots-3-note-preview:free",
              "nvidia/nemotron-3-ultra-550b-a55b:free",
              "xingchen-agi/xing4.0-29b-a4b:free"],
     # writer/reviewer: 1M context reads the whole report + figures without truncating
-    "writer": ["minimax/minimax-m3.1-flash:free",
-               "nvidia/nemotron-3.5-super-vl:free",
+    "writer": ["nvidia/nemotron-3.5-super-vl:free",
+               "recursive/flint-v1.0:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free",
                "xingchen-agi/xing4.0-29b-a4b:free"],
-    "reviewer": ["minimax/minimax-m3.1-flash:free",
+    "reviewer": ["recursive/flint-v1.0:free",
                  "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # synthesizer: reads many abstracts + contracts + evidence; 1M ctx helps
-    "synthesizer": ["minimax/minimax-m3.1-flash:free",
+    "synthesizer": ["recursive/flint-v1.0:free",
                     "nvidia/nemotron-3.5-super-vl:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free",
                     "xingchen-agi/xing4.0-29b-a4b:free"],
     # ---- Tiered model selection (Idea 6) ----
-    "taxonomy": ["minimax/minimax-m3.1-flash:free",
+    "taxonomy": ["recursive/flint-v1.0:free",
                  "nvidia/nemotron-3.5-super-vl:free",
                  "cohere/north-mini-code:free"],
-    "deep_reader": ["minimax/minimax-m3.1-flash:free",
+    "deep_reader": ["recursive/flint-v1.0:free",
                     "nvidia/nemotron-3.5-super-vl:free",
                     "dots-studio/dots-3-note-preview:free",
                     "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "verifier": ["minimax/minimax-m3.1-flash:free",
+    "verifier": ["recursive/flint-v1.0:free",
                  "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "reflection": ["minimax/minimax-m3.1-flash:free",
+    "reflection": ["recursive/flint-v1.0:free",
                    "nvidia/nemotron-3.5-super-vl:free",
                    "dots-studio/dots-3-note-preview:free",
                    "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # inventory is pure code (0 requests) so it is NOT in ROLE_MODELS —
     # tests require every role to have ≥2 models; [] would fail the collection.
-    "judge": ["minimax/minimax-m3.1-flash:free",
+    "judge": ["recursive/flint-v1.0:free",
               "nvidia/nemotron-3.5-super-vl:free",
               "dots-studio/dots-3-note-preview:free",
               "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # analyzer (M3): batch metadata extraction + claims cross-checking — JSON
-    "analyzer": ["minimax/minimax-m3.1-flash:free",
+    "analyzer": ["recursive/flint-v1.0:free",
                  "nvidia/nemotron-3.5-super-vl:free",
                  "dots-studio/dots-3-note-preview:free",
                  "nvidia/nemotron-3-ultra-550b-a55b:free"],
     # QC & polish (2026-10-17): same ranking rule
-    "polish": ["minimax/minimax-m3.1-flash:free",
+    "polish": ["recursive/flint-v1.0:free",
                "nvidia/nemotron-3.5-super-vl:free",
                "dots-studio/dots-3-note-preview:free",
                "nvidia/nemotron-3-ultra-550b-a55b:free"],
-    "polish_reviewer": ["minimax/minimax-m3.1-flash:free",
+    "polish_reviewer": ["recursive/flint-v1.0:free",
                         "nvidia/nemotron-3.5-super-vl:free",
                         "dots-studio/dots-3-note-preview:free",
                         "nvidia/nemotron-3-ultra-550b-a55b:free"],
 }
+
+# 2026-11-15: preserve proven primaries (Flint; Super VL for writing) and
+# historical dots-before-ultra preference. New models have no AA v5 score:
+# rank their fallback positions by role fit, not an invented intelligence score.
+for _role, _chain in ROLE_MODELS.items():
+    if _role in {"coder", "runner"}:
+        _chain[1:1] = ["particle-ai/particle-1:free", "inclusionai/ling-3.2-flash:free",
+                       "baidu/ernie-5.5-flash-preview:free"]
+    else:
+        _new_backups = ["inclusionai/ling-3.2-flash:free",
+                        "baidu/ernie-5.5-flash-preview:free",
+                        "particle-ai/particle-1:free"]
+        _chain[2:2] = _new_backups
+    if _role in {"search", "data", "taxonomy", "analyzer"}:
+        _chain.append("liquid/lfm-3-1.7b:free")
+
+# User priority 2026-11-15: Particle first for code/short tasks; ERNIE first
+# for reasoning and long writing. Both precede all historical fallbacks.
+_PARTICLE_FIRST_ROLES = {"coder", "runner", "search", "data", "taxonomy", "analyzer"}
+for _role, _chain in ROLE_MODELS.items():
+    _preferred = ["particle-ai/particle-1:free", "baidu/ernie-5.5-flash-preview:free"]
+    if _role not in _PARTICLE_FIRST_ROLES:
+        _preferred.reverse()
+    ROLE_MODELS[_role] = _preferred + [mid for mid in _chain if mid not in _preferred]
+
+# Same benchmark version only. None means not evaluated, never score zero.
+# This informational ranking does not override role-specific operational order.
+def intelligence_ranking() -> list[ModelInfo]:
+    return sorted(FREE_MODELS.values(), key=lambda m: (
+        m.intelligence_score is None,
+        -(m.intelligence_score if m.intelligence_score is not None else 0),
+        m.id,
+    ))
+
 
 ROLE_LABEL = {
     "search": "Literature Search", "extract": "Extractor", "synthesize": "Method Synthesizer",
@@ -329,7 +405,7 @@ ROLE_EFFORT = {
 MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
 # Prefixes never auto-added (even if the API still lists them):
 # - inkling: 403 for ordinary calls; - nemotron-3*: excluded per user request.
-BLOCKED_MODEL_PREFIXES = ("thinkingmachines/inkling", "nvidia/nemotron-3-",
+BLOCKED_MODEL_PREFIXES = ("minimax/", "thinkingmachines/inkling", "nvidia/nemotron-3-",
                           # gemma-4 26B/31B: removed 2026-10-17 after repeated 429s.
                           # Blocked here too so a manual rediscovery cannot bring
                           # back the exact models the user deleted.
@@ -343,11 +419,19 @@ def _price_is_free(pricing: dict) -> bool:
         return False
     if "prompt" not in pricing or "completion" not in pricing:
         return False
-    try:
-        return float(pricing.get("prompt") or 0) == 0 and \
-            float(pricing.get("completion") or 0) == 0
-    except (TypeError, ValueError):
-        return False
+    for key in ('prompt', 'completion', 'request', 'image'):
+        if key not in pricing:
+            continue
+        value = pricing[key]
+        if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+            return False
+        try:
+            price = Decimal(str(value))
+        except (InvalidOperation, ValueError):
+            return False
+        if not price.is_finite() or price != 0 or price.is_signed():
+            return False
+    return True
 
 
 def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
@@ -422,7 +506,7 @@ def auto_refresh_models() -> list[str]:
     if os.environ.get("NEWSREPORTS_NO_AUTO_MODEL_REFRESH"):
         return []
     try:
-        if not storage.get_setting("models_auto_refresh", False):
+        if storage.get_api_provider() != "openrouter" or not storage.get_setting("models_auto_refresh", False):
             return []
     except Exception:
         return []
@@ -471,6 +555,7 @@ class Budget:
         self._local = _new_usage()                # local count for today
         self._server_used: int | None = None      # real number from /api/v1/key
         self._server_limit: int | None = None
+        self._server_local_calls = 0              # local count at the last server sync
         self._chat_reserve = int(storage.get_setting("crew_chat_reserve", DEFAULT_CHAT_RESERVE))
         self._day_cap = int(storage.get_setting("crew_day_cap", FREE_RPD))
         self._waited = 0.0                        # total number of seconds spent waiting
@@ -505,6 +590,8 @@ class Budget:
         if today != self._day:
             self._day = today
             self._local = _new_usage()
+            self._server_used = None   # the previous UTC day's count must not block a new day
+            self._server_local_calls = 0
             self._recent.clear()
 
     # ---------- queries ----------
@@ -512,10 +599,14 @@ class Budget:
     def day_used(self) -> int:
         with self._lock:
             self._roll_day()
-            local = int(self._local.get("calls", 0))
+            return self._effective_used()
+
+    def _effective_used(self) -> int:
+        """Caller holds the lock; add requests made since the server reading."""
+        local = int(self._local.get("calls", 0))
         if self._server_used is None:
             return local
-        return max(local, self._server_used)
+        return max(local, self._server_used + max(0, local - self._server_local_calls))
 
     @property
     def day_cap(self) -> int:
@@ -537,21 +628,28 @@ class Budget:
             self._roll_day()
             u = dict(self._local)
             recent = len(self._recent)
+            used = self._effective_used()
+            cap = self.day_cap
+            crew_cap = self.crew_cap
+            day = self._day
+            server_used, server_limit = self._server_used, self._server_limit
         calls = int(u.get("calls", 0))
         by_model = dict(u.get("by_model") or {})
         by_stage = dict(u.get("by_stage") or {})
         by_role = dict(u.get("by_role") or {})
         return {
-            "date_utc": self._day,
+            "date_utc": day,
             "calls": calls,
-            "cap": self.day_cap,
-            "used_pct": round(100 * calls / max(1, self.day_cap)),
-            "server_used": self._server_used,
-            "server_remaining": (None if self._server_used is None or not self._server_limit
-                                 else max(0, int(self._server_limit) - self._server_used)),
+            "day_used": used,
+            "day_remaining": max(0, cap - used),
+            "cap": cap,
+            "used_pct": round(100 * used / max(1, cap)),
+            "server_used": server_used,
+            "server_remaining": (None if server_used is None or not server_limit
+                                 else max(0, int(server_limit) - server_used)),
             "chat_reserve": self._chat_reserve,
-            "crew_cap": self.crew_cap,
-            "crew_remaining": self.remaining("crew"),
+            "crew_cap": crew_cap,
+            "crew_remaining": max(0, crew_cap - used),
             "rpm_used": recent,
             "rpm_limit": FREE_RPM,
             "waited_s": round(self._waited, 1),
@@ -571,13 +669,25 @@ class Budget:
     def refresh_quota(self, api_key: str) -> dict:
         """Call GET /api/v1/key (costs no reasoning request) to get the real number."""
         import requests
+        with self._lock:
+            self._roll_day()
+            request_day = self._day
+            local_at_sync = int(self._local.get("calls", 0))
         r = requests.get(QUOTA_ENDPOINT,
                          headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
         r.raise_for_status()
         fr = (r.json().get("data") or {}).get("free_model_daily_requests") or {}
+        if (not isinstance(fr, dict) or type(fr.get("used")) is not int
+                or type(fr.get("limit")) is not int
+                or fr["used"] < 0 or fr["limit"] <= 0):
+            raise ValueError("OpenRouter did not return a valid daily request count.")
         with self._lock:
-            self._server_used = fr.get("used")
-            self._server_limit = fr.get("limit")
+            self._roll_day()
+            if self._day != request_day:
+                raise RuntimeError("Daily quota reset during refresh; refresh again.")
+            self._server_used = fr["used"]
+            self._server_limit = fr["limit"]
+            self._server_local_calls = local_at_sync
         return self.snapshot()
 
     # ---------- throttle ----------
@@ -590,9 +700,9 @@ class Budget:
         with self._lock:
             self._cooldown[model] = self._clock() + seconds
 
-    def _usable_models(self, role: str, skip: set[str]) -> list[str]:
+    def _usable_models(self, role: str, skip: set[str], models: list[str] | None = None) -> list[str]:
         out = []
-        for m in ROLE_MODELS.get(role, list(FREE_MODELS)):
+        for m in (models if models is not None else ROLE_MODELS.get(role, list(FREE_MODELS))):
             if m in skip or m not in FREE_MODELS:
                 continue
             if self._cooldown_left(m) > 0:
@@ -600,16 +710,19 @@ class Budget:
             out.append(m)
         return out
 
-    def wait_slot(self, kind: str, model: str, stage: str, role: str = "") -> None:
+    def wait_slot(self, kind: str, model: str, stage: str, role: str = "",
+                  should_stop=None) -> None:
         """Wait (if needed) before being allowed to send 1 request. The wait loop is
         structured around `should_stop` so the user can press Stop without waiting out the whole sleep."""
         while True:
+            if should_stop is not None and should_stop():
+                from .crew import CrewStopped
+                raise CrewStopped("User pressed Stop while waiting for quota.")
             with self._lock:
                 self._roll_day()
                 # 1) day limit
                 cap = self.crew_cap if kind == "crew" else self.day_cap
-                used = max(int(self._local.get("calls", 0)),
-                           self._server_used or 0)
+                used = self._effective_used()
                 if used >= cap:
                     raise BudgetExhausted(
                         f"Out of daily quota ({used}/{cap} requests). "
@@ -635,8 +748,9 @@ class Budget:
                     self._save_day()
                     return
                 nap = max(0.2, 60 - (now - self._recent[0]))
+            nap = min(nap, 0.25 if should_stop else 5.0)
             self._waited += nap
-            self._sleep(min(nap, 5.0))
+            self._sleep(nap)
 
     # ---------- record results ----------
     def record(self, model: str, ok: bool, tokens_in: int = 0, tokens_out: int = 0,
@@ -663,47 +777,62 @@ def _new_usage() -> dict:
 BUDGET = Budget()
 
 
-def fit_context(messages: list[dict], model: str, reserve: int = 4000) -> list[dict]:
+def fit_context(messages: list[dict], model: str, reserve: int = 4000, *, info=None) -> list[dict]:
     """Trim history to fit the model's context (lfm-2.5 is only 65k!).
 
     Both kinds: drop old turns from the start, and — when a single turn is longer than
     the whole window — trim that turn's own content. Without the second branch, a giant
     prompt would go through whole and the provider would cut it mid-way.
     """
-    info = FREE_MODELS.get(model)
+    if info is None:
+        if storage.get_api_provider() == "custom":
+            from .providers import current_config
+            info = current_config().require_model(model)
+        else:
+            info = FREE_MODELS.get(model)
     if not info:
         return messages
-    limit = max(4096, info.context - reserve)
-    out: list[dict] = []
-    total = 0
-    for m in reversed(messages):
+    limit = info.context - max(0, reserve)
+    pinned = [(i, m) for i, m in enumerate(messages) if m.get("role") in ("system", "developer")]
+    remaining = limit - estimate_prompt_tokens([m for _, m in pinned])
+    if remaining < 32:
+        raise ValueError("System instructions and output reservation exceed model context.")
+    selected = list(pinned)
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m.get("role") in ("system", "developer"):
+            continue
+        cost = estimate_prompt_tokens([m])
+        if cost <= remaining:
+            selected.append((i, m))
+            remaining -= cost
+            continue
+        if any(x.get("role") not in ("system", "developer") for _, x in selected):
+            break
+        # Conservative character budget for the last turn; pin instructions even
+        # when the user turn alone is larger than the entire context window.
+        marker = "\n\n[... middle cut to fit the model's context ...]\n\n"
+        room = max(0, remaining - 32 - len(marker))
+        if room < 2:
+            raise ValueError("No room for the user prompt after system instructions.")
         content = str(m.get("content", ""))
-        # estimate ~3.5 characters/token (conservative for English)
-        cost = int(len(content) / 3.5) + 8
-        if total + cost > limit:
-            if out:
-                break
-            room = max(1000, limit - total)
-            # Keep BOTH ends: the old head-only cut removed the tail, and the
-            # tail is exactly where the retrieved paper list sits — the model
-            # then cited papers it could not see (fabrication by truncation).
-            head = int(room * 0.6)
-            tail = max(0, room - head - 80)
-            content = (content[:head]
-                       + "\n\n[... middle cut to fit the model's context; the "
-                         "paper list at the end is intact ...]\n\n"
-                       + content[-tail:]) if tail else content[:head]
-        total += cost
-        out.append({**m, "content": content})
-    out.reverse()
-    return out
+        head = room * 3 // 5
+        tail = room - head
+        selected.append((i, {**m, "content": content[:head] + marker + content[-tail:]}))
+        break
+    return [m for _, m in sorted(selected, key=lambda item: item[0])]
 
 
-def fit_output(model: str, want: int, headroom: int = 512) -> int:
+def fit_output(model: str, want: int, headroom: int = 512, *, info=None) -> int:
     """Cap max_tokens by the model's real ceiling (lfm-2.5 is only 8192)."""
-    info = FREE_MODELS.get(model)
+    if info is None:
+        if storage.get_api_provider() == "custom":
+            from .providers import current_config
+            info = current_config().require_model(model)
+        else:
+            info = FREE_MODELS.get(model)
     cap = (info.max_out if info else 8_000)
-    return max(512, min(int(want), cap - headroom))
+    return max(min(512, cap), min(int(want), cap - headroom))
 
 
 def estimate_prompt_tokens(messages: list[dict]) -> int:

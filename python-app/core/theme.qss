@@ -23,6 +23,8 @@ QPushButton#refresh {
   border-radius: 8px; padding: 8px;
 }
 QPushButton#refresh:hover { border-color: #3A3D45; }
+QPushButton#themeToggle { background: transparent; color: #8B909A; border: 0; padding: 6px; }
+QPushButton#themeToggle:hover { color: #F2F4F8; background: #16181C; }
 
 /* ---- Card ---- */
 QFrame#card { background: #16181C; border: 1px solid #26282E; border-radius: 10px; }
@@ -168,3 +170,16 @@ QTabBar::tab:selected {
   color: #F2F4F8; background: #16181C;
   border: 1px solid #26282E; border-bottom: 1px solid #16181C;
 }
+
+/* Application-local Lato: larger body text and clear supporting labels. */
+QWidget { font-family: "Lato"; font-size: 14px; }
+QLabel#desc, QLabel#msgtext, QLabel#msguser, QLabel#msgli, QLabel#msgquote { font-size: 14px; }
+QLabel#meta, QLabel#hint, QLabel#badge, QLabel#brandsub, QLabel#selhint { font-size: 13px; }
+QLabel#title { font-size: 15px; }
+QLabel#code, QLabel#crewtimeline { font-family: "Cascadia Mono", "Consolas", monospace; }
+
+/* Requested Lato weight hierarchy: semibold controls/prose, bold headings. */
+QWidget { font-weight: 600; }
+QLabel#pagehead, QLabel#sectionhead, QLabel#crewhead, QLabel#brand, QLabel#msghead, QPushButton#nav_active { font-weight: 700; }
+QLabel#meta, QLabel#hint, QLabel#badge, QLabel#brandsub, QLabel#selhint, QLabel#thinking, QLabel#statusright { font-weight: 400; }
+QLabel#code, QLabel#crewtimeline { font-weight: 400; }

@@ -40,6 +40,31 @@ def _norm_title(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (title or "").lower())
 
 
+def normalize_paper(paper: dict) -> dict:
+    """Copy source metadata and retain the richest supplied text alias.
+
+    External callers commonly provide PDF text as ``full_text``. Normalize it
+    once at the source boundary so every downstream role and evidence registry
+    reads the same text through ``extended``. Explicit source content is never
+    replaced by a shorter alias.
+    """
+    from . import crew_metadata
+    paper = crew_metadata.normalize(paper)
+    texts = [paper.get(key) for key in ("extended", "full_text")]
+    texts = [text for text in texts if isinstance(text, str) and text.strip()]
+    if texts:
+        paper["extended"] = max(texts, key=len)
+        paper.pop("full_text", None)  # avoid duplicating a complete paper in prompts
+    if not paper.get("arxiv_id"):
+        match = re.search(
+            r"^https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/"
+            r"(\d{4}\.\d{4,5}(?:v\d+)?|[a-z-]+/\d{7}(?:v\d+)?)",
+            str(paper.get("url") or ""), re.I)
+        if match:
+            paper["arxiv_id"] = match.group(1)
+    return paper
+
+
 def paper_keys(p: dict) -> list[str]:
     """The identity keys of a paper. Two records sharing ≥1 key are the same one."""
     keys: list[str] = []
@@ -66,6 +91,7 @@ def merge_papers(lists: list[list[dict]]) -> list[dict]:
     order: list[str] = []
 
     def _put(p: dict) -> None:
+        p = normalize_paper(p)
         keys = paper_keys(p)
         hit = next((k for k in keys if k in pool), "")
         if not hit:
@@ -80,6 +106,10 @@ def merge_papers(lists: list[list[dict]]) -> list[dict]:
             cur["abstract"] = p["abstract"]
         if not (cur.get("pdf_url") or "") and (p.get("pdf_url") or ""):
             cur["pdf_url"] = p["pdf_url"]
+        if not cur.get("extended") and p.get("extended"):
+            cur["extended"] = p["extended"]
+        if not cur.get("arxiv_id") and p.get("arxiv_id"):
+            cur["arxiv_id"] = p["arxiv_id"]
         for k in keys:
             pool[k] = cur
 
@@ -128,41 +158,29 @@ def tool_search_papers(keywords: str, per_source: int = 6,
     if not kw:
         return [], ["empty query"]
     lat = _ascii_keywords(kw) or kw
+    # These independent keyless lookups used to add eight network timeouts
+    # together for every query. Keep provider order stable for deduplication,
+    # while allowing a slow or unavailable provider to overlap the others.
+    from concurrent.futures import ThreadPoolExecutor
+    sources = [
+        ("arxiv", lambda: services.fetch_arxiv(kw, max_results=per_source, sort_by="relevance")),
+        ("semantic", lambda: services.fetch_semantic_scholar_hot(lat, year_from, per_source)),
+        ("openalex", lambda: services.fetch_openalex_hot(kw, year_from, per_source)),
+        ("hf", lambda: services.fetch_hf_search(kw, per_source)),
+        ("crossref", lambda: services.fetch_crossref(lat, per_source)),
+        ("pubmed", lambda: services.fetch_pubmed(lat, per_source)),
+        ("europepmc", lambda: services.fetch_europepmc(lat, per_source)),
+        ("doaj", lambda: services.fetch_doaj(lat, per_source)),
+    ]
     got: list[list[dict]] = []
     errors: list[str] = []
-    try:
-        got.append(services.fetch_arxiv(kw, max_results=per_source,
-                                        sort_by="relevance"))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"arxiv: {e}")
-    try:
-        got.append(services.fetch_semantic_scholar_hot(lat, year_from, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"semantic: {e}")
-    try:
-        got.append(services.fetch_openalex_hot(kw, year_from, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"openalex: {e}")
-    try:
-        got.append(services.fetch_hf_search(kw, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"hf: {e}")
-    try:
-        got.append(services.fetch_crossref(lat, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"crossref: {e}")
-    try:
-        got.append(services.fetch_pubmed(lat, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"pubmed: {e}")
-    try:
-        got.append(services.fetch_europepmc(lat, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"europepmc: {e}")
-    try:
-        got.append(services.fetch_doaj(lat, per_source))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"doaj: {e}")
+    with ThreadPoolExecutor(max_workers=len(sources), thread_name_prefix="paper-source") as pool:
+        pending = [(name, pool.submit(fetch)) for name, fetch in sources]
+        for name, future in pending:
+            try:
+                got.append(future.result() or [])
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{name}: {e}")
     return merge_papers(got), errors
 
 
@@ -220,15 +238,15 @@ def _strip_html(html: str) -> str:
     return re.sub(r"\s+", " ", _html.unescape(html)).strip()
 
 
-def tool_fulltext(arxiv_id: str, max_chars: int = 3000) -> str:
-    """Read a paper's full text via ar5iv (HTML), return the Introduction + Conclusion excerpt.
+def tool_fulltext(arxiv_id: str, max_chars: int = 18000) -> str:
+    """Retrieve bounded section excerpts including methods, results and limits.
 
-    Why only these 2 parts: a survey needs "what is asked" (Introduction) and
-    "what was found" (Conclusion) — a 30-60k character full paper does not fit the
-    context when processing 5 papers at once. If the arXiv id has no HTML version
-    (404), return "" instead of erroring — not every paper can be converted.
+    Saved text is an excerpt, not a claim of full-paper coverage. Missing HTML
+    returns an empty string so abstract-only scope remains visible.
     """
-    aid = re.sub(r"v\d+$", "", (arxiv_id or "").strip())
+    # Preserve the requested paper version: table definitions can change
+    # between revisions, particularly for a fixed numerical replication.
+    aid = (arxiv_id or "").strip()
     if not aid:
         return ""
     with _ar5iv_lock:
@@ -254,16 +272,21 @@ def tool_fulltext(arxiv_id: str, max_chars: int = 3000) -> str:
             sections.append((title, txt))
     if not sections:
         return ""
-    intro = next((t for h, t in sections if "intro" in h.lower()),
-                 sections[0][1])
-    concl = next((t for h, t in reversed(sections)
-                  if any(k in h.lower() for k in ("conclu", "discuss", "limitation",
-                                                  "future work", "closing"))),
-                 sections[-1][1] if len(sections) > 1 else "")
-    out = f"[Introduction]\n{intro[:1800]}"
-    if concl and concl[:500] not in intro:
-        out += f"\n\n[Conclusion]\n{concl[:1200]}"
+    # Preserve methods, evaluations and limitations instead of retaining only
+    # the opening and conclusion. Keep a fair share for each available section.
+    important = ("method", "approach", "experiment", "evaluat", "result", "limitation", "discuss", "conclu", "intro")
+    selected = [(h, t) for h, t in sections if any(key in h.lower() for key in important)] or sections
+    unique, seen = [], set()
+    for heading, text in selected:
+        fingerprint = text[:300]
+        if fingerprint not in seen:
+            unique.append((heading or "Untitled section", text))
+            seen.add(fingerprint)
+    max_chars = max(0, int(max_chars))
+    share = max(0, max_chars // max(1, len(unique)) - 100)
+    out = "\n\n".join(f"[{heading}; retrieved excerpt]\n{text[:share]}" for heading, text in unique)
     return out[:max_chars].strip()
+
 
 
 def brief_papers(papers: list[dict], abstract_chars: int = 500,
@@ -287,3 +310,18 @@ def brief_papers(papers: list[dict], abstract_chars: int = 500,
             "extended": (p.get("extended") or "")[: extended_chars],
         })
     return out
+
+
+def tool_workspace_files(action: str = "list", path: str = "", content: str = "",
+                         *, base=None, overwrite: bool = False) -> dict:
+    """Local file I/O, no inference quota. Writes create files unless approved."""
+    from . import workspace as WS
+    if action == "list":
+        return {"files": WS.list_files(path, base=base)}
+    if action == "read":
+        text = WS.read_text(path, base=base)
+        return {"path": path, "content": text[:60000], "truncated": len(text) > 60000}
+    if action == "write":
+        p = WS.write_text(path, content, base=base, overwrite=overwrite)
+        return {"path": path, "written": True, "bytes": p.stat().st_size}
+    raise ValueError(f"Unknown workspace action: {action}")

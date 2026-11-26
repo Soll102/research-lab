@@ -75,7 +75,7 @@ class CrewWorker(QThread):
     gate = Signal(object)      # HITL gate payload; UI answers with decide(ok)
     done = Signal(object)
 
-    GATE_TIMEOUT_S = 900       # unattended run: auto-approve after 15 minutes
+    GATE_TIMEOUT_S = 900       # pending approval expires without granting permission
 
     def __init__(self, question: str, api_key: str, stop_flag: dict,
                  allow_run: bool = False, timeout_s: int = 120, max_papers: int = 8,
@@ -85,8 +85,16 @@ class CrewWorker(QThread):
                  task_kind: str = "research", want_reasoning: bool = False,
                  deep: bool = False, deep_report: bool = False,
                  budget_mode: str = "balanced",
-                 run_experiments: bool = True, gates_enabled: bool = False):
+                 run_experiments: bool = True, gates_enabled: bool = False,
+                 workspace_base=None, workspace_files: list[str] | None = None,
+                 long_run: bool = False, article_words: int = 9000,
+                 context_chars: int = 180000, max_requests: int = 0,
+                 section_words: int = 1800, resume_from=None, article_quality: bool = False,
+                 project_file: str | None = None, research_mode: str | None = None):
         super().__init__()
+        self.resume_from = resume_from
+        self.project_file=project_file
+        self.research_mode=research_mode
         self._gate_event = threading.Event()
         self._gate_ok = True
         self.args = dict(question=question, api_key=api_key,
@@ -101,6 +109,11 @@ class CrewWorker(QThread):
                         deep=bool(deep),
                         deep_report=bool(deep_report),
                         run_experiments=bool(run_experiments),
+                        workspace_base=workspace_base, workspace_files=list(workspace_files or []),
+                        long_run=long_run, article_words=article_words,
+                        context_chars=context_chars, max_requests=max_requests,
+                         section_words=section_words, article_quality=article_quality,
+                         project_file=project_file,research_mode=research_mode,
                         gate=self._gate_cb if gates_enabled else None,
                         budget_mode=budget_mode
                          if budget_mode in ("eco", "balanced", "premium")
@@ -108,14 +121,21 @@ class CrewWorker(QThread):
 
     def _gate_cb(self, stage: str, payload: dict) -> bool:
         """Called from the worker thread; emits a signal and blocks until the UI
-        answers. Timeout = auto-approve so an unattended run still finishes."""
-        self._gate_ok = True
+        answers. Timeout pauses the run; silence cannot grant approval."""
+        self._gate_ok = False
         self._gate_event.clear()
         data = dict(payload or {})
         data["stage"] = stage
         self.gate.emit(data)
-        answered = self._gate_event.wait(timeout=self.GATE_TIMEOUT_S)
-        return True if not answered else self._gate_ok
+        deadline = time.monotonic() + self.GATE_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if self.args["should_stop"]():
+                from .crew import CrewStopped
+                raise CrewStopped("User pressed Stop at an approval gate.")
+            if self._gate_event.wait(timeout=0.25):
+                return self._gate_ok
+        from .crew import CrewStopped
+        raise CrewStopped("Approval gate timed out; approval is still required. Resume to review the gate.")
 
     def decide(self, ok: bool) -> None:
         """UI thread: approve (True) or reject (False) the pending gate."""
@@ -125,11 +145,51 @@ class CrewWorker(QThread):
     def run(self):
         from .crew import Crew
         try:
-            crew = Crew(log=lambda s: self.step.emit(s), **self.args)
+            if self.resume_from:
+                from . import crew_state
+                crew = crew_state.resume(
+                    self.resume_from, self.args["api_key"],
+                    log=lambda s: self.step.emit(s),
+                    **{k: self.args[k] for k in ("allow_run", "should_stop", "gate",
+                                                "max_requests", "power_step_timeout")})
+            else:
+                crew = Crew(log=lambda s: self.step.emit(s), **self.args)
             self.done.emit(crew.run())
         except Exception as e:  # noqa: BLE001
             self.done.emit({"status": "error", "error": str(e), "steps": [],
                             "calls": 0, "tokens": 0, "models": {}})
+
+class ResearchExportWorker(QThread):
+    progress=Signal(object)
+    done=Signal(object)
+
+    def __init__(self,project,profile,image_digest,stop_flag):
+        super().__init__()
+        self.project=project;self.profile=profile;self.image_digest=image_digest;self.stop_flag=stop_flag
+
+    def run(self):
+        from . import research_export as EXPORT,isolated_jobs as JOB
+        self.progress.emit({'status':'compiling','message':'Checking pinned sources and isolated runtime'})
+        try:
+            result=EXPORT.compile_draft(self.project,self.profile,self.image_digest,
+                runner=lambda spec:JOB.run_isolated(spec,should_stop=lambda:bool(self.stop_flag.get('stop'))))
+        except Exception as exc:
+            result={'status':'failed','pdf':None,'error':str(exc),'publication_ready':False}
+        self.done.emit(result)
+
+
+class ResearchEngineWorker(QThread):
+    progress=Signal(object)
+    done=Signal(object)
+    def __init__(self,request,api_key,stop_flag,*,workspace_base=None,output=None):
+        super().__init__();self.request=request;self.api_key=api_key;self.stop_flag=stop_flag;self.workspace_base=workspace_base;self.output=output
+    def run(self):
+        from .research_engines import run_engine
+        try:
+            result=run_engine(self.request,api_key=self.api_key,should_stop=lambda:bool(self.stop_flag.get('stop')),on_progress=self.progress.emit,workspace_base=self.workspace_base,output=self.output)
+        except Exception as exc:result={'schema':1,'engine':self.request.get('engine'),'execution_status':'failed','document':None,'error':type(exc).__name__,'quality':{'manuscript':'needs_review'}}
+        self.done.emit(result)
+
 
 class PolishWorker(QThread):
     """Run QC + controlled polish on an existing run folder, off the UI thread."""

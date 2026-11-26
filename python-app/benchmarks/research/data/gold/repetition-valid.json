@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "visibility": "EVALUATOR_ONLY",
+  "case_id": "repetition-valid",
+  "expected_codes": [],
+  "exact_values": {
+    "o-1": "0.125000000000000001",
+    "o-2": "0.125000000000000001"
+  },
+  "fulltext_probe": {
+    "source_id": "ocr-limitations",
+    "field": "extended",
+    "question": "What language is the reported post-OCR study limited to?",
+    "answer": "English"
+  }
+}

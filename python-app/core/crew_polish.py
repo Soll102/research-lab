@@ -167,7 +167,8 @@ def to_ris(papers: list[dict], cited: list[int]) -> str:
 LATEX_TEMPLATES = {
     "plain": "Plain article (arXiv-style)",
     "neurips": "NeurIPS 2025 — add the official neurips_2025.sty for exact styling",
-    "iclr": "ICLR 2026 — add the official iclr2026_conference.sty for exact styling",
+    "iclr": "ICLR 2026 — bundled official conference template",
+    "cvpr": "CVPR 2027 — bundled official author kit",
     "icml": "ICML 2026 — add the official icml2026.sty for exact styling",
 }
 
@@ -180,6 +181,9 @@ def to_latex(report_md: str, papers: list[dict], cited: list[int],
     entries pointing at the generated .bib; figures referenced as
     `![alt](figure.png)` become figure environments.
     """
+    if template in {"cvpr", "iclr"}:
+        from . import crew_latex as LATEX
+        return "% " + LATEX_TEMPLATES[template] + "\n" + LATEX.document(report_md, papers or [], template)
     papers = papers or []
     keys = {}
     for i in cited:
@@ -241,7 +245,7 @@ def to_latex(report_md: str, papers: list[dict], cited: list[int],
             "\\usepackage[margin=1in]{geometry}\n"
             "\\usepackage{graphicx}\n\\usepackage{hyperref}\n\\usepackage{amsmath}\n"
             "\\usepackage{booktabs}\n"
-            "\\title{%s}\n\\author{NewsReports Labs}\n\\date{\\today}\n"
+            "\\title{%s}\n\\author{Anonymous authors}\n\\date{\\today}\n"
             "\\begin{document}\n\\maketitle\n" % _tex_escape(title))
     tail = ("\n\\bibliographystyle{plain}\n\\bibliography{references}\n\\end{document}\n")
     return head + "\n".join(body) + tail
@@ -358,11 +362,7 @@ def polish(crew, text: str, findings: list[dict], lang: str = "keep") -> str | N
         issue_txt = "\n".join(f"- [{f.get('kind')}] {f.get('message')} "
                               f"(fix: {f.get('fix_hint') or '-'})" for f in issues)
         parts.append(f"@@@BLOCK {bi}\n{content}\n@@@END {bi}\nISSUES for block {bi}:\n{issue_txt}")
-    lang_rule = ""
-    if lang == "en":
-        lang_rule = "\nRewrite the text in Nature-style academic English."
-    elif lang == "bilingual":
-        lang_rule = "\nKeep the text in its language but make terminology consistent."
+    lang_rule = "\nRewrite generated prose in academic English only; never insert Vietnamese or bilingual prose."
     msgs = [
         {"role": "system", "content": _POLISH_SYS + lang_rule},
         {"role": "user", "content": "\n\n".join(parts)[:20000]},
@@ -421,11 +421,27 @@ def review(crew, text: str, prev: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _english_findings(text: str) -> list[dict]:
+    from . import crew_article as ARTICLE
+    findings, in_refs = [], False
+    for i, line in enumerate(text.splitlines(), 1):
+        heading = re.match(r"^##\s+(.+?)\s*$", line)
+        if heading:
+            in_refs = heading[1].casefold() in {"references", "sources"}
+        if not in_refs and ARTICLE.language_issues(line):
+            findings.append({"line": i, "col": 1, "kind": "formatting", "scope": "text",
+                             "severity": "high", "excerpt": line[:200],
+                             "message": "Labs article prose must be English, not Vietnamese/CJK.",
+                             "fix_hint": "Translate this generated prose into academic English; preserve citations."})
+    return findings
+
+
 def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
                lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
                crew=None, template: str = "plain") -> dict:
     """Run the whole QC -> polish -> export chain on an existing run folder."""
     from . import crew_qc as QC
+    lang = "en"  # Labs polishing cannot switch the paper to Vietnamese/bilingual.
 
     run_dir = Path(run_dir)
     report_path = run_dir / "08_report.md"
@@ -452,7 +468,7 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
     crew.papers = papers
     crew.report = report
 
-    findings = QC.scan(report, papers)
+    findings = QC.scan(report, papers) + _english_findings(report)
     crew._write("08_qc.json", json.dumps(findings, ensure_ascii=False, indent=2))
 
     # cited indices (for reference verification + exports)
@@ -463,6 +479,7 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
         cited = []
 
     warnings: list[str] = []
+    latex_project = None
     if cited:
         ref_f, ref_md = ref_verify(papers, cited, stop=stop)
         crew._write("08_refcheck.md", ref_md)
@@ -532,10 +549,10 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
                 break
             rv = review(crew, report, findings)
             crew._write("08_review_polish.json", json.dumps(rv, ensure_ascii=False, indent=2))
-            findings = QC.scan(report, papers)
+            findings = QC.scan(report, papers) + _english_findings(report)
             weight = QC.severity_weight(findings)
             sig = QC.signature(findings)
-            if not findings or rv.get("verdict") == "Clean":
+            if not findings or (rv.get("verdict") == "Clean" and not _english_findings(report)):
                 break
             if prev_sig is not None and sig == prev_sig:
                 crew._log("cham-sua", "Stop: findings unchanged after a round", ok=True)
@@ -557,11 +574,17 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
     if slop:
         warnings.append("Anti-slop: " + "; ".join(slop[:4]))
         crew._write("09_slop.txt", "\n".join(slop) + "\n")
-    if cited:
+    if cited or template in {"cvpr", "iclr"}:
         try:
             crew._write("09_paper.tex", to_latex(report, papers, cited, template=template))
-        except Exception:
-            pass
+            if template in {"cvpr", "iclr"}:
+                from . import crew_latex as LATEX, crew_protocol as P
+                folder = run_dir / "latex" / template / P.digest({"report": report, "papers": papers})[:12]
+                if not (folder / "manifest.json").exists():
+                    LATEX.export_project(report, papers, folder, template, figure_base=run_dir)
+                latex_project = str(folder)
+        except Exception as exc:
+            warnings.append("LaTeX export failed: " + str(exc))
     return {"status": "ok", "clean": clean, "rounds": rounds,
             "stop_reason": "clean" if clean else "max_rounds",
             "findings_left": len(findings), "report": report,
@@ -572,5 +595,6 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
             "bib_path": str(run_dir / "09_bibliography.bib"),
             "ris_path": str(run_dir / "09_bibliography.ris"),
             "tex_path": str(run_dir / "09_paper.tex"),
+            "latex_project": latex_project,
             "words": words, "template": template,
             "warnings": warnings}

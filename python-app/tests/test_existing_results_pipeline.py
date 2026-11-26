@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from research_fixtures import project_fixture
+
+
+def approved_crew(base, *, continuation=True):
+    from core.crew import Crew
+    from core import research_project as P, research_results as R, research_sharing as S, crew_research as CR
+    project=project_fixture(base)
+    (base/'idea.md').write_text('PRIVATE_CANARY_WITH_UNSHARED_FILENAME',encoding='utf8')
+    crew=Crew(project['question'],'offline',workspace_base=base,out_dir=base/'run',
+              project_file='research_project.json',research_mode='paper_from_existing_results',
+              run_experiments=False,allow_run=False,task_kind='research',long_run=True)
+    crew._prepare_research_project()
+    approval=R.approve_registry(crew.results_registry,['latency-1'],reviewer='Researcher',
+                 approved_at='2026-11-21T00:00:00Z',inventory_sha256=crew.material_inventory['sha256'])
+    store=S.empty_store()
+    for value,kind in [(crew.research_project,'project')]+[(r,'observation') for r in crew.results_registry['observations']]+[(c,'trial_context') for c in approval['trial_context']]:
+        store=S.grant(store,S.artifact(kind,kind,value),'provider','openrouter',reviewer='Researcher',
+                  granted_at='2026-11-21T00:00:00Z',allow_run_derivations=continuation)
+    for name,value in [('research_approval',approval),('research_sharing',store)]:
+        (base/(name+'.json')).write_text(json.dumps(value),encoding='utf8')
+    crew._prepare_research_project()
+    CR.refresh(crew)
+    return crew
+
+
+@pytest.fixture
+def offline_transport(tmp_path,monkeypatch):
+    from core import services,storage,budget as B
+    monkeypatch.setattr(storage,'_db_path',lambda:tmp_path/'store.json')
+    monkeypatch.setattr(B,'BUDGET',B.Budget())
+    monkeypatch.setattr(B,'ROLE_MODELS',{'reporter':['particle-ai/particle-1:free'],
+                                      'writer':['particle-ai/particle-1:free']})
+    def response(*args,**kwargs):
+        r=services.requests.Response(); r.status_code=200
+        r._content=json.dumps({'choices':[{'message':{'content':'# Imported latency analysis\n\n## Abstract\nA bounded analysis of supplied observations.\n\n## 5. Results\nPLACEHOLDER\n\n## References\n'} ,'finish_reason':'stop'}],
+                              'usage':{'prompt_tokens':100,'completion_tokens':80}}).encode()
+        r._content_consumed=True
+        return r
+    post=Mock(side_effect=response); monkeypatch.setattr(services.requests,'post',post)
+    return post
+
+
+def test_preparation_keeps_imports_without_execution(tmp_path):
+    from core import crew_graph as G
+    crew=approved_crew(tmp_path)
+    assert not crew.results.get('ran',False)
+    assert crew.results_registry['observations'][0]['value']=='0.125'
+    nodes=G.nodes_for_kind('research',allow_code=True,research_mode=crew.research_mode)
+    assert not {'experiment','analysis'} & {n.name for n in nodes}
+    assert 'imported_analysis' in next(n.deps for n in nodes if n.name=='writer')
+
+
+def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path,offline_transport):
+    from core import crew_graph as G,crew_evidence as E,crew_context as CC,crew_results as M
+    crew=approved_crew(tmp_path)
+    G.node_imported_analysis(crew,{})
+    crew.deep_report=False
+    report=crew.stage8_report()
+    captured=json.dumps(offline_transport.call_args.kwargs['json'])
+    assert '0.125' in captured and 'user_reported' in captured
+    assert 'PRIVATE_CANARY' not in captured and 'idea.md' not in captured
+    assert '0.125' in report and not crew.results['ran']
+    assert '0.125' in json.dumps(M.packet(crew))
+    assert 'PRIVATE_CANARY' not in json.dumps(E.build_sources(crew))
+    assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
+
+
+def test_revocation_before_send_and_unbound_memory_block_http(tmp_path,offline_transport):
+    from core import research_sharing as S
+    crew=approved_crew(tmp_path)
+    crew.analysis='PRIVATE_CANARY_IN_UNBOUND_MEMORY'
+    with pytest.raises(PermissionError): crew.ask('writer','test',[{'role':'user','content':'Write analysis'}])
+    assert offline_transport.call_count==0
+    crew.analysis=''
+    path=tmp_path/'research_sharing.json'; store=json.loads(path.read_text())
+    path.write_text(json.dumps(S.revoke(store,store['grants'][0]['id'],revoked_at='2026-11-21T01:00:00Z')))
+    with pytest.raises(PermissionError): crew.ask('writer','test',[{'role':'user','content':'Write analysis'}])
+    assert offline_transport.call_count==0
+
+
+def test_without_derivation_grant_generated_analysis_stays_local(tmp_path,offline_transport):
+    from core import crew_graph as G
+    crew=approved_crew(tmp_path,continuation=False)
+    G.node_imported_analysis(crew,{})
+    with pytest.raises(PermissionError): crew.ask('writer','test',[{'role':'user','content':'Write analysis'}])
+    assert offline_transport.call_count==0
+
+
+def test_revoke_during_mandatory_retry_blocks_second_dispatch(tmp_path,offline_transport,monkeypatch):
+    from core import research_sharing as S,services
+    crew=approved_crew(tmp_path)
+    def first(*args,**kwargs):
+        path=tmp_path/'research_sharing.json'; store=json.loads(path.read_text())
+        path.write_text(json.dumps(S.revoke(store,store['grants'][0]['id'],revoked_at='2026-11-21T01:00:00Z')))
+        r=services.requests.Response(); r.status_code=400
+        r._content=json.dumps({'error':{'message':'Reasoning is mandatory'}}).encode(); r._content_consumed=True
+        return r
+    monkeypatch.setattr(services,'_NO_DISABLE_REASONING',set())
+    offline_transport.side_effect=first
+    with pytest.raises(PermissionError):
+        crew.ask('writer','test',[{'role':'user','content':'Write analysis'}],max_try=1)
+    assert offline_transport.call_count==1

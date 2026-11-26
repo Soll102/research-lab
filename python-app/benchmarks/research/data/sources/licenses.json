@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "records": [
+    {
+      "source_id": "evaluation-methods",
+      "license": "CC-BY-4.0",
+      "proof_url": "https://aclanthology.org/faq/copyright/",
+      "proof_snapshot_sha256": "15a51ca0027167ee315125bb9dff3e08632d2592c8b01c0c925f45698c1b82ac",
+      "proof": "ACL post-2016 materials use Creative Commons 4.0 BY; both source PDFs identify 2024 Association for Computational Linguistics copyright.",
+      "checked_on": "2026-11-21",
+      "attribution": {
+        "title": "A Systematic Survey and Critical Review on Evaluating Large Language Models: Challenges, Limitations, and Recommendations",
+        "authors": [
+          "Md Tahmid Rahman Laskar",
+          "Sawsan Alqahtani",
+          "M Saiful Bari",
+          "Mizanur Rahman",
+          "Mohammad Abdullah Matin Khan",
+          "Haidar Khan",
+          "Israt Jahan",
+          "Amran Bhuiyan",
+          "Chee Wei Tan",
+          "Md. Rizwan Parvez",
+          "Enamul Hoque",
+          "Shafiq Joty",
+          "Jimmy Xiangji Huang"
+        ],
+        "url": "https://aclanthology.org/2024.emnlp-main.764/"
+      },
+      "changes": "Short contiguous excerpt; PDF line wrapping normalized to spaces."
+    },
+    {
+      "source_id": "ocr-limitations",
+      "license": "CC-BY-4.0",
+      "proof_url": "https://aclanthology.org/faq/copyright/",
+      "proof_snapshot_sha256": "15a51ca0027167ee315125bb9dff3e08632d2592c8b01c0c925f45698c1b82ac",
+      "proof": "ACL post-2016 materials use Creative Commons 4.0 BY; both source PDFs identify 2024 Association for Computational Linguistics copyright.",
+      "checked_on": "2026-11-21",
+      "attribution": {
+        "title": "Effective Synthetic Data and Test-Time Adaptation for OCR Correction",
+        "authors": [
+          "Shuhao Guan",
+          "Cheng Xu",
+          "Moule Lin",
+          "Derek Greene"
+        ],
+        "url": "https://aclanthology.org/2024.emnlp-main.862/"
+      },
+      "changes": "Short contiguous excerpt; PDF line wrapping normalized to spaces."
+    }
+  ]
+}
