@@ -1331,7 +1331,7 @@ def _complete_post(messages, api_key, model, max_tokens, effort,
                 return
             r = _post(messages, api_key, model, max_tokens, False, effort=effort,
                       exclude_reasoning=exclude_reasoning, timeout=timeout,
-                      **({'provider_config': provider_config} if provider_config is not None else {}),
+                      **({'provider_config': provider_config} if provider_config is not None and provider_config.kind == 'custom' else {}),
                       **({'generation_options':generation_options} if generation_options else {}))
             with lock:
                 state["response"] = r

@@ -231,3 +231,9 @@ engine and the native Research quality workbench are documented in
 offline synthetic fixtures, explicit live authorization and failure-aware review
 reports. [Implementation progress](docs/superpowers/plans/2026-11-21-implementation-progress.md)
 records each phase and its verification limits.
+# OpenRouter Free — experimental development branch
+
+This checkout is the `openrouter-free` distribution for testing new Labs features.
+It uses validated OpenRouter free models, existing quotas and role assignments.
+The shareable custom-provider distribution is on the `custom-api-provider` branch,
+with a separate checkout at `D:\Projects\AI_labs-custom-api` on this machine.

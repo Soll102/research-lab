@@ -64,7 +64,9 @@ class ResearchMaterialsPanel(QWidget):
         self.revoke_btn=QPushButton('Revoke selected grant'); self.revoke_btn.clicked.connect(lambda:self._action(self.revoke_selected)); v.addWidget(self.revoke_btn)
         self.notice=QLabel('Revocation prevents later sends/exports; previously transmitted data cannot be recalled. Raw materials and derived observations have separate grants.')
         self.notice.setWordWrap(True); self.notice.setObjectName('hint'); v.addWidget(self.notice)
-        self.capability=QLabel('Uses the selected provider and its declared model capabilities. Offline validation needs no API.')
+        from .budget import FREE_MODELS
+        self.capability=QLabel('Validated free models available; model/vision policy is rechecked at send.' if FREE_MODELS else
+                              'No validated free model available. Offline validation still works.')
         self.capability.setWordWrap(True); v.addWidget(self.capability)
         self.set_busy(False)
 

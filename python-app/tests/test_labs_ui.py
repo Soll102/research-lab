@@ -228,7 +228,7 @@ class LabsUiTests(unittest.TestCase):
             "schema": 1, "status": "paused", "workflow_version": PROTOCOL.WORKFLOW_VERSION - 1})
         self.assertFalse(ui_main.MainWindow._labs_checkpoint_resumable(run))
         win = self.window()
-        win.labs_tools.setCurrentIndex(2)
+        win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
         self.assertEqual(win.cbo_labs_runs.currentData(), str(run))
         self.assertFalse(win.btn_labs_resume.isEnabled())
         self.assertTrue(win.btn_labs_open_run.isEnabled())
@@ -245,7 +245,7 @@ class LabsUiTests(unittest.TestCase):
             "question": "Old protocol state.", "task_kind": "survey"}), encoding="utf-8")
         self.assertFalse(ui_main.MainWindow._labs_checkpoint_resumable(run))
         win = self.window()
-        win.labs_tools.setCurrentIndex(2)
+        win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
         self.assertFalse(win.btn_labs_resume.isEnabled())
         self.assertTrue(win.btn_labs_open_run.isEnabled())
         self.assertEqual(FakeCrewWorker.instances, [])
@@ -398,7 +398,7 @@ class LabsUiTests(unittest.TestCase):
         completed = self.saved_run("run-20261028-120000", {"schema": 1, "status": "complete"})
         old = self.saved_run("run-20261027-120000", {"status": "paused"})
         win = self.window()
-        win.labs_tools.setCurrentIndex(2)
+        win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
         self.assertEqual(win.cbo_labs_runs.count(), 3)
         for path, enabled in ((completed, False), (old, False), (resumable, True)):
             win.cbo_labs_runs.setCurrentIndex(win.cbo_labs_runs.findData(str(path)))
@@ -429,7 +429,7 @@ class LabsUiTests(unittest.TestCase):
     def test_workspace_change_refreshes_run_history_immediately(self):
         old = self.saved_run("run-20261029-120000", {"schema": 1, "status": "paused"})
         win = self.window()
-        win.labs_tools.setCurrentIndex(2)
+        win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
         self.assertEqual(win.cbo_labs_runs.currentData(), str(old))
         new_base = self.base / "new-workspace"
         new_run = new_base / "runs" / "run-20261030-120000"
@@ -463,7 +463,7 @@ class LabsUiTests(unittest.TestCase):
 
         with patch.object(Path, "open", metadata_only):
             win = self.window()
-            win.labs_tools.setCurrentIndex(2)
+            win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
             self.assertTrue(win.btn_labs_resume.isEnabled())
             win.txt_question.setPlainText("Different question for a future run.")
             win.cbo_kind.setCurrentIndex(3)
@@ -502,7 +502,7 @@ class LabsUiTests(unittest.TestCase):
         report = "# A long report\n\n" + ("Readable evidence and limitations. " * 30 + "\n\n") * 60
         (run / "08_report.md").write_text(report, encoding="utf-8")
         win = self.window()
-        win.labs_tools.setCurrentIndex(2)
+        win.labs_tools.setCurrentIndex(next(i for i in range(win.labs_tools.count()) if win.labs_tools.tabText(i) == 'Runs'))
         win.btn_labs_open_run.click()
         self.assertEqual(win._crew_kind, "survey")
         self.assertEqual(win._crew_report, report)

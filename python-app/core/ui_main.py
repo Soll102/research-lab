@@ -865,7 +865,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         configure_typography(QApplication.instance())
-        self.setWindowTitle("AI Labs")
+        self.setWindowTitle("AI Labs — OpenRouter Free")
         # Default (restore-down) size is 1920x1080; app.py shows the window
         # maximized so it fills a 1080p screen edge to edge on launch.
         self.resize(1920, 1080)
@@ -2235,7 +2235,7 @@ class MainWindow(QMainWindow):
         runs_layout.addWidget(resume_note)
         self.labs_tools.addTab(runs, "Runs")
         self.labs_tools.currentChanged.connect(
-            lambda i: self._refresh_labs_runs() if i == 3 else None)
+            lambda i: self._refresh_labs_runs() if self.labs_tools.widget(i) is runs else None)
         from .pipeline_bench_ui import PipelineBenchmarkPanel
         self.pipeline_benchmark_panel = PipelineBenchmarkPanel(self)
         self.labs_tools.addTab(self.pipeline_benchmark_panel, "Pipeline test")
@@ -4796,7 +4796,7 @@ class MainWindow(QMainWindow):
             provider = self.cbo_provider.currentData()
             self.lbl_probe.setText("Custom provider test uses its configured base URL, key, and model."
                                    if provider == "custom" else "OpenRouter test uses the configured free-model catalog.")
-        if hasattr(self, "txt_probe"):
+        if hasattr(self, "txt_probe") and storage.get_api_provider() == "custom":
             self.txt_probe.setText(storage.get_model())
 
 

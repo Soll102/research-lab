@@ -1546,7 +1546,9 @@ class Crew:
         models = (self.role_models.get(role) or
                   (list(self.provider_config.models) if self.api_provider == "custom" else
                    B.ROLE_MODELS.get(role) or list(B.FREE_MODELS)))
-        model_info = {m: self.provider_config.require_model(m) for m in models}
+        model_info = (B.FREE_MODELS if self.api_provider == "openrouter" else
+                      {m: self.provider_config.require_model(m) for m in models})
+        models = [m for m in models if m in model_info]
         complete_context = self.long_run or (role == "writer" and getattr(self, "article_quality", False))
         effort = "high" if self.power else effort_override if effort_override is not None else B.ROLE_EFFORT.get(role, "none")
         # In maximum-effort mode, also return reasoning so we can MEASURE how much the model thinks
@@ -1657,7 +1659,7 @@ class Crew:
                         retry_on_empty=False,
                         before_retry=reserve_request if self.production_budget is None else None,
                         deadline=attempt_deadline,
-                        provider_config=self.provider_config,
+                        **({'provider_config': self.provider_config} if self.api_provider == 'custom' else {}),
                         **({'generation_options':generation_options} if generation_options else {}),
                         **({"production_budget": self.production_budget, "before_post": reserve_request,
                             "budget_changed": self._save_production_budget}
