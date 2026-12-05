@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt,Signal,Slot,QObject
 from PySide6.QtGui import QStandardItemModel,QStandardItem,QShortcut,QKeySequence
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,
-    QPlainTextEdit,QFileDialog,QInputDialog,QMessageBox,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter)
+    QPlainTextEdit,QFileDialog,QInputDialog,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter)
 
 class ResearchQualityPanel(QWidget):
     runSelected=Signal(str);findingSelected=Signal(object);compareRequested=Signal();reviewRequested=Signal();cancelRequested=Signal();exportRequested=Signal();shareRequested=Signal();packetRequested=Signal();noteRequested=Signal()
@@ -47,7 +47,7 @@ class ResearchQualityPanel(QWidget):
         self.record=record;quality=record.get('quality',{})
         self.states.setText(' · '.join(f'{label}: {quality.get(key,"unknown")}' for key,label in [('materials','Materials'),('measurements','Measurements'),('manuscript','Manuscript'),('venue','Venue'),('human','Human')]))
         coverage=record.get('coverage',{});judgment=coverage.get('independent_quality')
-        self.judge_label.setText('Not independently assessed' if judgment is None else 'Fallible independent assessment: '+str(judgment.get('total','unknown'))+' / 100')
+        self.judge_label.setText('Not independently assessed' if judgment is None else 'Model assessment (estimate): '+str(judgment.get('total','unknown'))+' / 100; blinded human review remains separate')
         def known(v):return 'unknown' if v is None else str(v)
         usage=record.get('usage',{})
         self.coverage.setText('Findings detected / checked / unresolved: '+' / '.join(known(coverage.get(k)) for k in ('findings_detected','findings_checked','findings_unresolved'))+

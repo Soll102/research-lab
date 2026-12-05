@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from core import crew_research as C,research_sharing as S,research_results as R
 from core.research_project import sha,validate_project

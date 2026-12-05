@@ -65,3 +65,17 @@ def test_manifest_only_attempt_is_not_erased(tmp_path):
     (folder/'manifest.json').write_text(json.dumps(manifest))
     rows=collect_rows(tmp_path);s=summarize(rows,[{'id':'c','family':'accuracy'}])
     assert len(rows)==1 and s['coverage']['interrupted_attempts']==1 and s['usage']['actual_tokens'] is None
+
+
+def test_report_does_not_average_different_judge_rubrics_protocols_or_models():
+    from benchmarks.research.report import summarize
+    from benchmarks.labs.benchmark import RUBRIC_VERSION
+    rows=[]
+    for repeat,rubric,protocol,model in [(1,3,'old','a'),(2,RUBRIC_VERSION,'new','a'),
+                                        (3,RUBRIC_VERSION,'changed','a'),(4,RUBRIC_VERSION,'new','b')]:
+        rows.append({'case_id':'c','family':'accuracy','attempt_id':str(repeat),'track':'writing',
+            'variant':'labs','repeat_id':repeat,'judge_model':model,'independent_quality':{
+                'rubric_version':rubric,'assessment_protocol':{'system_sha256':protocol},'total':60}})
+    quality=summarize(rows,[{'id':'c','family':'accuracy'}])['model_judgment']
+    assert quality['judged_slots']==4 and quality['mean_score'] is None
+    assert len(quality['score_groups'])==4

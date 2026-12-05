@@ -6,7 +6,10 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 from . import budget
 from .ui_design import SLATE
 
-CHANNELS = {"in": "#FAC775", "out": "#85B7EB", "calls": "#97C459", "model": "#C9A9EC"}
+def channel_pen(channel):
+    """Line pattern and labels distinguish series in both neutral themes."""
+    return QPen(QColor(SLATE[{"in": "chart_input", "out": "chart_output"}[channel]]), 1.8,
+                Qt.DashLine if channel == "in" else Qt.SolidLine)
 
 
 class UsageChart(QWidget):
@@ -61,17 +64,19 @@ class UsageChart(QWidget):
                 point = QPointF(plot.left() + (sample["time"] - t0) / span * plot.width(),
                                 plot.bottom() - sample[key] / peak * plot.height())
                 path.moveTo(point) if i == 0 else path.lineTo(point)
-            p.setPen(QPen(QColor(CHANNELS[key]), 1.8))
+            p.setPen(channel_pen(key))
             p.drawPath(path)
         p.setPen(QColor(SLATE["muted"]))
         p.drawText(QPointF(area.left(), plot.top() + 8), f"{peak:,}")
         p.drawText(QPointF(plot.left(), area.bottom() - 3), "0")
         p.drawText(QRectF(plot.left(), area.bottom() - 18, plot.width(), 18),
                    int(Qt.AlignRight), f"{span:.0f}s")
-        p.setPen(QColor(CHANNELS["out"]))
-        p.drawText(QPointF(area.left() + 118, area.top() + 12), "Output")
-        p.setPen(QColor(CHANNELS["in"]))
-        p.drawText(QPointF(area.left() + 170, area.top() + 12), "Input")
+        for key, label, offset in (("out", "Output", 116), ("in", "Input", 192)):
+            x = area.left() + offset
+            p.setPen(channel_pen(key))
+            p.drawLine(QPointF(x, area.top() + 8), QPointF(x + 16, area.top() + 8))
+            p.setPen(QColor(SLATE["muted"]))
+            p.drawText(QPointF(x + 22, area.top() + 12), label)
 
     def _model_plot(self, p, area):
         p.setPen(QColor(SLATE["muted"]))
@@ -87,7 +92,7 @@ class UsageChart(QWidget):
             p.setPen(QColor(SLATE["muted"]))
             p.drawText(QPointF(area.left(), y), label)
             p.drawText(QRectF(area.left(), y - 12, area.width(), 16), int(Qt.AlignRight), str(value))
-            p.fillRect(QRectF(area.left(), y + 5, area.width() * value / maximum, 4), QColor(CHANNELS["model"]))
+            p.fillRect(QRectF(area.left(), y + 5, area.width() * value / maximum, 4), QColor(SLATE["chart_input"]))
 
 
 class TokenHUD(QWidget):
@@ -103,26 +108,27 @@ class TokenHUD(QWidget):
         title.setObjectName("crewhead")
         header.addWidget(title, 1)
         self.lbl_summary = QLabel("—")
-        self.lbl_summary.setObjectName("meta")
+        self.lbl_summary.setObjectName("usageSummary")
         header.addWidget(self.lbl_summary)
         layout.addLayout(header)
         self.chart = UsageChart(self)
         layout.addWidget(self.chart, 1)
         row = QHBoxLayout()
-        self.lbl_tokens = self._stat(row, "Tokens", CHANNELS["out"])
-        self.lbl_cost = self._stat(row, "Cost", CHANNELS["in"])
-        self.lbl_left = self._stat(row, "Quota left", CHANNELS["calls"])
+        self.lbl_tokens = self._stat(row, "Tokens")
+        self.lbl_cost = self._stat(row, "Cost")
+        self.lbl_left = self._stat(row, "Quota left")
         layout.addLayout(row)
         self._timer = QTimer(self)
         self._timer.setInterval(1500)
         self._timer.timeout.connect(self.refresh)
 
-    def _stat(self, row, label, color):
+    def _stat(self, row, label):
         box = QVBoxLayout()
         caption = QLabel(label)
         caption.setObjectName("meta")
         value = QLabel("—")
-        value.setStyleSheet(f"color:{color};font-size:14px;font-weight:600;")
+        value.setObjectName("usageValue")
+        value.setAccessibleName(label)
         box.addWidget(caption)
         box.addWidget(value)
         row.addLayout(box)

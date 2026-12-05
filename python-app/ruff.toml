@@ -1,0 +1,13 @@
+target-version = "py311"
+force-exclude = true
+extend-exclude = [
+    "tools/orchestra_worker/upstream",
+    "experiments",
+    "storage",
+    "data",
+    "build",
+    "dist",
+]
+
+[lint]
+select = ["F", "E9"]

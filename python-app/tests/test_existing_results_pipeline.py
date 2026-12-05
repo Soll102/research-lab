@@ -11,7 +11,7 @@ from research_fixtures import project_fixture
 
 def approved_crew(base, *, continuation=True):
     from core.crew import Crew
-    from core import research_project as P, research_results as R, research_sharing as S, crew_research as CR
+    from core import research_results as R, research_sharing as S, crew_research as CR
     project=project_fixture(base)
     (base/'idea.md').write_text('PRIVATE_CANARY_WITH_UNSHARED_FILENAME',encoding='utf8')
     crew=Crew(project['question'],'offline',workspace_base=base,out_dir=base/'run',
@@ -36,8 +36,8 @@ def offline_transport(tmp_path,monkeypatch):
     from core import services,storage,budget as B
     monkeypatch.setattr(storage,'_db_path',lambda:tmp_path/'store.json')
     monkeypatch.setattr(B,'BUDGET',B.Budget())
-    monkeypatch.setattr(B,'ROLE_MODELS',{'reporter':['particle-ai/particle-1:free'],
-                                      'writer':['particle-ai/particle-1:free']})
+    monkeypatch.setattr(B,'ROLE_MODELS',{'reporter':['nvidia/nemotron-3.5-super-vl:free'],
+                                      'writer':['nvidia/nemotron-3.5-super-vl:free']})
     def response(*args,**kwargs):
         r=services.requests.Response(); r.status_code=200
         r._content=json.dumps({'choices':[{'message':{'content':'# Imported latency analysis\n\n## Abstract\nA bounded analysis of supplied observations.\n\n## 5. Results\nPLACEHOLDER\n\n## References\n'} ,'finish_reason':'stop'}],

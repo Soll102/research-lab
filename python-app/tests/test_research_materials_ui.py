@@ -59,3 +59,31 @@ def test_mapping_mode_edits_require_save_and_no_free_model_message(qapp,tmp_path
     with pytest.raises(ValueError,match='Save'):panel.validate_inputs()
     panel.save_project(); assert json.loads((tmp_path/'research_project.json').read_text())['mode']=='literature_synthesis'
     assert panel.project_state['sharing']['grants']==[]
+
+
+def test_materials_layout_uses_clear_steps_and_keeps_mapping_editable(qapp,tmp_path):
+    from PySide6.QtWidgets import QScrollArea
+    from core.research_materials_ui import ResearchMaterialsPanel
+
+    project=project_fixture(tmp_path)
+    (tmp_path/'data/trials.csv').write_text('Metric,Value\nlatency,0.125\n',encoding='utf8')
+    project['materials'][1]['path']='data/trials.csv'
+    project['materials'][1]['format']='csv'
+    project_path=tmp_path/'research_project.json'
+    project_path.write_text(json.dumps(project),encoding='utf8')
+
+    panel=ResearchMaterialsPanel(tmp_path)
+    panel.load_project('research_project.json')
+    assert [panel.steps.tabText(i) for i in range(panel.steps.count())] == [
+        'Project','Materials','Review','Sharing']
+    assert isinstance(panel.steps.widget(0),QScrollArea)
+    assert panel.materials.isColumnHidden(4)
+    assert panel.materials.horizontalScrollBarPolicy()==Qt.ScrollBarAlwaysOff
+    assert panel.materials.currentRow()==0
+
+    mapping='{"value":{"column":"Value"}}'
+    panel.materials.setCurrentCell(1,0)
+    panel.mapping_editor.setText(mapping)
+    panel._store_mapping_editor(mapping)
+    assert panel._editor_project()['materials'][1]['mapping']=={'value':{'column':'Value'}}
+    panel.deleteLater()

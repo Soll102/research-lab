@@ -392,8 +392,8 @@ def test_known_source_requirement_requests_correction_without_model_score_or_aud
     assert reviewed["verdict"]=="Revise" and reviewed["review"]["total"] is None
     assert reviewed["review"]["scored"] is False and crew.requests==0
     assert crew.article_audit["coverage_complete"] is False and crew.article_audit["assessed"]==0
-    archived=list(crew.dir.glob("context/review_prechecks/*/prior_*_peer_review.json"))
-    assert archived and archived[0].read_bytes()==prior
+    archived=list(crew.dir.glob("context/review_history/*.json"))
+    assert any(path.read_bytes()==prior for path in archived)
     crew.report="# Study\n\n## 8. Conclusion and Future Work\n\nTable 5 is the inspected target."
     model_calls=[]; audit_calls=[]
     def score(*a,**k):
@@ -409,7 +409,7 @@ def test_known_source_requirement_requests_correction_without_model_score_or_aud
     monkeypatch.setattr(crew,"ask",score)
     monkeypatch.setattr(G,"_article_claim_audit",audit)
     passed=G.node_reviewer(crew,{})
-    assert model_calls==[1] and audit_calls==[1] and passed["review"]["total"]==80
+    assert model_calls==[1] and audit_calls==[1] and "total" not in passed["review"]
 
 
 def test_graph_routes_unscored_source_precheck_to_scoped_writer_then_fresh_review(crew,monkeypatch):

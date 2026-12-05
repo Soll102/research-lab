@@ -7,7 +7,7 @@ import math
 import re
 from pathlib import Path
 
-from . import crew_metadata as META, workspace as WS
+from . import workspace as WS
 
 MAX_PACKET_CHARS = 262144
 _META_PATHS = {"comparisons", "targets", "expected", "diagnostics", "uncertainty", "input_sha256", "checks"}
@@ -131,9 +131,25 @@ def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def execution_status(results) -> str:
+    """Do not turn an unexecuted experiment into a failed experiment."""
+    if not isinstance(results, dict):
+        return 'unknown'
+    if results.get('execution_errors') or results.get('timeout') or results.get('process_succeeded') is False:
+        return 'failed'
+    if results.get('ran') is True:
+        return 'succeeded'
+    if results.get('ran') is False:
+        if (results.get('attempts', 0) or results.get('process_succeeded') is True
+                or results.get('exit') is not None):
+            return 'failed'
+        return 'not_executed'
+    return 'unknown'
+
+
 def verification(crew) -> dict:
     results = getattr(crew, "results", {}) or {}
-    status = {"execution": "succeeded" if results.get("ran") and not results.get("execution_errors") else "not_succeeded",
+    status = {"execution": execution_status(results),
               "frozen_input_integrity": "not_checked", "independent_recalculation": "not_provided",
               "original_collection_conditions": "not_independently_established"}
     base = getattr(crew, "dir", None)
@@ -207,12 +223,14 @@ def packet(crew) -> dict:
     protocol = getattr(crew, "research_protocol", None) or {}
     contract = CONTRACT.load(crew)
     papers = CONTRACT.registry(crew)
+    from . import crew_manuscript as MANUSCRIPT
     data = {"schema": 1, "verification": verification(crew), "backend": results.get("backend"),
             "measurements": metrics, "approved_controls": (protocol.get("protocol") or {}).get("controls", {}),
             "frozen_inputs": getattr(crew, "local_inputs", []) or [],
             "reviewed_source_facts": [{"id": f["id"], "statement": f["statement"], "anchors": f["anchors"]}
                                       for f in contract["facts"]],
-            "source_review_status": contract["status"],
+             "source_review_status": contract["status"],
+             "source_snapshot_scopes": MANUSCRIPT.source_scopes(papers),
             "references": [{"citation": i, **{k: p.get(k) for k in ("id", "title", "authors", "published", "url", "kind")}}
                            for i, p in enumerate(papers, 1)],
             "rules": ["Published findings require the matching numbered reference.",

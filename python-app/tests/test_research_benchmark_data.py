@@ -1,6 +1,5 @@
 import json,sys
 from pathlib import Path
-import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 def test_twelve_cases_six_families_and_separated_licensed_sources():

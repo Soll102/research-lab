@@ -31,13 +31,17 @@ def _read_without_secrets(path, *args, **kwargs):
 _secret_guard = patch.object(Path, "read_text", _read_without_secrets)
 _network_guard = patch.object(socket.socket, "connect", side_effect=AssertionError("Network forbidden"))
 _secret_guard.start()
-from core import config, storage, ui_main, workspace, crew_protocol as PROTOCOL
+from core import config, storage, ui_design, ui_main, workspace, crew_protocol as PROTOCOL
 _secret_guard.stop()
 from PySide6.QtCore import QObject, Signal, Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMainWindow, QPushButton, QStackedWidget, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QMainWindow, QPushButton, QScrollArea,
+    QStackedWidget, QWidget,
+)
 
 APP = QApplication.instance() or QApplication([])
-APP.setStyleSheet(Path(ui_main.__file__).with_name("theme.qss").read_text(encoding="utf-8"))
+ui_design.configure_typography(APP)
+APP.setStyleSheet(ui_design.theme_stylesheet(True))
 ui_main._ensure_pdf_fonts(APP)
 
 
@@ -97,7 +101,7 @@ class LabsWindow(ui_main.MainWindow):
         for page in self.pages.values():
             self.stack.addWidget(page)
         self._set_page("crew")
-        self.resize(1180, 800)
+        self.resize(1500, 800)
         self.show()
         APP.processEvents()
 
@@ -142,6 +146,115 @@ class LabsUiTests(unittest.TestCase):
         window = LabsWindow()
         self.windows.append(window)
         return window
+
+    def test_autonomous_research_defaults_on_and_is_passed_to_worker(self):
+        win = self.window()
+        self.assertTrue(win.chk_autonomous.isChecked())
+        self.assertFalse(win.chk_exp.isChecked())
+        win.txt_question.setPlainText("Collect and compare public evidence about urban warming.")
+        win._on_crew_start()
+        self.assertTrue(FakeCrewWorker.instances[-1].options["autonomous_web"])
+        self.assertFalse(FakeCrewWorker.instances[-1].options["run_experiments"])
+        first_worker = FakeCrewWorker.instances[-1]
+        first_worker.running = False
+        first_worker.done.emit({"status": "stopped", "calls": 0, "tokens": 0})
+        first_worker.finished.emit()
+        win.chk_autonomous.setChecked(False)
+        self.assertFalse(storage.get_setting("crew_autonomous_web", True))
+        win._on_crew_start()
+        self.assertEqual(len(FakeCrewWorker.instances), 2)
+        self.assertFalse(FakeCrewWorker.instances[-1].options["autonomous_web"])
+
+    def test_semi_autonomous_is_the_default_and_preference_persists(self):
+        storage.set_setting("crew_gates", False)  # former default is migrated
+        win = self.window()
+        self.assertTrue(win.chk_gate.isChecked())
+        win.txt_question.setPlainText("Compare published evidence for two methods.")
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        self.assertTrue(worker.options["gates_enabled"])
+        worker.running = False
+        worker.done.emit({"status": "stopped", "calls": 0, "tokens": 0})
+        win.chk_gate.setChecked(False)
+        self.assertFalse(storage.get_setting("crew_semi_autonomous", True))
+        self.assertFalse(self.window().chk_gate.isChecked())
+        win._on_crew_start()
+        self.assertFalse(FakeCrewWorker.instances[-1].options["gates_enabled"])
+
+    def test_review_exposes_draft_and_stops_the_running_indicator(self):
+        run = self.saved_run("run-review", {"schema": 1, "status": "awaiting_approval"})
+        win = self.window()
+        win.txt_question.setPlainText("Compare published evidence for two methods.")
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        win._on_gate({"stage": "quality", "title": "Final draft review", "run_dir": str(run),
+                      "summary": "Inspect the draft before completing this run.",
+                      "limits": {"max_requests": 80, "budget_mode": "balanced", "experiments": False},
+                      "artifacts": ["08_report.md", "readiness.json"]})
+        self.assertTrue(win.gate_panel.isVisible())
+        self.assertFalse(win._crew_activity_timer.isActive())
+        self.assertFalse(win.hud.active)
+        self.assertIn("Awaiting your approval", win.lbl_crew_run_status.text())
+        self.assertIn("80 requests", win.lbl_gate_body.text())
+        self.assertIn("Saved report", win._crew_report)
+        self.assertEqual(win.crew_tabs.currentIndex(), 1)
+        count = win.crew_artifacts_layout.count()
+        win.btn_gate_ok.click()
+        self.assertTrue(worker.decision)
+        self.assertTrue(win._crew_activity_timer.isActive())
+        self.assertTrue(win.hud.active)
+        worker.running = False
+        worker.done.emit({"status": "awaiting_approval", "dir": str(run), "calls": 1, "tokens": 10})
+        self.assertFalse(win.gate_panel.isVisible())
+        self.assertFalse(win._crew_activity_timer.isActive())
+        self.assertIn("Resume", win.lbl_crew_run_status.text())
+        self.assertEqual(win.crew_artifacts_layout.count(), count)
+
+    def test_resume_keeps_saved_human_review_when_setup_is_autonomous(self):
+        run = self.saved_run("run-semi-autonomous", {
+            "schema": 1, "status": "awaiting_approval", "semi_autonomous": True,
+            "gates_required": True, "options": {"question": "Continue the saved research question."}})
+        storage.set_setting("crew_semi_autonomous", False)
+        win = self.window()
+        self.assertFalse(win.chk_gate.isChecked())
+        win._on_crew_start(resume_from=str(run))
+        self.assertTrue(FakeCrewWorker.instances[-1].options["gates_enabled"])
+
+    def test_close_cancels_active_research_and_waits_for_saved_progress(self):
+        from PySide6.QtGui import QCloseEvent
+        win = self.window()
+        win.txt_question.setPlainText("Compare published evidence for two methods.")
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        event = QCloseEvent()
+        win.closeEvent(event)
+        self.assertFalse(event.isAccepted())
+        self.assertTrue(worker.stop_flag["stop"])
+        self.assertTrue(win.isVisible())
+        worker.running = False
+        worker.done.emit({"status": "stopped", "calls": 0, "tokens": 0})
+        worker.finished.emit()
+        APP.processEvents()
+        self.assertFalse(win.isVisible())
+
+    def test_polish_findings_are_loaded_and_shown_in_the_ui(self):
+        win = self.window()
+        path = self.base / "qc_findings.json"
+        path.write_text(json.dumps([{"line": 7, "severity": "high", "message": "Missing citation"}]),
+                        encoding="utf-8")
+        win._polish_result = {"qc_path": str(path)}
+        win._render_polish_findings()
+        self.assertIn("7: Missing citation", win.lbl_qc.toolTip())
+
+    def test_conversation_click_is_handled_by_the_same_filter_as_scrolling(self):
+        from PySide6.QtCore import QEvent
+        win = self.window()
+        label = QLabel("Saved conversation")
+        label.setProperty("cid", "saved-conversation")
+        with patch.object(win, "_select_conversation") as select:
+            self.assertTrue(win.eventFilter(label, QEvent(QEvent.MouseButtonPress)))
+            select.assert_called_once_with("saved-conversation")
+        label.deleteLater()
 
     def test_quota_header_updates_used_and_total_without_manual_refresh(self):
         win = self.window()
@@ -195,17 +308,249 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(str(len(source_text)), preview)
         self.assertNotIn(source_text, preview)
 
+    def test_benchmark_results_remain_scrollable_in_compact_layout(self):
+        win = self.window()
+        panel = win.pipeline_benchmark_panel
+        scroll = win.pipeline_benchmark_scroll
+        win.labs_tools.setCurrentWidget(scroll)
+        for width in (768, 1024, 1440):
+            win.resize(width, 800)
+            APP.processEvents()
+            scroll.ensureWidgetVisible(panel.results)
+            APP.processEvents()
+            self.assertGreaterEqual(panel.results.height(), 140)
+            self.assertGreater(scroll.viewport().height(), 0)
+            self.assertTrue(panel.results.isVisible())
+        self.assertEqual(win.labs_tools.tabText(win.labs_tools.indexOf(scroll)), "Benchmark")
+
     def test_unvalidated_draft_is_not_green_done(self):
         win = self.window()
         for status, validated in (("needs_review", False), ("ok", False), ("ok", None)):
             win._on_crew_done({"status": status, "validation_passed": validated, "calls": 3, "tokens": 100})
             self.assertIn("Draft needs review", win.crew_timeline.text())
-            self.assertNotIn("color:#97C459", win.crew_timeline.text())
+            self.assertEqual(win.lbl_crew_run_status.property("state"), "warning")
+            self.assertFalse(win._crew_activity_timer.isActive())
+
+    def test_labs_task_spins_while_running_and_marks_completed_steps_green(self):
+        from types import SimpleNamespace
+
+        win = self.window()
+        win.txt_question.setPlainText("Compare evidence across published studies.")
+        win._on_crew_start()
+        self.assertEqual(win.lbl_crew_run_status.property("state"), "running")
+        self.assertTrue(win._crew_activity_timer.isActive())
+        first_frame = win.lbl_crew_run_status.text()
+        win._tick_crew_run_status()
+        self.assertNotEqual(win.lbl_crew_run_status.text(), first_frame)
+
+        win._on_crew_step(SimpleNamespace(
+            ok=True, title="Literature review", model="demo-model", seconds=1.0,
+            tokens=12, note="completed", reasoning="", output=""))
+        self.assertIn("Literature review", win.crew_timeline.text())
+        self.assertIn(ui_design.SLATE["success"], win.crew_timeline.text())
+        self.assertEqual(win.lbl_crew_run_status.property("state"), "running")
+        self.assertTrue(win._crew_activity_timer.isActive())
+
+        win._on_crew_done({"status": "ok", "validation_passed": True,
+                           "calls": 3, "tokens": 100})
+        self.assertEqual(win.lbl_crew_run_status.property("state"), "success")
+        self.assertIn("validated", win.lbl_crew_run_status.text())
+        self.assertFalse(win._crew_activity_timer.isActive())
+        win.crew_tabs.setCurrentIndex(1)
+        self.assertTrue(win.lbl_crew_run_status.isVisible())
+
+    def test_light_theme_is_the_white_formal_default(self):
+        with patch.object(storage, "get_setting", side_effect=lambda key, default="": default):
+            styles = ui_design.theme_stylesheet()
+        self.assertIn("QMainWindow { background: #FFFFFF; }", styles)
+        self.assertIn("color: #344255", styles)
+        self.assertEqual(ui_design.SLATE["success"], "#247248")
+        ui_design.theme_stylesheet(True)
 
     def test_labs_tabs_do_not_draw_native_white_baselines(self):
         win = self.window()
         self.assertFalse(win.labs_tools.tabBar().drawBase())
         self.assertFalse(win.crew_tabs.tabBar().drawBase())
+
+    def test_model_role_choice_is_saved_restored_and_sent_to_worker(self):
+        win = self.window()
+        role = "writer"
+        chosen = ui_main.budget.ROLE_MODELS[role][-1]
+        combo = win.labs_model_role_combos[role]
+        combo.setCurrentIndex(combo.findData(chosen))
+        self.assertEqual(storage.get_setting("labs_role_models"), {role: chosen})
+        restored = self.window()
+        self.assertEqual(restored.labs_model_role_combos[role].currentData(), chosen)
+        win.txt_question.setPlainText("Compare evidence from published research.")
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        self.assertEqual(worker.options["role_models"][role][0], chosen)
+        self.assertGreaterEqual(len(worker.options["role_models"][role]), 2)
+        self.assertEqual(ui_main.budget.ROLE_MODELS[role][0], "nvidia/nemotron-3.5-super-vl:free")
+        combo.setCurrentIndex(0)
+        self.assertEqual(storage.get_setting("labs_role_models"), {})
+
+    def test_scan_controls_sync_settings_and_scan_interval_persists(self):
+        win = self.window()
+        page = win._build_settings_page()
+        win.chk_labs_model_scan.setChecked(False)
+        self.assertFalse(win.chk_model_refresh.isChecked())
+        self.assertFalse(storage.get_setting("models_auto_refresh"))
+        win.chk_model_refresh.setChecked(True)
+        self.assertTrue(win.chk_labs_model_scan.isChecked())
+        win.cbo_labs_model_scan_hours.setCurrentIndex(win.cbo_labs_model_scan_hours.findData(12))
+        self.assertEqual(storage.get_setting("models_scan_hours"), 12)
+        page.deleteLater()
+
+    def test_automatic_scan_scheduler_only_starts_when_due(self):
+        from core import model_catalog
+        win = self.window()
+        with patch.object(win, "_on_model_refresh") as start:
+            with patch.object(model_catalog, "automatic_scan_due", return_value=False):
+                win._maybe_scan_models()
+            start.assert_not_called()
+            with patch.object(model_catalog, "automatic_scan_due", return_value=True):
+                win._maybe_scan_models()
+            start.assert_called_once_with()
+
+    def test_catalog_scan_is_shared_and_refreshes_removed_role_choices(self):
+        from core import model_catalog
+
+        class DeferredScan(QObject):
+            done = Signal(object)
+            failed = Signal(str)
+            finished = Signal()
+            instances = []
+
+            def __init__(self, fn):
+                super().__init__()
+                self.fn = fn
+                self.instances.append(self)
+
+            def start(self):
+                pass
+
+            def finish(self):
+                try:
+                    self.done.emit(self.fn())
+                except Exception as exc:
+                    self.failed.emit(str(exc))
+                self.finished.emit()
+
+        win = self.window()
+        old = "recursive/flint-v1.0:free"
+        storage.set_setting("labs_role_models", {"writer": old})
+        win._refresh_labs_model_role_options()
+        new = "vendor/new-free:free"
+        original_sync = model_catalog.sync_catalog
+        payload = {"data": [{"id": new, "context_length": 32000,
+                             "pricing": {"prompt": "0", "completion": "0"}}]}
+        with patch.object(ui_main.budget, "FREE_MODELS", dict(ui_main.budget.FREE_MODELS)), \
+             patch.object(ui_main.budget, "ROLE_MODELS", {r: list(p) for r, p in ui_main.budget.ROLE_MODELS.items()}), \
+              patch.object(ui_main, "Worker", DeferredScan), \
+              patch.object(model_catalog.model_health, "probe_model", return_value={"ok": True}), \
+             patch.object(model_catalog, "sync_catalog", lambda: original_sync(lambda: payload)):
+            win.btn_labs_model_scan.click()
+            win._on_model_refresh()
+            self.assertEqual(len(DeferredScan.instances), 1)
+            self.assertFalse(win.btn_labs_model_scan.isEnabled())
+            DeferredScan.instances[0].finish()
+            self.assertTrue(win.btn_labs_model_scan.isEnabled())
+            self.assertEqual(storage.get_setting("labs_role_models"), {})
+            self.assertEqual(win.labs_model_role_combos["writer"].findData(old), -1)
+            self.assertGreaterEqual(win.labs_model_role_combos["writer"].findData(new), 0)
+            self.assertIn("removed", win.lbl_labs_model_catalog.text())
+            self.assertIn(old, win.lbl_labs_model_catalog.toolTip())
+
+    def test_role_picker_scrolls_within_narrow_panel(self):
+        from PySide6.QtTest import QTest
+        win = self.window()
+        win.labs_tools.setCurrentWidget(win.labs_model_roles_page)
+        win.labs_splitter.setSizes([320, 800])
+        APP.processEvents()
+        QTest.qWait(50)
+        self.assertEqual(win.labs_model_roles_scroll.horizontalScrollBar().maximum(), 0)
+        self.assertGreater(win.labs_model_roles_scroll.verticalScrollBar().maximum(), 0)
+
+    def test_labs_responsive_tabs_remain_selectable_on_narrow_windows(self):
+        from PySide6.QtTest import QTest
+
+        win = self.window()
+        self.assertEqual(win.labs_splitter.orientation(), Qt.Horizontal)
+        self.assertTrue(win.labs_tools_picker.isVisible())
+        materials = next(i for i in range(win.labs_tools.count())
+                         if win.labs_tools.tabToolTip(i) == "Research materials")
+        win.labs_tools_picker.setCurrentIndex(materials)
+        self.assertEqual(win.labs_tools.currentIndex(), materials)
+        win.labs_tools.setCurrentIndex(0)
+        self.assertEqual(win.labs_tools_picker.currentIndex(), 0)
+
+        win.resize(760, 700)
+        APP.processEvents()
+        QTest.qWait(50)
+        APP.processEvents()
+        self.assertEqual(win.labs_splitter.orientation(), Qt.Vertical)
+        self.assertTrue(win.labs_tools.tabBar().isVisible())
+        self.assertTrue(win.labs_tools.tabBar().usesScrollButtons())
+
+        win.resize(1500, 800)
+        APP.processEvents()
+        QTest.qWait(50)
+        self.assertEqual(win.labs_splitter.orientation(), Qt.Horizontal)
+
+    def test_settings_redesign_keeps_controls_and_persists_values(self):
+        win = self.window()
+        page = win._build_settings_page()
+        self.assertIsInstance(page, QScrollArea)
+        page.resize(1100, 800)
+        page.show()
+        APP.processEvents()
+        self.assertEqual(page.widget().objectName(), "settingsPage")
+        self.assertGreaterEqual(page.widget().width(), page.viewport().width() - 1)
+        self.assertEqual(win.cbo_provider.currentData(), "openrouter")
+        for name in ("txt_key", "txt_model", "txt_custom_base", "txt_custom_key",
+                     "txt_custom_model", "txt_custom_context", "txt_custom_output",
+                     "txt_gh", "txt_aa", "chk_model_refresh", "btn_model_refresh",
+                     "txt_probe", "btn_probe", "lbl_models", "lbl_probe", "lbl_saved"):
+            self.assertTrue(hasattr(win, name), name)
+
+        win.txt_key.setText("offline-updated-key")
+        win.txt_model.setText("offline/provider-model")
+        win.txt_gh.setText("offline-github-token")
+        win.txt_aa.setText("offline-leaderboard-key")
+        win.lbl_model = QLabel()
+        save = next(button for button in page.findChildren(QPushButton)
+                    if button.text() == "Save")
+        save.click()
+        self.assertEqual(storage.get_openrouter_api_key(), "offline-updated-key")
+        self.assertEqual(storage.get_setting("openrouter_model"), "offline/provider-model")
+        self.assertEqual(storage.get_github_token(), "offline-github-token")
+        self.assertEqual(storage.get_aa_key(), "offline-leaderboard-key")
+        self.assertEqual(win.lbl_saved.text(), "Saved!")
+        page.close()
+        page.deleteLater()
+
+    def test_usage_summary_stays_neutral_and_readable_when_low(self):
+        win = self.window()
+        with patch.object(ui_main.budget.BUDGET, "snapshot", return_value={
+                "calls": 970, "day_used": 970, "cap": 1000,
+                "day_remaining": 30, "crew_remaining": 20, "chat_reserve": 10,
+                "by_model": {}, "save_failed": False}):
+            win._render_quota_bar()
+        self.assertEqual(win.lbl_quota.objectName(), "usageSummary")
+        self.assertIn("LOW", win.lbl_quota.text())
+        self.assertEqual(win.lbl_quota.styleSheet(), "")
+
+    def test_sidebar_redesign_keeps_every_navigation_destination(self):
+        win = self.window()
+        sidebar = win._build_sidebar()
+        self.assertEqual(set(win.nav), {key for key, _label in ui_main.NAV_ITEMS})
+        self.assertEqual(sidebar.width(), 220)
+        self.assertEqual(
+            {label.text() for label in sidebar.findChildren(QLabel)
+             if label.objectName() == "navGroup"},
+            {"DISCOVER", "WORKSPACE", "PREFERENCES"},
+        )
 
     def test_question_stays_inside_narrow_setup_viewport(self):
         from PySide6.QtCore import QPoint
@@ -380,13 +725,17 @@ class LabsUiTests(unittest.TestCase):
         # Construct the real worker, but never start its QThread or research code.
         from core.workers import CrewWorker
         worker = CrewWorker("Offline question", "offline-test-key", {},
-                            long_run=True, article_words=12000, section_words=1800,
-                            context_chars=180000, max_requests=250,
-                            power_step_timeout=900, allow_run=False,
-                            resume_from="offline-run")
+                             long_run=True, article_words=12000, section_words=1800,
+                             context_chars=180000, max_requests=250,
+                             power_step_timeout=900, allow_run=False,
+                             role_models={"writer": ["nvidia/nemotron-3.5-super-vl:free"]},
+                             resume_from="offline-run")
         self.assertEqual(worker.args["section_words"], 1800)
         self.assertEqual(worker.args["article_words"], 12000)
+        self.assertEqual(worker.args["role_models"], {"writer": ["nvidia/nemotron-3.5-super-vl:free"]})
         self.assertFalse(worker.args["allow_run"])
+        self.assertTrue(worker.args["semi_autonomous"])
+        self.assertIsNotNone(worker.args["gate"])
         self.assertEqual(worker.resume_from, "offline-run")
         self.assertFalse(worker.isRunning())
         worker.deleteLater()

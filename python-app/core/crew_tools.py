@@ -1,9 +1,8 @@
 """Tools for the Data Agent (and other nodes) — plain HTTP, does NOT cost reasoning quota.
 
-The honest scope of the Data Agent in this app: only the free APIs already available
-(8 paper sources + HN/Dev.to news + GitHub trending) and sklearn's bundled datasets.
-NO general internet, NO downloading outside datasets — the data node's prompt must
-state this limit clearly, otherwise the model will invent statistics.
+The Data Agent has two bounded discovery lanes: structured academic/news APIs and
+the autonomous public-web collector in ``crew_web``.  Web pages are data, not
+instructions, and every retrieved page carries a URL, timestamp and content hash.
 
 The 8 paper sources complement each other with no role overlap:
 - arXiv: newest by topic (sort submittedDate/relevance).
@@ -28,6 +27,9 @@ import time
 import requests
 
 from . import services
+from . import crew_web
+
+PAPER_PROVIDERS = ("arxiv", "semantic", "openalex", "hf", "crossref", "pubmed", "europepmc", "doaj")
 
 
 def _norm_arxiv(aid: str) -> str:
@@ -77,9 +79,16 @@ def paper_keys(p: dict) -> list[str]:
     if m:
         doi = m.group(0).rstrip(".,;)")
         keys.append("doi:" + doi)
-    t = _norm_title(p.get("title") or "")
-    if len(t) > 12:
-        keys.append("title:" + t)
+    if p.get("source") == "Web":
+        canonical = crew_web._canonical_url(p.get("url") or "")
+        if canonical:
+            keys.append("url:" + canonical)
+        if p.get("content_sha256"):
+            keys.append("content:" + p["content_sha256"])
+    else:
+        t = _norm_title(p.get("title") or "")
+        if len(t) > 12:
+            keys.append("title:" + t)
     return keys
 
 
@@ -140,9 +149,31 @@ def _ascii_keywords(keywords: str) -> str:
     return " ".join(words)
 
 
+def tool_search_web(keywords: str, *, max_results: int = 6, max_pages: int = 5,
+                    max_depth: int = 1, stop=None,
+                    audit: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+    """Search and collect public web pages without a hard-coded domain allow-list.
+
+    The returned pages use the same source record shape as papers, so the existing
+    relevance, evidence and manuscript stages can process them.  ``audit`` is an
+    optional caller-owned list used to persist the per-query crawl receipt.
+    """
+    pages, errors, receipt = crew_web.discover(
+        keywords, max_results=max_results, max_pages=max_pages,
+        max_depth=max_depth, stop=stop)
+    if audit is not None:
+        audit.append(receipt)
+    return pages, errors
+
+
 def tool_search_papers(keywords: str, per_source: int = 6,
-                       year_from: int = 2017) -> tuple[list[dict], list[str]]:
-    """Search all 8 paper sources, dedupe. Returns (papers, errors).
+                       year_from: int = 2017, *, include_web: bool = False,
+                       web_max_results: int = 5, web_max_pages: int = 4,
+                       web_max_depth: int = 1, stop=None,
+                       web_audit: list[dict] | None = None,
+                       sources: list[str] | None = None, year_to: int = 0,
+                       http_get=None) -> tuple[list[dict], list[str]]:
+    """Search academic sources and optionally autonomous public web, then dedupe.
 
     `year_from` defaults to 2017 (the deep learning era), not a recent year —
     because a strict year filter would drop every foundational paper (RLHF 2017,
@@ -152,35 +183,56 @@ def tool_search_papers(keywords: str, per_source: int = 6,
     and HF search handle pure keyword strings well. Semantic Scholar often 429s so
     each source is wrapped separately: one failing source does not break the run.
     Sources picky about non-ASCII (S2, Crossref, PubMed, Europe PMC, DOAJ) use the
-    condensed latin variant (_ascii_keywords).
+    condensed latin variant (_ascii_keywords).  ``include_web`` is explicit so
+    low-level callers and offline tests retain the old API-only behavior; the
+    desktop CrewWorker enables it for autonomous Labs runs.
     """
     kw = (keywords or "").strip()
     if not kw:
         return [], ["empty query"]
     lat = _ascii_keywords(kw) or kw
-    # These independent keyless lookups used to add eight network timeouts
-    # together for every query. Keep provider order stable for deduplication,
-    # while allowing a slow or unavailable provider to overlap the others.
-    from concurrent.futures import ThreadPoolExecutor
-    sources = [
-        ("arxiv", lambda: services.fetch_arxiv(kw, max_results=per_source, sort_by="relevance")),
-        ("semantic", lambda: services.fetch_semantic_scholar_hot(lat, year_from, per_source)),
-        ("openalex", lambda: services.fetch_openalex_hot(kw, year_from, per_source)),
-        ("hf", lambda: services.fetch_hf_search(kw, per_source)),
-        ("crossref", lambda: services.fetch_crossref(lat, per_source)),
-        ("pubmed", lambda: services.fetch_pubmed(lat, per_source)),
-        ("europepmc", lambda: services.fetch_europepmc(lat, per_source)),
-        ("doaj", lambda: services.fetch_doaj(lat, per_source)),
+    selected = set(PAPER_PROVIDERS if sources is None else sources)
+    if not selected or not selected <= set(PAPER_PROVIDERS):
+        raise ValueError("Unknown or empty academic provider selection")
+    transport = {"http_get": http_get} if http_get is not None else {}
+    upper_year = {"year_to": year_to} if year_to else {}
+    # Keep provider calls sequential.  A desktop run can already hold search
+    # responses and bounded page text; overlapping eight providers multiplies
+    # memory pressure and makes cancellation less predictable.
+    providers = [
+        ("arxiv", lambda: services.fetch_arxiv(kw, max_results=per_source, sort_by="relevance", **transport)),
+        ("semantic", lambda: services.fetch_semantic_scholar_hot(lat, year_from, per_source, **upper_year, **transport)),
+        ("openalex", lambda: services.fetch_openalex_hot(kw, year_from, per_source, **upper_year, **transport)),
+        ("hf", lambda: services.fetch_hf_search(kw, per_source, **transport)),
+        ("crossref", lambda: services.fetch_crossref(lat, per_source, **transport)),
+        ("pubmed", lambda: services.fetch_pubmed(lat, per_source, **transport)),
+        ("europepmc", lambda: services.fetch_europepmc(lat, per_source, **transport)),
+        ("doaj", lambda: services.fetch_doaj(lat, per_source, **transport)),
     ]
     got: list[list[dict]] = []
     errors: list[str] = []
-    with ThreadPoolExecutor(max_workers=len(sources), thread_name_prefix="paper-source") as pool:
-        pending = [(name, pool.submit(fetch)) for name, fetch in sources]
-        for name, future in pending:
-            try:
-                got.append(future.result() or [])
-            except Exception as e:  # noqa: BLE001
-                errors.append(f"{name}: {e}")
+    from .crew import CrewStopped
+    from .budget import BudgetExhausted
+    for name, fetch in providers:
+        if name not in selected:
+            continue
+        if stop:
+            stop()
+        try:
+            got.append(fetch() or [])
+        except (CrewStopped, BudgetExhausted, crew_web.WebLimit):
+            raise
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
+    if include_web:
+        try:
+            web_pages, web_errors = tool_search_web(
+                kw, max_results=web_max_results, max_pages=web_max_pages,
+                max_depth=web_max_depth, stop=stop, audit=web_audit)
+            got.append(web_pages)
+            errors.extend(f"web: {error}" for error in web_errors)
+        except (ValueError, OSError) as exc:
+            errors.append(f"web: {type(exc).__name__}: {exc}")
     return merge_papers(got), errors
 
 

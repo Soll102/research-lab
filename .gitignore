@@ -43,6 +43,7 @@ python-app/experiments/bench/results/
 
 # Generated LabsPaperBench runs include prompts and attached input snapshots.
 python-app/benchmarks/labs/results/
+python-app/benchmarks/research/results/
 python-app/benchmarks/paper_writing/cache/
 python-app/benchmarks/paper_writing/results/
 .venv/
@@ -56,3 +57,10 @@ python-app/experiments/
 .hallmark/
 ui-concepts/
 tmp/
+
+# Per-machine agent configuration and temporary overnight session notes.
+/opencode.json
+/docs/overnight-paper/
+
+# Local review tools and Python tool caches.
+.ruff_cache/

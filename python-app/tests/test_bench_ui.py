@@ -15,9 +15,11 @@ from PySide6.QtWidgets import QApplication, QPushButton, QTabWidget
 from core import bench_data as BD
 from core.bench_ui import BenchmarksPage, ModelNameDelegate, SORT_ROLE, build_benchmarks_page
 from core.ui_main import ResearchQuestionInput
+from core.ui_design import configure_typography, theme_stylesheet
 
 APP = QApplication.instance() or QApplication([])
-APP.setStyleSheet((Path(__file__).resolve().parents[1] / "core/theme.qss").read_text(encoding="utf-8"))
+configure_typography(APP)
+APP.setStyleSheet(theme_stylesheet(True))
 
 
 class Window:

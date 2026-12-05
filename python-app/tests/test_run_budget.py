@@ -119,7 +119,7 @@ def test_production_crew_charges_mandatory_retry_and_restores(tmp_path, monkeypa
     monkeypatch.setattr(storage, '_db_path', lambda: tmp_path / 'store.json')
     quota = B.Budget()
     monkeypatch.setattr(B, 'BUDGET', quota)
-    monkeypatch.setattr(B, 'ROLE_MODELS', {'analyst': ['particle-ai/particle-1:free']})
+    monkeypatch.setattr(B, 'ROLE_MODELS', {'analyst': ['nvidia/nemotron-3.5-super-vl:free']})
     monkeypatch.setattr(services, '_NO_DISABLE_REASONING', set())
     post = Mock(side_effect=[fake_response(400), fake_response()])
     monkeypatch.setattr(services.requests, 'post', post)
@@ -148,7 +148,7 @@ def test_cancel_after_dispatch_keeps_allowance(monkeypatch):
     ledger = RunBudget(10000, 2)
     with pytest.raises(services.RequestCancelled):
         services.chat_complete([{'role': 'user', 'content': 'x'}], 'offline',
-                               'particle-ai/particle-1:free', max_tokens=100,
+                               'nvidia/nemotron-3.5-super-vl:free', max_tokens=100,
                                should_stop=lambda: stop['value'], production_budget=ledger)
     assert ledger.snapshot()['requests'] == 1
     assert ledger.snapshot()['remaining_tokens'] < 10000
@@ -175,7 +175,7 @@ def test_quota_refusal_releases_only_unsent_reservation(monkeypatch):
         raise B.BudgetExhausted('Daily quota exhausted')
     with pytest.raises(B.BudgetExhausted):
         services.chat_complete([{'role': 'user', 'content': 'x'}], 'offline',
-                               'particle-ai/particle-1:free', max_tokens=100,
+                               'nvidia/nemotron-3.5-super-vl:free', max_tokens=100,
                                production_budget=ledger, before_post=refuse)
     assert post.call_count == 0
     assert ledger.snapshot()['requests'] == 0
@@ -189,7 +189,7 @@ def test_budget_refusal_precedes_quota_and_http(monkeypatch):
     monkeypatch.setattr(services.requests, 'post', post)
     with pytest.raises(B.BudgetExhausted):
         services.chat_complete([{'role': 'user', 'content': 'x'}], 'offline',
-                               'particle-ai/particle-1:free', max_tokens=100,
+                               'nvidia/nemotron-3.5-super-vl:free', max_tokens=100,
                                production_budget=ledger, before_post=before)
     before.assert_not_called()
     post.assert_not_called()

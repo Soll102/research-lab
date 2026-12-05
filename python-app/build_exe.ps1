@@ -24,6 +24,7 @@ $ErrorActionPreference = "Stop"
 
 Set-Location -LiteralPath $PSScriptRoot
 python -m pip install --upgrade pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller installation failed ($LASTEXITCODE)." }
 if (Test-Path "dist") { Remove-Item -Recurse -Force "dist" }
 if (Test-Path "build") { Remove-Item -Recurse -Force "build" }
 
@@ -61,9 +62,12 @@ python -m PyInstaller --noconfirm $taskBundleMode --windowed `
     @excl `
     --name "AI Labs" `
     app.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed ($LASTEXITCODE)." }
 if ($FastStart) {
     Write-Host "Xong: dist\AI Labs\AI Labs.exe (no per-launch archive extraction)"
 } else {
     Write-Host "Xong: dist\AI Labs.exe"
 }
-Write-Host "Kiem tra: & '.\dist\AI Labs.exe' --selftest"
+$taskExecutable = if ($FastStart) { '.\dist\AI Labs\AI Labs.exe' } else { '.\dist\AI Labs.exe' }
+if (-not (Test-Path -LiteralPath $taskExecutable)) { throw "The build did not produce $taskExecutable." }
+Write-Host "Kiem tra: & '$taskExecutable' --selftest"

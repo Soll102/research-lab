@@ -44,6 +44,7 @@ def summarize(rows,selected,*,human_pairs=()):
     The rate is blinded A preference among non-ties, never an engine win rate.
     """
     from benchmarks.labs.comparison import resource_match
+    from benchmarks.labs.benchmark import RUBRIC_VERSION
     chosen={c['id']:c for c in selected};rows=[r for r in rows if r.get('case_id') in chosen]
     expected=set()
     for cid,c in chosen.items():
@@ -87,11 +88,15 @@ def summarize(rows,selected,*,human_pairs=()):
             'left':{'engine':a.get('engine','labs'),'variant':a['variant'],'attempt_id':a['attempt_id']},
             'right':{'engine':b.get('engine','labs'),'variant':b['variant'],'attempt_id':b['attempt_id']},
             **resource_match(a.get('production_usage',{}),b.get('production_usage',{}))})
-    scores=[];distinct=0
+    scores=[];distinct=0;score_groups={}
     for row in latest.values():
         q=row.get('independent_quality')
-        if isinstance(q,dict) and type(q.get('rubric_version')) is int and q['rubric_version']==3 and type(q.get('total')) in (int,float) and math.isfinite(q['total']) and 0<=q['total']<=100:
+        if isinstance(q,dict) and type(q.get('rubric_version')) is int and q['rubric_version'] in (3,RUBRIC_VERSION) and type(q.get('total')) in (int,float) and math.isfinite(q['total']) and 0<=q['total']<=100:
             scores.append(q['total']);distinct+=row.get('judge_uses_distinct_model') is True
+            identity={'rubric_version':q['rubric_version'],'assessment_protocol_sha256':sha(q['assessment_protocol']) if isinstance(q.get('assessment_protocol'),dict) else None,'model':row.get('judge_model')}
+            group=score_groups.setdefault(sha(identity),{**identity,'scores':[]});group['scores'].append(q['total'])
+    score_groups=[{**{k:v for k,v in group.items() if k!='scores'},'judged_slots':len(group['scores']),
+                   'mean_score':sum(group['scores'])/len(group['scores'])} for group in score_groups.values()]
     human_pairs=list(human_pairs);decisions={};review_errors=[];pair_votes=defaultdict(dict)
     from core.research_reviews import read_packet,review_history
     for journal,packet,pair_id in human_pairs:
@@ -110,7 +115,9 @@ def summarize(rows,selected,*,human_pairs=()):
         'families':{f:coverage({k for k in expected if chosen[k[0]]['family']==f}) for f in sorted({c['family'] for c in chosen.values()})},
         'tracks':{t:coverage({k for k in expected if k[1]==t}) for t in sorted({k[1] for k in expected})},
         'software_fidelity':{'assessed_outcomes':sum(isinstance(f,dict) for f in fidelity),'passed_outcomes':sum(isinstance(f,dict) and f.get('passed') is True for f in fidelity),'scope':'Specified deterministic fixture checks only; not manuscript quality.'},
-        'model_judgment':{'judged_slots':len(scores),'missing_slots':len(expected)-len(scores),'distinct_model_slots':distinct,'mean_score':sum(scores)/len(scores) if scores else None,'scope':'Fallible rubric-3 judgment, separately metered; not human preference.'},
+        'model_judgment':{'judged_slots':len(scores),'missing_slots':len(expected)-len(scores),'distinct_model_slots':distinct,
+            'mean_score':score_groups[0]['mean_score'] if len(score_groups)==1 else None,'score_groups':score_groups,
+            'scope':'Fallible judgments grouped by rubric, protocol and model; no combined mean across incompatible groups. Separately metered, not human preference.'},
         'human_review':{'judged_pairs':len(pair_votes),'human_pair_votes':len(decisions),'disagreement_pairs':sum(len(set(v.values()))>1 for v in pair_votes.values()),
             'missing_pairs':max(0,len({tuple(map(str,p)) for p in human_pairs})-len(pair_votes)),
             'votes':dict(votes),'win_rate':votes['A']/non_ties if non_ties else None,'scope':'Latest vote per named human and exact pair; blinded A preference among non-ties. No engine mapping or inferred ties.','errors':review_errors},

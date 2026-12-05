@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-import sys,shutil,json
+import sys,shutil
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 

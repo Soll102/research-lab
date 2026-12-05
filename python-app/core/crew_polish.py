@@ -227,7 +227,7 @@ def to_latex(report_md: str, papers: list[dict], cited: list[int],
         if im:
             body.append("\\begin{figure}[h]\n\\centering\n"
                         f"\\includegraphics[width=0.8\\linewidth]{{{im.group(2)}}}\n"
-                        f"\\caption{{{_tex_escape(im.group(1) or 'Figure')}}}\n\\end{figure}")
+                        f"\\caption{{{_tex_escape(im.group(1) or 'Figure')}}}\n\\end{{figure}}")
             continue
         if ln.strip().startswith("|"):
             body.append("\\begin{verbatim}\n" + ln + "\n\\end{verbatim}")
@@ -235,7 +235,6 @@ def to_latex(report_md: str, papers: list[dict], cited: list[int],
         t = re.sub(r"\[(\d+(?:\s*,\s*\d+)*)\]", cite_sub, ln)
         body.append(_tex_escape_preserve(t))
 
-    bib = ", ".join(f"{k}" for k in keys.values())
     tpl = (template or "plain").lower()
     if tpl not in LATEX_TEMPLATES:
         tpl = "plain"

@@ -6,7 +6,6 @@ The frozen-corpus adapter used by the benchmark uses this same production path.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
 from urllib.parse import urlsplit
@@ -114,7 +113,9 @@ def citation_map(papers, search_plan):
             "url": p.get("url"), "authors": p.get("authors", []), "published": p.get("published"),
             "identity_status": p.get("identity_status", "user_supplied"),
             "text_sha256": P.digest({k: p.get(k, "") for k in ("abstract", "extended")}),
-            "text_scope": "provided_fulltext_or_excerpt" if p.get("extended") else "abstract_only",
+            "text_scope": p.get("text_scope") or ("provided_fulltext_or_excerpt" if p.get("extended") else "abstract_only"),
+            "source_type": p.get("kind", "academic_record"),
+            "retrieved_at": p.get("retrieved_at"), "snapshot": p.get("snapshot"),
             "themes": p.get("discovery_themes", []), "role": p.get("role", "unassigned"),
             "relevance": p.get("why", ""),
             "sections": ["Introduction", "Related Work"]})
@@ -161,38 +162,66 @@ def run(crew, roadmap):
     from . import crew_tools as T, crew_rerank as RR, crew_protocol as P
     from .crew import CrewError, CrewStopped
     from .budget import BudgetExhausted
-    search_plan = plan(crew, roadmap)
+    from . import crew_autonomous as AUTO, workspace as WS, crew_state as CS
+    autonomous_web = bool(getattr(crew, "autonomous_web", False)) and not (
+        hasattr(crew, "paper_search") or getattr(crew, "frozen_corpus", False))
+    # A resumed discovery must use its original plan, not a newly generated
+    # model proposal. The controller verifies the plan/question binding.
+    search_plan = (CS.read_json(crew.dir, PLAN_FILE)
+                   if autonomous_web and WS._jail(AUTO.STATE_FILE, base=crew.dir).is_file()
+                   else plan(crew, roadmap))
     cutoff = getattr(crew, "research_cutoff", None)
     search = getattr(crew, "paper_search", T.tool_search_papers)
     per_source = 18 if getattr(crew, "deep", False) else 4 if crew.budget_mode == "eco" else 6
     queries = search_plan["queries"][:4 if crew.budget_mode == "eco" else 8]
     lists, errors = [], []
     themes = {q: [t["name"] for t in search_plan["themes"] if q in t["queries"]] for q in queries}
-    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="literature-query") as pool:
-        pending = [(q, pool.submit(search, q, per_source=per_source, year_from=1900)) for q in queries]
-        for query, future in pending:
-            crew._check_stop()
-            try:
-                papers, errs = future.result()
-                batch = []
-                for paper in papers:
-                    try:
-                        p = T.normalize_paper(paper)
-                    except (TypeError, ValueError):
-                        errors.append(f"{query}: invalid_candidate_metadata")
-                        continue
-                    p["discovery_themes"] = themes.get(query, [])
-                    host = urlsplit(p.get("url", "")).hostname
-                    p["identity_status"] = ("frozen_benchmark_source" if getattr(crew, "frozen_corpus", False)
-                        else "retrieved_api_metadata" if host in HOSTS.get(p.get("source"), set())
-                        else "unresolved")
-                    batch.append(p)
-                lists.append(batch)
-                errors.extend(errs)
-            except (CrewStopped, BudgetExhausted, CrewError):
-                raise
-            except Exception as exc:
-                errors.append(f"{query}: {type(exc).__name__}")
+    discovery = None
+    if autonomous_web:
+        discovery = AUTO.run(crew, roadmap, search_plan)
+        lists = [discovery["sources"]]
+        queries = [step["action"]["query"] for step in discovery["steps"]
+                   if step["action"]["tool"].startswith("search_")]
+        for source in lists[0]:
+            source["discovery_themes"] = themes.get(source.get("discovery_query"), [])
+        for step in discovery["steps"]:
+            result = step["result"]
+            errors.extend(result.get("errors", []))
+            if result.get("error"):
+                errors.append(result["error"])
+        for gap in discovery["gaps"]:
+            notice = "Discovery gap: " + gap
+            if notice not in crew.warnings:
+                crew.warnings.append(notice)
+    # Web discovery is intentionally sequential: each query may perform search,
+    # robots and page fetches, and a desktop run should not retain several large
+    # HTML/PDF response bodies at once.  Custom paper_search adapters keep their
+    # old contract and remain offline-friendly in benchmarks.
+    for query in ([] if autonomous_web else queries):
+        crew._check_stop()
+        try:
+            kwargs = {"per_source": per_source, "year_from": 1900}
+            papers, errs = search(query, **kwargs)
+            batch = []
+            for paper in papers:
+                try:
+                    p = T.normalize_paper(paper)
+                except (TypeError, ValueError):
+                    errors.append(f"{query}: invalid_candidate_metadata")
+                    continue
+                p["discovery_themes"] = themes.get(query, [])
+                host = urlsplit(p.get("url", "")).hostname
+                source = p.get("source")
+                p["identity_status"] = ("frozen_benchmark_source" if getattr(crew, "frozen_corpus", False)
+                    else "retrieved_api_metadata" if host in HOSTS.get(source, set())
+                    else "unresolved")
+                batch.append(p)
+            lists.append(batch)
+            errors.extend(errs)
+        except (CrewStopped, BudgetExhausted, CrewError):
+            raise
+        except Exception as exc:
+            errors.append(f"{query}: {type(exc).__name__}")
     # Record every candidate, even when none qualify. No floor of off-topic papers.
     seeds = [dict(p, identity_status="user_supplied") for p in crew.seed_papers]
     candidates = T.merge_papers([seeds, *lists])
@@ -215,6 +244,9 @@ def run(crew, roadmap):
                                  crew.max_papers, crew) if pref else []
     # Use explicit relevance decisions; absence of a valid decision is unresolved.
     kept, dropped = select(scores, pref, crew.max_papers)
+    if discovery is not None and not kept:
+        discovery["gaps"] = list(dict.fromkeys(discovery["gaps"] + [
+            "No collected sources passed relevance and publication-date screening."]))
     crew.papers = kept
     fetch_fulltext = getattr(crew, "paper_fulltext", T.tool_fulltext)
     for i, p in enumerate(kept[:5], 1):
@@ -222,6 +254,8 @@ def run(crew, roadmap):
         if not p.get("extended") and p.get("arxiv_id"):
             try:
                 p["extended"] = fetch_fulltext(p["arxiv_id"]) or ""
+            except (CrewStopped, BudgetExhausted):
+                raise
             except Exception as exc:
                 errors.append(f"fulltext {p.get('id')}: {type(exc).__name__}")
         if p.get("extended"):
@@ -235,4 +269,8 @@ def run(crew, roadmap):
     crew._log("tim-paper", "Outline-guided literature discovery", ok=bool(kept),
               note=f"{len(queries)} queries; {len(candidates)} candidates; {len(kept)} selected")
     crew.stage2_literature(focus=search_plan["focus"])
-    return {"papers": len(kept), "literature_plan": search_plan}
+    result = {"papers": len(kept), "literature_plan": search_plan}
+    if discovery is not None:
+        result["discovery"] = {"stop_reason": discovery["stop_reason"], "gaps": discovery["gaps"],
+                               "sources": len(discovery["sources"]), "actions": len(discovery["steps"])}
+    return result

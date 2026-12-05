@@ -32,7 +32,6 @@ yields an empty list so a page still paints.
 from __future__ import annotations
 
 import json
-import os
 import re
 import urllib.error
 import urllib.parse

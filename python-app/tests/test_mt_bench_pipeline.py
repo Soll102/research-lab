@@ -3,7 +3,6 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
-import threading
 
 import pytest
 
@@ -54,13 +53,11 @@ def test_absent_evidence_does_not_generate_novelty_claims(crew, monkeypatch):
     assert (crew.dir / "ideas.md").exists()
 
 
-def test_paper_sources_overlap_preserve_order_and_isolate_failure(monkeypatch):
+def test_paper_sources_preserve_order_and_isolate_failure(monkeypatch):
     providers = ["fetch_arxiv", "fetch_semantic_scholar_hot", "fetch_openalex_hot", "fetch_hf_search",
                  "fetch_crossref", "fetch_pubmed", "fetch_europepmc", "fetch_doaj"]
-    barrier = threading.Barrier(len(providers))
     for index, name in enumerate(providers):
         def fetch(*args, index=index, **kwargs):
-            barrier.wait(timeout=3)
             if index == 2:
                 raise RuntimeError("offline provider")
             return [{"id": str(index), "title": f"Paper {index}", "url": f"https://example.test/{index}"}]
@@ -114,11 +111,11 @@ def test_mt_bench_dataset_is_canonical_and_preserves_followups():
     assert all(len(q["turns"]) == 2 for q in questions)
 
 
-def test_unperformed_qc_does_not_score_as_clean():
+def test_unperformed_qc_stays_unknown_without_a_quality_score():
     from core import crew_bench as BENCH
-    assert BENCH.score_run({})["score"] == 0
-    assert BENCH.score_run({}, qc=None)["components"]["qc_clean"] == 0
-    assert BENCH.score_run({}, qc=[])["components"]["qc_clean"] == 10
+    assert "score" not in BENCH.measure_run({})
+    assert BENCH.measure_run({}, qc=None)["qc_findings"] is None
+    assert BENCH.measure_run({}, qc=[])["qc_findings"] == 0
 
 
 def test_concurrent_output_directories_have_distinct_history_ids(crew):

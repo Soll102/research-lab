@@ -29,7 +29,7 @@ def test_other_errors_keep_their_existing_classification(status,body):
 def test_real_transport_relay_stops_fallback_and_later_stage(tmp_path,monkeypatch):
     monkeypatch.setattr(storage,'_db_path',lambda:tmp_path/'store.json')
     monkeypatch.setattr(budget,'BUDGET',budget.Budget())
-    models=['nvidia/nemotron-3.5-super-vl:free','particle-ai/particle-1:free']
+    models=['nvidia/nemotron-3.5-super-vl:free','nvidia/nemotron-3.5-lightning:free']
     sent=[]
     def post(*args,**kwargs):
         sent.append(kwargs['json']['model'])

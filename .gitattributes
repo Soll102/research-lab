@@ -1,0 +1,14 @@
+* text=auto
+*.py text eol=lf
+*.json text eol=lf
+*.qss text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+
+# These files are verified against byte hashes; preserve their original bytes.
+/python-app/assets/icons/** -text -whitespace
+/python-app/assets/fonts/*.ttf -text
+/python-app/assets/fonts/*OFL*.txt -text -whitespace
+/python-app/assets/latex/**/*.sty -text -whitespace
+/python-app/assets/latex/**/*.bst -text -whitespace
+/python-app/tools/orchestra_worker/upstream/** -text -whitespace

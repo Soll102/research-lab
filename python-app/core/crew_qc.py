@@ -537,8 +537,8 @@ def scan_title_grounding(text: str, papers: list[dict]) -> list[dict]:
                 f"(closest kept paper: {best_t[:70] or 'n/a'}, similarity {best:.2f}) "
                 f"— the work '{head[:60]}' was never retrieved",
                 severity="high",
-                fix_hint=f"rename the title after a kept paper, or make it a synthesis "
-                         f"title that names the papers you actually used")]
+                fix_hint="rename the title after a kept paper, or make it a synthesis "
+                         "title that names the papers you actually used")]
 
 
 def scan(text: str, papers: list[dict] | None = None,

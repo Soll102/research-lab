@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import budget, config, services
 
-MODEL = 'particle-ai/particle-1:free'
+MODEL = 'nvidia/nemotron-3.5-super-vl:free'
 MESSAGES = [{'role': 'user', 'content': 'offline test'}]
 
 

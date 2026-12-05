@@ -67,15 +67,26 @@ def test_judge_routes_exact_model_and_dashboard_verifies_anchors(tmp_path,monkey
         body=kw['json'];text='# Synthetic analysis\n\n## Abstract\n\nSupplied data only.\n\n## Results\n\nRecorded observations.\n\n## Limitations\n\nCollection validity is unknown.\n\n## References\n'
         if 'Independently evaluate' in body['messages'][0]['content']:
             judge_calls.append(body['model'])
-            text=json.dumps({'scores':{axis:3 for axis in AXES},'findings':[{'axis':axis,'kind':'editorial','excerpt_ref':'D1','message':'Synthetic rubric response','relation':'not_applicable'} for axis in AXES]})
+            text=json.dumps({'scores':{axis:3 for axis in AXES},'findings':[{'axis':axis,'kind':'editorial','excerpt_ref':'D1','message':'Synthetic rubric response','relation':'not_applicable','defect':'none','severity':'none','check_refs':[]} for axis in AXES]})
+        elif 'Audit the assigned manuscript claims' in body['messages'][0]['content']:
+            judge_calls.append(body['model'])
+            payload=json.loads(body['messages'][1]['content'])
+            text=json.dumps({'checks':[{'claim_ref':key,'kind':'editorial','relation':'not_applicable','defect':'none','severity':'none','reason':'A bounded synthetic fixture statement.'} for key in payload['assigned_claims']]})
         res=services.requests.Response();res.status_code=200;res._content_consumed=True;res._content=json.dumps({'choices':[{'message':{'content':text},'finish_reason':'stop'}],'usage':{'prompt_tokens':60,'completion_tokens':40}}).encode();return res
     monkeypatch.setattr(services.requests,'post',response)
     case=next(c for c in load_dataset(DATA)[0]['cases'] if c['id']=='accuracy-valid')
     row=run_case(case,DATA,tmp_path/'results',track='writing',engine='labs',variant='single-pass',repeat_id=1,limits=LIMITS,model=MODEL,judge_model=judge_model,live=True)
     assert row['completed'] and row['independent_quality'] is not None,row.get('judge_error')
-    assert judge_calls==[judge_model] and row['judge_uses_distinct_model'] is True
+    assert judge_calls==[judge_model,judge_model] and row['judge_uses_distinct_model'] is True
+    assert row['independent_quality']['claim_audit']['coverage_complete'] is True
+    assert row['grading_limits']['requests']==30 and row['grading_limits']['tokens']==250000
     root=tmp_path/'results'/row['attempt_path'];quality=read_quality(root)
-    assert quality['coverage']['independent_quality']['total']==60,quality['errors']
+    assert (quality['coverage']['independent_quality'] or {}).get('total')==60,quality['errors']
+    bank=root/row['grading_evidence_bank'];original=bank.read_bytes()
+    changed=json.loads(original);changed['workflow_context_sha256']='changed'
+    bank.write_text(json.dumps(changed),encoding='utf8')
+    assert read_quality(root)['coverage']['independent_quality'] is None
+    bank.write_bytes(original)
     report=root/'engine-run/08_report.md';report.write_bytes(report.read_bytes()+b'\nChanged after assessment')
     assert read_quality(root)['coverage']['independent_quality'] is None
 

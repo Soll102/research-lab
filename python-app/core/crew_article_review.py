@@ -1,4 +1,4 @@
-"""Accounted scored-review validation without manufactured approval."""
+"""Validate internal revision findings without assigning manuscript scores."""
 import re
 
 
@@ -32,7 +32,7 @@ def draft_excerpt_options(report, kind):
     return rows
 
 
-def preserving_validator(require_scores=False):
+def preserving_validator():
     adverse = False
     findings = []
     scoped_findings = {}
@@ -59,26 +59,17 @@ def preserving_validator(require_scores=False):
                             scoped_findings.setdefault(fix["section"], []).extend(issues)
         if not isinstance(data, dict) or str(data.get("verdict") or "").strip().casefold() not in {"accept", "revise", "reject"}:
             raise ValueError("Review needs a complete JSON object with Accept or Revise verdict")
-        total = data.get("total")
-        if type(total) not in (int, float) or not 0 <= total <= 100:
-            raise ValueError("Reviewer score must be a finite number from 0 to 100")
         must = data.get("must_fix")
         if not isinstance(must, list) or any(not isinstance(x, str) or not x.strip() for x in must):
             raise ValueError("Reviewer must_fix must contain nonempty strings")
-        scores = data.get("scores")
-        if require_scores or scores is not None:
-            keys = ("novelty", "method", "clarity", "honesty")
-            if not isinstance(scores, dict) or any(type(scores.get(k)) not in (int, float)
-                    or not 0 <= scores[k] <= 25 for k in keys):
-                raise ValueError("Scored review needs four finite components in 0..25")
-            if abs(sum(scores[k] for k in keys) - total) > 1e-8:
-                raise ValueError("Reviewer total must equal the four component scores")
         fixes = data.get("section_fixes", [])
         if not isinstance(fixes, list) or any(not isinstance(f, dict) or not isinstance(f.get("section"), str)
                 or not f["section"].strip() or not isinstance(f.get("issues"), list)
                 or any(not isinstance(x, str) or not x.strip() for x in f["issues"]) for f in fixes):
             raise ValueError("Section fixes require explicit section IDs and issue lists")
-        result = dict(data)
+        result = {k: v for k, v in data.items() if k not in
+                  {"scores", "total", "review_score", "reported_total", "total_normalized", "prior_score"}}
+        result.update(scored=False, assessment_kind="internal_revision_findings")
         result["must_fix"] = list(dict.fromkeys(must + findings))
         merged_fixes = {f["section"]: dict(f) for f in fixes}
         for section, issues in scoped_findings.items():
@@ -120,7 +111,7 @@ def _false_exclusion_conflict(issue, section_text, results):
 def grounded_validator(report, kind, measurement_results=None):
     """Require actionable review findings to address actual current article text.
 
-    A valid anchored adverse finding survives score/JSON repair. An unanchored
+    A valid anchored adverse finding survives JSON repair. An unanchored
     allegation cannot become a persistent finding about another draft.
     """
     from . import crew_revision as REVISION
@@ -129,7 +120,7 @@ def grounded_validator(report, kind, measurement_results=None):
     lookup = {key.casefold(): s for s in sections for key in (s["id"], s["title"])}
     structure = {s["id"]: s for s in draft_structure(report, kind)}
     options = {r["excerpt_ref"]:r for r in draft_excerpt_options(report, kind)}
-    preserve = preserving_validator(require_scores=True)
+    preserve = preserving_validator()
     anchors = {}
 
     def validate(raw):

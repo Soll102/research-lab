@@ -1,14 +1,11 @@
-"""Scoped native UI rules using the app's existing Slate design tokens.
-
-Hallmark: modern-minimal, native workbench; no animation or decorative chrome.
-Pre-emit critique: Philosophy 4, Hierarchy 5, Execution 4, Specificity 5,
-Restraint 5, Variety 4. Native QSS uses generated literals instead of CSS vars.
-"""
+"""Shared native UI colors and locally bundled IBM Plex typography."""
 from pathlib import Path
 import os
+import re
 import sys
 
-FONT_BODY = "Lato"
+FONT_BODY = "IBM Plex Sans"
+FONT_MONO = "IBM Plex Mono"
 _FONT_IDS = None
 
 
@@ -16,7 +13,7 @@ def configure_font_rendering():
     """Select Qt's smooth outline rasterizer before creating QApplication."""
     if sys.platform == "win32":
         # Native Windows rendering adds colored, stepped edges to the bundled
-        # small Lato glyphs. Qt ships FreeType in its Windows platform plugin.
+        # small UI glyphs. Qt ships FreeType in its Windows platform plugin.
         # Keep explicit platform overrides (including offscreen tests) intact.
         os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
 
@@ -28,13 +25,15 @@ def configure_typography(app):
     if _FONT_IDS is None:
         base = Path(__file__).resolve().parents[1] / "assets/fonts"
         _FONT_IDS = [QFontDatabase.addApplicationFont(str(base / name))
-                     for name in ("Lato-Regular.ttf", "Lato-Semibold.ttf", "Lato-Bold.ttf")]
+                     for name in ("IBMPlexSans-Regular.ttf", "IBMPlexSans-Medium.ttf",
+                                  "IBMPlexSans-SemiBold.ttf", "IBMPlexSans-Bold.ttf",
+                                  "IBMPlexSans-Italic.ttf", "IBMPlexMono-Regular.ttf")]
     families = QFontDatabase.applicationFontFamilies(_FONT_IDS[0]) if _FONT_IDS[0] >= 0 else []
-    font = QFont(families[0] if families else "Bahnschrift", 10)
+    font = QFont(families[0] if families else "Segoe UI", 10)
     font.setPointSizeF(10.5)
-    font.setWeight(QFont.DemiBold)
+    font.setWeight(QFont.Normal)
     font.setStyleStrategy(QFont.PreferAntialias | QFont.NoSubpixelAntialias)
-    # Keep vertical stems crisp without snapping small Lato curves horizontally
+    # Keep vertical stems crisp without snapping small curves horizontally
     # to the pixel grid (full hinting uses harsher GDI metrics on Windows).
     font.setHintingPreference(QFont.PreferVerticalHinting)
     app.setFont(font)
@@ -43,49 +42,75 @@ def configure_typography(app):
 SLATE = {
     "canvas": "#0F1013", "surface": "#16181C", "raised": "#2E3138",
     "rule": "#26282E", "ink": "#E8EAED", "strong": "#F2F4F8",
-    "muted": "#A6ACB8", "disabled": "#606572", "accent": "#378ADD",
-    "accent_hover": "#55A0E6", "accent_ink": "#07131F", "error": "#F09595",
+    "muted": "#A6ACB8", "disabled": "#606572", "accent": "#B7BDC6",
+    "accent_hover": "#D3D7DD", "accent_ink": "#17191C", "error": "#DBADAD",
+    "success": "#82B58E", "working": "#88AFC9", "warning": "#D0AC75",
+    "sidebar": "#0B0C0E", "well": "#111216", "selected": "#1E2025",
+    "hover_rule": "#4A4E58", "secondary": "#BBC0C8", "primary": "#D6D9DE",
+    "primary_hover": "#E6E8EC", "chart_input": "#929BA7", "chart_output": "#D9DDE3",
 }
 
 _DARK = dict(SLATE)
 _LIGHT = {
-    "canvas": "#F5F6F8", "surface": "#FFFFFF", "raised": "#EEF1F4",
-    "rule": "#DDE2E7", "ink": "#34414D", "strong": "#1D2935",
-    "muted": "#667380", "disabled": "#929BA4", "accent": "#286FC1",
-    "accent_hover": "#1F5EA8", "accent_ink": "#FFFFFF", "error": "#B74242",
+    "canvas": "#FFFFFF", "surface": "#FFFFFF", "raised": "#F1F4F7",
+    "rule": "#DCE2E8", "ink": "#344255", "strong": "#202D3B",
+    "muted": "#657487", "disabled": "#96A1AD", "accent": "#315F7A",
+    "accent_hover": "#264B63", "accent_ink": "#FFFFFF", "error": "#A34444",
+    "success": "#247248", "working": "#315F7A", "warning": "#8A6130",
+    "sidebar": "#F8FAFC", "well": "#F5F7FA", "selected": "#EAF0F5",
+    "hover_rule": "#98A6B4", "secondary": "#48586A", "primary": "#284E68",
+    "primary_hover": "#1F4058", "chart_input": "#8496A8", "chart_output": "#385570",
 }
-_EXTRA_LIGHT = {
-    "#0B0C0E": "#FFFFFF", "#1E2025": "#E7EAEE", "#3A3D45": "#CCD2D9",
-    "#4A4E58": "#AFB7C0", "#C7CEDA": "#394754", "#DCE7F5": "#263D55",
-    "#8A3A3A": "#B84F4F", "#A64A4A": "#A83C3C", "#FFE8E8": "#FFFFFF",
+# Canonical QSS literals are mapped once to semantic roles for either theme.
+# A single substitution avoids replacing a light value a second time when it
+# happens to match another dark token.
+_QSS_COLOR_ROLES = {
+    "#0F1013": "canvas", "#16181C": "surface", "#2E3138": "raised",
+    "#26282E": "rule", "#E8EAED": "ink", "#F2F4F8": "strong",
+    "#A6ACB8": "muted", "#606572": "disabled", "#9B8A6E": "accent",
+    "#B0A184": "accent_hover", "#111214": "accent_ink", "#F09595": "error",
+    "#0B0C0E": "sidebar", "#1E2025": "selected", "#3A3D45": "hover_rule",
+    "#4A4E58": "disabled", "#C7CEDA": "secondary", "#DCE7F5": "strong",
+    "#111216": "well", "#1B1D22": "selected", "#8B909A": "muted",
+    "#D6D1C7": "primary", "#17191C": "accent_ink", "#E2DDD3": "primary_hover",
 }
 
 
 def set_theme(dark: bool) -> None:
     SLATE.clear()
     SLATE.update(_DARK if dark else _LIGHT)
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is not None:
+        palette = app.palette()
+        for role, token in ((QPalette.Window, "canvas"), (QPalette.WindowText, "ink"),
+                            (QPalette.Base, "surface"), (QPalette.Text, "ink"),
+                            (QPalette.Button, "surface"), (QPalette.ButtonText, "ink"),
+                            (QPalette.Highlight, "raised"), (QPalette.HighlightedText, "strong"),
+                            (QPalette.Link, "ink"), (QPalette.LinkVisited, "muted"),
+                            (QPalette.PlaceholderText, "muted"),
+                            (QPalette.ToolTipBase, "surface"), (QPalette.ToolTipText, "ink")):
+            palette.setColor(role, QColor(SLATE[token]))
+        app.setPalette(palette)
 
 
-def _light_replace(text: str) -> str:
-    replacements = {**_EXTRA_LIGHT, **{v: _LIGHT[k] for k, v in _DARK.items()}}
-    for old in sorted(replacements, key=len, reverse=True):
-        text = text.replace(old, replacements[old])
-    return text
+def _compile_stylesheet(text: str) -> str:
+    tokens = {**SLATE, "font_body": FONT_BODY, "font_mono": FONT_MONO}
+    def replace(match):
+        value = match.group(0)
+        return tokens[value[1:-1]] if value.startswith("@") else SLATE[_QSS_COLOR_ROLES[value.upper()]]
+    pattern = "@[a-z_]+@|" + "|".join(_QSS_COLOR_ROLES)
+    return re.sub(pattern, replace, text, flags=re.IGNORECASE)
 
 
 def theme_stylesheet(dark: bool | None = None) -> str:
     if dark is None:
         from . import storage
-        dark = storage.get_setting("theme", "dark") != "light"
+        dark = storage.get_setting("theme", "light") == "dark"
     set_theme(dark)
     qss = (Path(__file__).with_name("theme.qss")).read_text(encoding="utf-8")
-    return qss if dark else _light_replace(qss)
-
-LABS_TABS_STYLE = f"""
-QTabWidget::pane {{ border: 0; background: {SLATE['canvas']}; }}
-QTabBar {{ background: {SLATE['canvas']}; border: 0; }}
-"""
-
+    return _compile_stylesheet(qss)
 
 def labs_tabs_stylesheet() -> str:
     return f"""
@@ -93,11 +118,12 @@ QTabWidget::pane {{ border: 0; background: {SLATE['canvas']}; }}
 QTabBar {{ background: {SLATE['canvas']}; border: 0; }}
 """
 
-QUESTION_STYLE = f"""
+def question_stylesheet() -> str:
+    return f"""
 QTextEdit#labsQuestion {{
     background: {SLATE['surface']}; color: {SLATE['ink']};
     border: 1px solid {SLATE['rule']}; border-radius: 8px;
-    padding: 12px; font-size: 15px; font-weight: 600;
+    padding: 12px; font-size: 15px; font-weight: 400;
     selection-background-color: {SLATE['accent']}; selection-color: {SLATE['accent_ink']};
 }}
 QTextEdit#labsQuestion:focus {{ border-color: {SLATE['accent']}; }}
@@ -134,7 +160,7 @@ QTableView#benchTable {{
     background: {SLATE['canvas']}; alternate-background-color: {SLATE['surface']};
     color: {SLATE['ink']}; border: 1px solid {SLATE['rule']}; border-radius: 8px;
     gridline-color: {SLATE['rule']}; selection-background-color: {SLATE['raised']};
-    selection-color: {SLATE['strong']}; font-size: 14px; font-weight: 600;
+    selection-color: {SLATE['strong']}; font-size: 14px; font-weight: 400;
 }}
 QTableView#benchTable:focus {{ border-color: {SLATE['accent']}; }}
 QTableView#benchTable::item {{ border: 0; padding: 8px; }}
@@ -150,6 +176,3 @@ QComboBox QAbstractItemView {{
 }}
 """
     return style
-
-
-BENCH_STYLE = benchmark_stylesheet()

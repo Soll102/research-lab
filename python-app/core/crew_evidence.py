@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path
 
 from . import crew_context as CC, crew_state as CS, workspace as WS
 
@@ -211,14 +210,15 @@ def build_sources(crew) -> list[dict]:
                         "text": text, "provenance": provenance})
 
     for i, paper in enumerate(getattr(crew, "papers", []) or [], 1):
+        provenance = ("retrieved_public_web_unvalidated" if paper.get("source") == "Web" else "published_source")
         add("paper_abstract", paper.get("abstract") or "", paper_idx=i,
             label=paper.get("title", ""), path=f"01_papers.json#/{i - 1}/abstract",
-            provenance="published_source")
+            provenance=provenance)
         # extended belongs to this exact paper. Saved full-text filenames use
         # search-rank ordinals, which must NOT be mistaken for citation indices.
         add("paper_fulltext", paper.get("extended") or "", paper_idx=i,
             label=paper.get("title", ""), path=f"01_papers.json#/{i - 1}/extended",
-            provenance="published_source")
+            provenance=provenance)
     from . import crew_report_contract as CONTRACT
     contract = CONTRACT.load(crew)
     for source in contract["sources"]:
@@ -477,16 +477,16 @@ def invalidate_stale_audit(crew, report: str) -> None:
     if review_path.is_file():
         review = CS.read_json(crew.dir, "peer_review.json")
         review_sha = str(review.get("report_sha256") or (audit or {}).get("report_sha256") or "")
-        if review_sha != current and review.get("total") is not None:
+        if review_sha != current and review.get("status") != "not_assessed":
             if not re.fullmatch(r"[0-9a-f]{64}", review_sha):
                 review_sha = _hash(json.dumps(review, ensure_ascii=False, sort_keys=True))
             prior_review = f"context/review_history/{review_sha}.json"
             if not WS._jail(prior_review, base=crew.dir).exists():
-                crew._write(prior_review, json.dumps(review, ensure_ascii=False, indent=2))
+                WS.atomic_write(WS._jail(prior_review, base=crew.dir), review_path.read_bytes())
             crew._write("peer_review.json", json.dumps({
-                "report_sha256": current, "status": "not_assessed", "total": None,
-                "verdict": "Unreviewed", "prior_score": review.get("total"),
-                "scope": "Paper changed; the archived prior score is not a grade for this version.",
+                "report_sha256": current, "status": "not_assessed", "scored": False,
+                "verdict": "Unreviewed", "prior_review": prior_review,
+                "scope": "Paper changed; archived findings do not review this version.",
             }, ensure_ascii=False, indent=2))
     if not audit or audit.get("report_sha256") == current:
         return

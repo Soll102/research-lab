@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 import platform
 from pathlib import Path, PurePosixPath
 import re
@@ -167,6 +168,11 @@ def preflight_run(root: Path, *, allow_legacy=False) -> dict:
                 raise ValueError("Execution receipt binding mismatch: " + field)
         if read_json(root, relative + "/execution_receipt.json") != receipt:
             raise ValueError("Frozen attempt receipt changed")
+        if 'elapsed_seconds' in receipt:
+            elapsed = receipt['elapsed_seconds']
+            if (type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0
+                    or row.get('elapsed_seconds') != elapsed):
+                raise ValueError("Invalid or inconsistent production elapsed time")
         metrics = row.get("metrics")
         if not isinstance(metrics, dict) or metrics.get("status") != receipt.get("status"):
             raise ValueError("Scored status differs from frozen attempt")

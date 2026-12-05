@@ -1,5 +1,4 @@
 """Preflight must fail before mutating any frozen or historical artifact."""
-import json
 from pathlib import Path
 import sys
 
@@ -87,7 +86,7 @@ def test_legacy_requires_explicit_inspection_and_stays_unknown(tmp_path):
 def resume_args(root):
     from types import SimpleNamespace
     return SimpleNamespace(output=root, data=BENCH.DATA, case=['attention-sparse', 'attention-dense'],
-                           model='particle-ai/particle-1:free', judge_model=None, words=3000,
+                           model='nvidia/nemotron-3.5-super-vl:free', judge_model=None, words=3000,
                            requests=80, tokens=100000, step_seconds=90, minutes=15,
                            track='writing', variant='labs', resume=True)
 

@@ -163,16 +163,26 @@ def run_case(case,data,output,*,track,engine,variant,repeat_id,limits,model,judg
                 grading_started=True
                 from core.crew import Crew
                 from core.run_budget import RunBudget
-                from benchmarks.labs.benchmark import assess
-                judge=Crew(view['question'],key,out_dir=root/'grading'/('assessment-'+uuid4().hex),workspace_base=workspace,project_file=view['project_file'],research_mode=view['project']['mode'],run_experiments=False,long_run=True,power_step_timeout=limits['step_seconds'],role_models={'benchmark_judge':[judge_model]},production_budget=RunBudget(20000,10,time.monotonic()+240))
+                from benchmarks.labs.benchmark import assess,judging_limits
+                from benchmarks.labs.judge_context import build as judge_context
+                judge_limits=judging_limits(argparse.Namespace(step_seconds=limits['step_seconds']))
+                judge=Crew(view['question'],key,out_dir=root/'grading'/('assessment-'+uuid4().hex),workspace_base=workspace,project_file=view['project_file'],research_mode=view['project']['mode'],run_experiments=False,long_run=True,power_step_timeout=judge_limits['step_seconds'],max_requests=judge_limits['requests'],max_run_seconds=judge_limits['minutes']*60,role_models={'benchmark_judge':[judge_model]},production_budget=RunBudget(judge_limits['tokens'],judge_limits['requests'],time.monotonic()+judge_limits['minutes']*60))
                 judge._prepare_workspace_inputs()
+                grading_case={'question':view['question'],'materials':'Explicit synthetic supplied observations and frozen source scope.'}
+                grading_refs=result['source_map']
+                grading_sources={p['id']:source_bank[p['id']] for p in grading_refs}
+                judge.workflow_context=judge_context(root,grading_case,'engine-run',
+                    'pipeline' if view['project']['mode']=='new_experiment' else 'writing')
+                row.update(grading_limits=judge_limits,grading_task=grading_case,
+                           grading_workflow_context=judge.workflow_context,
+                           grading_sources=list(grading_sources.values()))
                 document=read_record(unlinked(root/'engine-run',result['document']['path'])).decode('utf8')
                 if result['document']['format']=='latex':
                     from core.research_documents import extract_pdf_review
                     review=extract_pdf_review(unlinked(root/'engine-run',result['review_pdf']['path']));document=review['text']
                     row['grading_input']={'representation':'pdf_extracted','text_sha256':review['text_sha256'],'document_sha256':review['document_sha256'],'coverage':review['coverage']}
                 else:row['grading_input']={'representation':'markdown','text_sha256':sha(document.encode('utf8')),'document_sha256':result['document']['sha256']}
-                row['independent_quality']=assess(judge,{'question':view['question'],'materials':'Explicit synthetic supplied observations and frozen source scope.'},document,list(source_bank.values()),source_bank)
+                row['independent_quality']=assess(judge,grading_case,document,grading_refs,grading_sources)
                 row['grading_usage']=judge.production_budget.snapshot()
                 actual_models=result.get('actual_models')
                 actual_model_ids={m.get('model') if isinstance(m,dict) else m for m in actual_models} if isinstance(actual_models,list) else set()

@@ -2,7 +2,7 @@
 
 [Product overview](../README.md) · [LabsPaperBench](benchmarks/labs/README.md)
 
-Desktop app: tech news collection + GitHub trending + OpenRouter AI chat + an automated research/paper pipeline.
+Desktop app: tech news collection + GitHub trending + OpenRouter AI chat + a semi-autonomous research/paper pipeline.
 
 ```
 python-app/
@@ -24,7 +24,7 @@ python-app/
     sandbox.py      <- 3-tier code sandbox (WSL / Docker / subprocess) + AST scan
     storage.py      <- store.json: cache, bookmarks, conversations, quota, runs
     workers.py      <- QThreads for network tasks / crew / polish
-    theme.qss       <- Slate theme with Lato typography
+    theme.qss       <- Slate theme with bundled IBM Plex typography
     ui_icons.py     <- antialiased Lucide SVG icons
     token_hud.py    <- lightweight native usage chart
   app.ico           <- app icon (used when packaging the exe)
@@ -64,17 +64,205 @@ python app.py
 
 ## Features
 
+### Live free model catalog and Labs roles
+
+The app checks OpenRouter's `GET /api/v1/models` in the background when the
+saved catalog is due, then repeats while the app is open (every six hours by
+default). In **Labs → Model roles**, enable or disable automatic sync, choose
+a 1/6/12/24-hour interval, or press **Scan OpenRouter models**. Settings uses the
+same scanner. Catalog requests need no API key and spend no inference quota.
+
+A successful scan adds new free entries, refreshes context/output/vision and
+mandatory reasoning metadata, and removes entries that disappeared or stopped
+being free. Removed models are also pruned from role preferences and model
+pickers. Existing block rules remain in force; aliases and tool-only models
+cannot fill text roles. HTTP errors, malformed responses and empty usable
+catalogs keep the previous list. The last successful snapshot is saved in
+`store.json` and restored before building the UI on the next launch.
+
+Choose a preferred model for each role in **Model roles**. Changes save
+immediately and apply to the next Labs run and QC/polish job. Each run receives
+its own model order with the selected model first and the remaining role
+defaults as fallbacks; **Automatic** restores the default order. New models
+are selectable without being silently assigned to all existing roles. Resume
+retains the saved run's model order and replaces retired entries with remaining
+available defaults. The optional adapted writing engine keeps its separate
+writer/reflection controls.
+
+### Semi-autonomous research
+
+**Semi-autonomous research** is enabled by default in Labs Setup, including when
+upgrading from the former optional-gates default. Agents execute each stage within
+the selected budgets; you review four milestones:
+
+| Review | What you approve | Work that waits |
+|---|---|---|
+| Research direction | Original question, manager's scope, constraints and request cap | Source discovery |
+| Literature screening | Selected sources and their available evidence | Evidence analysis and synthesis |
+| Plan & synthesis | Reviewed method, baseline, metrics and success criteria | Code generation, experiments and writing |
+| Final draft review | Manuscript, review findings and unresolved limitations | Completing the run |
+
+The pending review panel shows usage, the current request cap and experiment
+permission. **Artifacts** contains the full initial plan, selected sources, method
+and review findings; **Report** displays the draft at the final review. Use
+**Approve & continue** to proceed or **Stop here** to reject that milestone.
+Scientific readiness checks still determine whether the output needs more review.
+
+Each decision is recorded in `human_decisions.json` with its stage, timestamp and
+a hash of the reviewed content. Required reviews checkpoint progress even when
+Long run and web discovery are off. Missing callbacks or unanswered reviews leave
+the run awaiting approval; silence never approves a decision. After 15 minutes
+the desktop releases the worker; use **Runs → Resume** to review later. Completed
+nodes are reused. A changed draft or method requires a new approval.
+
+Resume preserves saved human review requirements even if **Semi-autonomous
+research** is unchecked in Setup. Enabling the option when resuming an older
+autonomous run adds review of its completed milestones before more work starts.
+Turning it off applies autonomous behavior to new runs. Agents do not increase
+request budgets automatically. Independent discovery peers finish before a review
+opens, and human reading time is excluded from `max_run_seconds`.
+
+Python and frozen benchmark callers retain automatic execution unless they pass
+`Crew(..., semi_autonomous=True, gate=review_callback)`. The callback receives
+`(stage, payload)` and must return an explicit `True` or `False`. Without a
+callback, a semi-autonomous run saves an `awaiting_approval` result; resume it with
+`crew_state.resume(run_dir, api_key, gate=review_callback)`. An existing callback
+without `semi_autonomous=True` retains the three legacy review points.
+
 ### Targeted discovery and manuscript writing
+
+**Agent-directed web discovery** is enabled by default in Labs Setup. Its controller
+observes search results and retrieved text, chooses another tool, and repeats
+until it judges coverage sufficient or reaches a collection limit. It can search
+the public web, query academic indexes, read arbitrary public URLs and PDFs,
+follow references, and collect CSV/TSV/JSON/JSONL/text inputs. Source sites are
+discovered dynamically; there is no source-domain allow-list.
+
+The workflow is:
+
+```text
+Question → research plan → HUMAN REVIEW → search/read/collect → inspect gaps ↺
+        → source screening → HUMAN REVIEW → evidence + verification
+        → synthesis + method review → HUMAN REVIEW → optional sandboxed experiment
+        → writing → review + bounded revision → HUMAN REVIEW
+```
+
+Tools run sequentially. Eco allows 10 actions, 6 page attempts, 4 searches and
+180 seconds of discovery; Balanced allows 20/12/8/360; Premium allows
+32/20/12/600. These are upper bounds, not collection targets. HTTP requests also
+have per-run limits. Model calls use the existing request/token quotas and the
+remaining discovery deadline. Unresolved coverage gaps remain in readiness.
+
+The agent uses seven small tools. Tool calls perform no inference themselves:
+
+| Tool | Agent arguments | Result |
+|---|---|---|
+| `search_web` | `query`; optional `offset`, `limit` | Search links, snippets, reusable refs and a continuation cursor |
+| `search_papers` | `query`; optional `sources`, `year_from`, `year_to`, `offset`, `limit` | Titles, refs, dates, text scope and exact abstract excerpts; cached pagination |
+| `search_sources` | Optional `query`, `offset`, `limit` | Local lexical search across all stored sources; empty query lists them; no HTTP |
+| `read_url` | `ref` or `url`; optional `focus`, `offset`, `max_chars` | Relevant passages or the next text page, with exact character offsets |
+| `find_in_page` | `ref` or `url`, literal `query`; optional `offset`, `limit` | Matching passages from cached text; no network |
+| `follow_links` | `ref` or `url`; optional `query`, `offset`, `limit` | Filtered, paginated cached links; no target fetch |
+| `collect_data` | `ref` or `url` | `collected=true`, frozen file path and bounded profile/preview for complete data files; HTML/PDF returns an explained failure |
+
+Refs such as `u1` avoid repeating long URLs. Reads default to 1,200 characters
+and are capped at 3,000. `focus` retrieves passages from anywhere in the stored
+text; `next_offset` lets the agent continue reading. Offsets refer to extracted
+source text. Complete sources and data stay on disk. Searches and page fetches,
+including failed fetches, are cached within the run and reused after Resume.
+Different read selectors share the same downloaded page.
+Redirected reads keep the original paper ID and ref when enriching an API abstract,
+so an HTTP-to-HTTPS redirect does not create a second citation identity.
+
+Tool results are capped at 6,000 UTF-8 bytes; the entire discovery observation
+is capped at 18,000 UTF-8 bytes. Context includes source counts, a small source
+inventory, relevant unread links and recent tool results. It avoids replaying
+complete source bodies and nested action receipts. Truncation is explicit and
+excerpts retain their exact offsets. Compression uses deterministic extraction,
+without extra summarization calls; token counts still depend on the model.
+
+Other agent adapters can call the same tools directly without invoking the
+discovery planner. Reuse one session and the same plan when reopening it:
+
+```python
+from core.crew_autonomous import Discovery
+
+tools = Discovery(crew, roadmap={}, plan={"queries": []})
+catalog = tools.list_tools()  # JSON function schemas; no network/model request
+papers = tools.call_tool({"tool": "search_papers", "query": "urban warming observations",
+                          "sources": ["openalex"], "year_from": 2020, "limit": 3})
+saved = tools.call_tool({"tool": "search_sources", "query": "counterevidence limitations"})
+hits = tools.call_tool({"tool": "search_web", "query": "urban warming observations"})
+if hits.get("results"):
+    page = tools.call_tool({"tool": "read_url", "ref": hits["results"][0]["ref"],
+                            "focus": "measurements limitations"})
+    matches = tools.call_tool({"tool": "find_in_page", "ref": page["source"]["ref"],
+                               "query": "temperature"}) if page.get("source") else page
+```
+
+`call_tool` validates arguments, enforces the same action/page/query budgets and
+checkpoints every completed action. It returns structured errors for unsupported
+arguments, unknown refs, unavailable pages and exhausted collection limits.
+Stop and deadline exceptions still propagate to the caller.
+
+`list_tools()` returns function names, descriptions and JSON parameter schemas.
+Invalid adapter calls include a message and the relevant argument/provider names;
+they consume no action or search allowance. Planner observations also show feedback
+when unsupported fields were ignored. Literal `find_in_page` queries preserve
+spaces and line breaks. Local tools still count toward the action limit.
+
+`sources` accepts `arxiv`, `semantic`, `openalex`, `hf`, `crossref`, `pubmed`,
+`europepmc` and `doaj`; omitting it searches all eight. Inclusive year filters apply
+to results from every provider. Explicit year filters exclude unknown publication
+years, with exclusion counts in the receipt. Cards with `chars=0` are metadata
+only and stay outside the evidence pool until source text is retrieved.
+
+Repeat the same search/filters with `offset=next_offset` to read another cached
+page; pagination does not spend another query or HTTP request. Result-size trimming
+retains a cursor for omitted cards. Cache keys distinguish year/provider filters.
+All academic API GETs, retries and redirects now use the discovery HTTP/time limits,
+alongside page retrieval and web search. Search-provider failures remain visible.
+Explicit `site:` and `-site:` scopes are also checked against returned URL hosts
+and paths, so a backend that ignores the query cannot return unrelated domains.
+This query-specific filter does not restrict other runs or impose a global
+source-domain allow-list. Challenge responses and empty scoped results remain
+visible for replanning; arbitrary web search availability depends on the backend.
+
+`web_discovery.json` records decisions, tool results, failures, limits and gaps.
+`context/autonomous_discovery.json` retains the pending actions and completed
+receipts. Source text is frozen under `sources/`, with URLs, timestamps and
+SHA-256 hashes. Complete collected data files (at most 2,000,000 bytes per file)
+are frozen under `inputs/web/` before method review; they can be used by an
+enabled experiment without granting that experiment network access. HTTP origin
+does not establish scientific validity or actual use of a dataset.
+
+Stop/Resume retains completed collection actions even without Long run enabled.
+Resume verifies the original question/plan and snapshot hashes. Long run still
+controls the existing extended writing behavior. Experiments remain a separate
+option. Disabling Agent-directed web discovery uses the existing academic workflow.
+
+The default search backends are DuckDuckGo HTML and Bing RSS. A public SearXNG
+instance can be preferred via `AI_LABS_SEARXNG_URL=https://your-search.example`.
+All backends retrieve links; search snippets alone never become evidence.
+The collector honors robots.txt per path, validates every redirect, pins public
+IP addresses and verifies TLS. It does not render JavaScript, sign in, bypass
+access challenges, execute downloads, or collect datasets larger than its bound;
+such failures are recorded for replanning. Collected excerpts are sent to the
+selected model provider as research context.
+
+Python callers opt in explicitly with `Crew(..., autonomous_web=True)`.
+Existing programmatic callers and frozen benchmark adapters retain their original
+network scope by default.
 
 Evidence-first runs now use an outline-guided literature plan in every budget mode.
 The planner proposes English search strings for method themes, background and named
-dependencies. Three query workers search the existing eight-source API adapter.
+dependencies. The academic-only path uses the existing eight-source API adapter.
 Selection requires explicit relevance, excludes metadata-only records and does not
 use provider quotas to remove useful foundational papers. User inputs retain a
 distinct identity status. Source metadata identity is not scientific claim support.
 
-Deep discovery collects up to 18 records per provider/query and screens a wider
-pool of at least 60 candidates, while the default query worker limit remains three.
+Academic deep discovery collects up to 18 records per provider/query and screens
+a wider pool of at least 60 candidates. Autonomous collection uses the budgets above.
 
 An evidence-first survey without usable published source text now returns a concise
 evidence-gap assessment. It preserves the missing-evidence conclusion and records
@@ -95,7 +283,7 @@ reused with a different drafting strategy. Workflow node receipts remain readabl
 Verifier batches have source-bound checkpoints, strict response validation and one
 timeout retry within the original deadline. Article review derives its required
 fixes from anchored section issues. Reviewed revisions are compared by structural
-errors, audit completeness, source-support findings and score; degraded candidates
+errors, audit completeness, source-support findings and unresolved revision items; degraded candidates
 are archived and the previous bound draft is restored.
 
 Selecting **CVPR 2027** or **ICLR** in QC & Polish now exports a complete project
@@ -180,7 +368,8 @@ Changed input snapshots or archived writing parts are rejected rather than
 silently overwritten. Older runs without a schema-1 checkpoint are Open-only.
 
 Resume uses a **fresh per-session request allowance** and the current step timeout,
-API key, Stop callback and gate controls. Daily quota and total run counters remain
+API key and Stop callback. Saved human review requirements remain active; current
+controls can add review but cannot remove an outstanding approval. Daily quota and total run counters remain
 in force. Execution permission is never restored automatically: the current
 Experiments checkbox must authorize any code that still needs to run. Changing
 article/research options requires a new run; resume deliberately pins the old plan.
@@ -266,20 +455,20 @@ python -I python-app/experiments/article_quality/run_five.py --topic lora-finetu
 The resume harness snapshots the prior attempt before updating the run. It reports
 both cumulative calls and new-session calls and never stores the API key in options.
 
-Final evaluation is split into a compact whole-article score/edit review and a
+Internal review is split into compact whole-article revision findings and a
 separate source-support audit using claim/quote references. The long article and
-all quotation candidates are not bundled into one oversized scoring request.
-The source audit remains mandatory; a score alone cannot produce a validation pass.
+all quotation candidates use separate bounded requests. The source audit remains
+mandatory; the internal reviewer does not assign a quality score.
 
-Scoring uses reasoning-disabled requests where the provider supports them. If a
+The revision reviewer uses reasoning-disabled requests where the provider supports them. If a
 mandatory-reasoning provider exhausts its answer budget without returning content,
 one accounted larger-budget retry is allowed within the same time limit. Completion
 token totals include reasoning already; the reasoning subset is not added twice.
 
-Scored reviews are cached with the exact report SHA-256. Reusing one never implies
-that the source audit passed. When revisions change the report, old scores and claim
-spans are archived and the current version becomes `not_assessed` until re-reviewed;
-a previous 88/100 cannot be displayed as a grade for a different paper version.
+Revision findings are cached with the exact report SHA-256. Reusing them never
+implies that the source audit passed. When revisions change the report, old findings
+and claim spans are archived and the current version becomes `not_assessed` until
+re-reviewed. Historical numerical grades are kept only in their original archives.
 
 `08f_validation.json` reports English, structure, repetition, citation range and
 selected claim-review checks. A missing claim audit is not a clean audit, and a
@@ -398,7 +587,7 @@ All new results live in the selected workspace's `runs/run-YYYYmmdd-HHMMSS/`
 
 **8 sources + 2-round rerank** (`core/crew_tools.py`, `Crew.stage1_papers`): arXiv, Semantic Scholar, OpenAlex, HF, Crossref, PubMed, Europe PMC, DOAJ (each source isolated; Vietnamese-unfriendly sources use latin keyword variants). Round A (0 requests): cheap code scoring (title keyword match ×3 + recency + venue + log citations), keeps user seeds, caps at `max_papers × 2`. Round B (LLM judge, batches of 12/request): 0–5 score + reason, merged with `scored_keep` + per-source cap (no source may exceed half).
 
-**Free model pool** (`core/budget.py`, refreshed 2026-11-15): 14 pinned models. Added live-tested, zero-cost Ling 3.2 Flash (1,048,576 context / 262,144 output, vision), ERNIE 5.5 Flash Preview (1,024,000 / 921,600, mandatory high reasoning), Particle-1 (1,048,576 / 131,072, vision, coding), and LFM3-1.7B (262,144 / 8,192, short work only). These four have no AA Intelligence Index score yet. User priority updated November 15: Particle-1 leads coding and short-work roles, followed by ERNIE; ERNIE leads reasoning, synthesis and writing roles, followed by Particle-1. Historical models remain later fallbacks. Particle-1 is the default for new chat configurations; an explicitly saved chat selection is retained. Inkling 2 Small scores 30.6 on AA v5 but is excluded after a fresh 403 agentic-harness probe. Current scored callable pool order: Super VL 13.6, Ultra 11.8, Lightning 5.5, North Mini Code 3.4. AA Index v5 scores must not be compared with historical v4 values. The benchmark integration now uses the paginated `/api/v2/language/models/free` endpoint; legacy `/api/v2/data/*` retired on November 4. A simple OK probe verifies access and zero price, not long-context or task quality. Settings discovery remains manual.
+**Free model pool** (`core/budget.py`, updated 2026-12-04): 13 bundled models. ERNIE 5.5 Flash Preview is excluded after 29 busy responses plus empty, timeout and truncated outputs in the retained writing studies. The exclusion applies to discovery, legacy merging, saved catalog restoration and transport authorization. Saved ERNIE chat and role choices are migrated offline at startup. Particle-1 now leads every role as the next model in the user's priority order; historical fallbacks retain their relative order. Ling 3.2 Flash, Particle-1 and LFM3-1.7B have no AA Intelligence Index score yet. Bundled specs are a fallback: a successful catalog scan updates limits and removes retired models. Current bundled scored order: Super VL 13.6, Ultra 11.8, Lightning 5.5, North Mini Code 3.4 (AA v5; older v4 scores are not comparable). A short access probe does not establish task quality. The benchmark integration uses the paginated `/api/v2/language/models/free` endpoint; legacy `/api/v2/data/*` retired on November 4.
 
 **Show AI thinking** (checkbox on Labs, default OFF): turn on BEFORE running to see a detail card per step (which model, what it thought, what it returned — 3000 chars, full text in artifacts). Turning it on mid-run only shows later steps, and it costs extra tokens per request.
 
@@ -422,7 +611,7 @@ All new results live in the selected workspace's `runs/run-YYYYmmdd-HHMMSS/`
 - **Refresh quota** button reads the real number from `GET /api/v1/key` and takes the **larger** value (the key may have been used elsewhere).
 - Breakdown by model / stage / role shown at the top of the page.
 
-**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — 14 pinned `:free` models; each role has multiple fallbacks. `budget.intelligence_ranking()` reports current AA v5 scores separately from operational role priority. Unscored is `None`, not zero. The table below is a historical October record using the older index, not the current ranking; see the November 15 refresh above. Flint superseded MiniMax on October 23. Historical user preferences (including dots before Ultra) remain in role chains.
+**Models** (`budget.FREE_MODELS` / `budget.ROLE_MODELS`) — 13 bundled `:free` models; each role has multiple fallbacks. `budget.intelligence_ranking()` reports current AA v5 scores separately from operational role priority. Unscored is `None`, not zero. The table below is a historical October record using the older index, not the current ranking; see the December 4 update above. Flint superseded MiniMax on October 23. Historical user preferences (including dots before Ultra) remain in role chains.
 
 | AA score | model | why it is where it is |
 |---|---|---|
@@ -469,11 +658,16 @@ Measured (same topic, only the mode differs):
 | tokens | 57,705 | 112,211 (1.9×) |
 | literature review | 14.6 kB | 21.9 kB |
 | final report | 6.4 kB | 13.3 kB |
-| **critic self-score** | **14/20** | **13/20** |
 
-So **doubling the computation did not improve quality** (critic score slightly lower, fewer papers kept) — only more time and longer text. Enable it to see what "max" does, not for daily runs. Note: n=1 per mode, so read it as a trend, not a statistical conclusion.
+This historical single-run comparison shows increased time, token use and output
+length. It does not establish a writing-quality difference; that requires a matched
+benchmark and independent blinded review.
 
-**Scientific report standard** — a 9-section template (Abstract / Introduction / Related Work / Methodology / Experiments / Results / Discussion / Limitations / Conclusion + References) is **defined once** (`crew.REPORT_SECTIONS`): the writer prompt and `harden_report` matcher use the same source, so renaming/numbering sections never breaks the anti-fabrication rule (a real bug: prompt said "## 4. Results" while the template said "## 5"). Experiment code must draw `figure.png` when comparing numbers (copied back from the jail, embedded in the report); the reviewer scores 0–100, **below 70 gets a "below publication standard" banner** at the top. Each run also writes `REPRODUCE.md` (question, run command, environment, numbers) so anyone holding the run folder can reproduce it.
+**Scientific report structure** — section headings are defined in `crew.REPORT_SECTIONS`
+and shared by writer prompts and validation. Internal review records revision
+findings without numerical scores or publication thresholds. Runs retain
+`REPRODUCE.md` with the question, execution instructions, environment and recorded
+measurements; reproduction remains subject to the available inputs and environment.
 
 The first real run produced a report with a table `nDCG@10 68.1 → 72.3, p<0.01` while the experiment **had not run**, plus a fabricated reference (`arXiv:2310.12345`). The second run exposed more: the model hid fake numbers in a `### 4.2 ... Results` subsection (the `##` matcher missed `###`) and wrote "the results confirmed the hypothesis" in Discussion/Conclusion while stdout had only one ERROR line. So when there are no real numbers:
 - replace both the **Abstract** and the **Results** section, **every `###...results` subsection**, and the whole **Discussion** section (no numbers → no discussion of findings);
@@ -555,15 +749,16 @@ grows to a bounded height and shows a vertical scrollbar for longer questions.
 Native light tab baselines have been removed from Setup/Files/Runs and
 Progress/Report/Artifacts.
 
-## HITL gates (2026-10-17)
+## Human review gates
 
-Tick **Pause at gates** on the Labs page (default OFF) to review before the pipeline spends more requests:
+**Semi-autonomous research** is on by default. See the [workflow guide](#semi-autonomous-research) for saved decisions and Resume behavior.
 
 | Gate | Fires after | You see |
 |---|---|---|
+| Research direction | manager, before discovery | question, sub-questions, constraints, budget and experiment permission |
 | Literature screening | the 8-source search + rerank | papers kept, sources, years, warnings, requests spent so far |
 | Plan & synthesis | final method reviewer (before code generation) | roadmap title, synthesis size, critic verdict and must_fix |
-| Quality gate | reviewer + revise loop | score, verdict, warnings |
+| Final draft review | reviewer + revise loop | complete report, unresolved findings, internal verdict, warnings |
 
 **Approve & continue** resumes; **Stop here** ends the run with status `rejected` — artifacts produced so far
 (`01_papers.json`, literature, synthesis, …) are kept. Unanswered gates pause after 15 minutes and remain pending on resume. Implementation: `crew_graph._run_gate` → `CrewWorker._gate_cb`
@@ -611,17 +806,38 @@ boilerplate phrases and near-duplicate sentences (`09_slop.txt`).
 the manager prompt and the top 3 into the critic prompt of later runs - so the same mistake is not
 repeated. Zero requests; a failed run still teaches the next one.
 
-## Benchmark harness (2026-10-17)
+## Benchmark evaluation
 
-`experiments/bench/` ships 10 topics and a scoring rubric (`core/crew_bench.py`, 0-100:
-completed 15 · reviewer 30 · citation coverage 15 · verification 15 · QC 10 · metrics 10 · length 5).
+The former weighted self-score runner in `experiments/bench/` is retired. Internal
+method and article reviewers now return decisions and concrete revision findings;
+they do not assign scores or determine readiness through score thresholds.
+Revision selection uses evidence, structural checks and unresolved findings.
+Every new run saves `run_diagnostics.json` with measured counts and explicit unknowns.
 
-```bash
-python experiments/bench/run_bench.py --mock            # offline plumbing check
-python experiments/bench/run_bench.py --live --limit 2  # real runs (costs requests)
+Use **Labs → Benchmark** for frozen LabsPaperBench cases. Select the complete
+10-case suite or an individual case, a writing/discovery/pipeline track and either
+the Labs section writer or single-pass baseline. Match model, inputs and budgets
+across variants. Each live case consumes provider quota. **Inspect saved benchmark**
+verifies frozen artifacts and recomputes per-case diagnostics offline: completion,
+citation precision/recall, missing sources, reference/structure/language defects,
+duplicate paragraphs, request counts, actual tokens and elapsed time.
+
+From the repository root:
+
+```powershell
+python python-app/benchmarks/labs/benchmark.py validate
+python python-app/benchmarks/labs/benchmark.py inspect path/to/saved-benchmark
+python python-app/benchmarks/labs/benchmark.py compare path/to/labs path/to/baseline --output path/to/new-comparison
 ```
 
-Results land in `experiments/bench/results/` as JSON + a markdown table.
+Use **Research quality → Compare saved runs** to create a controlled A/B packet,
+then record actual human decisions. Optional external model assessments are
+fallible estimates. Word count, successful execution and valid reference IDs
+never become a scientific-quality score. See the [benchmark guide](benchmarks/labs/README.md)
+and [PaperWritingBench human writing evaluation](benchmarks/paper_writing/README.md).
+
+Workflow version 4 requires a fresh run for the new unscored review contract.
+Older drafts, benchmark outputs and historical assessments remain available for inspection.
 
 ## QC & Polish (2026-10-17)
 

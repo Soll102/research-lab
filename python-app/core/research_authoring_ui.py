@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import Signal,Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
-    QLineEdit,QTextEdit,QCheckBox,QInputDialog,QFileDialog,QMessageBox,QTreeWidget,QTreeWidgetItem)
+    QLineEdit,QTextEdit,QCheckBox,QInputDialog,QFileDialog,QTreeWidget,QTreeWidgetItem)
 
 
 class ConferenceAuthoringPanel(QWidget):

@@ -46,7 +46,7 @@ def test_runtime_help_does_not_build_or_compile(qapp,monkeypatch):
     from core import isolated_jobs
     monkeypatch.setattr(isolated_jobs.subprocess,'run',lambda *a,**kw:pytest.fail('Runtime help must not invoke Docker'))
     panel=ConferenceAuthoringPanel(lambda:None,lambda:None)
-    controller=AuthoringController(SimpleNamespace(),panel)
+    _controller=AuthoringController(SimpleNamespace(),panel)
     panel.prepare_btn.click()
     assert 'already-local' in panel.status.toPlainText() and 'not_prepared' in panel.status.toPlainText()
 

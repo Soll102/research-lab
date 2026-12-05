@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from . import config as _config  # noqa: F401 — import to make sure .env has been loaded
 from .config import data_dir
+from .atomic_io import atomic_write
 
 import threading as _th
 
@@ -33,22 +34,28 @@ MAX_MSG_CHARS = 120_000 # truncate very long answers when saving (avoid bloating
 def _db_path() -> Path:
     return data_dir() / "store.json"
 
-def _cached_all() -> dict:
+def _cached_all(*, strict: bool = False) -> dict:
     """Private snapshot, only read while holding _LOCK; detect external writes."""
     global _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA
     path = _db_path().resolve()
     try:
         st = path.stat()
         signature = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
-    except OSError:
+    except FileNotFoundError:
         signature = None
+    except OSError:
+        if strict:
+            raise
+        return {}
     if path == _READ_CACHE_PATH and signature == _READ_CACHE_SIGNATURE:
         return _READ_CACHE_DATA
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if signature is not None else {}
         if not isinstance(data, dict):
-            data = {}
-    except (OSError, ValueError):
+            raise ValueError("Local storage must contain a JSON object")
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise OSError("Cannot update unreadable local storage; the existing file was preserved.") from exc
         return {}
     _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA = path, signature, data
     return data
@@ -63,22 +70,17 @@ def _load_all() -> dict:
     with _LOCK:
         # Mutating callers receive their own full snapshot. Small getters below
         # copy only the selected value instead of parsing/copying the full store.
-        return deepcopy(_cached_all())
+        return deepcopy(_cached_all(strict=True))
 
 def _save_all(d: dict) -> None:
     global _READ_CACHE_PATH, _READ_CACHE_SIGNATURE, _READ_CACHE_DATA
     with _LOCK:
-        try:
-            p = _db_path()
-            tmp = p.with_name(p.name + ".tmp")
-            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, p)
-            st = p.stat()
-            _READ_CACHE_PATH = p.resolve()
-            _READ_CACHE_SIGNATURE = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
-            _READ_CACHE_DATA = deepcopy(d)
-        except Exception:
-            pass
+        p = _db_path()
+        atomic_write(p, json.dumps(d, ensure_ascii=False, indent=2).encode("utf-8"))
+        st = p.stat()
+        _READ_CACHE_PATH = p.resolve()
+        _READ_CACHE_SIGNATURE = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+        _READ_CACHE_DATA = deepcopy(d)
 
 # ---- settings ----
 def get_setting(key: str, default: Any = "") -> Any:
@@ -171,11 +173,13 @@ def get_model() -> str:
     from .config import DEFAULT_MODEL
     if get_api_provider() == "custom":
         return str(get_custom_api_profile().get("model") or "")
-    return (
+    selected = (
         get_setting("openrouter_model", "")
         or os.environ.get("OPENROUTER_MODEL", "")
         or DEFAULT_MODEL
     )
+    from .budget import model_is_blocked
+    return DEFAULT_MODEL if model_is_blocked(selected) else selected
 
 
 def get_model_context() -> int:

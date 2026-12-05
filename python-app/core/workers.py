@@ -85,12 +85,14 @@ class CrewWorker(QThread):
                  task_kind: str = "research", want_reasoning: bool = False,
                  deep: bool = False, deep_report: bool = False,
                  budget_mode: str = "balanced",
-                 run_experiments: bool = True, gates_enabled: bool = False,
+                 run_experiments: bool = True, gates_enabled: bool = True,
                  workspace_base=None, workspace_files: list[str] | None = None,
                  long_run: bool = False, article_words: int = 9000,
                  context_chars: int = 180000, max_requests: int = 0,
                  section_words: int = 1800, resume_from=None, article_quality: bool = False,
-                 project_file: str | None = None, research_mode: str | None = None):
+                 project_file: str | None = None, research_mode: str | None = None,
+                 role_models: dict[str, list[str]] | None = None,
+                 autonomous_web: bool = True):
         super().__init__()
         self.resume_from = resume_from
         self.project_file=project_file
@@ -112,10 +114,13 @@ class CrewWorker(QThread):
                         workspace_base=workspace_base, workspace_files=list(workspace_files or []),
                         long_run=long_run, article_words=article_words,
                         context_chars=context_chars, max_requests=max_requests,
-                         section_words=section_words, article_quality=article_quality,
+                          section_words=section_words, article_quality=article_quality,
+                          autonomous_web=autonomous_web,
+                          semi_autonomous=bool(gates_enabled),
                          project_file=project_file,research_mode=research_mode,
-                        gate=self._gate_cb if gates_enabled else None,
-                        budget_mode=budget_mode
+                         gate=self._gate_cb if gates_enabled else None,
+                         role_models={key: list(models) for key, models in (role_models or {}).items()},
+                         budget_mode=budget_mode
                          if budget_mode in ("eco", "balanced", "premium")
                          else "balanced")
 
@@ -134,8 +139,8 @@ class CrewWorker(QThread):
                 raise CrewStopped("User pressed Stop at an approval gate.")
             if self._gate_event.wait(timeout=0.25):
                 return self._gate_ok
-        from .crew import CrewStopped
-        raise CrewStopped("Approval gate timed out; approval is still required. Resume to review the gate.")
+        from .crew import CrewAwaitingApproval
+        raise CrewAwaitingApproval("Approval gate timed out; approval is still required. Resume to review the gate.")
 
     def decide(self, ok: bool) -> None:
         """UI thread: approve (True) or reject (False) the pending gate."""
@@ -151,7 +156,9 @@ class CrewWorker(QThread):
                     self.resume_from, self.args["api_key"],
                     log=lambda s: self.step.emit(s),
                     **{k: self.args[k] for k in ("allow_run", "should_stop", "gate",
-                                                "max_requests", "power_step_timeout")})
+                                                "max_requests", "power_step_timeout", "semi_autonomous")})
+                if crew.gates_required:
+                    crew.gate = self._gate_cb
             else:
                 crew = Crew(log=lambda s: self.step.emit(s), **self.args)
             self.done.emit(crew.run())
@@ -199,11 +206,13 @@ class PolishWorker(QThread):
 
     def __init__(self, question: str, api_key: str, run_dir: str, stop_flag: dict,
                  task_kind: str = "research", lang: str = "keep",
-                 max_rounds: int = 5, template: str = "plain"):
+                 max_rounds: int = 5, template: str = "plain",
+                 role_models: dict[str, list[str]] | None = None):
         super().__init__()
         self.args = dict(question=question, api_key=api_key, run_dir=run_dir,
                          stop_flag=stop_flag, task_kind=task_kind, lang=lang,
-                         max_rounds=max_rounds, template=template)
+                         max_rounds=max_rounds, template=template,
+                         role_models={role: list(pool) for role, pool in (role_models or {}).items()})
 
     def run(self):
         from . import crew_polish as CP
@@ -211,6 +220,7 @@ class PolishWorker(QThread):
         try:
             a = self.args
             crew = Crew(a["question"], a["api_key"], out_dir=a["run_dir"],
+                        role_models=a["role_models"],
                         log=lambda s: self.step.emit(s))
             res = CP.run_polish(a["question"], a["api_key"], a["run_dir"],
                                 task_kind=a["task_kind"], lang=a["lang"],

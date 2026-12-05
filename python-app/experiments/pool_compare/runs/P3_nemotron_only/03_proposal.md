@@ -1,2 +1,0 @@
-Title: Can Small Attention Models Match Modern LLMs for Laptop-Based Agents
-Subquestion: What techniques have been shown to improve small transformer models to approach larger LLM performance on agent-like tasks? | What model sizes and inference configurations can run in real-time on a CPU-only laptop? | How do small attention-only models perform on instruction-following and tool-use benchmarks compared to larger LLMs? | What evaluation protocols reliably measure agent error rate, context understanding, and task completion in local settings?

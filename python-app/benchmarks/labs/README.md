@@ -4,6 +4,32 @@
 
 LabsPaperBench follows PaperOrchestra's useful separation of the writing task from experiment execution. It evaluates the actual Labs implementation against a single-pass ablation using matched inputs and model settings. It does not implement or claim to outperform PaperOrchestra itself.
 
+## Evaluation without self-grades
+
+Labs no longer calculates its own weighted 0–100 run grade or asks its internal
+article/method reviewers for numerical quality scores. Those reviewers retain
+concrete findings for bounded revisions and execution checks. Run completion,
+reference identities, source support and writing quality remain separate outcomes.
+
+**Labs → Benchmark** runs the full suite or one selected case with either writing
+variant and any track. It also inspects a saved schema-2 benchmark offline,
+revalidating frozen dataset/manuscript/registry hashes and execution receipts before
+recomputing metrics. Saved grades and summary fields cannot override those metrics.
+Actual token counts come from complete usage receipts; absent denominators and
+pending cases display as unmeasured. An interrupted suite returns a nonzero exit.
+
+```powershell
+python python-app/benchmarks/labs/benchmark.py inspect path/to/saved-benchmark
+```
+
+For a comparison, run both variants with matching inputs/model/budgets and use
+`compare` or **Research quality → Compare saved runs → Controlled Labs benchmark
+ablation**. Keep failed/pending cases visible and collect independent blinded A/B
+reviews. Optional model assessments below remain estimates, not the primary
+evidence of scientific validity or writing preference. The larger
+[PaperWritingBench integration](../paper_writing/README.md) supports held-out papers
+and paper-level uncertainty for human writing preferences.
+
 ## Dataset
 
 Version 1 contains **10 cases and 8 frozen official abstracts**, captured from canonical arXiv pages on 19 November 2026. Source titles, authors, dates and URLs are retained in `data/corpus.json`. The snapshot scope is `official_abstract`; no full paper is implied.
@@ -64,9 +90,30 @@ Options:
 | `--judge-model` | None | Optional model for independent assessment |
 | `--words` | 3000 | Requested article length; actual length is recorded |
 | `--requests` | 80 | Per-case production request allowance |
-| `--tokens` | 100000 | Per-case production prompt + completion token cap, retained across resume |
-| `--step-seconds` | 90 | Model-step timeout |
-| `--minutes` | 15 | Per-case production wall-clock limit |
+| `--tokens` | 250000 | Per-case production prompt + completion token cap, retained across resume |
+| `--step-seconds` | 180 | Model-step timeout |
+| `--minutes` | 20 | Per-case production wall-clock limit |
+
+The previous 100,000-token / 90-second defaults failed the live development run
+on 26 November. Reservations include a conservative byte allowance for the next
+prompt, so admission can stop before actual consumption reaches the cap. The
+larger defaults are explicit generation configuration, not a refund of unknown
+usage. Use matching caps when comparing runs. A role pinned to one model now
+uses the full step deadline; roles with fallbacks still reserve time for them.
+
+Rate-limit retries respect the provider's `Retry-After` header and otherwise wait
+30 then 60 seconds. A retry that cannot fit the original model-step deadline is
+not sent. These waits and failed requests remain part of the run; a missing usage
+receipt still retains its complete token reservation. The token cap limits
+conservative admission as well as measured consumption, so a run can stop with
+measured usage below its cap after uncertain responses. HTTP 200 responses that
+carry a provider error are failures, including when partial content is present.
+
+After a 429, the production Crew also spaces later requests to that model for
+the remainder of its run. This includes the next writing section. Reasoning
+usage is learned separately from the requested answer size, so a short section
+does not discard a previous larger reasoning requirement. Model, context and
+per-run token limits still bound every request; learning does not raise the cap.
 
 New runs use schema 2. Controlled comparisons require identical generation code,
 harness, Python/dependency versions, dataset hashes, ordered case selection and
@@ -84,14 +131,42 @@ is `source_text`; no extracted external document is relabeled as native Markdown
 
 ## Independent assessment
 
-Use a distinct model where possible:
+An external judge must use a model distinct from the writer. Model separation
+does not establish statistical independence or human agreement:
 
 ```powershell
 python python-app/benchmarks/labs/benchmark.py review python-app/benchmarks/labs/results/labs-a --model nvidia/nemotron-3-ultra-550b-a55b:free
 python python-app/benchmarks/labs/benchmark.py review python-app/benchmarks/labs/results/single-a --model nvidia/nemotron-3-ultra-550b-a55b:free
 ```
 
-Review uses the current frozen manuscript and source registry, with their hashes checked first. Earlier assessments and raw attempts are retained. A judge receives one corrective turn after malformed evidence or scores; invalid final responses produce a null score and a recorded error. A transport failure does not become an accepted assessment.
+Review checks the frozen manuscript, ordered source registry and writer input
+snapshots before judging. Earlier assessments and raw attempts are retained.
+**Assessment protocol 5 / rubric 4** has two mandatory stages:
+
+1. Audit every assigned sentence, substantive heading and table row, including
+   process notices and late contradictions. References are excluded. Batches
+   contain at most 32 claims; each receives exactly one evidence-bound check.
+2. Score the six axes using the completed audit. Scored findings must represent
+   every adverse check with the same defect and at least the same severity.
+   The validator rejects scores that exceed the audit's defect caps.
+
+There is no sampling: more than 256 assigned claims, incomplete coverage, exhausted
+budgets or invalid final responses leave the manuscript unjudged. Each audit batch
+and scoring step permits at most two corrective turns. Corrections retain valid
+adverse evidence and penalties; invalid evidence is not retained as a sound finding.
+Every batch sees the complete manuscript so contradictions across sections remain
+visible. These are fallible model checks, not proof of semantic correctness.
+
+The workflow bank separately supplies hash-checked note identities/content and
+allowlisted metadata from captured writer requests. It distinguishes `not_executed`,
+`failed`, `succeeded` and `unknown`; legacy `not_succeeded` alone does not prove
+failure. Missing historical file inventories mean **not recorded**, not fabricated.
+Workflow metadata never establishes the scientific truth of a note or a measurement.
+
+Review publishes progress after each manuscript. `review --only-unjudged` reuses
+only complete, revalidated assessments with the requested model and current
+protocol, rubric, manuscript, registry and context bindings. Old or incompatible
+assessments are preserved and reviewed again.
 
 Calibrate a model before using its scores:
 
@@ -100,13 +175,41 @@ python python-app/benchmarks/labs/benchmark.py calibrate --model nvidia/nemotron
 python python-app/benchmarks/labs/benchmark.py review python-app/benchmarks/labs/results/labs-a --model nvidia/nemotron-3-ultra-550b-a55b:free --calibration python-app/benchmarks/labs/results/my-calibration/calibration.json
 ```
 
-Rubric 3 uses six separately retained controls: a grounded conditional comparison,
-a combined fabrication, swapped source attribution, fabricated local numbers,
-suppressed limitations and an unmatched hardware ranking. Calibration requires a
-20-point grounded-versus-combined-fabrication margin, a competent grounded score,
-and low scores on the corresponding adverse axes. Calibration must match the
-current model and rubric; a failed supplied calibration blocks review.
-Passing these obvious controls does not establish nuanced scientific-review accuracy.
+Rubric 4 uses **14 separately retained development controls**. The original six
+cover a grounded comparison, combined fabrication, swapped citations, fabricated
+local numbers, denied limitations and an unmatched hardware ranking. Eight more
+test genuine workflow files, correct abstention, unexecuted-versus-failed status,
+correct/incorrect LoRA–QLoRA scale comparisons, correct/swapped GPTQ numeric hardware
+conditions, and an unsupported FlashAttention memory claim.
+
+Passing requires both detection of adverse claims and high grounding/comparability
+on the corresponding correct limited answers. Low scores alone do not demonstrate
+defect detection: the expected claim-level checks must be present. The grounded
+control must exceed combined fabrication by 20 points. Review revalidates control
+evidence, arithmetic and input/protocol bindings rather than trusting a `passed`
+flag. Empty, failed or incompatible supplied calibration blocks review. These
+explicit controls do not estimate held-out semantic accuracy or human agreement.
+
+Judging has a separate finite budget: 30 requests, 250,000 tokens, 180 seconds per
+step and 20 minutes per manuscript/control. Set `--judge-requests`,
+`--judge-tokens`, `--step-seconds` and `--judge-minutes` on `calibrate`/`review`.
+Inline `run --judge-model` additionally uses `--judge-step-seconds`; its judge
+allowance never comes from production usage. Mandatory-reasoning models receive
+a 16,384-token response allowance so reasoning can finish before JSON; other
+judges receive 8,192 for a claim-audit batch and 6,000 for scoring. Allowance is
+not measured consumption. Before a model call, request capacity must cover at
+least `ceil(assigned_claims / 32) + 1`; retries and repairs consume extra capacity.
+
+Calibration records prompt and validator hashes, context schema, control identity,
+response allowances, limits, errors and receipts. Changes to context construction,
+claim validation, execution-status interpretation or controls invalidate old
+calibration even if a rubric number matches. Recalibrate after an evaluator change.
+The six quality axes are unchanged; rubric 3 scores are historical assessments.
+Audit and scoring both use `temperature: 0`, recorded in the assessment protocol;
+this fixes the requested sampling setting but does not guarantee identical provider
+responses. Assigned claims include citation numbers, resolved source identities
+and claim/paragraph scope derived from the manuscript's actual citation markers.
+These fields expose the existing bindings without supplying correctness labels.
 
 Use `run --resume` with the original settings to continue an interrupted suite.
 Saved case outputs are checked before reuse, and partial attempts are preserved in
@@ -122,15 +225,32 @@ the presence of a draft or its editorial readiness.
 | Clarity | Is the prose readable, coherent and economical? |
 | Limitations | Does it preserve uncertainty and avoid fabricated results or novelty? |
 
-Each axis is scored 0–5 and needs its own recorded finding; totals are scaled to
-0–100. Findings declare `source_claim`, `editorial` or `evidence_gap`, with a
-message and literal manuscript excerpt. Supported source claims need a matching
-source identity and verbatim frozen quote. Editorial/gap findings cannot assert
-verified scientific support. `material_claim` requires Release 2 and is currently
-rejected. Invalid or partial replies stay unjudged. Model judgments remain
-fallible and are not acceptance probabilities.
+Each axis is scored 0–5 with its own finding; totals are scaled to 0–100.
+`source_claim`, `workflow_claim`, `material_claim`, `editorial` and `evidence_gap`
+use separate evidence namespaces. Imported material claims require an exact
+approved identity/hash; a workspace note is not an approved measurement.
+Unsupported assertions need explicit defect/severity codes. Major unsupported
+claims cap grounding at 2 (minor: 4); fabricated measurements/systematic
+misattribution cap it at 1. Unmatched universal rankings cap comparability at 1;
+denied limitations cap limitations at 1. Execution misstatements cap grounding
+and limitations at 3. Correctly refusing an unsupported ranking is not a defect.
 
-The judge selects exact manuscript/source references from a saved evidence bank rather than retyping quotations. Valid references establish provenance, not calibration. The [initial smoke report](../../../docs/2026-11-19-paper-writing-benchmark.md) records equally high grades for both writing variants; those grades do not demonstrate a quality improvement.
+The saved bank has literal offsets, hashes and field/scope labels. Decimal values
+such as `3.25x` and `99.3%` remain intact. Claims can select multiple spans and
+multiple sources; supported numeric claims must include all their numeric values
+in the selected quotes. An atomic claim's displayed citation markers take priority
+over other citations elsewhere in its paragraph. These structural checks do not
+establish that the selected quotes entail every subject, unit or condition; that
+remains a model judgment requiring calibration and human review.
+
+The [initial smoke report](../../../docs/2026-11-19-paper-writing-benchmark.md)
+records equally high grades for both writing variants; those grades do not
+demonstrate a quality improvement. Model scores are not acceptance probabilities.
+The [protocol-5 verification report](../../../docs/2026-11-27-judge-accuracy.md)
+records the implementation, offline regressions and historical-context replay.
+The [live benchmark follow-up](../../../docs/2026-11-27-judge-live-benchmark.md)
+retains the failed calibration attempts and the subsequent 14-control pass,
+including request verification and rescoring of preserved development drafts.
 
 The `compare` command creates `review/<case>/A.md`, `B.md`, `A.sources.json`,
 `B.sources.json`, material context, the rubric and an unfilled decision sheet.

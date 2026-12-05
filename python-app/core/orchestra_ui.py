@@ -2,7 +2,6 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from uuid import uuid4
 from PySide6.QtCore import Signal,QObject,QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QPushButton,QLabel,QCheckBox,QLineEdit,QFileDialog,QMessageBox

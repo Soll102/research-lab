@@ -1,8 +1,6 @@
 """Regressions derived from the failed live article batch; no external API calls."""
 import json
-import os
 from pathlib import Path
-import re
 import sys
 import time
 
@@ -11,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import budget as B, crew_article as A, crew_deep as D, crew_evidence as E
 from core import crew_graph as G, crew_polish as P, crew_revision as R, services, storage
-from core.crew import Crew, CrewError, CrewStopped, CrewTimedOut
+from core.crew import Crew, CrewError, CrewTimedOut
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +85,23 @@ def test_bibliography_consolidation_preserves_every_substantive_section():
     assert cleaned.count("## References") == 1
     assert prose("1. Introduction").strip() in cleaned
     assert prose("5. Limitations").strip() in cleaned
+
+
+@pytest.mark.parametrize("suffix", [" (scope, sources, time)", " (limits of this overview (scope, sources, time))"])
+def test_article_checks_recognize_descriptive_parentheses_without_rewriting(suffix):
+    heading = "5. Limitations" + suffix
+    report = prose(heading)
+    checks = A.article_checks(report, "survey", [])
+    assert "5. Limitations" not in checks["missing_sections"]
+    assert report.startswith("## " + heading)
+    # Section-generation and revision contracts still require the exact title.
+    assert A.section_issues(report, "5. Limitations", "survey")
+
+
+def test_article_checks_still_detect_missing_and_duplicate_limitations():
+    assert "5. Limitations" in A.article_checks(prose("5. Limitations elsewhere"), "survey", [])["missing_sections"]
+    report = prose("5. Limitations") + "\n" + prose("5. Limitations (scope)")
+    assert "5. Limitations" in A.article_checks(report, "survey", [])["duplicate_sections"]
 
 
 def test_initial_writer_does_not_receive_the_whole_article_skeleton(tmp_path):
@@ -357,7 +372,8 @@ def test_final_article_score_and_source_support_use_separate_requests(tmp_path):
     c.ask = reply
     result = G.node_reviewer(c, {})
     assert [role for role, _ in calls] == ["reviewer", "evidence"]
-    assert result["review"]["total"] == 80 and c.article_audit["coverage_complete"]
+    assert "total" not in result["review"] and result["review"]["scored"] is False
+    assert c.article_audit["coverage_complete"]
 
 
 def test_global_citation_findings_link_only_to_explicit_related_sections():
@@ -460,7 +476,9 @@ def test_revised_paper_invalidates_old_audit_and_score(tmp_path):
     assert c.article_audit["assessed"] == 0 and c.article_audit["status"] == "not_assessed"
     assert (c.dir / f"context/audit_history/{old_hash}.json").exists()
     review = json.loads((c.dir / "peer_review.json").read_text())
-    assert review["total"] is None and review["prior_score"] == 88
+    assert "total" not in review and review["status"] == "not_assessed"
+    archived = json.loads((c.dir / review["prior_review"]).read_text(encoding="utf8"))
+    assert archived["total"] == 88
 
 
 def test_unchanged_paper_reuses_real_scored_review_but_still_audits_sources(tmp_path):

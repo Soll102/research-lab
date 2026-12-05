@@ -6,7 +6,6 @@ Every function has an empty fallback and never raises to the caller.
 from __future__ import annotations
 
 import math
-import re
 
 ROLES = ("foundation", "survey", "empirical", "theoretical", "critique")
 CLUSTER_BONUS = 1.5

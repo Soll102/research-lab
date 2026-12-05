@@ -63,8 +63,10 @@ def compare_runs(left: Path, right: Path, output: Path, *, profile='controlled_a
             mismatch.append('registry:' + sid)
         qx, qy = (r['metrics'].get('independent_quality') for r in (x, y))
         if qx is not None and qy is not None:
-            protocol_x = (qx.get('rubric_version'), x.get('judge_provenance', {}).get('model', ma.get('config', {}).get('judge_model')))
-            protocol_y = (qy.get('rubric_version'), y.get('judge_provenance', {}).get('model', mb.get('config', {}).get('judge_model')))
+            protocol_x = (qx.get('rubric_version'), x.get('judge_provenance', {}).get('model', ma.get('config', {}).get('judge_model')),
+                          qx.get('assessment_protocol'))
+            protocol_y = (qy.get('rubric_version'), y.get('judge_provenance', {}).get('model', mb.get('config', {}).get('judge_model')),
+                          qy.get('assessment_protocol'))
             if protocol_x != protocol_y:
                 mismatch.append('review_protocol:' + sid)
     if mismatch and profile == 'controlled_ablation':

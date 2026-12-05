@@ -37,7 +37,23 @@ def test_complete_axes_and_literal_source_binding_pass():
     raw = valid()
     raw['findings'][0].update(kind='source_claim', relation='supported', source_id='a', source_quote='Actual source.')
     result = B.judge_result(json.dumps(raw), 'Draft', {'a': {'abstract': 'Actual source.'}})
-    assert result['total'] == 60 and B.RUBRIC_VERSION == 3
+    assert result['total'] == 60 and B.RUBRIC_VERSION == 4
+
+
+@pytest.mark.parametrize('value', [None, [], 0, True, 'A prose assessment'])
+def test_non_object_json_is_a_repairable_validation_failure(value):
+    with pytest.raises(ValueError, match='JSON object'):
+        B.judge_result(json.dumps(value), 'Draft', {})
+
+
+@pytest.mark.parametrize('field,value', [('excerpt_ref', []), ('source_ref', {}), ('material_ref', [])])
+def test_malformed_reference_types_cannot_crash_the_format_repair_loop(field, value):
+    raw = valid()
+    raw['findings'][0][field] = value
+    if field == 'material_ref':
+        raw['findings'][0]['kind'] = 'material_claim'
+    with pytest.raises(ValueError):
+        B.judge_result(json.dumps(raw), 'Draft', {}, B.evidence_bank('Draft', {}))
 
 
 def test_wrong_in_range_source_reference_is_rejected():
@@ -47,6 +63,38 @@ def test_wrong_in_range_source_reference_is_rejected():
     raw['findings'][0].update(kind='source_claim', relation='supported', source_id='b', source_ref='S1')
     with pytest.raises(ValueError, match='different source'):
         B.judge_result(json.dumps(raw), 'Draft', sources, bank)
+
+
+def test_matching_fact_from_uncited_source_does_not_validate_swapped_attribution():
+    sources = {'a': {'abstract': 'First method uses linear memory.'},
+               'b': {'abstract': 'Second method reduces memory transfers.'}}
+    report = 'First method uses linear memory [2].'
+    bank = B.evidence_bank(report, sources)
+    raw = valid()
+    for finding in raw['findings']:
+        finding['excerpt'] = report
+    raw['findings'][0].update(kind='source_claim', relation='supported', source_id='a', source_ref='S1')
+    with pytest.raises(ValueError, match='displayed citations'):
+        B.judge_result(json.dumps(raw), report, sources, bank)
+    corrected = report.replace('[2]', '[1]')
+    bank = B.evidence_bank(corrected, sources)
+    for finding in raw['findings']:
+        finding['excerpt'] = corrected
+    assert B.judge_result(json.dumps(raw), corrected, sources, bank)['scores']['grounding'] == 3
+
+
+def test_range_citation_cannot_bypass_source_attribution_checks():
+    sources = {'a': {'abstract': 'First method uses linear memory.'},
+               'b': {'abstract': 'Second method reduces memory transfers.'},
+               'c': {'abstract': 'Third method estimates attention.'}}
+    report = 'First method uses linear memory [2–3].'
+    assert B.citation_indices(report + ' `array[99]`') == {2, 3}
+    raw = valid()
+    for finding in raw['findings']:
+        finding['excerpt'] = report
+    raw['findings'][0].update(kind='source_claim', relation='supported', source_id='a', source_ref='S1')
+    with pytest.raises(ValueError, match='displayed citations'):
+        B.judge_result(json.dumps(raw), report, sources, B.evidence_bank(report, sources))
 
 
 def test_calibration_has_independently_labeled_controls():

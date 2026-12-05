@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import crew_literature as L, crew_deep as D, crew_rerank as RR
-from core import crew_state as CS, crew_protocol as P, storage, budget as B
+from core import crew_state as CS, storage, budget as B, services
 from core.crew import Crew, CrewStopped
 
 
@@ -120,6 +120,72 @@ def test_section_prompt_contains_citation_scope_and_editorial_brief(crew):
     D._section(crew, {"thesis": "Conditional tradeoffs"}, sec)
     assert "MANUSCRIPT AND COMPARISON BRIEF" in calls[0][1]["content"]
     assert "Preserve honest limitations" in calls[0][0]["content"]
+
+
+def test_abstract_gets_body_once_without_full_sibling_contracts(crew):
+    from core.run_budget import RunBudget, prompt_upper_bound
+    D._research_context(crew)
+    body = "A unique completed-body sentence about source-supported mechanisms. " * 160
+    outline = D._normalize({"title": "A comparison", "thesis": "A limited conclusion"}, crew)
+    for item in outline['sections'][1:]:
+        item['counterargument'] = 'A long provisional interpretation. ' * 80
+    captured = []
+    def ask(role, stage, messages, **kwargs):
+        captured.append(messages)
+        RunBudget(35000, 1).reserve('abstract', prompt_upper_bound(messages), kwargs['want_tokens'])
+        return '## Abstract\n\n' + ' '.join(f'Observation{i} explains the limited comparison.' for i in range(35))
+    crew.ask = ask
+    section = {**outline['sections'][0], '_completed_body': body}
+    D._section(crew, outline, section, continuity=body)
+    prompt = captured[0][-1]['content']
+    assert prompt.count(body) == 1
+    assert 'A long provisional interpretation.' not in prompt
+    assert crew.papers[0]['abstract'] in prompt
+
+
+def test_malformed_outline_is_repaired_before_becoming_article_title(crew, monkeypatch):
+    monkeypatch.setattr(B, 'BUDGET', B.Budget())
+    model = 'nvidia/nemotron-3.5-super-vl:free'
+    crew.role_models['writer'] = [model]
+    valid = {'title': 'Grounded comparison', 'thesis': 'The answer is conditional',
+             'sections': [{'title': '1. Introduction', 'goal': 'Explain the question', 'cites': [1]}]}
+    replies = iter(['{"title":"Broken", "sections":[', json.dumps(valid)])
+    seen = []
+    def transport(messages, *args, **kwargs):
+        seen.append(messages)
+        return next(replies)
+    monkeypatch.setattr(services, 'chat_complete', transport)
+    result = D._outline(crew)
+    assert result['title'] == valid['title'] and crew.calls == 2
+    assert list((crew.dir / 'context').glob('invalid-response-*.md'))
+    assert 'complete original outline JSON' in seen[1][-1]['content']
+
+
+def test_single_pass_receives_source_text_when_no_literature_notes_exist(crew):
+    from core.crew import REPORT_STRUCTURES
+    crew.deep_report = False
+    crew.literature = ''
+    seen = []
+    def ask(role, stage, messages, **kwargs):
+        seen.append(messages)
+        return '# A bounded synthesis\n\n' + '\n\n'.join(
+            '## ' + item['title'] + '\n\nThe source describes exact attention [1].'
+            for item in REPORT_STRUCTURES['survey'])
+    crew.ask = ask
+    crew.stage8_report()
+    assert crew.papers[0]['abstract'] in seen[0][-1]['content']
+    assert crew.evidence_ledger['claims'] == []
+
+
+def test_outline_receives_source_text_before_generated_claims_exist(crew):
+    seen = []
+    def ask(role, stage, messages, **kwargs):
+        seen.append(messages)
+        return json.dumps({'title': 'A comparison', 'sections': [{'title': '1. Introduction'}]})
+    crew.ask = ask
+    D._outline(crew)
+    assert crew.papers[0]['abstract'] in seen[0][-1]['content']
+    assert crew.evidence_ledger['claims'] == []
 
 
 def test_empty_survey_uses_one_concise_assessment_and_code_owned_references(crew):

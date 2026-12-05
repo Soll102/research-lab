@@ -28,8 +28,6 @@ class FreePoolRefreshTests(unittest.TestCase):
         from core import budget, config
         expected = {
             "inclusionai/ling-3.2-flash:free": (1048576, 262144, True),
-            "baidu/ernie-5.5-flash-preview:free": (1024000, 921600, False),
-            "particle-ai/particle-1:free": (1048576, 131072, True),
             "liquid/lfm-3-1.7b:free": (262144, 8192, False),
         }
         for mid, limits in expected.items():
@@ -38,20 +36,24 @@ class FreePoolRefreshTests(unittest.TestCase):
             self.assertIsNone(info.intelligence_score)
             self.assertIn(mid, config.COMMON_MODELS)
         self.assertEqual(budget.ROLE_MODELS["coder"][:2], [
-            "particle-ai/particle-1:free", "baidu/ernie-5.5-flash-preview:free"])
+            "nvidia/nemotron-3.5-super-vl:free", "recursive/flint-v1.0:free"])
         self.assertEqual(budget.ROLE_MODELS["writer"][:2], [
-            "baidu/ernie-5.5-flash-preview:free", "particle-ai/particle-1:free"])
-        self.assertEqual(config.DEFAULT_MODEL, "particle-ai/particle-1:free")
+            "nvidia/nemotron-3.5-super-vl:free", "recursive/flint-v1.0:free"])
+        self.assertEqual(config.DEFAULT_MODEL, "nvidia/nemotron-3.5-super-vl:free")
         for chain in budget.ROLE_MODELS.values():
-            self.assertEqual(set(chain[:2]), {
-                "particle-ai/particle-1:free", "baidu/ernie-5.5-flash-preview:free"})
+            self.assertEqual(chain[0], "nvidia/nemotron-3.5-super-vl:free")
+            self.assertNotIn("particle-ai/particle-1:free", chain)
+            self.assertNotIn("baidu/ernie-5.5-flash-preview:free", chain)
+        self.assertNotIn("particle-ai/particle-1:free", budget.FREE_MODELS)
+        self.assertNotIn("baidu/ernie-5.5-flash-preview:free", budget.FREE_MODELS)
+        self.assertNotIn("baidu/ernie-5.5-flash-preview:free", config.COMMON_MODELS)
         self.assertNotIn("liquid/lfm-3-1.7b:free", budget.ROLE_MODELS["writer"])
         self.assertNotIn("thinkingmachines/inkling-2-small:free", budget.FREE_MODELS)
         for chain in budget.ROLE_MODELS.values():
             self.assertEqual(len(chain), len(set(chain)))
             self.assertTrue(all(mid in budget.FREE_MODELS for mid in chain))
         scored = [m for m in budget.intelligence_ranking() if m.intelligence_score is not None]
-        self.assertEqual([m.intelligence_score for m in scored], [13.6, 11.8, 5.5, 3.4])
+        self.assertEqual([m.intelligence_score for m in scored], [14, 12, 6, 3.4])
         self.assertTrue(all(m.intelligence_index_version == 5 for m in scored))
 
     def test_new_mandatory_models_use_supported_reasoning_effort(self):
@@ -143,7 +145,7 @@ class RequestDeadlineTests(unittest.TestCase):
         self.addCleanup(mandatory.stop)
 
     def call(self, **kwargs):
-        return services.chat_complete(MESSAGES, "offline-dummy", "particle-ai/particle-1:free", **kwargs)
+        return services.chat_complete(MESSAGES, "offline-dummy", "nvidia/nemotron-3.5-super-vl:free", **kwargs)
 
     @contextmanager
     def loopback(self, action=drip):
@@ -302,8 +304,8 @@ class RequestDeadlineTests(unittest.TestCase):
         }
         self.post.side_effect = [response(payload)]
         stats = {}
-        with self.assertRaisesRegex(RuntimeError, "AI returned no content"):
-            services.chat_complete(MESSAGES, api_key, "particle-ai/particle-1:free", stats=stats,
+        with self.assertRaisesRegex(RuntimeError, r"provider side \(502\)"):
+            services.chat_complete(MESSAGES, api_key, "nvidia/nemotron-3.5-super-vl:free", stats=stats,
                                    retry_on_empty=False)
         diag = stats["empty_response_diagnostics"][0]
         self.assertEqual(diag["http_status"], 200)
@@ -322,6 +324,32 @@ class RequestDeadlineTests(unittest.TestCase):
                        "must-not-retain-raw-body", "metadata"):
             self.assertNotIn(secret, saved)
         self.assertIn("[redacted]", saved)
+        self.assertEqual(stats["provider_error"]["code"], 502)
+        self.assertNotIn(api_key, json.dumps(stats["provider_error"]))
+
+    def test_rate_limit_keeps_retry_after_header_and_one_unknown_receipt(self):
+        r = response({"error": {"message": "busy"}}, status=429)
+        r.headers["Retry-After"] = "45"
+        self.post.side_effect = [r]
+        stats = {}
+        with self.assertRaises(services.ProviderRateLimitError) as raised:
+            self.call(stats=stats)
+        self.assertEqual(raised.exception.retry_after, 45)
+        self.assertEqual(stats["http_attempts"], 1)
+        self.assertFalse(stats["request_receipts"][0]["usage_complete"])
+
+    def test_http_200_embedded_rate_limit_is_an_error_even_with_partial_content(self):
+        payload = completion(content="An incomplete answer")
+        payload["error"] = {"code": "429", "message": "upstream rate limit"}
+        r = response(payload)
+        r.headers["Retry-After"] = "35"
+        self.post.side_effect = [r]
+        stats = {}
+        with self.assertRaises(services.ProviderRateLimitError) as raised:
+            self.call(stats=stats)
+        self.assertEqual(raised.exception.retry_after, 35)
+        self.assertEqual(stats["provider_error"]["code"], 429)
+        self.assertEqual(stats["http_attempts"], 1)
 
     def test_empty_diagnostics_do_not_retain_reasoning_refusal_or_tool_bodies(self):
         payload = completion(content=None, reasoning="private-reasoning " * 100, finish="tool_calls")
@@ -621,7 +649,7 @@ class RequestDeadlineTests(unittest.TestCase):
         r.iter_content = lambda **_kwargs: (data[i:i + 1] for i in range(len(data)))
         self.post.side_effect = [r]
         stats = {}
-        out = list(services.chat_stream(MESSAGES, "offline-dummy", "particle-ai/particle-1:free", stats=stats))
+        out = list(services.chat_stream(MESSAGES, "offline-dummy", "nvidia/nemotron-3.5-super-vl:free", stats=stats))
         self.assertEqual(out[-1], text)
         self.assertEqual(stats["finish"], "length")
         self.assertTrue(self.post.call_args.kwargs["json"]["stream"])
@@ -634,7 +662,7 @@ class RequestDeadlineTests(unittest.TestCase):
             b'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n',
             b"data: [DONE]\n\n"])
         self.post.side_effect = [first, second]
-        self.assertEqual(list(services.chat_stream(MESSAGES, "offline-dummy", "particle-ai/particle-1:free"))[-1], "answer")
+        self.assertEqual(list(services.chat_stream(MESSAGES, "offline-dummy", "nvidia/nemotron-3.5-super-vl:free"))[-1], "answer")
         self.assertEqual(self.post.call_count, 2)
         first.close.assert_called_once()
         second.close.assert_called_once()
@@ -645,7 +673,7 @@ class RequestDeadlineTests(unittest.TestCase):
         r.iter_content = lambda **_kwargs: iter([
             b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n', b"unused"])
         self.post.side_effect = [r]
-        gen = services.chat_stream(MESSAGES, "offline-dummy", "particle-ai/particle-1:free")
+        gen = services.chat_stream(MESSAGES, "offline-dummy", "nvidia/nemotron-3.5-super-vl:free")
         self.assertEqual(next(gen), "partial")
         gen.close()
         r.close.assert_called_once()
@@ -656,7 +684,7 @@ class RequestDeadlineTests(unittest.TestCase):
         self.post.side_effect = [r]
         with mock.patch.object(services, "MAX_MODEL_RESPONSE_BYTES", 128):
             with self.assertRaisesRegex(RuntimeError, "response byte limit"):
-                list(services.chat_stream(MESSAGES, "offline-dummy", "particle-ai/particle-1:free"))
+                list(services.chat_stream(MESSAGES, "offline-dummy", "nvidia/nemotron-3.5-super-vl:free"))
         r.close.assert_called_once()
 
 

@@ -21,7 +21,7 @@ def crew(tmp_path, monkeypatch):
     return c
 
 
-def test_lower_reviewed_score_restores_previous_draft_without_inventing_accept(crew):
+def test_more_unresolved_findings_restore_previous_draft_without_inventing_accept(crew):
     context = {"review": {"total": 70, "must_fix": ["Keep reviewing"]}, "verdict": "Revise"}
     original = crew.report
     R.capture(crew, context)
@@ -29,9 +29,17 @@ def test_lower_reviewed_score_restores_previous_draft_without_inventing_accept(c
     crew.article_audit = {"report_sha256": P.digest(crew.report), "coverage_complete": True, "issues": 0}
     crew._write("08_report.md", crew.report)
     context["review"]["total"] = 60
+    context["review"]["must_fix"].append("Correct a new ungrounded claim")
     assert R.select(crew, context)
     assert crew.report == original and context["verdict"] == "Revise"
     assert list((crew.dir / "context/refinement/rejected").glob("*/08_report.md"))
+
+
+def test_internal_score_cannot_select_a_revision(crew):
+    context = {"review": {"total": 100, "must_fix": []}, "verdict": "Revise"}
+    R.capture(crew, context)
+    context["review"]["total"] = 0
+    assert not R.select(crew, context)
 
 
 def test_evidence_improvement_takes_priority_over_score_increase(crew):

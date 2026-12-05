@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 
 from . import crew_article as ARTICLE, crew_protocol as P, crew_report_contract as C, crew_state as CS
 from . import workspace as WS
@@ -25,16 +24,15 @@ def rank(crew, context):
                   + len(checks["duplicate_paragraphs"]) + int(not checks["english_only"]))
     audit = crew.article_audit or {}
     current = audit.get("report_sha256") == P.digest(crew.report) and audit.get("coverage_complete") is True
-    score = (context.get("review") or {}).get("total")
-    finite = type(score) in (int, float) and math.isfinite(score)
     contract=getattr(crew,'manuscript_contract',None)
     numeric=0
     if contract:
         from .manuscript_contract import check_numeric_bindings
         findings=check_numeric_bindings(crew.report,crew.results_registry,contract)
         numeric=sum(issue.get('severity')=='error' for issue in findings.get('issues',[]))+int(not findings.get('passed',False))
+    review = context.get("review") or {}
     return (numeric, structural, 0 if current else 1, int(audit.get("issues", 0)) if current else 0,
-            -score if finite else 0)
+            len(review.get("must_fix") or []))
 
 
 def capture(crew, context):

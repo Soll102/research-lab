@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 import sys
 
@@ -75,3 +74,20 @@ def test_engine_study_cannot_be_falsely_certified(tmp_path):
     from benchmarks.labs.comparison import compare_runs
     with pytest.raises(ValueError, match='Release 4'):
         compare_runs(tmp_path / 'a', tmp_path / 'b', tmp_path / 'out', profile='matched_engine_study')
+
+
+def test_same_model_and_rubric_with_changed_judge_prompt_is_not_matched(tmp_path):
+    from benchmarks.labs.comparison import compare_runs
+    a, b = saved_run(tmp_path / 'a'), saved_run(tmp_path / 'b')
+    for root, prompt_hash in ((a, 'first-prompt'), (b, 'changed-prompt')):
+        result = BENCH.read(root / 'results.json')
+        for row in result['cases']:
+            row['metrics']['independent_quality'] = {'rubric_version': 3, 'total': 60,
+                'assessment_protocol': {'system_sha256': prompt_hash}}
+            row['judge_provenance'] = {'model': 'same-evaluator:free'}
+            BENCH.write(root / 'cases' / row['id'] / 'evaluation.json', row)
+        BENCH.write(root / 'results.json', result)
+    with pytest.raises(ValueError, match='review_protocol'):
+        compare_runs(a, b, tmp_path / 'strict')
+    descriptive = compare_runs(a, b, tmp_path / 'descriptive', profile='descriptive')
+    assert not descriptive['controlled_ablation_verified']

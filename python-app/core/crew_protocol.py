@@ -10,10 +10,9 @@ import json
 import math
 from datetime import datetime, timezone
 
-WORKFLOW_VERSION = 3
+WORKFLOW_VERSION = 4
 SPEC_FIELDS = ("hypothesis", "method", "metric", "baseline", "data", "success")
 CONTROL_FIELDS = ("split", "seeds", "leakage_prevention", "uncertainty", "failure_policy")
-METHOD_SCORE_FIELDS = ("specific", "falsifiable", "cost", "novel")
 ROLE_CONTRACTS = {
     "manager": "Own the question, subquestions and provisional scope; do not approve experiments.",
     "literature": "Own retrieved source snapshots and screening records; preserve conflicting findings.",
@@ -66,35 +65,17 @@ def input_binding(crew) -> str:
 
 
 def method_review(data: dict) -> dict:
-    """Validate method judgments; repair arithmetic without strengthening a verdict.
-
-    Models sometimes report the component mean as a total. Component scores are
-    retained and summed by code. A corrected OK still needs a fresh, consistent
-    review before it can authorize execution.
-    """
+    """Validate a method decision and its findings; legacy scores have no effect."""
     if not isinstance(data, dict):
         raise ValueError("Method review must be an object")
-    scores = data.get("scores")
-    if not isinstance(scores, dict) or any(
-        type(scores.get(key)) not in (int, float) or not 0 <= scores[key] <= 5
-        or not math.isfinite(scores[key]) for key in METHOD_SCORE_FIELDS
-    ):
-        raise ValueError("Method review needs four finite numeric scores from 0 to 5")
-    reported = data.get("total")
-    if type(reported) not in (int, float) or not 0 <= reported <= 20 or not math.isfinite(reported):
-        raise ValueError("Method review total must be a finite number from 0 to 20")
     if data.get("verdict") not in ("OK", "REVISE", "REJECT"):
         raise ValueError("Method review verdict must be OK, REVISE or REJECT")
     issues = data.get("must_fix")
-    if not isinstance(issues, list) or any(not isinstance(item, str) for item in issues):
-        raise ValueError("Method review must_fix must be a list of strings")
-    result = dict(data)
-    total = sum(scores[key] for key in METHOD_SCORE_FIELDS)
-    result["total"] = total
-    if not math.isclose(reported, total, abs_tol=1e-9, rel_tol=0):
-        result["reported_total"] = reported
-        result["total_normalized"] = True
-    return result
+    if not isinstance(issues, list) or any(not isinstance(item, str) or not item.strip() for item in issues):
+        raise ValueError("Method review must_fix must be a list of nonempty strings")
+    return {"verdict": "REVISE" if issues and data["verdict"] == "OK" else data["verdict"],
+            "must_fix": list(dict.fromkeys(issues)), "note": str(data.get("note") or ""),
+            "scored": False, "assessment_kind": "internal_method_findings"}
 
 
 def save_search(crew, queries, candidates, *, errors=(), mode="model_assisted") -> dict:
@@ -192,8 +173,6 @@ def has_finite_measurement(value) -> bool:
 def readiness(crew, ctx, checks) -> dict:
     audit = getattr(crew, "article_audit", None) or {}
     review = ctx.get("review") or {}
-    score = review.get("total")
-    score_ok = type(score) in (int, float) and 70 <= score <= 100
     reasons = []
     if getattr(crew,'research_mode',None)=='paper_from_existing_results':
         try:
@@ -208,12 +187,14 @@ def readiness(crew, ctx, checks) -> dict:
             numeric=read_json(crew.dir,'research/numeric_findings.json')
             if not numeric.get('passed') or numeric.get('unresolved',1):
                 reasons.append('Numeric/caption claims retain unresolved or adverse findings')
-    if ctx.get("verdict") != "Accept" or not score_ok or review.get("must_fix"):
-        reasons.append("Article review is incomplete, below threshold, or has unresolved findings")
+    if ctx.get("verdict") != "Accept" or review.get("must_fix"):
+        reasons.append("Article review is incomplete or has unresolved findings")
     if not checks.get("passed"):
         reasons.append("Article validation or assigned claim checks have not passed")
     for issue in (ctx.get("task_validation") or {}).get("issues", []):
         reasons.append("Original task requirement unmet: " + issue)
+    for gap in (ctx.get("discovery") or {}).get("gaps", []):
+        reasons.append("Unresolved discovery gap: " + gap)
     if ctx.get("revision_blocked"):
         reasons.append("Revision scope is unresolved")
     if empirical(crew) and (crew.results or {}).get("ran") is not True:

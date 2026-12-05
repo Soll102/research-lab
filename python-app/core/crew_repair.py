@@ -108,7 +108,7 @@ def run_with_repair(crew, code: str, workdir, timeout_s: int,
     from . import sandbox as SB, workspace as WS
     from pathlib import Path
     import shutil
-    from .crew import Crew, CrewError, CrewStopped
+    from .crew import Crew, CrewStopped
     from . import budget as B
 
     original_workdir = Path(workdir)

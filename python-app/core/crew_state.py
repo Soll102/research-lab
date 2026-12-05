@@ -31,8 +31,12 @@ STATE = ("ts", "run_id", "papers", "literature", "proposal", "code", "results",
 USAGE = ("calls", "tokens", "tokens_in", "tokens_out", "reasoning_tokens", "models_used")
 
 
+def enabled(crew) -> bool:
+    return any(getattr(crew, key, False) for key in ("long_run", "autonomous_web", "gates_required"))
+
+
 def save_usage(crew) -> None:
-    if getattr(crew, "long_run", False):
+    if enabled(crew):
         # Caller holds the crew lock; a late response cannot overwrite a newer count.
         record = {key: getattr(crew, key) for key in USAGE}
         if getattr(crew, "production_budget", None) is not None:
@@ -54,7 +58,7 @@ def read_json(base: Path, name: str) -> dict:
 
 
 def checkpoint(crew, ctx: dict, **progress) -> None:
-    if not getattr(crew, "long_run", False):
+    if not enabled(crew):
         return
     current = dict(getattr(crew, "_progress", {}))
     current.update(progress)
@@ -63,13 +67,18 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "schema": SCHEMA,
         "workflow_version": PROTOCOL.WORKFLOW_VERSION,
         "status": ("needs_review" if current.get("phase") == "complete" and ctx.get("validation_passed") is False
-                   else "complete" if current.get("phase") == "complete" else "paused"),
+                   else "complete" if current.get("phase") == "complete"
+                   else "awaiting_approval" if current.get("pending_gates") and getattr(crew, "gates_required", False)
+                   else "paused"),
         "workspace_root": str(crew.workspace_base),
         "options": {key: getattr(crew, key) for key in OPTIONS},
         "research_cutoff": getattr(crew, "research_cutoff", None),
         "state": {key: getattr(crew, key) for key in STATE},
         "context": ctx, "progress": current,
         "article_quality": getattr(crew, "article_quality", False),
+        "autonomous_web": getattr(crew, "autonomous_web", False),
+        "semi_autonomous": getattr(crew, "semi_autonomous", False),
+        "gates_required": getattr(crew, "gates_required", False),
         "provider": crew.provider_config.public(),
         "revision_request": getattr(crew, "revision_request", {}),
         "article_audit": getattr(crew, "article_audit", None),
@@ -89,13 +98,15 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "schema": SCHEMA, "status": record["status"],
         "workflow_version": PROTOCOL.WORKFLOW_VERSION,
         "question": crew.question, "task_kind": crew.task_kind,
+        "semi_autonomous": record["semi_autonomous"], "gates_required": record["gates_required"],
         "progress": current, "calls": crew.calls,
     }, ensure_ascii=False, indent=2))
 
 
 def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
            should_stop=None, log=None, gate=None, max_requests: int = 0,
-           power_step_timeout: int = 900, allow_completed: bool = False):
+           power_step_timeout: int = 900, allow_completed: bool = False,
+           semi_autonomous: bool = False):
     """Rehydrate only known data fields. Execution permission is NEVER restored.
 
     max_requests is a fresh session allowance; total call/token counters survive.
@@ -144,11 +155,22 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
         if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise ValueError(f"Input snapshot changed: {item['snapshot']}. Start a new run.")
     kwargs = {key: options[key] for key in OPTIONS}
+    retired_models = []
+    if provider.kind == "openrouter" and isinstance(kwargs.get("role_models"), dict):
+        from .model_catalog import available_role_plan
+        saved_plan = kwargs["role_models"]
+        kwargs["role_models"] = available_role_plan(saved_plan)
+        retired_models = sorted({mid for role, models in saved_plan.items() for mid in models
+                                 if mid not in kwargs["role_models"].get(role, [])})
     if typed is not None:
         kwargs.update(project_file=typed['project_file'],research_mode=typed['mode'])
         if typed['mode']!='new_experiment': allow_run=False
     kwargs["power_step_timeout"] = power_step_timeout
     kwargs["article_quality"] = bool(record.get("article_quality", False))
+    kwargs["autonomous_web"] = bool(record.get("autonomous_web", False))
+    # A current preference can add human review, but cannot remove a saved
+    # requirement or silently approve an unanswered gate.
+    kwargs["semi_autonomous"] = bool(record.get("semi_autonomous", False) or semi_autonomous)
     kwargs["research_cutoff"] = record.get("research_cutoff")
     kwargs["max_run_seconds"] = int(record.get("max_run_seconds", 0))
     usage = (read_json(base, "context/usage_checkpoint.json")
@@ -177,6 +199,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew = Crew(api_key=api_key, out_dir=base, workspace_base=workspace,
                 allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
                 max_requests=max_requests, **kwargs)
+    crew.gates_required = crew.gates_required or bool(record.get("gates_required", False))
     if saved_provider and provider.kind == "custom":
         from dataclasses import replace
         crew.provider_config = replace(provider, model=saved_provider["model"],
@@ -208,6 +231,9 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew._progress = record.get("progress") or {}
     crew._log("resume", "Resumed saved research state", ok=True,
               note="Completed nodes and writing parts reused; execution requires current permission.")
+    if retired_models:
+        crew._log("resume", "Removed unavailable models from saved roles", ok=True,
+                  note=", ".join(retired_models))
     return crew
 
 
@@ -228,7 +254,8 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
     options = original.get("options") or {}
     nodes = G.nodes_for_kind(options.get("task_kind", "research"),
                             allow_code=bool(options.get("run_experiments", False)),
-                            research_mode=(original.get('research_project') or {}).get('mode'))
+                            research_mode=(original.get('research_project') or {}).get('mode'),
+                            autonomous=bool(original.get("autonomous_web", False)))
     layers = G._layers(nodes)
     names = {node.name for node in nodes}
     if node_name not in names:
@@ -265,12 +292,14 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
     if any(dep not in retained for node in nodes if node.name == node_name for dep in node.deps):
         raise ValueError("Retry requires completed predecessor nodes")
     context["node_receipts"] = retained_receipts
+    if (original.get("context") or {}).get("human_decisions"):
+        context["human_decisions"] = copy.deepcopy(original["context"]["human_decisions"])
     if options.get("chat_context"):
         context["has_chat_context"] = True
     # Resume validates schema, workflow, input bytes and current permissions
     # before the archive or any active artifact is changed.
     crew = resume(base, api_key, allow_completed=node_name in {"writer", "reviewer"}, **resume_kwargs)
-    if not crew.long_run:
+    if not enabled(crew):
         raise ValueError("Retry requires a checkpointed long run")
     report_bytes = None
     if node_name == "reviewer":

@@ -2,7 +2,6 @@
 from __future__ import annotations
 import copy
 from pathlib import Path
-import re
 import time
 from .research_project import sha,identifier,relative_path
 from .model_policy import require_free_model

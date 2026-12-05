@@ -178,8 +178,12 @@ def article_checks(report: str, kind: str, papers: list[dict]) -> dict:
     from .crew import REPORT_STRUCTURES, coverage_gaps
     from .crew_revision import split_sections
     _, sections = split_sections(report, kind)
-    counts = Counter(s["title"] for s in sections)
     expected = [s["title"] for s in REPORT_STRUCTURES.get(kind, REPORT_STRUCTURES["research"])]
+    # A descriptive parenthesis does not remove an otherwise exact section
+    # heading. Keep the one-section writer/revision contracts strict.
+    counts = Counter(next((title for title in expected if re.fullmatch(
+        re.escape(title) + r"(?:\s+\([^\n]*\))?", section["title"], re.I)), section["title"])
+        for section in sections)
     cov = coverage_gaps(report, papers)
     return {"english_only": not language_issues(report, kind),
             "editorial_issues": editorial_issues(report),

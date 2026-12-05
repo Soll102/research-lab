@@ -10,8 +10,8 @@ import pytest
 os.environ.setdefault("NEWSREPORTS_NO_AUTO_MODEL_REFRESH", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import budget as B, crew_context as CC, crew_deep as D
-from core import crew_graph as G, crew_state as CS, services, storage, workspace as WS
-from core.crew import Crew, CrewError, CrewStopped, CrewRejected
+from core import atomic_io as AIO, crew_graph as G, crew_state as CS, services, storage, workspace as WS
+from core.crew import Crew, CrewError, CrewStopped
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +48,7 @@ def test_workspace_jail_and_atomic_write(tmp_path):
 def test_failed_replace_preserves_previous_checkpoint(tmp_path, monkeypatch):
     c = make(tmp_path, long_run=True)
     c._write("context/checkpoint.json", "previous")
-    monkeypatch.setattr(WS.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk error")))
+    monkeypatch.setattr(AIO.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk error")))
     with pytest.raises(OSError):
         c._write("context/checkpoint.json", "new")
     assert (c.dir / "context/checkpoint.json").read_text() == "previous"
@@ -365,15 +365,17 @@ def test_long_reviewer_sees_entire_draft_and_failure_is_not_accept(tmp_path):
         G.node_reviewer(c, {})
 
 
-def test_long_output_budget_is_not_input_sized(tmp_path, monkeypatch):
-    c = make(tmp_path, long_run=True)
+@pytest.mark.parametrize("model,expected", [("nvidia/nemotron-3.5-super-vl:free", 2000),
+    ("recursive/flint-v1.0:free", 10192)])
+def test_long_output_budget_is_not_input_sized(tmp_path, monkeypatch, model, expected):
+    c = make(tmp_path, long_run=True, role_models={"writer": [model]})
     seen = []
     def reply(*a, **kw):
         seen.append(kw["max_tokens"])
         return "complete"
     monkeypatch.setattr(services, "chat_complete", reply)
     c.ask("writer", "bao-cao", [{"role": "user", "content": "x" * 90000}], want_tokens=2000)
-    assert seen == [2000]
+    assert seen == [expected]
 
 
 @pytest.mark.parametrize("failure", ["400 invalid request", "403 forbidden", "404 not found",

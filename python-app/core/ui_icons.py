@@ -21,7 +21,7 @@ class VectorIconEngine(QIconEngine):
         return VectorIconEngine(self.name, self.color)
 
     def _renderer(self, mode, state):
-        color = self.color or SLATE["ink"]
+        color = SLATE.get(self.color, self.color) if self.color else SLATE["ink"]
         if mode == QIcon.Disabled:
             color = SLATE["disabled"]
         elif not self.color and (state == QIcon.On or mode == QIcon.Active):
@@ -79,7 +79,7 @@ def decorate_button(button):
         return
     if text != old:
         button.setText(text)
-    color = SLATE["accent_ink"] if button.objectName() == "primary" else None
+    color = "accent_ink" if button.objectName() == "primary" else None
     button.setIcon(icon(name, color))
     button.setIconSize(QSize(18, 18))
     if not button.accessibleName():
@@ -95,9 +95,12 @@ def decorate_buttons(widget):
 class IconView(QWidget):
     def __init__(self, name, parent=None):
         super().__init__(parent)
+        self.setObjectName("iconView")
+        self._name = name
         self._icon = icon(name, SLATE["accent"])
         self.setFixedSize(20, 20)
 
     def paintEvent(self, event):
+        self._icon = icon(self._name, SLATE["accent"])
         painter = QPainter(self)
         self._icon.paint(painter, self.rect())

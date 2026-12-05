@@ -1,4 +1,4 @@
-import io,json,sys,threading,time
+import json,sys,threading,time
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -34,7 +34,7 @@ def test_revocation_between_http_retries_and_cancel(tmp_path):
     assert 'ephemeral' not in broker.redact('ephemeral')
 
 def test_role_pools_are_instance_local(tmp_path):
-    from core import budget,storage
+    from core import budget
     from core.crew import Crew
     before=dict(budget.ROLE_MODELS)
     from orchestra_fixtures import MODEL

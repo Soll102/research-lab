@@ -363,9 +363,6 @@ def open_markup(text: str) -> bool:
 
 # ============================ block rendering ============================
 
-_HEAD_COLORS = {1: "#F2F4F8", 2: "#DCE7F5", 3: "#DCE7F5", 4: "#C7CEDA", 5: "#C7CEDA", 6: "#C7CEDA"}
-
-
 def block_html(block) -> str:
     """Block (chat.py) → HTML. Returns "" for kind='code' (code is shown via a plain
     monospace text label — Qt RichText does not handle `<pre>` reliably)."""
@@ -374,25 +371,24 @@ def block_html(block) -> str:
         return ""
     if kind == "head":
         lv = max(1, min(int(getattr(block, "level", 2) or 2), 6))
-        size = {1: 15, 2: 14, 3: 13.5, 4: 13, 5: 13, 6: 13}[lv]
-        col = _HEAD_COLORS.get(lv, "#DCE7F5")
+        size = {1: 19, 2: 17, 3: 16, 4: 15, 5: 15, 6: 15}[lv]
         weight = 700 if lv <= 2 else 600
         body = render_inline(block.text)
-        return (f'<span style="font-size:{size}px;font-weight:{weight};color:{col}">'
+        return (f'<span style="font-size:{size}px;font-weight:{weight}">'
                 f"{body}</span>")
     if kind in ("bullet", "number"):
         indent = int(getattr(block, "indent", 0) or 0)
         mark = "•" if kind == "bullet" else f"{int(getattr(block, 'num', 1) or 1)}."
         pad = 14 + indent * 16
         return (f'<span style="padding-left:{pad}px">'
-                f'<span style="color:#378ADD">{mark}</span>&nbsp; '
+                f'{mark}&nbsp; '
                 f"{render_inline(block.text)}</span>")
     if kind == "quote":
         # Qt RichText does not draw border-left on <span> → use a "▸" marker + text color
         # so quote blocks are still distinguishable from paragraphs.
-        return (f'<span style="color:#9AA3B2">▸&nbsp; {render_inline(block.text)}</span>')
+        return f'<span>▸&nbsp; {render_inline(block.text)}</span>'
     if kind == "hr":
-        return '<span style="color:#3A3D45">──────────</span>'
+        return '<span>──────────</span>'
     # para
     return render_inline(block.text).replace("\n", "<br>")
 

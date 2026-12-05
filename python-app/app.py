@@ -34,11 +34,13 @@ def _run_selftest_checks() -> list:
         except Exception as e:  # noqa: BLE001
             checks.append((name, False, f"{type(e).__name__}: {e}"))
 
-    chk("theme.qss bundled",
-        lambda: "OK" if (resource_path("core") / "theme.qss").is_file()
-        else "MISSING theme.qss")
-    chk("app.ico bundled",
-        lambda: "OK" if resource_path("app.ico").is_file() else "MISSING app.ico")
+    def require_file(name):
+        if not resource_path(name).is_file():
+            raise FileNotFoundError(f"Missing bundled resource: {name}")
+        return "OK"
+
+    chk("theme.qss bundled", lambda: require_file("core/theme.qss"))
+    chk("app.ico bundled", lambda: require_file("app.ico"))
     chk("window + HUD", _chk_window)
     chk("matplotlib chart", _chk_chart)
     chk("PDF (serif + abstract)", _chk_pdf)
@@ -60,12 +62,12 @@ _SELFTEST_APP = None
 
 def _chk_window():
     _mk_app()
-    from core.ui_main import MainWindow, enable_dark_title_bar
+    from core.ui_main import MainWindow
     w = MainWindow()
     w._set_page("crew")
     w.show()
     _mk_app().processEvents()
-    n = w.hud.refresh() or 0
+    w.hud.refresh()
     title = w.windowTitle()
     w.close()
     if "AI Labs" not in title:
@@ -119,12 +121,11 @@ def main():
     if qss.exists():
         from core import storage
         from core.ui_design import theme_stylesheet
-        app.setStyleSheet(theme_stylesheet(storage.get_setting("theme", "dark") != "light"))
+        app.setStyleSheet(theme_stylesheet(storage.get_setting("theme", "light") == "dark"))
     else:
-        # onefile exe missing data file (forgot --add-data) → fallback dark background,
-        # never let the app turn white because the theme is lost
+        # Even the packaging fallback keeps the clean light research workspace.
         app.setStyleSheet(
-            "QMainWindow, QWidget { background: #0F1013; color: #E8EAED; "
+            "QMainWindow, QWidget { background: #FFFFFF; color: #344255; "
             "font-family: 'Segoe UI'; font-size: 13px; }"
         )
     win = MainWindow()

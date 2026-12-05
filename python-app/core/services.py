@@ -364,7 +364,7 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
                 categories: str = "cat:cs.AI+OR+cat:cs.CL+OR+cat:cs.CV+OR+cat:cs.LG",
                 max_results: int = 25,
                 sort_by: str = "auto",
-                year_range="") -> list:
+                year_range="", *, http_get=None) -> list:
     """Search arXiv.
 
     ``sort_by="auto"`` (the default, and what the Papers page uses) runs a
@@ -380,6 +380,7 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
     old behaviour.
     """
     q = (query or "").strip()
+    transport = {"http_get": http_get} if http_get is not None else {}
     phrase = _strip_quotes(q)
     looks_like_field_query = bool(phrase) and _has_arxiv_field(phrase)
 
@@ -388,7 +389,7 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
         for field in ("ti", "all"):
             hits = _arxiv_query(f'({field}:"{phrase}")+AND+({categories})'
                                 if categories else f'{field}:"{phrase}"',
-                                want, "relevance")
+                                want, "relevance", **transport)
             # 1 hit is enough when the title matched exactly; otherwise a thin
             # title search means "this is a topic, not a paper title" -> try all:.
             if len(hits) >= (1 if field == "ti" else 3):
@@ -415,7 +416,7 @@ def fetch_arxiv(query: str = "artificial intelligence LLM",
         search = f"({categories})" if categories else "cat:cs.AI"
     sort_by = sort_by if sort_by in ("relevance", "lastUpdatedDate", "submittedDate") else "submittedDate"
     want = max(1, min(max_results * 2 if year_range else max_results, 50))
-    papers = _arxiv_query(search, want, sort_by)
+    papers = _arxiv_query(search, want, sort_by, **transport)
     return _arxiv_finish(papers, max_results, year_range)
 
 
@@ -435,7 +436,7 @@ def _norm_arxiv(search: str) -> str:
     return re.sub(r"\s*\+\s*(OR|AND|NOT)\s*\+", r" \1 ", search or "", flags=re.IGNORECASE)
 
 
-def _arxiv_query(search: str, max_results: int, sort_by: str) -> list:
+def _arxiv_query(search: str, max_results: int, sort_by: str, *, http_get=None) -> list:
     """One arXiv HTTP call (+1 retry) -> list of papers."""
     search = _norm_arxiv(search)
     params = {
@@ -452,13 +453,14 @@ def _arxiv_query(search: str, max_results: int, sort_by: str) -> list:
     for hop in range(2):
         try:
             _polite_arxiv()
-            r = requests.get(config.ARXIV_API, params=params,
+            r = (http_get or requests.get)(config.ARXIV_API, params=params,
                              headers={"User-Agent": "AI-Labs/1.0"}, timeout=25)
             r.raise_for_status()
             break
-        except Exception as e:  # noqa: BLE001
+        except (requests.RequestException, OSError) as e:
             last_err = e
-            time.sleep(2.0)
+            if hop == 0:
+                time.sleep(2.0)
     else:
         raise last_err or RuntimeError("arXiv did not respond")
     root = _ET.fromstring(r.text)
@@ -506,7 +508,7 @@ def fetch_hf_daily(date: str = "", limit: int = 25) -> list:
     return out
 
 
-def fetch_hf_search(query: str = "", limit: int = 12) -> list:
+def fetch_hf_search(query: str = "", limit: int = 12, *, http_get=None) -> list:
     """Search papers by keyword on HuggingFace Papers (has community upvotes).
 
     Unlike `fetch_hf_daily` (only takes hot papers by day, no topic lookup).
@@ -518,7 +520,7 @@ def fetch_hf_search(query: str = "", limit: int = 12) -> list:
     q = (query or "").strip()
     if not q:
         return []
-    r = requests.get(config.HF_PAPERS_SEARCH, params={"q": q},
+    r = (http_get or requests.get)(config.HF_PAPERS_SEARCH, params={"q": q},
                      headers=HEADERS_WEB, timeout=20)
     r.raise_for_status()
     data = r.json()
@@ -561,7 +563,7 @@ def fetch_semantic_scholar_hot(query: str = "large language model",
                                year_from: int = 2025,
                                limit: int = 25,
                                year_to: int = 0,
-                               year_range="") -> list:
+                               year_range="", *, http_get=None) -> list:
     """Most-cited papers from Semantic Scholar. Free, no key needed."""
     if year_range:
         yf, yt = _parse_year_range(year_range)
@@ -583,14 +585,15 @@ def fetch_semantic_scholar_hot(query: str = "large language model",
     r = None
     for hop in range(2):
         try:
-            r = requests.get(config.SEMANTIC_SCHOLAR_API, params=params,
+            r = (http_get or requests.get)(config.SEMANTIC_SCHOLAR_API, params=params,
                              headers={"User-Agent": "AI-Labs/1.0"}, timeout=25)
             r.raise_for_status()
             break
-        except Exception as e:  # noqa: BLE001
+        except (requests.RequestException, OSError) as e:
             last_err = e
-            time.sleep(5.0)
-    if r is None:
+            if hop == 0:
+                time.sleep(5.0)
+    else:
         raise last_err or RuntimeError("Semantic Scholar did not respond")
     out = []
     for p in (r.json().get("data") or [])[:max(1, min(limit, 50))]:
@@ -643,7 +646,7 @@ def fetch_openalex_hot(query: str = "artificial intelligence",
                        year_from: int = 2025,
                        per_page: int = 25,
                        year_to: int = 0,
-                       year_range="") -> list:
+                       year_range="", *, http_get=None) -> list:
     """Most-cited papers from OpenAlex (250M+ works, free, no key)."""
     if year_range:
         yf, yt = _parse_year_range(year_range)
@@ -654,7 +657,7 @@ def fetch_openalex_hot(query: str = "artificial intelligence",
     filt = f"from_publication_date:{year_from}-01-01"
     if year_to:
         filt += f",to_publication_date:{year_to}-12-31"
-    r = requests.get(config.OPENALEX_API, params={
+    r = (http_get or requests.get)(config.OPENALEX_API, params={
         "search": query,
         "filter": filt,
         "sort": "cited_by_count:desc",
@@ -704,14 +707,14 @@ def fetch_openalex_hot(query: str = "artificial intelligence",
     return out
 
 
-def fetch_crossref(query: str = "", limit: int = 6) -> list:
+def fetch_crossref(query: str = "", limit: int = 6, *, http_get=None) -> list:
     """Broad academic metadata from Crossref (free, no key). Usually has NO
     abstract — the main value is DOI/venue/year for cross-dedupe and journal
     coverage (merge_papers auto-fills the abstract from another source on match)."""
     kw = (query or "").strip()
     if not kw:
         return []
-    r = requests.get("https://api.crossref.org/works", params={
+    r = (http_get or requests.get)("https://api.crossref.org/works", params={
         "query.bibliographic": kw,
         "rows": max(1, min(limit, 100)),
         "select": "DOI,title,author,published,URL,is-referenced-by-count,container-title",
@@ -921,14 +924,14 @@ _NCBI_LOCK = threading.Lock()
 _NCBI_LAST = [0.0]
 
 
-def fetch_pubmed(query: str = "", limit: int = 6) -> list:
+def fetch_pubmed(query: str = "", limit: int = 6, *, http_get=None) -> list:
     """Biomedical from PubMed E-utilities (free, no key). Two calls
     (esearch for ids, efetch for details) so keep the pace ≤3 req/s per NCBI rules."""
     kw = (query or "").strip()
     if not kw:
         return []
     n = max(1, min(limit, 100))
-    r = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", params={
+    r = (http_get or requests.get)("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", params={
         "db": "pubmed", "term": kw, "retmax": n, "retmode": "json", "sort": "relevance",
     }, headers={"User-Agent": "AI-Labs/1.0"}, timeout=25)
     r.raise_for_status()
@@ -941,7 +944,7 @@ def fetch_pubmed(query: str = "", limit: int = 6) -> list:
         if wait > 0:
             time.sleep(wait)
         try:
-            r2 = requests.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi", params={
+            r2 = (http_get or requests.get)("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi", params={
                 "db": "pubmed", "id": ",".join(ids), "retmode": "xml",
             }, headers={"User-Agent": "AI-Labs/1.0"}, timeout=30)
             r2.raise_for_status()
@@ -950,13 +953,13 @@ def fetch_pubmed(query: str = "", limit: int = 6) -> list:
             _NCBI_LAST[0] = time.monotonic()
 
 
-def fetch_europepmc(query: str = "", limit: int = 6) -> list:
+def fetch_europepmc(query: str = "", limit: int = 6, *, http_get=None) -> list:
     """European biomedical from Europe PMC (free, no key, abstract included)."""
     kw = (query or "").strip()
     if not kw:
         return []
     n = max(1, min(limit, 100))
-    r = requests.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search", params={
+    r = (http_get or requests.get)("https://www.ebi.ac.uk/europepmc/webservices/rest/search", params={
         "query": kw, "format": "json", "pageSize": n, "resultType": "core",
     }, headers={"User-Agent": "AI-Labs/1.0"}, timeout=25)
     r.raise_for_status()
@@ -995,13 +998,13 @@ def fetch_europepmc(query: str = "", limit: int = 6) -> list:
     return out
 
 
-def fetch_doaj(query: str = "", limit: int = 6) -> list:
+def fetch_doaj(query: str = "", limit: int = 6, *, http_get=None) -> list:
     """Open-access articles from DOAJ (free, no key) — strong on health/environment."""
     kw = (query or "").strip()
     if not kw:
         return []
     n = max(1, min(limit, 100))
-    r = requests.get(f"https://doaj.org/api/search/articles/{_quote(kw, safe='')}",
+    r = (http_get or requests.get)(f"https://doaj.org/api/search/articles/{_quote(kw, safe='')}",
                      params={"pageSize": n},
                      headers={"User-Agent": "AI-Labs/1.0"}, timeout=25)
     r.raise_for_status()
@@ -1081,7 +1084,43 @@ class ProviderRelayError(RuntimeError):
     """The OpenRouter relay rejected the request before any model output."""
 
 
-def _raise_http_error(status: int, body: str, provider: str = "OpenRouter") -> None:
+class ProviderRateLimitError(RuntimeError):
+    """A rate limit with an optional provider-specified retry delay."""
+
+    def __init__(self, message: str, retry_after: float | None = None, diagnostic: dict | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.diagnostic = diagnostic or {}
+
+
+def _retry_after(headers) -> float | None:
+    value = next((value for name, value in (headers or {}).items()
+                  if str(name).lower() == "retry-after"), None)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        from email.utils import parsedate_to_datetime
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.timezone.utc)
+            seconds = (when - dt.datetime.now(dt.timezone.utc)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return None
+    return max(0.0, seconds) if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _raise_http_error(status: int, body: str, provider: str = "OpenRouter", headers=None,
+                      diagnostic: dict | None = None) -> None:
+    if status == 429:
+        delay = _retry_after(headers)
+        diagnostic = diagnostic or _provider_error_summary(status, body, headers=headers)
+        message = _http_error(status, body, provider, diagnostic=diagnostic)
+        if delay is not None:
+            message += f" Retry after {delay:g} seconds."
+        raise ProviderRateLimitError(message, delay, diagnostic)
     if status == 400 and provider == "OpenRouter":
         try:
             error = json.loads(body).get("error", {})
@@ -1096,11 +1135,18 @@ def _raise_http_error(status: int, body: str, provider: str = "OpenRouter") -> N
     raise RuntimeError(_http_error(status, body, provider))
 
 
-def _http_error(status: int, body: str, provider: str = "OpenRouter") -> str:
+def _http_error(status: int, body: str, provider: str = "OpenRouter", *, diagnostic=None) -> str:
     """Turn provider HTTP errors into clear, understandable messages."""
     if status == 429:
-        return (f"{provider} is rate-limiting this request (429) — the provider is temporarily out of quota. "
-                "Switch models in the top-right combo on the AI page (e.g.: cohere/north-mini-code:free) or wait a few minutes.")
+        detail = diagnostic or _provider_error_summary(status, body)
+        message = f"{provider} rate limit (429)."
+        if detail.get("limit_source") == "upstream_provider_shared_pool":
+            message += " The upstream provider's shared free pool is rate-limited."
+        if detail.get("message"):
+            message += " " + detail["message"]
+        if detail.get("provider"):
+            message += " Provider: " + detail["provider"] + "."
+        return message
     if status == 401:
         return f"{provider} API key is invalid or expired (401) — re-check it in Settings."
     if status == 402:
@@ -1157,10 +1203,28 @@ _MODEL_REQUIRED_EFFORT = {"baidu/ernie-5.5-flash-preview:free": "high"}
 FALLBACK_EFFORT = "low"
 
 
+def model_requires_reasoning(model: str) -> bool:
+    """Include both learned endpoint requirements and discovered catalog metadata."""
+    if model in _NO_DISABLE_REASONING:
+        return True
+    from .budget import FREE_MODELS
+    info = FREE_MODELS.get(model)
+    return bool(info and info.reasoning_required)
+
+
 def _reasoning_field(model: str, effort: str, exclude: bool = True) -> dict:
     if model in _NO_DISABLE_REASONING:
         return {"reasoning": {"effort": _MODEL_REQUIRED_EFFORT.get(model, FALLBACK_EFFORT),
                               "exclude": exclude}}
+    from .budget import FREE_MODELS
+    info = FREE_MODELS.get(model)
+    if info is not None and info.reasoning_required:
+        allowed = info.reasoning_efforts
+        selected = effort if effort and effort != "none" else FALLBACK_EFFORT
+        if allowed and selected not in allowed:
+            selected = next((value for value in ("low", "minimal", "medium", "high", "xhigh", "max")
+                             if value in allowed), FALLBACK_EFFORT)
+        return {"reasoning": {"effort": selected, "exclude": exclude}}
     if not effort:
         return {}
     if effort == "none":
@@ -1175,9 +1239,9 @@ def _mandatory_reasoning(r, model: str) -> bool:
 
 def _post(messages: list[dict], api_key: str, model: str, max_tokens: int, stream: bool,
           effort: str = "", exclude_reasoning: bool = True, timeout=(20, 300), generation_options=None,
-          provider_config=None):
+          provider_config=None, _catalog_candidate=None):
     from .model_policy import authorize_chat_request, zero_price_provider
-    route = authorize_chat_request(model, messages, provider_config)
+    route = authorize_chat_request(model, messages, provider_config, candidate=_catalog_candidate)
     from urllib.parse import urlsplit
     local = urlsplit(route["endpoint"]).hostname in {"localhost", "127.0.0.1", "::1"}
     if not api_key and not (route["provider"] == "custom" and local):
@@ -1312,7 +1376,7 @@ def _buffer_response(r, cancelled: threading.Event) -> int:
 def _complete_post(messages, api_key, model, max_tokens, effort,
                     exclude_reasoning, timeout, deadline, should_stop, stats,
                     production_budget=None, before_post=None, budget_changed=None, generation_options=None,
-                    provider_config=None):
+                    provider_config=None, _catalog_candidate=None):
     """Bound a full HTTP exchange and JSON decoding; late results are discarded."""
     slots = _COMPLETE_HTTP_SLOTS
     while True:
@@ -1331,6 +1395,7 @@ def _complete_post(messages, api_key, model, max_tokens, effort,
                 return
             r = _post(messages, api_key, model, max_tokens, False, effort=effort,
                       exclude_reasoning=exclude_reasoning, timeout=timeout,
+                      **({'_catalog_candidate': _catalog_candidate} if _catalog_candidate is not None else {}),
                       **({'provider_config': provider_config} if provider_config is not None and provider_config.kind == 'custom' else {}),
                       **({'generation_options':generation_options} if generation_options else {}))
             with lock:
@@ -1354,7 +1419,7 @@ def _complete_post(messages, api_key, model, max_tokens, effort,
         remaining = _check_request(deadline, should_stop, stats)
         # Admission runs before any credential-bearing network operation.
         from .model_policy import authorize_chat_request
-        authorize_chat_request(model, messages, provider_config)
+        authorize_chat_request(model, messages, provider_config, candidate=_catalog_candidate)
         if production_budget is not None:
             from .run_budget import prompt_upper_bound
             production_budget.reserve(request_id, prompt_upper_bound(messages), max_tokens)
@@ -1453,6 +1518,47 @@ def _diagnostic_text(value, api_key: str, limit: int = 240) -> str:
     return text[:limit]
 
 
+def _provider_error_summary(http_status: int, payload, *, headers=None, api_key: str = "") -> dict:
+    """Retain bounded error/routing facts, excluding raw metadata and response text."""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (ValueError, TypeError):
+            payload = {}
+    payload = payload if isinstance(payload, dict) else {}
+    choices = payload.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    error = payload.get("error") or choice.get("error") or {}
+    error = error if isinstance(error, dict) else {"message": error}
+    metadata = error.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    code = error.get("code")
+    code = int(code) if type(code) is int or (isinstance(code, str) and re.fullmatch(r"[45]\d\d", code)) else http_status
+    code = code if 400 <= code < 600 else 502
+    header_values = {str(name).lower(): value for name, value in (headers or {}).items()}
+    diagnostic = {"http_status": http_status, "code": code,
+                  "message": _diagnostic_text(error.get("message"), api_key)}
+    for name in ("error_type", "provider_code", "provider_error_code", "limit_source", "reason"):
+        value = _diagnostic_text(metadata.get(name), api_key, 120)
+        if value:
+            diagnostic[name] = value
+    provider = _diagnostic_text(metadata.get("provider_name") or payload.get("provider"), api_key, 120)
+    if provider:
+        diagnostic["provider"] = provider
+    request_id = _diagnostic_text(header_values.get("x-request-id") or
+                                  header_values.get("x-openrouter-request-id") or payload.get("id"), api_key, 160)
+    if request_id:
+        diagnostic["request_id"] = request_id
+    rate = {name: _diagnostic_text(header_values["x-ratelimit-" + name], api_key, 80)
+            for name in ("limit", "remaining", "reset") if "x-ratelimit-" + name in header_values}
+    if rate:
+        diagnostic["rate_limit"] = rate
+    delay = _retry_after({"Retry-After": header_values.get("retry-after")})
+    if delay is not None:
+        diagnostic["retry_after_seconds"] = delay
+    return diagnostic
+
+
 def _empty_response_summary(j: dict, ch: dict, text: str, api_key: str,
                             usage: dict, attempt: int) -> dict:
     """Bounded shape facts for an empty HTTP 200, without article/reasoning text."""
@@ -1484,6 +1590,21 @@ def _empty_response_summary(j: dict, ch: dict, text: str, api_key: str,
 
 
 def chat_stream(messages: list[dict], api_key: str, model: str,
+                max_tokens: int = 3000, should_stop=None, stats: dict | None = None,
+                effort: str = "", provider_config=None):
+    stats = {} if stats is None else stats
+    stats["http_attempts"] = 0
+    stats.pop("_health_recorded", None)
+    try:
+        yield from _chat_stream(messages, api_key, model, max_tokens, should_stop, stats, effort, provider_config)
+    except Exception as exc:
+        _record_model_failure(model, api_key, exc, stats, provider_config)
+        raise
+    if stats.get("finish") == "length":
+        _record_model_failure(model, api_key, RuntimeError("Model output was truncated."), stats, provider_config)
+
+
+def _chat_stream(messages: list[dict], api_key: str, model: str,
                  max_tokens: int = 3000, should_stop=None, stats: dict | None = None,
                 effort: str = "", provider_config=None):
     """SSE generator — yields the whole accumulated text after each received segment.
@@ -1496,7 +1617,12 @@ def chat_stream(messages: list[dict], api_key: str, model: str,
         stats = {}
     from . import providers
     provider_config = provider_config or providers.current_config()
-    r = _post(messages, api_key, model, max_tokens, True, effort=effort, provider_config=provider_config)
+    try:
+        r = _post(messages, api_key, model, max_tokens, True, effort=effort, provider_config=provider_config)
+    except requests.RequestException:
+        stats["http_attempts"] = 1
+        raise
+    stats["http_attempts"] = 1
     try:
         if r.status_code != 200:
             _buffer_response(r, threading.Event())
@@ -1508,8 +1634,11 @@ def chat_stream(messages: list[dict], api_key: str, model: str,
             if r.status_code != 200:
                 _buffer_response(r, threading.Event())
         if r.status_code != 200:
+            stats["provider_error"] = _provider_error_summary(r.status_code, r.text,
+                headers=getattr(r, "headers", None), api_key=api_key)
             _raise_http_error(r.status_code, r.text,
-                              "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider")
+                               "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider",
+                               headers=getattr(r, "headers", None), diagnostic=stats["provider_error"])
         acc = ""
         buf = b""
         received = 0
@@ -1536,6 +1665,12 @@ def chat_stream(messages: list[dict], api_key: str, model: str,
                     j = json.loads(data)
                 except Exception:
                     continue
+                choices = j.get("choices") if isinstance(j, dict) else None
+                choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+                if isinstance(j, dict) and (j.get("error") or choice.get("error")):
+                    diagnostic = _provider_error_summary(200, j, api_key=api_key)
+                    stats["provider_error"] = diagnostic
+                    _raise_http_error(diagnostic["code"], "", diagnostic=diagnostic)
                 piece = ""
                 for ch in (j.get("choices") or [{}]):
                     if not isinstance(ch, dict):
@@ -1730,7 +1865,41 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
                   retry_on_empty: bool = True, exclude_reasoning: bool = True,
                   timeout=(20, 300), before_retry=None, deadline: float | None = None,
                   production_budget=None, before_post=None, budget_changed=None, generation_options=None,
-                  provider_config=None) -> str:
+                  provider_config=None, *, _catalog_candidate=None, _record_health=True) -> str:
+    stats = {} if stats is None else stats
+    stats["http_attempts"] = 0
+    stats.pop("_health_recorded", None)
+    try:
+        text = _chat_complete(messages, api_key, model, max_tokens, should_stop, stats, effort,
+            retry_on_empty, exclude_reasoning, timeout, before_retry, deadline, production_budget,
+            before_post, budget_changed, generation_options, provider_config,
+            _catalog_candidate=_catalog_candidate)
+    except Exception as exc:
+        if _record_health:
+            _record_model_failure(model, api_key, exc, stats, provider_config)
+        raise
+    if _record_health and stats.get("finish") == "length":
+        _record_model_failure(model, api_key, RuntimeError("Model output was truncated."), stats, provider_config)
+    return text
+
+
+def _record_model_failure(model, api_key, error, stats, provider_config):
+    from .budget import BudgetExhausted
+    if (isinstance(error, (RequestCancelled, BudgetExhausted)) or not stats.get("http_attempts")
+            or stats.get("_health_recorded")
+            or (provider_config.kind if provider_config is not None else storage.get_api_provider()) != "openrouter"):
+        return
+    from . import model_health
+    model_health.record_runtime_failure(model, error, api_key=api_key, diagnostic=stats.get("provider_error"))
+    stats["_health_recorded"] = True
+
+
+def _chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: int = 3000,
+                  should_stop=None, stats: dict | None = None, effort: str = "none",
+                  retry_on_empty: bool = True, exclude_reasoning: bool = True,
+                  timeout=(20, 300), before_retry=None, deadline: float | None = None,
+                  production_budget=None, before_post=None, budget_changed=None, generation_options=None,
+                  provider_config=None, *, _catalog_candidate=None) -> str:
     """Return a complete, bounded response, with usage/finish/reasoning stats.
 
     `deadline` is an absolute time.monotonic() value. Without it, the finite
@@ -1767,6 +1936,7 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
     stats["usage_attempts"] = []
     stats["request_receipts"] = []
     stats["empty_response_diagnostics"] = []
+    stats.pop("provider_error", None)
     _check_request(deadline, should_stop, stats)
 
     def reserve_retry():
@@ -1781,7 +1951,8 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
         r, j = _complete_post(messages, api_key, model, tokens, requested_effort,
                               exclude_reasoning, (connect, read), deadline,
                               should_stop, stats, production_budget, before_post, budget_changed,
-                              provider_config=provider_config,
+                               provider_config=provider_config,
+                               **({'_catalog_candidate': _catalog_candidate} if _catalog_candidate is not None else {}),
                               **({'generation_options':generation_options} if generation_options else {}))
         if provider_config.kind == "openrouter" and _mandatory_reasoning(r, model):
             _NO_DISABLE_REASONING.add(model)
@@ -1790,11 +1961,15 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
             r, j = _complete_post(messages, api_key, model, tokens, FALLBACK_EFFORT,
                                   exclude_reasoning, (connect, read), deadline,
                                   should_stop, stats, production_budget, before_post, budget_changed,
-                                  provider_config=provider_config,
+                                   provider_config=provider_config,
+                                   **({'_catalog_candidate': _catalog_candidate} if _catalog_candidate is not None else {}),
                                   **({'generation_options':generation_options} if generation_options else {}))
         if r.status_code != 200:
+            stats["provider_error"] = _provider_error_summary(r.status_code, r.text,
+                headers=getattr(r, "headers", None), api_key=api_key)
             _raise_http_error(r.status_code, r.text,
-                              "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider")
+                               "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider",
+                               headers=getattr(r, "headers", None), diagnostic=stats["provider_error"])
         if not isinstance(j, dict):
             raise RuntimeError("Model response is not a JSON object.")
         choices = j.get("choices")
@@ -1815,6 +1990,13 @@ def chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: in
                                                   stats["usage"], stats["http_attempts"])
             stats["empty_response_diagnostics"].append(diagnostics)
             stats["empty_response_diagnostics"] = stats["empty_response_diagnostics"][-2:]
+        if j.get("error") or ch.get("error"):
+            diagnostic = _provider_error_summary(200, j, headers=getattr(r, "headers", None), api_key=api_key)
+            code, detail = diagnostic["code"], diagnostic["message"]
+            stats["provider_error"] = diagnostic
+            _raise_http_error(code, json.dumps({"error": {"code": code, "message": detail}}),
+                               "OpenRouter" if provider_config.kind == "openrouter" else "Custom provider",
+                               headers=getattr(r, "headers", None), diagnostic=diagnostic)
         _check_request(deadline, should_stop, stats)
         return text
 

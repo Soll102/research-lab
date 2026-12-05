@@ -14,7 +14,7 @@ from core.run_budget import RunBudget
 def saved_run(root: Path, *, track='writing', variant='labs') -> Path:
     suite, sources, identities = BENCH.dataset()
     selected = [c for c in suite['cases'] if c['id'].startswith('attention-')]
-    config = {'model': 'particle-ai/particle-1:free', 'words': 3000, 'requests': 80,
+    config = {'model': 'nvidia/nemotron-3.5-super-vl:free', 'words': 3000, 'requests': 80,
               'max_tokens': 100000, 'step_seconds': 90, 'minutes': 15}
     generation = generation_identity(APP, APP / 'benchmarks/labs/benchmark.py', config)
     gh = identity_sha256(generation)

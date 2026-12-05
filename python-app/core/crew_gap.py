@@ -163,7 +163,6 @@ def gap_queries(gaps: list[str], question: str, max_queries: int = 2) -> list[st
     queries: list[str] = []
     
     # Strategy 1: Combine the gap concept with main keywords from the question
-    question_lower = question.lower()
     # Extract main topic from question
     # "Research the evolution of LLMs" -> main = "LLMs", "evolution"
     main_words = []
@@ -224,11 +223,11 @@ def format_gap_report(coverage: dict[str, Any]) -> str:
     For logging/debugging purposes.
     """
     lines = [
-        f"# Semantic Gap Analysis",
-        f"",
+        "# Semantic Gap Analysis",
+        "",
         f"Coverage: {coverage['covered_concepts']}/{coverage['total_concepts']} "
         f"({coverage['coverage_rate']*100:.1f}%)",
-        f"",
+        "",
     ]
     
     if coverage["covered"]:

@@ -29,8 +29,7 @@ def review(verdict="OK", total=15, issues=()):
             "total": total, "verdict": verdict, "must_fix": list(issues), "note": "Method checked"}
 
 
-def test_mean_reported_as_total_keeps_revision_and_all_findings(crew):
-    # The observed failed MT-Bench reviewer supplied a component mean as its total.
+def test_legacy_total_is_discarded_without_losing_revision_findings(crew):
     first = {"scores": dict(specific=3, falsifiable=3, cost=4, novel=1),
              "total": 2.75, "verdict": "REVISE", "must_fix": ["Use the full eligible cohort"]}
     revised = design()
@@ -43,19 +42,18 @@ def test_mean_reported_as_total_keeps_revision_and_all_findings(crew):
     result = G.node_critic(crew, {"roadmap": {"experiment_spec": design()}})
     assert [item[0] for item in calls] == ["critic", "planner", "critic"]
     revision_payload = json.loads(calls[1][1][-1]["content"])
-    assert revision_payload["review"]["total"] == 11
-    assert revision_payload["review"]["reported_total"] == 2.75
+    assert "total" not in revision_payload["review"] and "scores" not in revision_payload["review"]
     assert revision_payload["review"]["verdict"] == "REVISE"
     assert revision_payload["review"]["must_fix"] == first["must_fix"]
     assert result["research_protocol"]["status"] == "approved"
     assert result["roadmap"]["experiment_spec"] == revised
 
 
-def test_arithmetic_repair_alone_cannot_approve_an_ok(crew):
+def test_score_only_method_response_cannot_approve_execution(crew):
     calls = []
     def ask(*args, **kwargs):
         calls.append(1)
-        return json.dumps(review(total=3.75))
+        return json.dumps({"scores": dict(specific=5, falsifiable=5, cost=5, novel=5), "total": 20})
     crew.ask = ask
     with pytest.raises(CrewError, match="not approved"):
         G.node_critic(crew, {"roadmap": {"experiment_spec": design()}})
@@ -67,7 +65,7 @@ def test_arithmetic_repair_alone_cannot_approve_an_ok(crew):
 
 def test_format_repair_cannot_remove_a_rejection_or_its_findings(crew):
     rejected = review("REJECT", issues=["Unreadable archived input"])
-    rejected["total"] = "15"
+    rejected["must_fix"].append(None)
     replies = iter([json.dumps(rejected), json.dumps(review())])
     crew.ask = lambda *args, **kwargs: next(replies)
     with pytest.raises(CrewError, match="not approved"):
@@ -101,11 +99,12 @@ def test_repeated_incomplete_revision_stays_blocked(crew):
 
 
 @pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), "4"])
-def test_malformed_component_scores_never_become_normalized_reviews(bad):
+def test_legacy_method_scores_have_no_effect_on_findings(bad):
     item = review()
     item["scores"]["specific"] = bad
-    with pytest.raises(ValueError, match="finite numeric scores"):
-        P.method_review(item)
+    checked = P.method_review(item)
+    assert checked["verdict"] == "OK" and checked["scored"] is False
+    assert "scores" not in checked and "total" not in checked
 
 
 def test_nested_replication_tables_count_as_measurements(crew):
@@ -269,7 +268,7 @@ def test_pre_code_review_uses_plan_only_without_stale_generated_narrative(crew):
 def test_method_format_repair_and_revision_exclude_generated_run_memory(crew):
     seen = []
     malformed = review("REVISE", issues=["Specify cluster dependence"])
-    malformed["total"] = "15"
+    malformed["must_fix"].append(None)
     replies = iter([json.dumps(malformed), json.dumps(review("REVISE", issues=["Specify cluster dependence"])),
                     json.dumps(design()), json.dumps(review())])
     def ask(role, stage, messages, **kwargs):

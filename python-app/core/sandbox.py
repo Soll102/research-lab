@@ -182,7 +182,6 @@ def _run_cmd(cmd: list[str], timeout: float, cwd: str | None = None,
     `env`: minimal environment (None = inherit). The subprocess tier uses a trimmed env
     so TEMP/HOME do not point somewhere random.
     """
-    t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, cwd=cwd, env=env)

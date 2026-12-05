@@ -28,7 +28,7 @@ import os
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Callable
 
@@ -59,6 +59,9 @@ class ModelInfo:
     intelligence_score: float | None = None
     intelligence_index_version: int | None = None
     verified_on: str = ""
+    chat_eligible: bool = True
+    reasoning_required: bool = False
+    reasoning_efforts: tuple[str, ...] = ()
 
 
 # Catalog of :free models — specs taken from GET /api/v1/models and ACTUALLY TESTED.
@@ -80,14 +83,6 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
               1_048_576, 262_144, vision=True, verified_on="2026-11-15",
               note="AA v5 unscored; live OK, cost 0; switchable reasoning; "
                    "1M-context general/vision fallback"),
-    ModelInfo("baidu/ernie-5.5-flash-preview:free", "ERNIE 5.5 Flash Preview",
-              1_024_000, 921_600, verified_on="2026-11-15",
-              note="AA v5 unscored; live OK, cost 0; mandatory high reasoning; "
-                   "largest output, long-writing fallback"),
-    ModelInfo("particle-ai/particle-1:free", "Particle-1",
-              1_048_576, 131_072, vision=True, verified_on="2026-11-15",
-              note="AA v5 unscored; live OK, cost 0; agentic coding specialist; "
-                   "1M-context code fallback"),
     ModelInfo("liquid/lfm-3-1.7b:free", "LFM3-1.7B",
               262_144, 8_192, verified_on="2026-11-15",
               note="AA v5 unscored; live OK, cost 0; mandatory reasoning; "
@@ -110,22 +105,22 @@ FREE_MODELS: dict[str, ModelInfo] = {m.id: m for m in [
     # GET /api/v1/models (the old 262k/32k figures were stale): 1M ctx / 131k out.
     ModelInfo("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL",
               1_000_000, 131_072, vision=True,
-              intelligence_score=13.6, intelligence_index_version=5,
-              verified_on="2026-11-15",
-              note="AA v5 13.6; strongest scored callable model in this pool; "
+               intelligence_score=14, intelligence_index_version=5,
+               verified_on="2026-12-04",
+               note="AA v5 14, 412 tok/s (2026-12-04); strongest scored callable model in this pool; "
                    "vision handles figures; writer/reporter primary"),
     # 22.9 — 550B-A55B MoE, 1M ctx: reads a whole long report without truncating.
     ModelInfo("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B",
               1_000_000, 65_536,
-              intelligence_score=11.8, intelligence_index_version=5,
-              verified_on="2026-11-15",
-              note="AA v5 11.8; 1M context; keep behind dots by prior user decision"),
+               intelligence_score=12, intelligence_index_version=5,
+               verified_on="2026-12-04",
+               note="AA v5 12, 258 tok/s (2026-12-04); 1M context; keep behind dots by prior user decision"),
     # 12.9 — 1M ctx, 65k out: the fast/cheap choice for short work.
     ModelInfo("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning",
               1_000_000, 65_536,
-              intelligence_score=5.5, intelligence_index_version=5,
-              verified_on="2026-11-15",
-              note="AA v5 5.5 — 1M ctx; live probe 2026-10-18: ALIVE but 25.7s cold "
+               intelligence_score=6, intelligence_index_version=5,
+               verified_on="2026-12-04",
+               note="AA v5 6, 343 tok/s (2026-12-04) — 1M ctx; live probe 2026-10-18: ALIVE but 25.7s cold "
                    "(super-vl 1.4s), so it is a fallback for short work, not the fast path"),
     # 9.9 — code specialist: AA's headline index is general, so a code-tuned
     # model stays first for code roles (measured 4/4 code turns in the app).
@@ -341,25 +336,18 @@ ROLE_MODELS: dict[str, list[str]] = {
 # historical dots-before-ultra preference. New models have no AA v5 score:
 # rank their fallback positions by role fit, not an invented intelligence score.
 for _role, _chain in ROLE_MODELS.items():
-    if _role in {"coder", "runner"}:
-        _chain[1:1] = ["particle-ai/particle-1:free", "inclusionai/ling-3.2-flash:free",
-                       "baidu/ernie-5.5-flash-preview:free"]
-    else:
-        _new_backups = ["inclusionai/ling-3.2-flash:free",
-                        "baidu/ernie-5.5-flash-preview:free",
-                        "particle-ai/particle-1:free"]
-        _chain[2:2] = _new_backups
+    _chain[2:2] = ["inclusionai/ling-3.2-flash:free"]
     if _role in {"search", "data", "taxonomy", "analyzer"}:
         _chain.append("liquid/lfm-3-1.7b:free")
 
-# User priority 2026-11-15: Particle first for code/short tasks; ERNIE first
-# for reasoning and long writing. Both precede all historical fallbacks.
-_PARTICLE_FIRST_ROLES = {"coder", "runner", "search", "data", "taxonomy", "analyzer"}
+# User decision 2026-12-04: remove Particle; Super VL leads the remaining scored
+# free models in both AA v5 intelligence and published output speed.
 for _role, _chain in ROLE_MODELS.items():
-    _preferred = ["particle-ai/particle-1:free", "baidu/ernie-5.5-flash-preview:free"]
-    if _role not in _PARTICLE_FIRST_ROLES:
-        _preferred.reverse()
+    _preferred = [config.DEFAULT_MODEL]
     ROLE_MODELS[_role] = _preferred + [mid for mid in _chain if mid not in _preferred]
+
+_BUNDLED_FREE_MODELS = dict(FREE_MODELS)
+_DEFAULT_ROLE_MODELS = {role: list(models) for role, models in ROLE_MODELS.items()}
 
 # Same benchmark version only. None means not evaluated, never score zero.
 # This informational ranking does not override role-specific operational order.
@@ -403,13 +391,28 @@ ROLE_EFFORT = {
 # ============================ free model auto-discovery ============================
 
 MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+# Exact exclusions apply even to bundled entries and old persisted catalogs.
+BLOCKED_MODEL_IDS = {
+    "particle-ai/particle-1:free":
+        "Removed by user 2026-12-04 after reproduced upstream shared-pool rate limiting.",
+    "baidu/ernie-5.5-flash-preview:free":
+        "Removed 2026-12-04: 29 busy responses plus empty, timeout and truncated "
+        "outputs across the retained matched-writing studies v2-v5.",
+}
 # Prefixes never auto-added (even if the API still lists them):
 # - inkling: 403 for ordinary calls; - nemotron-3*: excluded per user request.
-BLOCKED_MODEL_PREFIXES = ("minimax/", "thinkingmachines/inkling", "nvidia/nemotron-3-",
+BLOCKED_MODEL_PREFIXES = ("minimax/", "particle-ai/", "thinkingmachines/inkling", "nvidia/nemotron-3-",
                           # gemma-4 26B/31B: removed 2026-10-17 after repeated 429s.
                           # Blocked here too so a manual rediscovery cannot bring
                           # back the exact models the user deleted.
                           "google/gemma-4")
+
+
+def model_is_blocked(model: str) -> bool:
+    # Explicitly curated Ultra remains permitted despite the broader family block.
+    return (model in BLOCKED_MODEL_IDS or model.startswith("minimax/") or
+            (model not in _BUNDLED_FREE_MODELS
+             and any(model.startswith(prefix) for prefix in BLOCKED_MODEL_PREFIXES)))
 
 
 def _price_is_free(pricing: dict) -> bool:
@@ -434,23 +437,40 @@ def _price_is_free(pricing: dict) -> bool:
     return True
 
 
-def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
-    """Scan GET /api/v1/models (costs no reasoning quota), return truly free models.
+def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dict[str, ModelInfo]:
+    """Read the complete live free-model catalog from GET /api/v1/models.
 
     Only accepts `:free` ids + prompt/completion pricing both 0 + context > 0, and skips
     `BLOCKED_MODEL_PREFIXES`. `fetcher` lets tests inject fake data without touching the network.
+    Pass ``include_existing=True`` for a full synchronization snapshot. The default
+    preserves the legacy discovery API, which returns only newly listed models.
+    A malformed/error response raises instead of looking like a successful empty catalog.
     """
     import requests
-    raw = fetcher() if fetcher else requests.get(MODELS_ENDPOINT, timeout=15).json()
-    items = (raw.get("data") if isinstance(raw, dict) else raw) or []
+    if fetcher:
+        raw = fetcher()
+    else:
+        response = requests.get(MODELS_ENDPOINT, timeout=15)
+        response.raise_for_status()
+        raw = response.json()
+    if isinstance(raw, dict):
+        items = raw.get("data")
+        if not isinstance(items, list):
+            raise ValueError("OpenRouter returned an invalid model catalog.")
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise ValueError("OpenRouter returned an invalid model catalog.")
     found: dict[str, ModelInfo] = {}
     for m in items:
         if not isinstance(m, dict):
             continue
         mid = str(m.get("id") or "")
-        if not mid.endswith(":free") or mid in FREE_MODELS:
+        if not mid.endswith(":free"):
             continue
-        if any(mid.startswith(p) for p in BLOCKED_MODEL_PREFIXES):
+        if not include_existing and mid in FREE_MODELS:
+            continue
+        if mid != mid.strip() or model_is_blocked(mid):
             continue
         if not _price_is_free(m.get("pricing") or {}):
             continue
@@ -460,14 +480,47 @@ def discover_free_models(fetcher=None) -> dict[str, ModelInfo]:
             ctx = 0
         if ctx <= 0:
             continue
+        top_provider = m.get("top_provider") or {}
+        if not isinstance(top_provider, dict):
+            raise ValueError("OpenRouter returned invalid provider limits.")
         try:
-            mx = int((m.get("top_provider") or {}).get("max_completion_tokens") or 0)
+            mx = int(top_provider.get("max_completion_tokens") or 0)
         except (TypeError, ValueError):
             mx = 0
         if mx <= 0:
-            mx = min(max(ctx // 8, 8192), 32768)
+            mx = min(ctx, max(ctx // 8, 8192), 32768)
+        known = FREE_MODELS.get(mid) or _BUNDLED_FREE_MODELS.get(mid)
+        ranking = _BUNDLED_FREE_MODELS.get(mid) or known
+        supported = m.get("supported_parameters")
+        chat_eligible = (not m.get("alias_target") and not mid.startswith("~") and
+                        (not isinstance(supported, list) or not supported
+                         or bool({p for p in supported if isinstance(p, str)}
+                                 & {"max_tokens", "max_completion_tokens", "temperature",
+                                    "response_format", "top_p"})))
+        architecture = m.get("architecture") or {}
+        if not isinstance(architecture, dict):
+            raise ValueError("OpenRouter returned invalid model architecture.")
+        modalities = architecture.get("input_modalities")
+        if architecture.get("output_modalities") and "text" not in architecture["output_modalities"]:
+            chat_eligible = False
+        reasoning = m.get("reasoning") or {}
+        if not isinstance(reasoning, dict):
+            raise ValueError("OpenRouter returned invalid reasoning capabilities.")
+        efforts = reasoning.get("supported_efforts") or []
+        if not isinstance(efforts, list) or any(not isinstance(value, str) for value in efforts):
+            raise ValueError("OpenRouter returned invalid reasoning efforts.")
         found[mid] = ModelInfo(mid, str(m.get("name") or mid), ctx, mx,
-                               note="auto-discovered from /models — last-resort backup, not separately measured")
+                               vision=("image" in modalities if isinstance(modalities, list)
+                                       else bool(known and known.vision)),
+                               note=(ranking.note if ranking else
+                                      "auto-discovered from /models — not separately measured"),
+                               intelligence_score=ranking.intelligence_score if ranking else None,
+                               intelligence_index_version=(ranking.intelligence_index_version
+                                                            if ranking else None),
+                               verified_on=ranking.verified_on if ranking else "",
+                               chat_eligible=chat_eligible,
+                               reasoning_required=reasoning.get("mandatory") is True,
+                               reasoning_efforts=tuple(efforts))
     return found
 
 
@@ -482,35 +535,69 @@ def merge_discovered(found: dict[str, ModelInfo]) -> list[str]:
     most 1 request to find out).
     """
     with _MERGE_LOCK:
-        added = [mid for mid in (found or {}) if mid not in FREE_MODELS]
+        added = [mid for mid in (found or {}) if mid not in FREE_MODELS
+                 and not model_is_blocked(mid)]
         for mid in added:
             FREE_MODELS[mid] = found[mid]
         for lst in ROLE_MODELS.values():
             for mid in added:
-                if mid not in lst:
+                if mid not in lst and FREE_MODELS[mid].chat_eligible:
                     lst.append(mid)
         return added
+
+
+def reconcile_free_models(found: dict[str, ModelInfo]) -> dict[str, list[str]]:
+    """Replace the live catalog with a successfully fetched snapshot.
+
+    In contrast to ``merge_discovered``, this also removes models no longer returned
+    by OpenRouter and prunes them from role fallbacks. Callers must only pass a
+    validated, successful catalog response; an API error must never prune the cache.
+    """
+    global FREE_MODELS
+    if not isinstance(found, dict):
+        raise ValueError("A complete model catalog is required.")
+    if any(not isinstance(mid, str) or not isinstance(info, ModelInfo)
+           or info.id != mid or not mid.endswith(":free")
+           or model_is_blocked(mid) or info.context <= 0 or info.max_out <= 0
+           for mid, info in found.items()):
+        raise ValueError("The model catalog contains an invalid or blocked model.")
+    with _MERGE_LOCK:
+        previous = set(FREE_MODELS)
+        current = set(found)
+        removed = sorted(previous - current)
+        added = sorted(current - previous)
+        # Publish a fresh dictionary so readers holding the old snapshot can finish.
+        FREE_MODELS = dict(found)
+        for role in ROLE_MODELS:
+            models = _DEFAULT_ROLE_MODELS.get(role, ROLE_MODELS[role])
+            ROLE_MODELS[role] = [mid for mid in models
+                                 if mid in found and found[mid].chat_eligible]
+            if not ROLE_MODELS[role]:
+                ROLE_MODELS[role] = [mid for mid, info in found.items() if info.chat_eligible]
+        return {"added": added, "removed": removed}
 
 
 def auto_refresh_models() -> list[str]:
     """Scan once at app startup. No network / disabled in Settings / running tests →
     silently skipped, the app continues with the hardcoded list in this file.
 
-    DISABLED BY DEFAULT (2026-10-17, user request): auto-merge used to append every
-    `:free` model OpenRouter listed to the end of every role row, so a model the
-    user had deliberately deleted (gemma-4, apodex) silently came back and kept
-    eating requests. Discovery is still callable from Settings for a manual
-    "look what is available" check, but it no longer edits the pool by itself.
-    The pool is now exactly the list pinned in this file.
+    A successful response reconciles additions and removals. Network/API failures
+    leave the last usable catalog untouched. New models are selectable in Labs but
+    are not silently assigned to every role.
     """
     if os.environ.get("NEWSREPORTS_NO_AUTO_MODEL_REFRESH"):
         return []
     try:
-        if storage.get_api_provider() != "openrouter" or not storage.get_setting("models_auto_refresh", False):
+        if storage.get_api_provider() != "openrouter" or not storage.get_setting("models_auto_refresh", True):
             return []
     except Exception:
         return []
-    return []
+    try:
+        from . import model_catalog
+        changes = model_catalog.sync_catalog()
+        return changes["added"]
+    except Exception:
+        return []
 
 
 def refresh_models_async() -> None:
@@ -702,8 +789,9 @@ class Budget:
 
     def _usable_models(self, role: str, skip: set[str], models: list[str] | None = None) -> list[str]:
         out = []
-        for m in (models if models is not None else ROLE_MODELS.get(role, list(FREE_MODELS))):
-            if m in skip or m not in FREE_MODELS:
+        catalog = FREE_MODELS
+        for m in (models if models is not None else ROLE_MODELS.get(role, list(catalog))):
+            if m in skip or m not in catalog or not catalog[m].chat_eligible:
                 continue
             if self._cooldown_left(m) > 0:
                 continue

@@ -47,6 +47,14 @@ def verify_paper(p: dict, stop=None) -> dict:
     """Run the 4 layers for one paper. Network errors count as 'could not verify'."""
     from . import services as SV
 
+    if p.get("source") == "Web":
+        import hashlib
+        text = p.get("extended") or ""
+        retrieved = (p.get("identity_status") == "retrieved_web_content" and p.get("http_status") == 200
+                     and text and hashlib.sha256(text.encode("utf8")).hexdigest() == p.get("content_sha256"))
+        return {"status": "verified" if retrieved else "unverified", "layer": "web_snapshot" if retrieved else "none",
+                "note": "Retrieved page identity only; publication and scientific claims remain unverified"}
+
     title = (p.get("title") or "").strip()
     aid = _arxiv_id_of(p)
     if aid:

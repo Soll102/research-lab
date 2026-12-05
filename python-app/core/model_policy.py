@@ -11,14 +11,18 @@ CHAT_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 DECISIONS_ENDPOINT = 'https://openrouter.ai/api/alpha/decisions'
 
 
-def require_free_model(model: str, *, vision: bool = False) -> budget.ModelInfo:
+def require_free_model(model: str, *, vision: bool = False, candidate=None) -> budget.ModelInfo:
+    # A scan probes one validated candidate without publishing it to the pool.
+    if candidate is not None and (not isinstance(candidate, budget.ModelInfo) or candidate.id != model):
+        raise ValueError('Invalid free-catalog probe candidate.')
+    catalog = {model: candidate} if candidate is not None else budget.FREE_MODELS
     if (not isinstance(model, str) or model != model.strip() or not model.endswith(':free')
-            or model not in budget.FREE_MODELS
-            or model.startswith('minimax/')):
+            or model not in catalog
+            or budget.model_is_blocked(model)):
         raise ValueError('Model must be an exact permitted OpenRouter free-catalog ID.')
-    info = budget.FREE_MODELS[model]
-    if info.id != model or (vision and not info.vision):
-        raise ValueError('Model lacks the required catalog identity or vision capability.')
+    info = catalog[model]
+    if info.id != model or not info.chat_eligible or (vision and not info.vision):
+        raise ValueError('Model lacks the required catalog identity, text output or vision capability.')
     return info
 
 
@@ -46,16 +50,18 @@ def custom_chat_endpoint(base_url: str) -> str:
     return value + '/v1/chat/completions'
 
 
-def authorize_chat_request(model: str, messages: list[dict], provider_config=None) -> dict:
+def authorize_chat_request(model: str, messages: list[dict], provider_config=None, *, candidate=None) -> dict:
     """Return the active backend transport without weakening OpenRouter's free policy."""
     from . import config, providers
     selected = provider_config or providers.current_config()
     if selected.kind == 'custom':
+        if candidate is not None:
+            raise ValueError('Catalog probes require OpenRouter.')
         endpoint = custom_chat_endpoint(selected.endpoint)
         selected.require_model(model, vision=has_images(messages))
         return {'provider': 'custom', 'endpoint': endpoint,
                 'token_parameter': selected.token_parameter}
-    require_free_model(model, vision=has_images(messages))
+    require_free_model(model, vision=has_images(messages), candidate=candidate)
     require_endpoint(config.OPENROUTER_ENDPOINT)
     return {'provider': 'openrouter', 'endpoint': config.OPENROUTER_ENDPOINT}
 

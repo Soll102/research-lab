@@ -1,7 +1,6 @@
 """Bounded read-only projection of research manifests, never prompt/log ingestion."""
 from __future__ import annotations
 import json
-import math
 from pathlib import Path
 from .research_project import unlinked,sha
 
@@ -123,7 +122,7 @@ def _benchmark_quality(root,should_stop):
         out['benchmark']={k:row.get(k) for k in ('case_id','family','track','variant','repeat_id','completed','software_fidelity')}
         quality=row.get('independent_quality')
         if quality:
-            from benchmarks.labs.benchmark import evidence_bank,judge_result,RUBRIC_VERSION
+            from benchmarks.labs.benchmark import evidence_bank,judge_result,RUBRIC_VERSION,digest,assessment_protocol
             from .research_documents import extract_pdf_review
             source_map=engine.get('source_map',[]);sources={s['id']:s for s in source_map}
             document=out.get('document');grading=row.get('grading_input') or {}
@@ -135,11 +134,33 @@ def _benchmark_quality(root,should_stop):
                 if grading.get('representation')!='markdown' or document['format']!='markdown':raise ValueError('Unsupported assessment representation')
                 path=unlinked(root/'engine-run',document['path']);text=path.read_bytes().decode('utf8');expected_document=document['sha256']
             if grading.get('document_sha256')!=expected_document or grading.get('text_sha256')!=sha(text.encode('utf8')):raise ValueError('Stale grading input')
-            materials=engine.get('approved_materials') or {};expected_bank=evidence_bank(text,sources,materials.get('observations',[])+materials.get('trial_context',[]))
+            from benchmarks.labs.judge_context import validate as validate_context
+            context=validate_context(row.get('grading_workflow_context'))
+            # Verify captured bytes without parsing writer prompts into the dashboard.
+            for binding in context['bindings']:
+                path=unlinked(root,binding.get('path') or binding['request_path'])
+                if path.stat().st_size>32*1024*1024 or sha(path.read_bytes())!=binding.get('sha256',binding.get('request_sha256')):
+                    raise ValueError('Changed grading workflow input')
+            task=row.get('grading_task')
+            if not isinstance(task,dict) or not isinstance(task.get('question'),str) or not isinstance(task.get('materials'),str):raise ValueError('Missing grading task binding')
+            originals=row.get('grading_sources')
+            if not isinstance(originals,list) or any(not isinstance(s,dict) for s in originals) or [s.get('id') for s in originals]!=[s['id'] for s in source_map]:raise ValueError('Changed grading source order/identity')
+            from .crew_metadata import normalize
+            # Engine metadata may add a redundant year; source text/scope and
+            # canonical bibliographic identities must still match frozen inputs.
+            for original,current in zip(originals,source_map):
+                a,b=normalize(original),normalize(current)
+                if any(a.get(k)!=b.get(k) for k in ('id','title','authors','published','url','arxiv_id','abstract','extended','snapshot_scope')):
+                    raise ValueError('Changed frozen grading source')
+            sources={s['id']:s for s in originals}
+            materials=engine.get('approved_materials') or {};expected_bank=evidence_bank(text,sources,materials.get('observations',[])+materials.get('trial_context',[]),context,task)
             saved_bank=read_json(root,row['grading_evidence_bank'])
             if saved_bank!=expected_bank:raise ValueError('Changed assessment evidence bank')
             validated=judge_result(json.dumps(quality),text,sources,expected_bank)
-            if type(quality.get('rubric_version')) is not int or quality['rubric_version']!=RUBRIC_VERSION or quality.get('total')!=validated['total'] or quality.get('report_sha256')!=validated['report_sha256']:raise ValueError('Changed assessment score/report binding')
+            if (type(quality.get('rubric_version')) is not int or quality['rubric_version']!=RUBRIC_VERSION
+                    or quality.get('total')!=validated['total'] or quality.get('report_sha256')!=validated['report_sha256']
+                    or quality.get('papers_sha256')!=digest(json.dumps(source_map,sort_keys=True,ensure_ascii=False))
+                    or quality.get('assessment_protocol')!=assessment_protocol(row.get('judge_model'))):raise ValueError('Changed assessment score/report/protocol binding')
             out['coverage'].update(independent_quality=quality,judged=1)
         return out
     except (ValueError,OSError,KeyError,TypeError,AttributeError) as exc:

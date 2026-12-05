@@ -162,39 +162,15 @@
     "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
   },
   {
-    "file": "fonts\\Manrope.ttf",
-    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/manrope/Manrope%5Bwght%5D.ttf",
-    "bytes": 164700,
-    "sha256": "3ae11c49db0455a3cc33e37d380f20fdb8c7f8b41dc07625c177e3d87a9d6ae6"
-  },
-  {
     "file": "fonts\\OFL.txt",
     "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/manrope/OFL.txt",
     "bytes": 4387,
     "sha256": "58172e0c0fac2cda8a37b348164bb55e44b0e69051e557e92b1d3f6910141f7b"
   },
   {
-    "file": "fonts/Lato-Regular.ttf",
-    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf",
-    "bytes": 656568,
-    "sha256": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
-  },
-  {
-    "file": "fonts/Lato-Bold.ttf",
-    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Bold.ttf",
-    "bytes": 656544,
-    "sha256": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1"
-  },
-  {
     "file": "fonts/Lato-OFL.txt",
     "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/lato/OFL.txt",
     "bytes": 4407,
     "sha256": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e"
-  },
-  {
-    "file": "fonts/Lato-Semibold.ttf",
-    "url": "https://fontlibrary.org/assets/fonts/lato/29e379a6ecc1b86c96931fa6ce4b3b0c/3c6cfb1aebd888a0eb4c8fba94140fa6/LatoSemibold.ttf",
-    "bytes": 669228,
-    "sha256": "2dc5d31e2cf1e29f3430eb2dfa1ba9911e08ee401b61dd12f40e0acb047a17a3"
   }
 ]

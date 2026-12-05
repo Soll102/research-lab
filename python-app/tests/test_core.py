@@ -22,6 +22,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 try:  # console Windows mặc định cp1252 → in Vietnamese sẽ crash
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -29,6 +30,15 @@ except Exception:
     pass
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+if not os.environ.get("RUN_LIVE"):
+    # Fixtures replace requests.get/post where HTTP behavior is under test.
+    # Any unmocked retrieval must fail locally, including tool_fulltext calls.
+    _offline_http_guard = patch(
+        "requests.sessions.Session.request",
+        side_effect=AssertionError("Live HTTP is forbidden in the offline regression script"),
+    )
+    _offline_http_guard.start()
 
 from core import chat, md, services, storage, ui_main
 
@@ -156,8 +166,8 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 app = QApplication([])
-app.setStyleSheet(Path(__file__).resolve().parent.parent.joinpath("core", "theme.qss")
-                  .read_text(encoding="utf-8"))
+from core.ui_design import theme_stylesheet
+app.setStyleSheet(theme_stylesheet(True))
 win = ui_main.MainWindow()
 win.show()
 app.processEvents()
@@ -593,16 +603,13 @@ win.on_search_repos()
 deadline = time.monotonic() + 5
 while time.monotonic() < deadline:
     spin(20)
-    visible = [win.trend_layout.itemAt(i).widget() for i in range(win.trend_layout.count())]
-    if any(c and any("o/rag" in label.text() for label in c.findChildren(QLabel)) for c in visible):
+    if any("o/rag" in win.repo_table.item(i, 1).text() for i in range(win.repo_table.rowCount())):
         break
 assert win.trend_query == "rag"
 assert win.btn_repo_clear.isVisible()
 assert "rag" in win.lbl_trend_hint.text()
-cards = [win.trend_layout.itemAt(i).widget() for i in range(win.trend_layout.count())]
-assert any(c and c.objectName() in ("card", "card_selected") for c in cards), \
-    "phải có card kết quả"
-texts = [l.text() for c in cards if c for l in c.findChildren(QLabel)]
+assert win.repo_table.rowCount() > 0, "phải có hàng kết quả"
+texts = [win.repo_table.item(i, 1).text() for i in range(win.repo_table.rowCount())]
 assert any("o/rag" in t for t in texts), texts
 ok("gõ + Enter → hiện kết quả, nút ✕ + hint chuyển chế độ")
 
@@ -620,7 +627,7 @@ services.fetch_trending = lambda rng, lang, n, t: REPOS
 win.clear_repo_search()
 spin()
 assert win.trend_query == "" and not win.btn_repo_clear.isVisible()
-assert "Day:" in win.lbl_trend_hint.text()
+assert "GitHub trending" in win.lbl_trend_hint.text()
 assert win.repos == REPOS
 ok("bấm ✕ → về lại trending, hint khôi phục")
 
@@ -628,8 +635,8 @@ services.search_repos = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("mạ
 win.txt_repo_search.setText("zzz")
 win.on_search_repos()
 spin()
-errs = [win.trend_layout.itemAt(i).widget() for i in range(win.trend_layout.count())]
-assert any(w and "mạng chết" in w.text() for w in errs if w)
+assert "mạng chết" in win.trend_state.text()
+assert win.repo_table.rowCount() == 0
 ok("lỗi tìm kiếm hiện inline, không bật dialog")
 services.search_repos = _real_search
 services.fetch_trending = lambda rng, lang, n, t: []
@@ -714,7 +721,7 @@ _real_post = services.requests.post
 services.requests.post = lambda *a, **kw: FakeSSE(payload)
 try:
     got = ""
-    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free"):
+    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "nvidia/nemotron-3.5-super-vl:free"):
         got = part
 finally:
     services.requests.post = _real_post
@@ -729,7 +736,7 @@ stats = {}
 services.requests.post = lambda *a, **kw: FakeSSE(list_payload)
 try:
     got = ""
-    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free", stats=stats):
+    for part in _real_chat_stream([{"role": "user", "content": "x"}], "k", "nvidia/nemotron-3.5-super-vl:free", stats=stats):
         got = part
 finally:
     services.requests.post = _real_post
@@ -981,7 +988,7 @@ ok("tự phát hiện model free + merge cuối hàng, loại trả phí/blockli
 # 2026-10-18: pool xếp lại theo điểm AA — slot 1 = model free điểm cao nhất.
 assert B.ROLE_MODELS["extract"][0] != "liquid/lfm-2.5-2.6b:free", \
     "bước lọc không nên dùng model yếu nhất"
-assert B.ROLE_MODELS["extract"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert B.ROLE_MODELS["extract"][0] == "nvidia/nemotron-3.5-super-vl:free"
 
 # 9h. ngân sách token: theo kích thước prompt + nhớ từ lượt trước
 assert abs(B.estimate_prompt_tokens([{"content": "x" * 3500}]) - 1016) <= 2
@@ -1089,14 +1096,14 @@ def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
 
 services.requests.post = _fake_post
 try:
-    d = services.decide_call("particle-ai/particle-1:free", {"ping": 1},
+    d = services.decide_call("nvidia/nemotron-3.5-super-vl:free", {"ping": 1},
                              {"relevant": {"type": "noul"}}, "k")
     assert d["answers"]["relevant"]["noul"] == 0.85, d
     assert d["usage"]["cost"] == 0
     assert _seen_dec["url"].endswith("/api/alpha/decisions"), _seen_dec
-    p = services.probe_decisions("particle-ai/particle-1:free", "k")
+    p = services.probe_decisions("nvidia/nemotron-3.5-super-vl:free", "k")
     assert p["ok"] and "cost=0" in p["text"], p
-    assert _seen_dec["model"] == "particle-ai/particle-1:free", _seen_dec
+    assert _seen_dec["model"] == "nvidia/nemotron-3.5-super-vl:free", _seen_dec
 finally:
     services.requests.post = _real_post
 ok("decide_call + probe_decisions: typed answers, cost 0, đúng endpoint")
@@ -1528,16 +1535,16 @@ assert r_skip["ran"] is False and "research" in r_skip.get("note", "").lower(), 
 
 # bước nào dùng model nào: model đúng vai trò
 roles = B.ROLE_MODELS
-assert roles["coder"][0] == "particle-ai/particle-1:free"  # user priority 2026-11-15
+assert roles["coder"][0] == "nvidia/nemotron-3.5-super-vl:free"  # user priority 2026-12-04
 # 2026-10-18: pool xếp lại theo điểm AA — vai trò reasoning dùng model free
 # điểm cao nhất (nemotron-3.5-super-vl 26.5); dots-3-note xuống dự phòng
 # (AA không đo dots; giữ vì 7/7 ổn định + output 460k).
-assert roles["planner"][0] == "baidu/ernie-5.5-flash-preview:free"
-assert roles["critic"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert roles["planner"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert roles["critic"][0] == "nvidia/nemotron-3.5-super-vl:free"
 # xing4.0 (235k output) vẫn nằm trong pool cho các vai trò viết dài
 assert "xingchen-agi/xing4.0-29b-a4b:free" in roles["writer"]
-assert roles["reporter"][0] == "baidu/ernie-5.5-flash-preview:free"
-assert roles["writer"][0] == "baidu/ernie-5.5-flash-preview:free"
+assert roles["reporter"][0] == "nvidia/nemotron-3.5-super-vl:free"
+assert roles["writer"][0] == "nvidia/nemotron-3.5-super-vl:free"
 assert "recursive/flint-v1.0:free" in roles["reporter"], "flint remains a writer fallback"
 assert "dots-studio/dots-3-note-preview:free" in roles["reporter"], \
     "dots vẫn phải là dự phòng output dài"
@@ -1830,27 +1837,19 @@ writes3 = [s for s in c_rev3.steps if s.stage == "bao-cao" and s.model]
 assert len(writes3) == 2, f"writer phai chay 2 lan, dang {len(writes3)}"
 ok("reviewer lap lai yeu cau -> dung sau 1 vong thay vi dot het 2 vong")
 
-# --- reviewer gate: điểm thấp thì BÁO trong UI, KHÔNG dấu vào báo cáo ---
-# 2026-10-18 (user): banner "REPORT BELOW PUBLICATION STANDARD" bị bỏ. Trước
-# đó nó được ghi vào 08_report.md nên chảy luôn vào PDF, báo cáo mở ra là
-# tự cảnh báo về chính nó.
+# --- internal review findings have no score gate ---
 _gdir = Path(tempfile.mkdtemp()) / "run-gate"
 _gdir.mkdir(parents=True, exist_ok=True)
 (_gdir / "08_report.md").write_text("# Bao cao\n\n## Ket qua\nok\n", encoding="utf-8")
 _cgate = CR.Crew("Test gate", "k", out_dir=_gdir)
-assert G.apply_quality_gate(_cgate, 80) is False
-assert "REPORT BELOW PUBLICATION STANDARD" not in (_gdir / "08_report.md").read_text(encoding="utf-8")
-assert G.apply_quality_gate(_cgate, 0) is False
-assert G.apply_quality_gate(_cgate, 55) is True, "điểm thấp vẫn phải được báo"
+_payload = G._gate_payload(_cgate, "quality", {"verdict": "Revise", "review_score": 100})
+assert "unscored" in _payload["summary"] and "/100" not in _payload["summary"]
 _body_after = (_gdir / "08_report.md").read_text(encoding="utf-8")
 assert "REPORT BELOW PUBLICATION STANDARD" not in _body_after, \
     f"banner vẫn còn trong báo cáo: {_body_after[:120]}"
 assert _body_after.startswith("# Bao cao"), "báo cáo phải giữ nguyên nội dung"
-# nhưng điểm vẫn phải được ghi lại để thấy trong UI
-assert any("threshold" in (getattr(s, "title", "") or "").lower()
-           or "55/100" in (getattr(s, "note", "") or "")
-           for s in getattr(_cgate, "steps", [])), "phải còn dấu vết trong log"
-ok("reviewer thấp: chỉ ghi log, không dấu banner vào báo cáo/PDF")
+assert not hasattr(G, "REVIEWER_PASS_SCORE")
+ok("internal review uses findings without self-scores or publication thresholds")
 
 # --- single-source tên mục: prompt và harden không được lệch nhau ---
 for _s in CR.REPORT_SECTIONS:
@@ -1858,7 +1857,6 @@ for _s in CR.REPORT_SECTIONS:
     assert _s["match"] in _s["title"].lower(), (
         f"keyword harden { _s['match']!r} không khớp title { _s['title']!r} — "
         "sửa title mà quên sửa keyword là lỗi đã gặp thật")
-import re as _re2
 _full = CR.report_structure_text()
 for _s in CR.REPORT_SECTIONS:
     assert f"## {_s['title']}" in _full, f"thiếu mục {_s['title']} trong prompt writer"
@@ -2194,7 +2192,6 @@ assert services._content_of({"a": 1}) == "{'a': 1}", "dict phải thành chuỗi
 ok("PubMed giữ chữ trong markup + năm MedlineDate + _content_of an toàn")
 
 # retry chat_complete phải làm mới reasoning stats (không giữ số cũ của lượt rỗng)
-import json as _json_rt  # noqa: E402
 _r2_seq = {"n": 0}
 
 
@@ -2228,7 +2225,7 @@ services._post = _post_twice
 services.chat_complete = _real_chat_complete0  # dùng hàm thật, không phải stub
 try:
     _st = {}
-    _t = services.chat_complete([{"role": "user", "content": "x"}], "k", "particle-ai/particle-1:free",
+    _t = services.chat_complete([{"role": "user", "content": "x"}], "k", "nvidia/nemotron-3.5-super-vl:free",
                                 max_tokens=100, stats=_st, exclude_reasoning=False)
     assert _t == "đáp án" and _st.get("retried") is True
     assert _st.get("reasoning_text") == "nghĩ mới dài hơn", _st.get("reasoning_text")
@@ -2487,7 +2484,6 @@ assert any("FOREIGN CHARACTERS" in w for w in _hw), _hw
 ok("harden thay chữ Hán bằng [font-error] + cảnh báo CHỮ LẠ")
 
 # reviewer thấy cờ cjk_found thì prompt phải có lệnh bắt viết lại
-import json as _json_cjk  # noqa: E402
 _seen_sys = {}
 _prev_cc = services.chat_complete
 
@@ -2728,7 +2724,11 @@ services.chat_complete = flaky
 B.BUDGET = new_budget(day_cap=1000)
 run_dir5 = Path(tempfile.mkdtemp()) / "run-fallback"
 c5 = CR.Crew("Fallback", "k", out_dir=run_dir5)
-s5 = c5.run()
+# Exercise 429 retries and fallback without real provider delays. Dedicated
+# deadline/pacing tests cover waiting; retain Stop checks in this fixture.
+with patch.object(c5, "_nap", side_effect=lambda seconds: c5._check_stop()), \
+     patch.object(c5, "_pace_model", side_effect=lambda *a, **k: c5._check_stop()):
+    s5 = c5.run()
 assert s5["status"] == "needs_review", s5.get("error")
 assert len(set(calls["models"])) > 1, f"phải thử nhiều model: {calls['models']}"
 ok(f"model 1 lỗi → tự chuyển model sau ({len(set(calls['models']))} model được dùng)")
@@ -4225,7 +4225,7 @@ assert Path(_d1, "08_report.md").read_text(encoding="utf-8") == "# T\n\nShort co
 for _r in ("polish", "polish_reviewer"):
     assert _r in B.ROLE_MODELS and len(B.ROLE_MODELS[_r]) >= 2, _r
     assert all(m.endswith(":free") for m in B.ROLE_MODELS[_r]), B.ROLE_MODELS[_r]
-    assert B.ROLE_MODELS[_r][0] == "baidu/ernie-5.5-flash-preview:free", _r
+    assert B.ROLE_MODELS[_r][0] == "nvidia/nemotron-3.5-super-vl:free", _r
 ok("QC & polish: BibTeX/RIS/LaTeX, 0-request clean path, original never overwritten")
 
 
@@ -4263,7 +4263,7 @@ assert _lit["title"] and _lit["summary"], _lit
 assert isinstance(_lit["items"], list) and _lit["items"], _lit
 assert "calls" in (_lit.get("cost_so_far") or {}), _lit
 _plan = dict(_gpayloads)["plan"]
-assert any("critic:" in x for x in _plan["items"]), _plan
+assert any("Method findings:" in x for x in _plan["items"]), _plan
 assert not any(x.startswith("critic: ? (0/100)") for x in _plan["items"]), \
     f"plan gate must use plan_verdict/plan_total: {_plan['items']}"
 ok("gates fire in order: literature -> plan -> quality, payloads complete")
@@ -4296,7 +4296,7 @@ assert _sg3["status"] == "needs_review", _sg3.get("error")
 assert not [x for x in _cg3.steps if x.stage == "gate"], "no gate without callback"
 
 # UI: checkbox + panel + decide
-assert hasattr(win, "chk_gate") and not win.chk_gate.isChecked(), "gates default OFF"
+assert hasattr(win, "chk_gate") and win.chk_gate.isChecked(), "semi-autonomous review defaults ON"
 assert not win.gate_panel.isVisible()
 win._on_gate({"stage": "literature", "title": "Literature screening",
               "summary": "8 papers kept", "items": ["[1] X"],
@@ -4682,36 +4682,25 @@ assert _n >= 2 and LES.load(_rs), LES.load(_rs)
 ok("lessons: extract, dedup+count, prompt block, manager injection, record_run")
 
 
-# ================= 20. BENCHMARK SCORING =================
-print("[20] benchmark scoring")
+# ================= 20. MEASURED DIAGNOSTICS =================
+print("[20] measured diagnostics")
 from core import crew_bench as BENCH  # noqa: E402
 
-_full = BENCH.score_run(
-    {"status": "ok", "papers": 8, "cited": 8, "review_score": 100, "ran": True},
-    qc=[], audit={"checked": 8, "verified": 8}, report="", words=5000)
-assert _full["score"] == 100.0, _full
-_zero = BENCH.score_run({"status": "error", "papers": 0}, qc=[{}] * 5,
-                        audit={}, report="", words=10)
-assert _zero["score"] == 0.0, _zero
-_part = BENCH.score_run(
-    {"status": "ok", "papers": 8, "cited": 4, "review_score": 50, "ran": False},
-    qc=[{"a": 1}, {"b": 2}], audit={"checked": 8, "verified": 4},
-    report="", words=100)
-assert 30 < _part["score"] < 70, _part
-assert _part["components"]["coverage"] == 7.5, _part["components"]
-assert _part["components"]["qc_clean"] == 6.0, _part["components"]
-
-_agg = BENCH.aggregate([{"score": 80}, {"score": 60}, {"score": 100}])
-assert _agg == {"n": 3, "mean": 80.0, "min": 60.0, "max": 100.0}, _agg
-assert BENCH.aggregate([])["n"] == 0
-_md = BENCH.to_markdown([{"topic": "T", "score": 70,
-                          "components": {"completed": 15}, "words": 3000}], _agg)
-assert "| 1 | T | **70** |" in _md and "mean 80.0" in _md, _md
+_full = BENCH.measure_run({"status": "ok", "execution_status": "complete", "review_score": 100},
+                          qc=[], audit={"checked": 8, "verified": 8}, report="Observed results.")
+assert "score" not in _full and _full["completed"] is True and _full["qc_findings"] == 0
+assert BENCH.measure_run({})["qc_findings"] is None
+_agg = BENCH.aggregate([{"completed": True}, {"completed": False}], selected=3)
+assert _agg["completed"] == 1 and _agg["failed"] == 1 and _agg["pending"] == 1
+assert _agg["completion_rate"] == 1 / 3
+assert BENCH.aggregate([])["completion_rate"] is None
+_md = BENCH.to_markdown([{"topic": "T", **_full}], _agg)
+assert "No weighted total" in _md and "mean" not in _md
 
 _topics = BENCH.load_topics(Path(__file__).resolve().parents[1] / "experiments/bench/topics.json")
 assert len(_topics) == 10 and all(t["question"] for t in _topics), len(_topics)
 assert _topics[0]["kind"] == "paper" and _topics[-1]["kind"] == "survey"
-ok("bench: score components, zero/full cases, aggregate, markdown, 10 topics")
+ok("diagnostics: measured observations, unknown checks, failure/pending coverage, no self-score")
 
 
 # ================= 27. BAO CAO TOKEN & REQUEST (10_usage.*) =================

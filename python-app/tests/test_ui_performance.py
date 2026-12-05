@@ -9,11 +9,11 @@ os.environ.setdefault("NEWSREPORTS_NO_AUTO_MODEL_REFRESH", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from PySide6.QtCore import QSize
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QRawFont
+from PySide6.QtWidgets import QApplication, QLabel
 from core import storage
-from core.ui_design import configure_font_rendering, configure_typography
+from core.ui_design import FONT_BODY, FONT_MONO, SLATE, configure_font_rendering, configure_typography, theme_stylesheet
 from core.ui_icons import icon
 from core.token_hud import TokenHUD
 
@@ -75,8 +75,67 @@ def test_svg_refresh_icon_renders_antialiased_at_device_scale(scale):
     assert any(0 < alpha < 255 for alpha in alphas)
 
 
-def test_lato_is_loaded_locally():
-    assert configure_typography(APP) == "Lato"
+def test_bundled_fonts_cover_vietnamese_and_have_real_text_weights():
+    assert configure_typography(APP) == FONT_BODY == "IBM Plex Sans"
+    for family in (FONT_BODY, FONT_MONO):
+        assert family in QFontDatabase.families()
+        font = QRawFont.fromFont(QFont(family, 11))
+        vietnamese = "ĐđĂăÂâÊêÔôƠơƯư" + "".join(chr(code) for code in range(0x1EA0, 0x1EFA))
+        assert font.isValid() and all(font.supportsCharacter(ord(char)) for char in vietnamese)
+    assert {"Regular", "Medium", "SemiBold", "Bold", "Italic"} <= set(QFontDatabase.styles(FONT_BODY))
+    assert APP.font().weight() == QFont.Normal
+
+
+@pytest.mark.parametrize("dark", [True, False])
+def test_resolved_theme_has_readable_neutral_text_and_matching_editor(dark):
+    from core.ui_design import question_stylesheet
+    style = theme_stylesheet(dark)
+    assert "@font_" not in style and "@muted@" not in style
+    assert f'font-family: "{FONT_BODY}"' in style and f'font-family: "{FONT_MONO}"' in style
+    assert SLATE["surface"] in question_stylesheet()
+
+    def luminance(value):
+        color = QColor(value)
+        channels = (color.redF(), color.greenF(), color.blueF())
+        linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in channels]
+        return sum(value * weight for value, weight in zip(linear, (.2126, .7152, .0722)))
+
+    for text in ("ink", "muted", "error"):
+        for background in ("canvas", "surface"):
+            a, b = sorted((luminance(SLATE[text]), luminance(SLATE[background])))
+            assert (b + .05) / (a + .05) >= 4.5, (dark, text, background)
+    APP.setStyleSheet(style)
+    label = QLabel("Nghiên cứu · Citation verification")
+    label.ensurePolished()
+    assert label.font().family() == FONT_BODY and label.font().weight() == QFont.Normal
+    label.deleteLater()
+    APP.setStyleSheet(theme_stylesheet(True))
+
+
+def test_neutral_chart_series_remain_distinguishable_in_both_themes():
+    from core.token_hud import channel_pen
+    for dark in (True, False):
+        theme_stylesheet(dark)
+        assert channel_pen("in").style() == Qt.DashLine
+        assert channel_pen("out").style() == Qt.SolidLine
+        assert channel_pen("in").color() != channel_pen("out").color()
+    theme_stylesheet(True)
+
+
+def test_primary_icon_ink_follows_theme_changes():
+    from core.ui_icons import VectorIconEngine
+    from PySide6.QtGui import QIcon
+    engine = VectorIconEngine("download", "accent_ink")
+    theme_stylesheet(True)
+    dark = engine.pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off).toImage()
+    theme_stylesheet(False)
+    light = engine.pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off).toImage()
+    opaque = [(x, y) for y in range(20) for x in range(20)
+              if dark.pixelColor(x, y).alpha() > 200]
+    assert opaque
+    assert all(dark.pixelColor(x, y).lightness() < 40 for x, y in opaque)
+    assert all(light.pixelColor(x, y).lightness() > 220 for x, y in opaque)
+    theme_stylesheet(True)
 
 
 def test_font_renderer_preserves_explicit_platform(monkeypatch):
@@ -116,4 +175,19 @@ def test_usage_panel_shows_total_quota_and_explains_labs_reserve(monkeypatch):
     assert "940 requests" in hud.lbl_left.toolTip()
     assert "60 reserved" in hud.lbl_left.toolTip()
     hud.close()
+    hud.deleteLater()
+
+
+def test_usage_text_uses_shared_readable_theme_ink():
+    hud = TokenHUD()
+    values = (hud.lbl_summary, hud.lbl_tokens, hud.lbl_cost, hud.lbl_left)
+    assert hud.lbl_summary.objectName() == "usageSummary"
+    assert all(value.objectName() == "usageValue" for value in values[1:])
+    assert all(not value.styleSheet() for value in values)
+
+    dark = theme_stylesheet(True)
+    assert "QLabel#usageValue" in dark and "color: #E8EAED" in dark
+    light = theme_stylesheet(False)
+    assert "QLabel#usageValue" in light and "color: #344255" in light
+    theme_stylesheet(True)
     hud.deleteLater()

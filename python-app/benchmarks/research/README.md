@@ -68,13 +68,18 @@ wall-clock deadline, current project/material bytes, approvals, grants and saved
 usage before reading a key. It cannot reset a deadline or change engines. Earlier
 rows are archived before continuation. Changed inputs require a fresh attempt.
 
-The optional `--judge-model` is routed under the exact benchmark judge role with
-a separate 20,000-token/10-request/240-second ledger. A distinct model is recorded
-only when actual production model identities are available. Rubric-3 judgments
-need all six axes and literal manuscript/source/material anchors. They remain
-fallible model judgments, even with a different model; no calibration or human
-agreement is inferred. Held-out judge calibration is the separate LabsPaperBench
-calibration workflow and itself requires explicit live authorization.
+The optional `--judge-model` uses the exact benchmark judge role and a separate
+250,000-token/30-request/20-minute ledger, with the selected per-step timeout.
+Protocol 5 / rubric 4 audits every assigned claim before scoring all six axes;
+incomplete audits remain unjudged. Grading uses the manuscript's actual ordered
+source map, frozen source text, approved observations and separate workflow
+context. The dashboard revalidates these bindings before exposing a score.
+A distinct model is recorded only when actual production model identities are
+available. Reports group historical/current scores by rubric, protocol and model
+and do not average incompatible groups. These remain fallible judgments; no
+calibration or human agreement is inferred. The separate LabsPaperBench
+calibration workflow has explicit development controls, not held-out accuracy
+estimates, and requires explicit live authorization.
 
 Adapted writing requires a separately prepared local immutable runtime manifest,
 explicit execution consent and current sharing grants. The bundled runtime lock

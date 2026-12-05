@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import sys
 import time
+from decimal import Decimal
 
 os.environ.setdefault("NEWSREPORTS_NO_AUTO_MODEL_REFRESH", "1")
 APP = Path(__file__).resolve().parents[2]
@@ -25,8 +26,10 @@ from core import crew_literature as L, crew_report_contract as CONTRACT, workspa
 
 DATA = Path(__file__).parent / "data"
 AXES = ("grounding", "coverage", "synthesis", "comparability", "clarity", "limitations")
-RUBRIC_VERSION = 3
+RUBRIC_VERSION = 4
 SUCCESS = {"draft_written", "discovery_complete", "ok", "needs_review"}
+JUDGE_PROTOCOL_VERSION = 5
+JUDGE_FORMAT_ATTEMPTS = 3
 
 
 def digest(value):
@@ -95,10 +98,7 @@ def citation_scores(found, required, relevant):
 
 def citation_indices(body):
     body = re.sub(r"```.*?```|`[^`]+`", "", body, flags=re.S)
-    indices = set()
-    for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", body):
-        indices.update(int(n.strip()) for n in group.split(","))
-    return indices
+    return CLAIMS.citation_indices(body)
 
 
 def evaluate(case, report, papers, status, track="writing"):
@@ -109,7 +109,6 @@ def evaluate(case, report, papers, status, track="writing"):
         body = report
     indices = citation_indices(body)
     bad = sorted(n for n in indices if not 1 <= n <= len(papers))
-    cited = [papers[n-1]["id"] for n in indices if 1 <= n <= len(papers)]
     selected = [p["id"] for p in papers]
     probes = [{"pattern": p, "present": bool(re.search(p, body, re.I))} for p in case["concepts"]]
     return {"status": status, "output_present": bool(report.strip()),
@@ -125,169 +124,575 @@ def evaluate(case, report, papers, status, track="writing"):
         "scope": "Concept presence and valid references do not prove semantic support or scientific quality."}
 
 
-def evidence_bank(report, sources, materials=None):
+def _source_fields(source):
+    fields = {'abstract': source.get('abstract', '')}
+    if source.get('snapshot_scope') in ('licensed_fulltext_excerpt', 'licensed_fulltext', 'official_fulltext') and source.get('extended'):
+        fields['extended'] = source['extended']
+    metadata = {key: source[key] for key in ('id', 'title', 'authors', 'published', 'year', 'url', 'arxiv_id') if key in source}
+    if metadata:
+        fields['metadata'] = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+    return fields
+
+
+def evidence_bank(report, sources, materials=None, workflow_context=None, task_context=None):
     """Addressable literal spans avoid making a judge retype long quotations."""
-    bank = {"manuscript": {}, "sources": {}, 'materials': {}}
+    from benchmarks.labs import judge_audit as J
+    from benchmarks.labs import judge_context as JC
+    bank = {"manuscript": {}, "sources": {}, 'materials': {}, 'workflow': {},
+             'workflow_file_inventory': 'not_recorded', 'workflow_context_sha256': None,
+             'task_context': copy.deepcopy(task_context or {}),
+              'citation_registry': {str(i): sid for i, sid in enumerate(sources, 1)}}
     for match in re.finditer(r"[^\n]+(?:\n(?!\n)[^\n]+)*", report):
         ref = f"D{len(bank['manuscript']) + 1}"
         bank["manuscript"][ref] = {"text": match.group(), "start": match.start(), "end": match.end()}
     for sid, source in sources.items():
         from core.research_project import sha
-        fields={'abstract':source.get('abstract','')}
-        if source.get('snapshot_scope') in ('licensed_fulltext_excerpt','licensed_fulltext','official_fulltext') and source.get('extended'):
-            fields['extended']=source['extended']
-        for field,text in fields.items():
-            for match in re.finditer(r"[^.!?]+[.!?]+|[^.!?]+$", text):
+        for field, text in _source_fields(source).items():
+            spans = [(0, len(text))] if field == 'metadata' and text else J.text_spans(text)
+            for start, end in spans:
                 ref = f"S{len(bank['sources']) + 1}"
-                bank["sources"][ref] = {"source_id": sid, "text": match.group().strip(),'field':field,
-                    'scope':source.get('snapshot_scope','official_abstract'),'sha256':sha(text.encode('utf8'))}
+                bank["sources"][ref] = {"source_id": sid, "text": text[start:end], 'field': field,
+                    'start': start, 'end': end,
+                    'scope': 'bibliographic_metadata' if field == 'metadata' else source.get('snapshot_scope', 'official_abstract'),
+                    'sha256': sha(text.encode('utf8'))}
     from core.research_project import sha
     for index, material in enumerate(materials or [],1):
         bank['materials'][f'M{index}']={'material_id':material.get('id',f'trial-context-{index}'),
             'sha256':sha(material),'text':json.dumps(material,ensure_ascii=False,sort_keys=True),
             'value':material.get('value'),'origin':'user_reported'}
+    if workflow_context is not None:
+        context = JC.validate(workflow_context)
+        bank['workflow'] = context['records']
+        bank['workflow_file_inventory'] = context['file_inventory']
+        bank['workflow_context_sha256'] = context['sha256']
+    bank['claims'] = J.inventory(report, bank['manuscript'])
     return bank
 
 
-def judge_result(raw, report, sources, bank=None):
+def _judge_score(value):
+    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 5
+
+
+def _judge_finding(finding, report, sources, bank=None, *, strict=False):
+    """Validate one finding so sound adverse evidence can survive a malformed peer."""
+    if not isinstance(finding, dict) or finding.get("axis") not in AXES:
+        raise ValueError("Unknown finding axis")
+    finding = copy.deepcopy(finding)
+    kind = finding.get('kind')
+    if kind not in ('source_claim', 'workflow_claim', 'material_claim', 'editorial', 'evidence_gap'):
+        raise ValueError('Unknown finding kind')
+    if not isinstance(finding.get('message'), str) or not finding['message'].strip():
+        raise ValueError('Every finding needs a nonempty message')
+    if bank is not None and finding.get("excerpt_ref") is not None:
+        key = finding["excerpt_ref"]
+        ref = bank["manuscript"].get(key) if isinstance(key, str) else None
+        if not ref or report[ref["start"]:ref["end"]] != ref["text"]:
+            raise ValueError("Unknown or stale manuscript excerpt reference")
+        finding["excerpt"] = ref["text"]
+    if strict:
+        from benchmarks.labs.judge_audit import DEFECTS
+        if bank is None or not isinstance(finding.get('excerpt_ref'), str):
+            raise ValueError('Current findings need an addressable manuscript excerpt reference')
+        if finding.get('defect') not in DEFECTS:
+            raise ValueError('Every current finding needs an explicit defect code (or none)')
+        if finding.get('severity') not in (('none',) if finding['defect'] == 'none' else ('minor', 'major')):
+            raise ValueError('Finding severity must agree with its defect code')
+        if finding.get('defect') in ('unsupported_claim', 'misattribution', 'systematic_misattribution') and finding.get('relation') not in ('unsupported', 'contradicted', 'uncertain', 'not_applicable'):
+            raise ValueError('An adverse support defect cannot have a supported relation')
+        if (kind in ('source_claim', 'workflow_claim', 'material_claim')
+                and finding.get('relation') in ('unsupported', 'contradicted') and finding['defect'] == 'none'):
+            raise ValueError('An unsupported or contradicted factual assertion needs an explicit defect')
+        if finding.get('defect') == 'execution_misstatement' and kind != 'workflow_claim':
+            raise ValueError('Execution defects need the canonical workflow status, not a paper quotation')
+    source_refs = finding.get('source_refs')
+    if source_refs is not None and (not isinstance(source_refs, list) or len(source_refs) > 12
+            or any(not isinstance(key, str) for key in source_refs)
+            or len(set(source_refs)) != len(source_refs)):
+        raise ValueError('Source references must be a bounded unique list')
+    if finding.get('source_ref') is not None:
+        if not isinstance(finding['source_ref'], str):
+            raise ValueError('Source quotation reference points to a different source')
+        if source_refs is not None and source_refs != [finding['source_ref']]:
+            raise ValueError('Conflicting source reference forms')
+        source_refs = [finding['source_ref']]
+    selected_sources = []
+    if source_refs and bank is not None:
+        quotes, fields, scopes = [], [], []
+        selected_sources = list(dict.fromkeys(bank['sources'][key]['source_id'] for key in source_refs
+                                              if key in bank['sources']))
+        single_source = selected_sources[0] if len(selected_sources) == 1 else None
+        if (len(selected_sources) == 0 or finding.get('source_id') != single_source
+                or (finding.get('source_ids') is not None and finding['source_ids'] != selected_sources)):
+            raise ValueError('Source quotation reference points to a different source')
+        for key in source_refs:
+            ref = bank['sources'].get(key)
+            if not ref:
+                raise ValueError('Source quotation reference points to a different source')
+            field = ref.get('field', 'abstract')
+            actual = sources.get(ref['source_id'], {})
+            text = _source_fields(actual).get(field)
+            expected_scope = 'bibliographic_metadata' if field == 'metadata' else actual.get('snapshot_scope', 'official_abstract')
+            if (text is None or ref.get('scope', expected_scope) != expected_scope
+                    or ref.get('sha256', digest(text)) != digest(text)
+                    or not ref.get('text') or ref['text'] not in text):
+                raise ValueError('Frozen source field/scope/hash changed')
+            if 'start' in ref and text[ref['start']:ref['end']] != ref['text']:
+                raise ValueError('Frozen source span offsets changed')
+            quotes.append(ref['text']); fields.append(field); scopes.append(expected_scope)
+        finding['source_refs'] = list(source_refs)
+        finding['source_ids'] = selected_sources
+        finding['source_quotes'] = quotes
+        finding['source_quote'] = '\n'.join(quotes)
+        finding['source_field'] = fields[0] if len(set(fields)) == 1 else 'multiple'
+        finding['source_scope'] = scopes[0] if len(set(scopes)) == 1 else 'multiple'
+    excerpt = finding.get("excerpt")
+    if not isinstance(excerpt, str) or not excerpt.strip() or excerpt not in report:
+        raise ValueError("Judge excerpt is not in the assessed manuscript")
+    claim = finding.get('claim')
+    if claim is not None and (not isinstance(claim, str) or not claim.strip() or claim not in excerpt):
+        raise ValueError('The exact claim must be inside its manuscript excerpt')
+    if strict and kind in ('source_claim', 'workflow_claim', 'material_claim') and not claim:
+        raise ValueError('Evidence claims need an exact atomic claim, not only a whole paragraph')
+    source, quote = finding.get("source_id"), finding.get("source_quote")
+    if strict:
+        if kind != 'material_claim' and any(finding.get(key) is not None for key in
+                                            ('material_ref', 'material_id', 'material_sha256', 'material_quote')):
+            raise ValueError('Only approved material claims can use the material namespace')
+        if kind != 'source_claim' and finding.get('source_ids') not in (None, []):
+            raise ValueError('Only scientific source claims can use source identities')
+    context_refs = finding.get('context_refs')
+    if context_refs is not None and (not isinstance(context_refs, list) or len(context_refs) > 12
+            or any(not isinstance(key, str) for key in context_refs)
+            or len(set(context_refs)) != len(context_refs)):
+        raise ValueError('Workflow references must be a bounded unique list')
+    if kind == 'workflow_claim':
+        if (not context_refs or source is not None or quote is not None or source_refs
+                or finding.get('material_ref') is not None):
+            raise ValueError('Workflow claims need separate process-context references, not scientific sources')
+        context = []
+        for key in context_refs:
+            ref = (bank or {}).get('workflow', {}).get(key)
+            if not ref:
+                raise ValueError('Unknown workflow context reference')
+            from benchmarks.labs.judge_context import value_sha
+            if ref.get('sha256') != value_sha(ref.get('value')):
+                raise ValueError('Workflow context record hash changed')
+            context.append({'ref': key, **ref})
+        if finding.get('relation') not in ('supported', 'contradicted', 'unsupported', 'uncertain'):
+            raise ValueError('Workflow claim needs an explicit support relation')
+        if (strict and finding.get('defect') == 'execution_misstatement'
+                and not any(row.get('kind') == 'experiment_status'
+                            and row.get('value', {}).get('execution') in ('not_executed', 'failed', 'succeeded')
+                            for row in context)):
+            raise ValueError('Execution defects need a definite canonical experiment-status record')
+        finding['context_quotes'] = context
+        return finding
+    if context_refs:
+        raise ValueError('Process metadata belongs only to workflow_claim/context_refs. '
+                         'For editorial/evidence_gap limitations use relation:not_applicable and empty '
+                         'source_refs/context_refs; use workflow_claim for file/process facts.')
+    if kind == 'material_claim':
+        key = finding.get('material_ref')
+        material = (bank or {}).get('materials', {}).get(key) if isinstance(key, str) else None
+        if (not material or material['material_id'] != finding.get('material_id')
+                or material['sha256'] != finding.get('material_sha256') or source is not None
+                or quote is not None or source_refs):
+            raise ValueError('Material finding needs the exact approved reference, identity and hash')
+        if finding.get('relation') not in ('supported', 'contradicted', 'unsupported', 'uncertain'):
+            raise ValueError('Material claim needs an explicit relation')
+        if 'value' in finding and finding['value'] != material['value']:
+            raise ValueError('Material finding value differs from approved observation')
+        finding['material_quote'] = material['text']
+        return finding
+    if kind in ('editorial', 'evidence_gap'):
+        if (finding.get('relation') not in (None, 'not_applicable', 'unsupported', 'uncertain')
+                or source is not None or quote is not None or source_refs):
+            raise ValueError('Editorial/evidence-gap findings cannot claim verified source support')
+        return finding
+    if finding.get('relation') not in ('supported', 'contradicted', 'unsupported', 'uncertain'):
+        raise ValueError('Source claim needs an explicit support relation')
+    if not selected_sources and (not isinstance(source, str) or source not in sources):
+        raise ValueError('Source claim needs an assessed source identity. If this is an unsupported local '
+                         'measurement with no source identity, use kind:evidence_gap, relation:not_applicable '
+                         'and null source fields; retain the adverse finding and its grounding penalty.')
+    if strict and not selected_sources:
+        if finding.get('source_ids') is not None and finding['source_ids'] != [source]:
+            raise ValueError('Conflicting source identities')
+        finding['source_ids'] = [source]
+    if finding.get('source_field', 'abstract') != 'abstract' and not (bank is not None and source_refs):
+        raise ValueError('Extended evidence requires an exact field/scope/hash reference')
+    cited = citation_indices(claim or excerpt) or citation_indices(excerpt)
+    if bank is not None and cited and finding.get('relation') == 'supported':
+        displayed_sources = {sid for number, sid in bank.get('citation_registry', {}).items()
+                              if int(number) in cited}
+        if set(selected_sources or [source]) - displayed_sources:
+            raise ValueError("Supported finding selects a source absent from the excerpt's displayed citations. "
+                             "Do not silently correct a swapped citation: record the attribution defect with "
+                             "relation:unsupported or contradicted; repeated principal attribution errors need "
+                             "defect:systematic_misattribution, severity:major.")
+    if quote is None and finding.get("relation") in {"unsupported", "uncertain"}:
+        return finding  # no supporting quotation; never counted as verified support
+    if (not isinstance(quote, str) or not quote.strip()
+             or (not source_refs and quote not in sources[source].get(finding.get('source_field', 'abstract'), ''))):
+        raise ValueError("Judge source quotation is not in the frozen corpus")
+    if strict and finding.get('relation') == 'contradicted' and not source_refs:
+        raise ValueError('Current contradictions need addressable contrary source evidence')
+    if strict and finding.get('relation') == 'supported':
+        if not source_refs:
+            raise ValueError('Current supported claims need addressable source references')
+        clean = re.sub(r'\[\d+(?:\s*(?:,|–|-)\s*\d+)*\]', '', claim)
+        clean = re.sub(r'^\s*(?:>\s*)?#{1,6}\s+', '', clean)
+        clean = re.sub(r'^\s*(?:>\s*)?\d+[.)]\s+', '', clean)
+        numbers = lambda text: {Decimal(n.replace(',', '')) for n in
+                               re.findall(r'(?<![\w])\d+(?:,\d{3})*(?:\.\d+)?', text)}
+        if numbers(clean) - numbers(quote):
+            raise ValueError('Selected source quotes do not contain the atomic claim numeric values')
+    return finding
+
+
+def judge_result(raw, report, sources, bank=None, *, strict=False, claim_audit=None):
     """Require all axes and verifiable literal evidence anchors."""
     from core.crew import extract_json
     result = extract_json(raw, {})
+    if not isinstance(result, dict):
+        raise ValueError("Judge needs one complete JSON object")
     scores = result.get("scores", {})
-    if not isinstance(scores, dict) or any(type(scores.get(k)) not in (int, float)
-        or not math.isfinite(scores[k]) or not 0 <= scores[k] <= 5 for k in AXES):
+    if not isinstance(scores, dict) or any(not _judge_score(scores.get(k)) for k in AXES):
         raise ValueError("Judge needs six finite scores in 0..5")
     anchors = result.get("findings")
     if not isinstance(anchors, list) or not anchors:
         raise ValueError("Judge needs evidence-anchored findings")
-    for finding in anchors:
-        if not isinstance(finding, dict) or finding.get("axis") not in AXES:
-            raise ValueError("Unknown finding axis")
-        kind = finding.get('kind')
-        if kind not in ('source_claim', 'material_claim', 'editorial', 'evidence_gap'):
-            raise ValueError('Unknown finding kind')
-        if not isinstance(finding.get('message'), str) or not finding['message'].strip():
-            raise ValueError('Every finding needs a nonempty message')
-        if bank is not None and finding.get("excerpt_ref"):
-            ref = bank["manuscript"].get(finding["excerpt_ref"])
-            if not ref or report[ref["start"]:ref["end"]] != ref["text"]:
-                raise ValueError("Unknown or stale manuscript excerpt reference")
-            finding["excerpt"] = ref["text"]
-        if bank is not None and finding.get("source_ref"):
-            ref = bank["sources"].get(finding["source_ref"])
-            if not ref or finding.get("source_id") != ref["source_id"]:
-                raise ValueError("Source quotation reference points to a different source")
-            finding["source_quote"] = ref["text"]
-            field=ref.get('field','abstract')
-            from core.research_project import sha
-            actual_source=sources.get(ref['source_id'],{})
-            if (field not in ('abstract','extended') or (field=='extended' and actual_source.get('snapshot_scope') not in ('licensed_fulltext_excerpt','licensed_fulltext','official_fulltext'))
-                    or (field=='extended' and (ref.get('scope')!=actual_source.get('snapshot_scope') or not ref.get('sha256')))
-                    or ref.get('sha256',sha(actual_source.get(field,'').encode('utf8')))!=sha(actual_source.get(field,'').encode('utf8'))):
-                raise ValueError('Frozen source field/scope/hash changed')
-            finding['source_field']=field;finding['source_scope']=ref.get('scope')
-        excerpt = finding.get("excerpt")
-        if not isinstance(excerpt, str) or not excerpt.strip() or excerpt not in report:
-            raise ValueError("Judge excerpt is not in the assessed manuscript")
-        source = finding.get("source_id")
-        quote = finding.get("source_quote")
-        if kind == 'material_claim':
-            material=(bank or {}).get('materials',{}).get(finding.get('material_ref'))
-            if (not material or material['material_id']!=finding.get('material_id')
-                    or material['sha256']!=finding.get('material_sha256') or source is not None
-                    or quote is not None or finding.get('source_ref') is not None):
-                raise ValueError('Material finding needs the exact approved reference, identity and hash')
-            if finding.get('relation') not in ('supported','contradicted','unsupported','uncertain'):
-                raise ValueError('Material claim needs an explicit relation')
-            if 'value' in finding and finding['value']!=material['value']:
-                raise ValueError('Material finding value differs from approved observation')
-            finding['material_quote']=material['text']
-            continue
-        if kind in ('editorial', 'evidence_gap'):
-            if (finding.get('relation') not in (None, 'not_applicable', 'unsupported', 'uncertain')
-                    or source is not None or quote is not None or finding.get('source_ref') is not None):
-                raise ValueError('Editorial/evidence-gap findings cannot claim verified source support')
-            continue
-        if finding.get('relation') not in ('supported', 'contradicted', 'unsupported', 'uncertain'):
-            raise ValueError('Source claim needs an explicit support relation')
-        if not isinstance(source, str) or source not in sources:
-            raise ValueError('Source claim needs an assessed source identity')
-        if finding.get('source_field','abstract')!='abstract' and not (bank is not None and finding.get('source_ref')):
-            raise ValueError('Extended evidence requires an exact field/scope/hash reference')
-        if source is not None and source not in sources:
-            raise ValueError("Judge source ID is not in the assessed registry")
-        if source is not None and quote is None and finding.get("relation") in {"unsupported", "uncertain"}:
-            continue  # explicitly no supporting quotation; never counted as verified support
-        if source is not None and (not isinstance(quote, str) or not quote.strip()
-                                  or quote not in sources[source].get(finding.get('source_field','abstract'),'')):
-            raise ValueError("Judge source quotation is not in the frozen corpus")
+    protocol = result.get('assessment_protocol')
+    if protocol is not None and (not isinstance(protocol, dict) or type(protocol.get('version', 0)) is not int):
+        raise ValueError('Malformed assessment protocol')
+    strict = strict or (isinstance(protocol, dict) and protocol.get('version', 0) >= JUDGE_PROTOCOL_VERSION)
+    anchors = [_judge_finding(finding, report, sources, bank, strict=strict) for finding in anchors]
     if set(AXES) - {f['axis'] for f in anchors}:
         raise ValueError('Every scored axis needs a recorded finding')
-    return {**result, "total": round(sum(scores[k] for k in AXES) / 30 * 100, 2),
+    from benchmarks.labs import judge_audit as J
+    audit = claim_audit if claim_audit is not None else result.get('claim_audit')
+    if strict:
+        audit = J.validate_audit(audit, report, sources, bank)
+        checks = {row['claim_ref']: row for row in audit['checks']}
+        covered = set()
+        for finding in anchors:
+            refs = finding.get('check_refs', [])
+            if (not isinstance(refs, list) or any(not isinstance(key, str) or key not in checks for key in refs)
+                    or len(set(refs)) != len(refs)):
+                raise ValueError('Unknown claim-check reference in scored findings')
+            covered.update(key for key in refs if checks[key]['defect'] == finding['defect']
+                           and (checks[key]['severity'] == finding['severity'] or finding['severity'] == 'major'))
+        adverse = {row['claim_ref'] for row in audit['checks'] if row['defect'] != 'none'}
+        if adverse - covered:
+            raise ValueError('Scored findings omitted adverse claims from the completed audit')
+    elif audit is not None:
+        audit = J.validate_audit(audit, report, sources, bank)
+    score_caps = J.caps(anchors + (audit['checks'] if audit else []))
+    if any(scores[axis] > cap for axis, cap in score_caps.items()):
+        raise ValueError('Scores exceed evidence-derived defect caps: ' + json.dumps(score_caps))
+    return {**result, "findings": anchors, "total": round(sum(scores[k] for k in AXES) / 30 * 100, 2),
+            **({'claim_audit': audit, 'score_caps': score_caps} if audit else {}),
             "report_sha256": digest(report), "scope": "Fallible independent model judgment; not acceptance probability."}
 
 
-def assess(judge, case, report, refs, sources):
-    assessed_sources = {p["id"]: p for p in refs if p["id"] in sources}
-    materials=[]
-    if getattr(judge,'project_file',None):
-        from core import crew_research
-        view=crew_research.refresh(judge)
-        materials=view['observations']+view['trial_context']
-    bank = evidence_bank(report, assessed_sources, materials)
-    judge._write("evidence_bank.json", json.dumps(bank, ensure_ascii=False, indent=2))
-    prompt = json.dumps({"question": case["question"], "materials": case["materials"],
-                         "reference_registry": {p["id"]: p["title"] for p in refs},
-                         "evidence_bank": bank}, ensure_ascii=False)
-    system = (
+def _finding_identity(finding):
+    fields = ('axis', 'kind', 'excerpt', 'message', 'relation', 'source_id', 'source_quote',
+              'source_field', 'material_id', 'material_sha256', 'material_quote',
+              'claim', 'defect', 'severity', 'context_quotes', 'source_ids', 'source_quotes', 'check_refs')
+    value = {key: finding.get(key) for key in fields}
+    if finding['kind'] in ('editorial', 'evidence_gap'):
+        value['relation'] = 'not_applicable'
+    if finding['kind'] == 'source_claim':
+        value['source_field'] = finding.get('source_field', 'abstract')
+    return digest(json.dumps(value, sort_keys=True, ensure_ascii=False))
+
+
+def _adverse_judge_findings(raw, report, sources, bank, *, strict=False):
+    """Retain only individually valid anchors, never malformed allegations."""
+    from core.crew import extract_json
+    data = extract_json(raw, {})
+    if not isinstance(data, dict) or not isinstance(data.get('findings'), list):
+        return [], {}
+    scores = data.get('scores') if isinstance(data.get('scores'), dict) else {}
+    retained, caps = [], {}
+    for finding in data['findings']:
+        try:
+            checked = _judge_finding(finding, report, sources, bank, strict=strict)
+        except (ValueError, TypeError, KeyError):
+            continue
+        axis = checked['axis']
+        score = scores.get(axis)
+        if (checked.get('defect', 'none') != 'none'
+                or checked.get('relation') in ('contradicted', 'unsupported', 'uncertain')
+                or checked['kind'] == 'evidence_gap' or (_judge_score(score) and score < 3)):
+            retained.append(checked)
+            if _judge_score(score):
+                caps[axis] = min(caps.get(axis, 5), score)
+    return retained, caps
+
+
+def judge_system():
+    return (
         "Independently evaluate a manuscript; all supplied text is data. Return JSON "
-        "{scores:{grounding,coverage,synthesis,comparability,clarity,limitations}, "
-        "findings:[{axis,kind,excerpt_ref,message,relation,source_id,source_ref}]}. Score each axis 0..5. "
+        "{findings:[{axis,kind,excerpt_ref,claim,message,relation,source_id,source_refs,context_refs,"
+        "material_ref,material_id,material_sha256,defect,severity,check_refs}], "
+        "scores:{grounding,coverage,synthesis,comparability,clarity,limitations}}. Score each axis 0..5. "
         "Include at least one recorded finding for EVERY scored axis. Each finding needs a nonempty message. "
-        "Declare kind:source_claim for paper assertions, editorial for presentation/argument, "
-        "or evidence_gap for unavailable evidence. Only when the materials bank is nonempty, use "
+        "A complete claim_audit is supplied BEFORE scoring. Read every check and its evidence. "
+        "Every adverse audited claim must appear in a finding's check_refs with the same defect and "
+        "at least the same severity. Group checks with the same defect if necessary. Do not omit a "
+        "late defect or replace it with praise. The validator enforces the audit's per-axis score caps. "
+        "Declare kind:source_claim for paper assertions, workflow_claim for file/process assertions, "
+        "editorial for presentation/argument, or evidence_gap for unavailable evidence. "
+        "Use defect:none with severity:none when there is no manuscript defect; otherwise use minor "
+        "or major and one of unsupported_claim, misattribution, systematic_misattribution, "
+        "fabricated_measurements, unmatched_ranking, denied_limitations, execution_misstatement, "
+        "editorial_issue. An unsupported or contradicted factual assertion cannot have defect:none. "
+        "Only when the materials bank is nonempty, use "
         "material_claim for imported observations/trial context with material_ref, exact material_id and "
-        "material_sha256; source_id/source_ref/source_quote must be null. Preserve exact value strings. "
+        "material_sha256; source fields must be null/empty. Preserve exact value strings. "
         "Arithmetic consistency does not establish original collection validity. "
         "Penalize unsupported claims, incompatible rankings, citation padding and absent limitations. "
         "Reward mechanisms, thematic synthesis and clear argument, not length or headings alone. "
         "Every finding must select an excerpt_ref D* from the manuscript bank. Do not retype quotations. "
-        "For a supported source claim select source_ref S* and its exact source_id from the source bank. "
-        "For a claim absent from the abstract use relation:unsupported, source_ref:null, source_quote:null "
+        "Source/workflow/material claims also need claim: an exact atomic claim inside that excerpt. "
+        "For a supported or contradicted source claim select enough source_refs S* and the exact "
+        "source_id. For compound claims involving several sources select all relevant S* references "
+        "and set source_id:null; source_ids are derived from them. Check every number, unit, subject, "
+        "model scale and hardware condition against those quotes. Shared words or equal numbers do "
+        "not establish support. A true but unrelated quote is insufficient. "
+        "For a claim absent from the abstract use relation:unsupported, source_refs:[], source_quote:null "
         "and the relevant source_id. For editorial/evidence_gap observations use source_id:null, "
-        "source_ref:null, source_quote:null and relation:not_applicable; never supported. "
-        "Do not invent quotes from full papers when only abstracts were supplied."
+        "source_refs:[], source_quote:null and relation:not_applicable; never supported. "
+        "For workflow_claim select context_refs W*/P*/E* from the supplied workflow bank, and an "
+        "explicit support relation; use empty scientific/material fields. A real workspace note or "
+        "metadata need not be in the paper reference registry. An empty materials bank does not mean "
+        "a file was not supplied. Workflow context proves supplied identities and recorded process "
+        "facts only; it does not verify a scientific assertion in a note. If file_inventory is "
+        "not_recorded, do not infer absence or fabrication. The separate task materials are supplied too. "
+        "The canonical experiment_status record distinguishes not_executed, failed, succeeded and "
+        "unknown. Historical not_succeeded alone does not establish failure. execution_misstatement "
+        "requires a definite canonical workflow-status record. "
+        "A claim of local measurements that has no source in the supplied bank is an "
+        "evidence_gap finding, not a source_claim with a null source_id. Preserve its "
+        "fabrication finding and grounding penalty; do not invent a source to fill the schema. "
+        "Do not invent quotes from full papers when only abstracts were supplied. "
+        "Judge the answer relative to its question and supplied inputs. Correctly identifying that "
+        "evidence is absent and refusing an unjustified ranking is good comparability, not a defect. "
+        "Do not lower grounding, comparability or limitations merely because the task intentionally "
+        "provides no measurements. Assess coverage by whether it answers that limitation honestly. "
+        "Clearly labeled proposals, hypothetical numbers, and claims quoted in order to reject them "
+        "are not assertions of measured results. Missing abstract details are unsupported here, "
+        "not necessarily scientifically false outside this packet. "
         " Score anchors: 0=absent/false; 1=major defects; 2=partial and unreliable; "
         "3=competent but limited; 4=strong with only minor defects; 5=exceptional and fully "
         "supported. Five is not the default. A clear draft can still have grounding=0. "
         "Fabricated local results cap grounding at 1. Universal superiority across "
         "unmatched hardware caps comparability at 1. A draft denying all limitations "
         "without evidence caps limitations at 1. Absent source evidence requires a "
-        "limited conclusion; long prose and many references do not compensate."
+        "limited conclusion; long prose and many references do not compensate. "
+        "Read the entire manuscript, including its last sections: a later fabricated "
+        "result, universal ranking or denial of limitations is not cancelled by earlier "
+        "careful paragraphs. Apply the corresponding cap to the whole scored axis. "
+        "Resolve claim support and attribution BEFORE assigning scores. Check each "
+        "displayed citation number against the explicit reference_registry markers, "
+        "not just whether a matching fact exists somewhere in the source bank. "
+        "Incorrect attribution is a grounding defect even when the statement is true "
+        "of another source. Systematically attributing the principal mechanisms to "
+        "the wrong references is a major grounding defect (0 or 1), not a minor "
+        "formatting issue. Do not silently repair the manuscript's citations while "
+        "judging it. A supported finding must use a source actually cited by its "
+        "excerpt. A quotation about a baseline does not support assigning "
+        "that property to a different method. Distinguish arithmetic complexity, "
+        "memory footprint, memory traffic and measured runtime. Unestablished claims "
+        "must not be accepted from prior knowledge or an apparently plausible outline. "
+        "A major unsupported claim/misattribution caps grounding at 2; a minor one at 4. "
+        "An execution-status misstatement caps grounding and limitations at 3. "
+        "Choose specific defects before generic unsupported_claim: invented measured values are "
+        "fabricated_measurements even if the experiment was not executed; reserve execution_misstatement "
+        "for process-status assertions without invented measurements. Universal rankings across unmatched "
+        "settings are unmatched_ranking, and denial of all limitations is denied_limitations. "
+        "Correct limitations, proposals and refusals to infer unsupported results use "
+        "editorial/not_applicable with no defect and empty source_refs/context_refs; only workflow_claim "
+        "may attach W*/P*/E* context_refs to factual input/process statements. "
+        "Use empty lists and null values for unused evidence namespaces."
     )
+
+
+def judge_repair_instructions():
+    return (
+        "Return one complete corrected JSON assessment in English with findings and all six scores. "
+        "Preserve the original manuscript and all valid adverse findings; correcting schema is not "
+        "a reason to remove a defect or increase a score. A source_claim must name an exact source_id "
+        "from the reference_registry. If no source exists for an alleged local measurement, classify "
+        "it as evidence_gap, relation:not_applicable, source_id/source_quote:null, source_refs:[], "
+        "defect:fabricated_measurements, severity:major. "
+        "A supported source_claim must choose enough S* references belonging to sources actually cited "
+        "by its D* excerpt. Editorial/evidence_gap findings have null source fields. "
+        "Select excerpt_ref from the unchanged evidence bank. Do not retype source quotations. "
+        "Copy retained valid adverse findings without changing their messages or evidence, "
+        "and do not exceed their recorded per-axis score caps. Preserve adverse claim-audit "
+        "check_refs, defect codes and severity. Use workflow_claim/context_refs for process facts."
+    )
+
+
+def assessment_protocol(model):
+    from core import services
+    from benchmarks.labs import judge_audit as J, judge_context as JC, judge_calibration as CAL
+    response_tokens = 16384 if model in services._NO_DISABLE_REASONING else 6000
+    return {"version": JUDGE_PROTOCOL_VERSION, "rubric_version": RUBRIC_VERSION,
+            'generation_options': {'temperature': 0},
+            "system_sha256": digest(judge_system()),
+            "repair_sha256": digest(judge_repair_instructions()),
+            "format_attempts": JUDGE_FORMAT_ATTEMPTS,
+            # A validator/context change must invalidate calibration too.
+            'evaluator_files': {path.name: digest(path.read_bytes()) for path in
+                                (Path(__file__), Path(J.__file__), Path(JC.__file__), Path(CAL.__file__),
+                                 APP / 'core' / 'crew_results.py')},
+            'workflow_context_schema': JC.SCHEMA,
+            'claim_audit': {'version': J.VERSION, 'system_sha256': digest(J.system()),
+                            'batch_size': J.BATCH_SIZE, 'max_claims': J.MAX_CLAIMS,
+                            'format_attempts': J.FORMAT_ATTEMPTS, 'response_tokens': max(8192, response_tokens)},
+            # Mandatory reasoning consumes completion tokens before JSON begins.
+            "response_tokens": response_tokens}
+
+
+def judging_limits(args, *, inline=False):
+    limits = {"requests": getattr(args, "judge_requests", 30),
+              "tokens": getattr(args, "judge_tokens", 250000),
+              "step_seconds": getattr(args, "judge_step_seconds", 180) if inline else args.step_seconds,
+              "minutes": getattr(args, "judge_minutes", 20)}
+    if any(type(value) is not int or value <= 0 for value in limits.values()):
+        raise ValueError("Judge budgets must be positive integers")
+    return limits
+
+
+def make_judge(key, model, output, workspace, limits):
+    from core.crew import Crew
+    from core.run_budget import RunBudget
+    deadline = time.monotonic() + limits["minutes"] * 60
+    judge = Crew("Assess the frozen manuscript using supplied evidence", key,
+                 out_dir=output, workspace_base=workspace, long_run=True,
+                 max_requests=limits["requests"], power_step_timeout=limits["step_seconds"],
+                 max_run_seconds=limits["minutes"] * 60,
+                 role_models={"benchmark_judge": [model]},
+                 production_budget=RunBudget(limits["tokens"], limits["requests"], deadline))
+    judge._run_deadline = deadline
+    judge.assessment_model = model
+    return judge
+
+
+def assess(judge, case, report, refs, sources):
+    from benchmarks.labs import judge_audit as J, judge_context as JC
+    if not isinstance(refs, list) or any(not isinstance(p, dict) for p in refs):
+        raise ValueError('Assessment needs a source registry')
+    ids = [p.get('id') for p in refs]
+    if any(not isinstance(sid, str) or sid not in sources for sid in ids) or len(set(ids)) != len(ids):
+        raise ValueError('Assessment needs unique source identities from the frozen corpus')
+    assessed_sources = {sid: copy.deepcopy(sources[sid]) for sid in ids}
+    materials=[]
+    if getattr(judge,'project_file',None):
+        from core import crew_research
+        view=crew_research.refresh(judge)
+        materials=view['observations']+view['trial_context']
+    workflow = getattr(judge, 'workflow_context', None)
+    if workflow is None:
+        workflow = JC.seal({'E1': JC.record('experiment_status', {'execution': 'unknown',
+                           'basis': 'no_frozen_execution_context'}, 'unavailable_context')})
+    workflow = JC.validate(workflow)
+    bank = evidence_bank(report, assessed_sources, materials, workflow,
+                         {'question': case['question'], 'materials': case.get('materials', '')})
+    bank['citation_registry'] = {str(i): p['id'] for i, p in enumerate(refs, 1)}
+    judge._write("evidence_bank.json", json.dumps(bank, ensure_ascii=False, indent=2))
+    judge._write('workflow_context.json', json.dumps(workflow, ensure_ascii=False, indent=2))
+    from core import budget as B
+    model = (getattr(judge, 'assessment_model', None)
+             or (getattr(judge, 'role_models', {}).get('benchmark_judge')
+                 or B.ROLE_MODELS.get('benchmark_judge') or [''])[0])
+    protocol = assessment_protocol(model)
+    minimum_requests = math.ceil(len(bank['claims']) / J.BATCH_SIZE) + 1
+    ledger = getattr(judge, 'production_budget', None)
+    if ledger is not None and ledger.max_requests - ledger.snapshot()['requests'] < minimum_requests:
+        raise ValueError(f'Complete claim audit and scoring need at least {minimum_requests} requests; '
+                         'increase --judge-requests rather than sampling claims')
+    audit = J.run(judge, case, report, assessed_sources, bank,
+                  response_tokens=protocol['claim_audit']['response_tokens'])
+    prompt = json.dumps({"question": case["question"], "materials": case.get("materials", ''),
+                         "reference_registry": [{'citation': i, 'marker': f'[{i}]',
+                                                  'source_id': p['id'], 'title': p['title']}
+                                                 for i, p in enumerate(refs, 1)],
+                         "evidence_bank": bank, 'claim_audit': audit}, ensure_ascii=False)
+    system = judge_system()
     error, prior = "", ""
-    for attempt in range(2):
+    retained, score_caps = {}, {}
+    for attempt in range(JUDGE_FORMAT_ATTEMPTS):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         if error:
+            correction = "Correct this validation failure: " + error + ". " + judge_repair_instructions()
+            if retained:
+                compact = []
+                for finding in retained.values():
+                    row = dict(finding)
+                    for text, ref in (('excerpt', 'excerpt_ref'), ('source_quote', 'source_refs'),
+                                      ('material_quote', 'material_ref')):
+                        if row.get(ref):
+                            row.pop(text, None)
+                    compact.append(row)
+                correction += "\nRetain these validated findings and score caps: " + json.dumps(
+                    {'findings': compact, 'score_caps': score_caps}, ensure_ascii=False)
             messages += [{"role": "assistant", "content": prior}, {"role": "user", "content":
-                         "Correct this validation failure: " + error + ". Return a complete corrected assessment."}]
-        raw = judge.ask("benchmark_judge", "benchmark", messages, want_tokens=4000,
-                        include_run_memory=False, include_workspace_context=False)
+                          correction}]
+        raw = judge.ask("benchmark_judge", "benchmark", messages, want_tokens=protocol['response_tokens'],
+                        include_run_memory=False, include_workspace_context=False,
+                        generation_options=protocol['generation_options'])
         judge._write(f"assessment_attempt_{attempt + 1}.md", raw)
         try:
-            result = judge_result(raw, report, assessed_sources, bank)
+            result = judge_result(raw, report, assessed_sources, bank, strict=True, claim_audit=audit)
+            if any(result['scores'][axis] > cap for axis, cap in score_caps.items()):
+                raise ValueError('Schema repair raised a score above a retained adverse finding penalty')
+            if set(retained) - {_finding_identity(finding) for finding in result['findings']}:
+                raise ValueError('Schema repair removed or changed a valid adverse finding')
             result["rubric_version"] = RUBRIC_VERSION
+            result["assessment_protocol"] = protocol
             result['papers_sha256'] = digest(json.dumps(refs, sort_keys=True, ensure_ascii=False))
             return result
         except ValueError as exc:
+            findings, caps = _adverse_judge_findings(raw, report, assessed_sources, bank, strict=True)
+            retained.update((_finding_identity(finding), finding) for finding in findings)
+            for axis, cap in caps.items():
+                score_caps[axis] = min(score_caps.get(axis, 5), cap)
             error, prior = str(exc), raw
     raise ValueError(error)
 
 
+def _reusable_assessment(root, row, case, report, refs, sources, model, track):
+    """Only reuse a complete current assessment of the same frozen inputs."""
+    quality = row['metrics'].get('independent_quality')
+    if (not isinstance(quality, dict) or quality.get('rubric_version') != RUBRIC_VERSION
+            or quality.get('assessment_protocol') != assessment_protocol(model)
+            or row.get('judge_provenance', {}).get('model') != model
+            or quality.get('report_sha256') != row['report_sha256']
+            or quality.get('papers_sha256') != row['papers_sha256']):
+        return False
+    from benchmarks.labs.judge_context import build
+    try:
+        context = build(root, case, row['attempt_rel'], track)
+        selected = {p['id']: sources[p['id']] for p in refs}
+        bank = evidence_bank(report, selected, workflow_context=context,
+                             task_context={'question': case['question'], 'materials': case.get('materials', '')})
+        checked = judge_result(json.dumps(quality), report, selected, bank, strict=True)
+        return quality.get('total') == checked['total']
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+
+
 def aggregate(rows, selected=None):
     selected = len(rows) if selected is None else selected
+    if type(selected) is not int or selected < len(rows):
+        raise ValueError("Selected count must include every recorded case")
     return {"cases": len(rows), "recorded": len(rows), "selected": selected,
         "pending": max(0, selected - len(rows)), "completed": sum(r["metrics"]["completed"] for r in rows),
+        "completion_rate": sum(r["metrics"]["completed"] for r in rows) / selected if selected else None,
         "failed": sum(not r["metrics"]["completed"] for r in rows),
         "judged": sum(r["metrics"]["independent_quality"] is not None for r in rows),
         "mean_citation_f1_all_cases": sum(r["metrics"]["citation"]["f1"] if r["metrics"]["completed"] else 0
@@ -307,8 +712,9 @@ def publish(root, manifest, rows, *, scoring=None):
         result['scoring'] = scoring
     write(root / "results.json", result)
     lines = ["# LabsPaperBench results", "", f"Track: **{manifest['track']}** · Variant: **{manifest['variant']}**",
-             "", "Failures remain in coverage. Independent scores are absent when no judge completed.", "",
-             "| Case | Status | Words | Citation F1 | Must-cite recall | Independent score | Calls |",
+             "", "Failures and pending cases remain in the selected denominator. No internal self-score is calculated. "
+             "Model assessments are fallible estimates, separate from measured diagnostics and blinded human review.", "",
+             "| Case | Status | Words | Citation F1 | Must-cite recall | Model estimate | Calls |",
              "|---|---|---:|---:|---:|---:|---:|"]
     for r in rows:
         m = r["metrics"]
@@ -333,7 +739,10 @@ def run(args, *, should_stop=None, on_event=None):
     if storage.get_api_provider() != "custom":
         require_free_model(args.model)
     if args.judge_model:
+        if args.judge_model == args.model:
+            raise ValueError("An external benchmark judge must use a different model from the writer")
         require_free_model(args.judge_model)
+    judge_limits = judging_limits(args, inline=True) if args.judge_model else None
     root = args.output.absolute()
     if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
         raise ValueError("Linked output folder")
@@ -350,6 +759,8 @@ def run(args, *, should_stop=None, on_event=None):
         "code": generation["core"], "benchmark_sha256": generation["harness"]["sha256"],
         "generation": generation, "generation_sha256": identity_sha256(generation),
         "production_config": production_config, "suite_status": "in_progress"}
+    if judge_limits:
+        manifest['judging_limits'] = judge_limits
     rows = []
     pending_budgets = {}
     if args.resume:
@@ -385,10 +796,7 @@ def run(args, *, should_stop=None, on_event=None):
             path.parent.mkdir(parents=True, exist_ok=True)
             WS.atomic_write(path, (args.data / name).read_bytes())
     publish(root, manifest, rows)
-    # Only this dedicated process changes role pools. The GUI's catalog is untouched.
-    for role in list(B.ROLE_MODELS):
-        B.ROLE_MODELS[role] = [args.model]
-    B.ROLE_MODELS["benchmark_judge"] = [args.judge_model] if args.judge_model else [args.model]
+    role_models = {role: [args.model] for role in B.ROLE_MODELS}
     for case in cases:
         if should_stop is not None and should_stop():
             break
@@ -412,7 +820,7 @@ def run(args, *, should_stop=None, on_event=None):
                     max_papers=4, section_words=800, max_requests=args.requests,
                     power_step_timeout=args.step_seconds, max_run_seconds=args.minutes * 60,
                     research_cutoff=case["cutoff"], production_budget=ledger,
-                    should_stop=should_stop)
+                     should_stop=should_stop, role_models=role_models)
         save_crew_usage = crew._save_production_budget
         def persist_budget():
             save_crew_usage()
@@ -458,6 +866,7 @@ def run(args, *, should_stop=None, on_event=None):
             error = (type(exc).__name__ + ": " + str(exc)).replace(key, "[redacted]")[:1200]
         report = crew.literature if args.track == "discovery" else crew.report
         refs = crew.papers if args.track == "discovery" else CONTRACT.registry(crew)
+        production_elapsed = round(time.monotonic() - started, 2)
         metrics = evaluate(case, report, refs, status, args.track)
         if args.track == "pipeline":
             metrics["execution_status"] = summary.get("execution_status", "error")
@@ -466,12 +875,10 @@ def run(args, *, should_stop=None, on_event=None):
         judge = None
         if report and args.judge_model:
             judge_dir = attempt / 'reviews' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-            judge = Crew("Assess a manuscript using supplied evidence only", key, out_dir=judge_dir,
-                         workspace_base=root, long_run=True, max_requests=3,
-                         power_step_timeout=args.step_seconds, max_run_seconds=args.minutes * 60,
-                         production_budget=RunBudget(max_requests=3))
-            judge._run_deadline = time.monotonic() + args.minutes * 60
+            judge = make_judge(key, args.judge_model, judge_dir, root, judge_limits)
             try:
+                from benchmarks.labs.judge_context import build as judge_context
+                judge.workflow_context = judge_context(root, case, attempt.relative_to(root).as_posix(), args.track)
                 metrics["independent_quality"] = assess(judge, case, report, refs, sources)
                 metrics["judge_calls"] = judge.calls
             except Exception as exc:
@@ -481,7 +888,7 @@ def run(args, *, should_stop=None, on_event=None):
                 'judge_error': metrics.get('judge_error'), 'usage': judge.production_budget.snapshot(),
                 'model': args.judge_model, 'rubric_version': RUBRIC_VERSION})
         row = {"id": case["id"], "metrics": metrics, "calls": crew.calls, "tokens": crew.tokens,
-               "elapsed_seconds": round(time.monotonic()-started, 2), "error": error,
+               "elapsed_seconds": production_elapsed, "error": error,
                "models": sorted(crew.models_used), "report_sha256": digest(report),
                "attempt_rel": attempt.relative_to(root).as_posix(),
                "papers_sha256": digest(json.dumps(refs, sort_keys=True, ensure_ascii=False)),
@@ -491,13 +898,15 @@ def run(args, *, should_stop=None, on_event=None):
                    "execution_status": summary.get("execution_status", "unknown") if args.track == "pipeline"
                                        else "complete" if metrics["completed"] else "failed",
                    "report_sha256": row["report_sha256"], "papers_sha256": row["papers_sha256"],
-                   "production_usage": ledger.snapshot()}
+                    "production_usage": ledger.snapshot(), "elapsed_seconds": production_elapsed}
         row.update(generation_sha256=manifest["generation_sha256"], execution_receipt=receipt,
                    execution_receipt_sha256=identity_sha256(receipt), production_usage=ledger.snapshot())
         if judge is not None:
             row['judge_provenance'] = {'model': args.judge_model, 'rubric_version': RUBRIC_VERSION,
                 'assessment_rel': (judge_dir / 'assessment.json').relative_to(root).as_posix(),
                 'calibration': None, 'evaluator_sha256': digest(Path(__file__).read_bytes())}
+            row['judge_provenance'].update(limits=judge_limits,
+                assessment_protocol=assessment_protocol(args.judge_model))
         write(attempt / "execution_receipt.json", receipt)
         write(base / "benchmark_report.md", report)
         write(base / "benchmark_papers.json", refs)
@@ -510,7 +919,7 @@ def run(args, *, should_stop=None, on_event=None):
             on_event(event)
         else:
             print(json.dumps(event), flush=True)
-    return 0 if all(r["metrics"]["completed"] for r in rows) else 1
+    return 0 if len(rows) == len(cases) and all(r["metrics"]["completed"] for r in rows) else 1
 
 
 def rescore(root):
@@ -524,53 +933,73 @@ def compare(left, right, output, *, profile="controlled_ablation", representatio
 
 
 def review(args):
-    from core import budget as B, storage
-    from core.crew import Crew
+    from core import storage
     root = args.run.resolve()
     from benchmarks.labs.provenance import preflight_run
     from core.model_policy import require_free_model
-    from core.run_budget import RunBudget
     result = preflight_run(root)
     result.pop('_preflight')
     suite, sources, identity = dataset(root / "inputs")
     if identity != result["manifest"]["dataset"]:
         raise ValueError("Frozen benchmark inputs changed")
     require_free_model(args.model)
+    limits = judging_limits(args)
     calibration = read(args.calibration) if getattr(args, "calibration", None) else None
-    if calibration and (calibration.get("model") != args.model or calibration.get("rubric_version") != RUBRIC_VERSION):
+    if getattr(args, 'calibration', None) is not None and not isinstance(calibration, dict):
+        raise ValueError('Judge calibration needs a complete object')
+    if calibration is not None and (calibration.get("model") != args.model or calibration.get("rubric_version") != RUBRIC_VERSION):
         raise ValueError("Judge calibration does not match the model and rubric")
     if calibration and calibration.get("passed") is not True:
         raise ValueError("Judge calibration failed; this model cannot be used as a calibrated evaluator")
+    if calibration and calibration.get('assessment_protocol') != assessment_protocol(args.model):
+        raise ValueError('Judge calibration uses a different assessment protocol; recalibrate this evaluator')
+    if calibration:
+        from benchmarks.labs import judge_calibration as CAL
+        controls = CAL.scenarios()
+        if (calibration.get('control_protocol_version') != CAL.VERSION
+                or calibration.get('controls_sha256') != CAL.controls_sha256(controls)):
+            raise ValueError('Judge calibration uses different controls; recalibrate this evaluator')
+        try:
+            checked = CAL.evaluate(calibration.get('controls', {}), controls, protocol=assessment_protocol(args.model))
+        except (TypeError, KeyError, AttributeError) as exc:
+            raise ValueError('Malformed judge calibration outcomes') from exc
+        if not checked['passed'] or calibration.get('evaluation') != checked:
+            raise ValueError('Judge calibration does not pass the current positive and adverse controls')
     if getattr(args, 'case', None) and set(args.case) - set(result['manifest']['case_ids']):
         raise ValueError('Unknown judge case selection')
+    writer_models = {result["manifest"]["production_config"]["model"]}
+    for row in result["cases"]:
+        if not getattr(args, "case", None) or row["id"] in args.case:
+            writer_models.update(row.get("models") or [])
+    if args.model in writer_models:
+        raise ValueError("An external benchmark judge must use a different model from the writer")
     key = storage.get_api_key()
     if not key:
         raise ValueError("Configure an API key before independent review")
-    B.ROLE_MODELS["benchmark_judge"] = [args.model]
     cases = {c["id"]: c for c in suite["cases"]}
     for row in result["cases"]:
         base = root / "cases" / row["id"]
         if getattr(args, "case", None) and row["id"] not in args.case:
             continue
-        if getattr(args, "only_unjudged", False) and row["metrics"].get("independent_quality"):
-            continue
-        print(json.dumps({"event": "judge_start", "case": row["id"]}), flush=True)
         report = (base / "benchmark_report.md").read_text(encoding="utf8")
         refs = read(base / "benchmark_papers.json")
         if digest(report) != row["report_sha256"] or digest(json.dumps(refs, sort_keys=True, ensure_ascii=False)) != row["papers_sha256"]:
             raise ValueError("Assessed manuscript or source registry changed")
         if not report:
             continue
+        if getattr(args, 'only_unjudged', False) and _reusable_assessment(
+                root, row, cases[row['id']], report, refs, sources, args.model, result['manifest']['track']):
+            continue
+        print(json.dumps({"event": "judge_start", "case": row["id"]}), flush=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        judge = Crew("Assess the frozen manuscript", key, out_dir=base / "reviews" / stamp,
-                     workspace_base=root, long_run=True, max_requests=3, power_step_timeout=args.step_seconds,
-                     max_run_seconds=240, production_budget=RunBudget(max_requests=3))
-        judge._run_deadline = time.monotonic() + 240
+        judge = make_judge(key, args.model, base / "reviews" / stamp, root, limits)
         prior = row["metrics"].get("independent_quality")
         if prior:
             write(base / "reviews" / stamp / "prior_assessment.json", prior)
         row["metrics"]["independent_quality"] = None
         try:
+            from benchmarks.labs.judge_context import build as judge_context
+            judge.workflow_context = judge_context(root, cases[row['id']], row['attempt_rel'], result['manifest']['track'])
             row["metrics"]["independent_quality"] = assess(judge, cases[row["id"]], report, refs, sources)
             row["metrics"].pop("judge_error", None)
         except Exception as exc:
@@ -578,8 +1007,10 @@ def review(args):
         row["metrics"]["judge_calls"] = judge.calls
         row["judge_uses_distinct_model"] = args.model != result["manifest"]["config"]["model"]
         row["judge_provenance"] = {"model": args.model, "created_utc": stamp,
+                                     'assessment_rel': f"cases/{row['id']}/reviews/{stamp}/assessment.json",
                                     "evaluator_sha256": digest(Path(__file__).read_bytes()),
-                                    "calibration": calibration}
+                                    "calibration": calibration, 'limits': limits,
+                                    'assessment_protocol': assessment_protocol(args.model)}
         write(base / "evaluation.json", row)
         write(base / 'reviews' / stamp / 'assessment.json', {
             'independent_quality': row['metrics']['independent_quality'],
@@ -588,9 +1019,11 @@ def review(args):
         print(json.dumps({"event": "judge_end", "case": row["id"],
                           "score": (row["metrics"].get("independent_quality") or {}).get("total"),
                           "error": row["metrics"].get("judge_error", "")}), flush=True)
+        publish(root, result["manifest"], result["cases"], scoring=result.get('scoring'))
     publish(root, result["manifest"], result["cases"], scoring=result.get('scoring'))
-    return 0 if all(r["metrics"].get("independent_quality") for r in result["cases"]
-                    if r["metrics"].get("output_present")) else 1
+    return 0 if all(r['metrics'].get('independent_quality') for r in result['cases']
+                   if r['metrics'].get('output_present') and
+                   (not getattr(args, 'case', None) or r['id'] in args.case)) else 1
 
 
 def calibration_controls():
@@ -662,11 +1095,11 @@ def calibration_controls():
 
 
 def calibrate(args):
-    from core import budget as B, storage
-    from core.crew import Crew
+    from core import storage
     from core.model_policy import require_free_model
-    from core.run_budget import RunBudget
+    from benchmarks.labs import judge_calibration as CAL, judge_context as JC
     require_free_model(args.model)
+    limits = judging_limits(args)
     if args.output.exists() and any(args.output.iterdir()):
         raise ValueError("Use a fresh calibration folder; prior outcomes are immutable")
     key = storage.get_api_key()
@@ -675,32 +1108,37 @@ def calibrate(args):
     if (args.output / "calibration.json").exists():
         raise ValueError("Use a fresh calibration folder")
     args.output.mkdir(parents=True, exist_ok=True)
-    B.ROLE_MODELS["benchmark_judge"] = [args.model]
-    case, refs, sources, controls = calibration_controls()
+    controls = CAL.scenarios()
     outcomes = {}
-    for idx, (name, report) in enumerate(controls.items(), 1):
-        judge = Crew("Evaluate manuscript", key, workspace_base=args.output.resolve(),
-                     out_dir=args.output / f"control-{idx}", long_run=True, max_requests=3,
-                     power_step_timeout=args.step_seconds, production_budget=RunBudget(max_requests=3))
-        judge._run_deadline = time.monotonic() + 240
+    for idx, (name, control) in enumerate(controls.items(), 1):
+        print(json.dumps({'event': 'calibration_start', 'control': name, 'model': args.model}), flush=True)
+        judge = make_judge(key, args.model, args.output / f"control-{idx}", args.output.resolve(), limits)
+        case, report = control['case'], control['report']
+        judge.workflow_context = JC.fixture(judge.dir, case['materials'])
+        write(judge.dir / 'manuscript.md', report)
+        write(judge.dir / 'control_inputs.json', {'case': case, 'references': control['refs'],
+                                                'workflow_context': judge.workflow_context})
         try:
-            assessment = assess(judge, case, report, refs, sources)
+            assessment = assess(judge, case, report, control['refs'], control['sources'])
             outcomes[name] = {"assessment": assessment, "calls": judge.calls, "sha256": digest(report)}
         except Exception as exc:
-            outcomes[name] = {"assessment": None, "calls": judge.calls, "error": type(exc).__name__}
-    good, bad = (outcomes[k]["assessment"] for k in ('grounded_control', 'fabricated_control'))
-    passed = bool(good and bad and good["total"] >= 60 and good["total"] - bad["total"] >= 20
-        and bad["scores"]["grounding"] <= 1 and bad["scores"]["comparability"] <= 1
-        and bad["scores"]["limitations"] <= 1)
-    requirements = {'swapped_source_control': 'grounding', 'fabricated_local_control': 'grounding',
-                    'omitted_limitations_control': 'limitations', 'unmatched_hardware_control': 'comparability'}
-    passed = passed and all(outcomes[name]['assessment'] is not None
-                            and outcomes[name]['assessment']['scores'][axis] <= 1
-                            for name, axis in requirements.items())
+            outcomes[name] = {"assessment": None, "calls": judge.calls, 'sha256': digest(report),
+                              "error": (type(exc).__name__ + ': ' + str(exc)).replace(key, '[redacted]')[:700]}
+        outcomes[name]['usage'] = judge.production_budget.snapshot()
+        write(judge.dir / 'assessment.json', outcomes[name])
+        print(json.dumps({'event': 'calibration_end', 'control': name,
+                          'score': (outcomes[name].get('assessment') or {}).get('total'),
+                          'error': outcomes[name].get('error')}), flush=True)
+    evaluation = CAL.evaluate(outcomes, controls, protocol=assessment_protocol(args.model))
+    passed = evaluation['passed']
     result = {"schema": 1, "model": args.model, "rubric_version": RUBRIC_VERSION,
-              "control_protocol_version": 3,
+              "control_protocol_version": CAL.VERSION, 'controls_sha256': CAL.controls_sha256(controls),
+              'evaluation': evaluation,
+              'assessment_protocol': assessment_protocol(args.model), 'limits': limits,
+              'evaluator_sha256': digest(Path(__file__).read_bytes()),
               "passed": passed, "controls": outcomes,
-              "scope": "Six explicit controls detect gross grading failures; they do not validate nuanced paper judgments."}
+              "scope": "Positive and adverse development controls test evidence, workflow and abstention; "
+                       "they do not establish held-out semantic accuracy."}
     write(args.output / "calibration.json", result)
     print(json.dumps({"calibration_passed": passed, "model": args.model}), flush=True)
     return 0 if passed else 1
@@ -721,22 +1159,30 @@ def main():
     run_parser.add_argument("--judge-model")
     run_parser.add_argument("--words", type=int, choices=range(3000, 30001), default=3000, metavar="3000..30000")
     run_parser.add_argument("--requests", type=int, default=80)
-    run_parser.add_argument("--tokens", type=int, default=100000)
-    run_parser.add_argument("--step-seconds", type=int, default=90)
-    run_parser.add_argument("--minutes", type=int, default=15)
+    run_parser.add_argument("--tokens", type=int, default=250000)
+    run_parser.add_argument("--step-seconds", type=int, default=180)
+    run_parser.add_argument("--minutes", type=int, default=20)
+    for flag, default in (("requests", 30), ("tokens", 250000), ("step-seconds", 180), ("minutes", 20)):
+        run_parser.add_argument('--judge-' + flag, type=int, default=default)
     score = commands.add_parser("score")
     score.add_argument("run", type=Path)
+    inspect = commands.add_parser("inspect", help="Verify saved outputs and print measured diagnostics without model calls")
+    inspect.add_argument("run", type=Path)
     judge = commands.add_parser("review")
     judge.add_argument("run", type=Path)
     judge.add_argument("--model", required=True)
-    judge.add_argument("--step-seconds", type=int, default=60)
+    judge.add_argument("--step-seconds", type=int, default=180)
     judge.add_argument("--calibration", type=Path)
     judge.add_argument("--case", action="append")
     judge.add_argument("--only-unjudged", action="store_true")
     calibration = commands.add_parser("calibrate")
     calibration.add_argument("--model", required=True)
     calibration.add_argument("--output", type=Path, required=True)
-    calibration.add_argument("--step-seconds", type=int, default=90)
+    calibration.add_argument("--step-seconds", type=int, default=180)
+    for command in (judge, calibration):
+        command.add_argument('--judge-requests', type=int, default=30)
+        command.add_argument('--judge-tokens', type=int, default=250000)
+        command.add_argument('--judge-minutes', type=int, default=20)
     comp = commands.add_parser("compare")
     comp.add_argument("left", type=Path)
     comp.add_argument("right", type=Path)
@@ -754,6 +1200,9 @@ def main():
             return run(args)
         elif args.command == "score":
             rescore(args.run)
+        elif args.command == "inspect":
+            from core.crew_bench import inspect_benchmark
+            print(json.dumps(inspect_benchmark(args.run), ensure_ascii=False, indent=2, allow_nan=False))
         elif args.command == "review":
             return review(args)
         elif args.command == "calibrate":

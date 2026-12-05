@@ -1,5 +1,4 @@
 """Conference style integrity, bibliography, tables and protected export paths."""
-import json
 from pathlib import Path
 import sys
 
@@ -39,14 +38,23 @@ def test_unknown_citations_and_file_commands_fail_closed():
 
 
 def test_compile_does_not_accept_a_pdf_when_the_process_failed(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    monkeypatch.setattr(L.shutil, "which", lambda c: "tectonic")
-    def compile(*a, **kw):
-        (tmp_path / "main.pdf").write_bytes(b"old or partial PDF")
-        return SimpleNamespace(returncode=1, stdout="", stderr="LaTeX Error: failed")
-    monkeypatch.setattr(L.subprocess, "run", compile)
-    result = L.compile_project(tmp_path)
-    assert result["status"] == "error" and result["pdf"] is None
+    import subprocess
+    from core import research_export
+    project = tmp_path / "project"
+    L.export_project(REPORT, PAPERS, project)
+    calls = []
+
+    def compile(base, profile, digest, **kwargs):
+        calls.append((base, profile, digest))
+        (project / "main.pdf").write_bytes(b"old or partial PDF")
+        return {"status": "failed", "pdf": None, "error": "LaTeX Error: failed"}
+
+    monkeypatch.setattr(research_export, "compile_draft", compile)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("Host compiler must not run"))
+    digest = "sha256:" + "a" * 64
+    result = L.compile_project(project, image_digest=digest)
+    assert len(calls) == 1 and calls[0][0] == project and calls[0][2] == digest
+    assert result["status"] == "error" and result["isolated_status"] == "failed" and result["pdf"] is None
 
 
 def test_conference_choice_is_connected_to_the_public_exporter():

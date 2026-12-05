@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem, QTableView, QVBoxLayout, QWidget,
 )
 from . import bench_data as BD
-from .ui_design import BENCH_STYLE, SLATE, benchmark_stylesheet
+from .ui_design import SLATE, benchmark_stylesheet
 from .ui_icons import decorate_buttons
 
 SORT_ROLE = Qt.UserRole + 1

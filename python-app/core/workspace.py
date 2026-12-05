@@ -5,13 +5,12 @@ A run pins its base folder so changing Settings cannot redirect an active run.
 """
 from __future__ import annotations
 
-import os
-import tempfile
 import threading
 import time
 from pathlib import Path, PureWindowsPath
 
 from . import config, storage
+from .atomic_io import atomic_write as _atomic_write
 
 _LOCK = threading.RLock()
 MAX_READ_BYTES = 2 * 1024 * 1024
@@ -160,18 +159,7 @@ def atomic_write(path: Path, data: bytes) -> Path:
     Flush before replacement so an interrupted checkpoint leaves the previous one intact.
     """
     with _LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp = tempfile.mkstemp(prefix=".ws-", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp, path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
-    return path
+        return _atomic_write(path, data)
 
 
 def results_base(*, base: Path | None = None) -> Path:

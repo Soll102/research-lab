@@ -7,9 +7,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,QPushButton,
-    QComboBox,QTableWidget,QTableWidgetItem,QTextEdit,QTreeWidget,QTreeWidgetItem,QCheckBox,
-    QAbstractItemView,QMessageBox)
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QHeaderView,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
+    QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
+)
 
 from . import research_project as P, research_results as R, research_sharing as S, crew_research as CR, workspace as WS
 
@@ -23,57 +26,211 @@ class ResearchMaterialsPanel(QWidget):
         self.base=Path(base) if base else None
         self.relative=''; self.project=None; self.inventory=None; self.registry=None; self.preview=None
         self.project_state={'sharing':S.empty_store(),'approval':None}
-        v=QVBoxLayout(self)
-        v.addWidget(QLabel('Research project — validation is offline. Approval and sharing are separate.'))
-        self.use_project=QCheckBox('Use this typed research project for the next run')
-        self.use_project.setChecked(False); v.addWidget(self.use_project)
-        row=QHBoxLayout(); self.project_path=QLineEdit('research_project.json')
-        self.load_btn=QPushButton('Load project'); self.load_btn.clicked.connect(lambda:self._action(lambda:self.load_project(self.project_path.text())))
-        row.addWidget(self.project_path); row.addWidget(self.load_btn); v.addLayout(row)
-        row=QHBoxLayout(); self.project_id=QLineEdit(); self.project_id.setPlaceholderText('project-id')
-        self.mode=QComboBox(); self.mode.addItems(P.MODES)
-        row.addWidget(self.project_id); row.addWidget(self.mode); v.addLayout(row)
-        self.question=QLineEdit(); self.question.setPlaceholderText('Saved project research question'); v.addWidget(self.question)
-        self.materials=QTableWidget(0,5); self.materials.setHorizontalHeaderLabels(['ID','Role','Relative path','Format','CSV mapping JSON'])
+        root=QVBoxLayout(self)
+        root.setContentsMargins(16,14,16,14); root.setSpacing(10)
+        title=QLabel('Research project'); title.setObjectName('researchTitle'); root.addWidget(title)
+        intro=QLabel('Manage project inputs, human review and sharing as separate steps.')
+        intro.setObjectName('researchDescription'); intro.setWordWrap(True); root.addWidget(intro)
+
+        self.feedback=QLabel(); self.feedback.setObjectName('researchFeedback')
+        self.feedback.setWordWrap(True); self.feedback.setVisible(False); root.addWidget(self.feedback)
+        self.steps=QTabWidget(); self.steps.setObjectName('researchSteps')
+        self.steps.setDocumentMode(True); self.steps.tabBar().setDrawBase(False)
+        self.steps.tabBar().setUsesScrollButtons(True); self.steps.tabBar().setExpanding(False)
+        root.addWidget(self.steps,1)
+
+        def add_step(name):
+            scroll=QScrollArea(); scroll.setObjectName('researchStepScroll')
+            scroll.setFrameShape(QFrame.NoFrame); scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            body=QWidget(); body.setObjectName('researchStepBody')
+            layout=QVBoxLayout(body); layout.setContentsMargins(2,10,8,14); layout.setSpacing(12)
+            self.steps.addTab(scroll,name); scroll.setWidget(body)
+            return layout
+
+        def add_card(layout,title_text,description=''):
+            card=QFrame(); card.setObjectName('researchCard')
+            card_layout=QVBoxLayout(card); card_layout.setContentsMargins(16,14,16,16); card_layout.setSpacing(10)
+            heading=QLabel(title_text); heading.setObjectName('researchSectionTitle'); card_layout.addWidget(heading)
+            if description:
+                note=QLabel(description); note.setObjectName('researchDescription')
+                note.setWordWrap(True); card_layout.addWidget(note)
+            layout.addWidget(card)
+            return card_layout
+
+        project_layout=add_step('Project')
+        project_form=add_card(project_layout,'Project setup',
+            'Load a saved project or edit its metadata. Validation runs locally and does not send materials.')
+        self.use_project=QCheckBox('Use this project for the next run')
+        self.use_project.setChecked(False); self.use_project.setAccessibleName('Use this research project for the next run')
+        project_form.addWidget(self.use_project)
+        path_row=QHBoxLayout(); path_row.setSpacing(8)
+        self.project_path=QLineEdit('research_project.json')
+        self.project_path.setMinimumHeight(38); self.project_path.setAccessibleName('Research project file')
+        self.load_btn=QPushButton('Load project'); self.load_btn.setMinimumHeight(38)
+        self.load_btn.clicked.connect(lambda:self._action(lambda:self.load_project(self.project_path.text())))
+        path_row.addWidget(self.project_path,1); path_row.addWidget(self.load_btn)
+        project_form.addLayout(path_row)
+        project_fields=QFormLayout(); project_fields.setHorizontalSpacing(12); project_fields.setVerticalSpacing(10)
+        project_fields.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        project_fields.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.project_id=QLineEdit(); self.project_id.setPlaceholderText('project-id'); self.project_id.setMinimumHeight(38)
+        self.mode=QComboBox(); self.mode.addItems(P.MODES); self.mode.setMinimumHeight(38)
+        project_fields.addRow('Project ID',self.project_id); project_fields.addRow('Research mode',self.mode)
+        self.question=QLineEdit(); self.question.setPlaceholderText('Saved project research question'); self.question.setMinimumHeight(40)
+        project_fields.addRow('Research question',self.question); project_form.addLayout(project_fields)
+        self.save_btn=QPushButton('Save project'); self.save_btn.setObjectName('primary')
+        self.save_btn.setMinimumHeight(42); self.save_btn.clicked.connect(lambda:self._action(self.save_project))
+        save_row=QHBoxLayout(); save_row.addStretch(1); save_row.addWidget(self.save_btn); project_form.addLayout(save_row)
+        project_layout.addStretch(1)
+
+        materials_layout=add_step('Materials')
+        materials_card=add_card(materials_layout,'Project materials',
+            'Paths stay inside the workspace. Select a row to edit its optional CSV mapping.')
+        self.materials=QTableWidget(0,5)
+        self.materials.setObjectName('researchMaterialsTable')
+        self.materials.setHorizontalHeaderLabels(['ID','Role','Relative path','Format','CSV mapping JSON'])
         self.materials.setToolTip('Supported roles: '+', '.join(P.ROLES)+'. Paths stay inside the workspace. CSV mappings use column or literal only.')
-        self.materials.setMinimumHeight(115); v.addWidget(self.materials)
-        row=QHBoxLayout()
-        self.add_btn=QPushButton('Add material'); self.add_btn.clicked.connect(lambda:self.materials.insertRow(self.materials.rowCount()))
-        self.remove_btn=QPushButton('Remove row'); self.remove_btn.clicked.connect(lambda:self.materials.removeRow(self.materials.currentRow()))
-        self.save_btn=QPushButton('Save project'); self.save_btn.clicked.connect(lambda:self._action(self.save_project))
-        self.validate_btn=QPushButton('Validate / freeze'); self.validate_btn.clicked.connect(lambda:self._action(self.validate_inputs))
-        for b in (self.add_btn,self.remove_btn,self.save_btn,self.validate_btn):row.addWidget(b)
-        v.addLayout(row)
-        self.findings=QTextEdit(); self.findings.setReadOnly(True); self.findings.setMaximumHeight(100); v.addWidget(self.findings)
-        self.observations=QTreeWidget(); self.observations.setHeaderLabels(['Approve observation','Value / unit','Status']); v.addWidget(self.observations)
-        row=QHBoxLayout(); self.reviewer=QLineEdit(); self.reviewer.setPlaceholderText('Human reviewer name (required)')
-        self.approve_btn=QPushButton('Approve checked observations'); self.approve_btn.clicked.connect(lambda:self._action(self.approve_selected))
-        row.addWidget(self.reviewer); row.addWidget(self.approve_btn); v.addLayout(row)
-        self.artifacts=QTreeWidget(); self.artifacts.setHeaderLabels(['Share selected artifacts','Hash']); self.artifacts.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        v.addWidget(self.artifacts)
-        row=QHBoxLayout(); self.scope=QComboBox(); self.scope.addItems(S.SCOPES)
+        self.materials.setMinimumHeight(190); self.materials.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.materials.setAlternatingRowColors(True); self.materials.setShowGrid(False)
+        self.materials.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.materials.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.materials.setWordWrap(False); self.materials.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.materials.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.materials.verticalHeader().setVisible(False); self.materials.verticalHeader().setDefaultSectionSize(42)
+        self.materials.horizontalHeader().setHighlightSections(False)
+        self.materials.horizontalHeader().setMinimumSectionSize(64)
+        self.materials.horizontalHeader().setSectionResizeMode(0,QHeaderView.Fixed)
+        self.materials.horizontalHeader().setSectionResizeMode(1,QHeaderView.Fixed)
+        self.materials.horizontalHeader().setSectionResizeMode(2,QHeaderView.Stretch)
+        self.materials.horizontalHeader().setSectionResizeMode(3,QHeaderView.Fixed)
+        self.materials.horizontalHeader().setSectionResizeMode(4,QHeaderView.Stretch)
+        self.materials.setColumnWidth(0,108); self.materials.setColumnWidth(1,128); self.materials.setColumnWidth(3,88)
+        self.materials.setColumnHidden(4,True)
+        materials_card.addWidget(self.materials,1)
+        mapping_label=QLabel('CSV mapping · selected row'); mapping_label.setObjectName('researchFieldLabel')
+        materials_card.addWidget(mapping_label)
+        self.mapping_editor=QLineEdit(); self.mapping_editor.setObjectName('researchMapping')
+        self.mapping_editor.setPlaceholderText('{"column": "value"} · optional')
+        self.mapping_editor.setToolTip('Optional JSON mapping for the selected row. Supported mapping values are column or literal.')
+        self.mapping_editor.setEnabled(False); self.mapping_editor.setMinimumHeight(38)
+        self.mapping_editor.textEdited.connect(self._store_mapping_editor); materials_card.addWidget(self.mapping_editor)
+        self.materials.currentCellChanged.connect(self._load_mapping_editor)
+        row=QHBoxLayout(); row.setSpacing(8)
+        self.add_btn=QPushButton('Add material'); self.add_btn.setMinimumHeight(38); self.add_btn.clicked.connect(self._add_material)
+        self.remove_btn=QPushButton('Remove selected'); self.remove_btn.setMinimumHeight(38); self.remove_btn.clicked.connect(self._remove_material)
+        row.addWidget(self.add_btn); row.addWidget(self.remove_btn); row.addStretch(1); materials_card.addLayout(row)
+        self.validate_btn=QPushButton('Validate / freeze inputs'); self.validate_btn.setObjectName('primary')
+        self.validate_btn.setMinimumHeight(42); self.validate_btn.clicked.connect(lambda:self._action(self.validate_inputs))
+        validate_row=QHBoxLayout(); validate_row.addStretch(1); validate_row.addWidget(self.validate_btn)
+        materials_card.addLayout(validate_row); materials_layout.addStretch(1)
+
+        review_layout=add_step('Review')
+        findings_card=add_card(review_layout,'Validation findings','Local checks and input snapshots are shown here.')
+        self.findings=QTextEdit(); self.findings.setObjectName('researchFindings')
+        self.findings.setReadOnly(True); self.findings.setMinimumHeight(116); self.findings.setMaximumHeight(190)
+        findings_card.addWidget(self.findings)
+        observations_card=add_card(review_layout,'Observations','Select only the observations that the named reviewer approves.')
+        self.observations=QTreeWidget(); self.observations.setObjectName('researchObservations')
+        self.observations.setHeaderLabels(['Observation','Value / unit','Status'])
+        self._configure_tree(self.observations,(160,-1,105)); self.observations.setMinimumHeight(190)
+        observations_card.addWidget(self.observations)
+        self.reviewer=QLineEdit(); self.reviewer.setPlaceholderText('Human reviewer name (required)')
+        self.reviewer.setAccessibleName('Human reviewer name'); self.reviewer.setMinimumHeight(38)
+        self.approve_btn=QPushButton('Approve checked observations'); self.approve_btn.setObjectName('primary')
+        self.approve_btn.setMinimumHeight(40); self.approve_btn.clicked.connect(lambda:self._action(self.approve_selected))
+        approve_form=QFormLayout(); approve_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        approve_form.setRowWrapPolicy(QFormLayout.WrapLongRows); approve_form.addRow('Reviewer',self.reviewer)
+        observations_card.addLayout(approve_form); observations_card.addWidget(self.approve_btn)
+        review_layout.addStretch(1)
+
+        sharing_layout=add_step('Sharing')
+        artifacts_card=add_card(sharing_layout,'Artifacts','Choose the exact artifacts to share. Raw materials remain separate from derived results.')
+        self.artifacts=QTreeWidget(); self.artifacts.setObjectName('researchArtifacts')
+        self.artifacts.setHeaderLabels(['Share selected artifacts','Hash'])
+        self.artifacts.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self._configure_tree(self.artifacts,(-1,150)); self.artifacts.setMinimumHeight(190)
+        artifacts_card.addWidget(self.artifacts)
+        sharing_form=QFormLayout(); sharing_form.setHorizontalSpacing(12); sharing_form.setVerticalSpacing(10)
+        sharing_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        sharing_form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.scope=QComboBox(); self.scope.addItems(S.SCOPES); self.scope.setMinimumHeight(38)
         from . import providers
         try: recipient = providers.current_config().recipient
         except ValueError: recipient = ''
-        self.recipient=QLineEdit(recipient); self.recipient.setPlaceholderText('Exact recipient')
-        self.grant_btn=QPushButton('Grant selected'); self.grant_btn.clicked.connect(lambda:self._action(self.grant_selected))
-        row.addWidget(self.scope); row.addWidget(self.recipient); row.addWidget(self.grant_btn); v.addLayout(row)
-        self.derivations=QCheckBox('Also permit future generated context from authorized ancestors in this run')
-        self.derivations.setChecked(False); v.addWidget(self.derivations)
-        self.grants=QTreeWidget(); self.grants.setHeaderLabels(['Existing grant','Scope / recipient','State']); self.grants.setMaximumHeight(110); v.addWidget(self.grants)
-        self.revoke_btn=QPushButton('Revoke selected grant'); self.revoke_btn.clicked.connect(lambda:self._action(self.revoke_selected)); v.addWidget(self.revoke_btn)
+        self.recipient=QLineEdit(recipient); self.recipient.setPlaceholderText('Exact recipient'); self.recipient.setMinimumHeight(38)
+        sharing_form.addRow('Grant scope',self.scope); sharing_form.addRow('Recipient',self.recipient)
+        artifacts_card.addLayout(sharing_form)
+        self.derivations=QCheckBox('Allow derived context from authorized ancestors')
+        self.derivations.setToolTip('Also permit future generated context from authorized ancestors in this run.')
+        self.derivations.setChecked(False); artifacts_card.addWidget(self.derivations)
+        self.grant_btn=QPushButton('Grant selected'); self.grant_btn.setObjectName('primary')
+        self.grant_btn.setMinimumHeight(42); self.grant_btn.clicked.connect(lambda:self._action(self.grant_selected))
+        grant_row=QHBoxLayout(); grant_row.addStretch(1); grant_row.addWidget(self.grant_btn); artifacts_card.addLayout(grant_row)
+        grants_card=add_card(sharing_layout,'Existing grants','Revoking a grant stops future sends and exports; it cannot recall data already transmitted.')
+        self.grants=QTreeWidget(); self.grants.setObjectName('researchGrants')
+        self.grants.setHeaderLabels(['Artifact','Scope / recipient','State'])
+        self._configure_tree(self.grants,(-1,-1,120)); self.grants.setMinimumHeight(160)
+        grants_card.addWidget(self.grants)
+        self.revoke_btn=QPushButton('Revoke selected grant'); self.revoke_btn.setMinimumHeight(40)
+        self.revoke_btn.clicked.connect(lambda:self._action(self.revoke_selected)); grants_card.addWidget(self.revoke_btn)
         self.notice=QLabel('Revocation prevents later sends/exports; previously transmitted data cannot be recalled. Raw materials and derived observations have separate grants.')
-        self.notice.setWordWrap(True); self.notice.setObjectName('hint'); v.addWidget(self.notice)
+        self.notice.setWordWrap(True); self.notice.setObjectName('hint'); grants_card.addWidget(self.notice)
         from .budget import FREE_MODELS
         self.capability=QLabel('Validated free models available; model/vision policy is rechecked at send.' if FREE_MODELS else
-                              'No validated free model available. Offline validation still works.')
-        self.capability.setWordWrap(True); v.addWidget(self.capability)
+                               'No validated free model available. Offline validation still works.')
+        self.capability.setWordWrap(True); self.capability.setObjectName('researchDescription')
+        self.capability.setTextFormat(Qt.PlainText); project_form.addWidget(self.capability)
         self.set_busy(False)
+
+    @staticmethod
+    def _configure_tree(tree, widths):
+        tree.setAlternatingRowColors(True); tree.setRootIsDecorated(False)
+        tree.setUniformRowHeights(True); tree.setSelectionBehavior(QAbstractItemView.SelectRows)
+        tree.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tree.setTextElideMode(Qt.ElideMiddle)
+        header=tree.header(); header.setHighlightSections(False); header.setMinimumSectionSize(72)
+        for column,width in enumerate(widths):
+            header.setSectionResizeMode(column,QHeaderView.Stretch if width<0 else QHeaderView.Fixed)
+            if width>0: tree.setColumnWidth(column,width)
+
+    def _set_feedback(self,text,state='info'):
+        self.feedback.setText(text)
+        self.feedback.setProperty('state',state)
+        self.feedback.setVisible(bool(text))
+        self.feedback.style().unpolish(self.feedback); self.feedback.style().polish(self.feedback)
+
+    def _add_material(self):
+        row=self.materials.rowCount(); self.materials.insertRow(row)
+        for column in range(self.materials.columnCount()):
+            self.materials.setItem(row,column,QTableWidgetItem(''))
+        self.materials.setCurrentCell(row,0); self.materials.editItem(self.materials.item(row,0))
+
+    def _remove_material(self):
+        row=self.materials.currentRow()
+        if row<0:
+            self._set_feedback('Select a material row to remove it.','error'); return
+        self.materials.removeRow(row); self._load_mapping_editor(-1)
+
+    def _load_mapping_editor(self,row,*_):
+        item=self.materials.item(row,4) if row>=0 else None
+        self.mapping_editor.blockSignals(True); self.mapping_editor.setText(item.text() if item else '')
+        self.mapping_editor.setEnabled(row>=0); self.mapping_editor.blockSignals(False)
+
+    def _store_mapping_editor(self,text):
+        row=self.materials.currentRow()
+        if row>=0:
+            item=self.materials.item(row,4)
+            if item is None:
+                item=QTableWidgetItem(); self.materials.setItem(row,4,item)
+            item.setText(text)
 
     def _action(self,fn):
         try:fn()
         except (ValueError,PermissionError,OSError,KeyError) as exc:
             self.findings.setPlainText(str(exc))
+            self._set_feedback(str(exc),'error')
 
     def set_base(self,base):
         base=Path(base) if base else None
@@ -82,6 +239,7 @@ class ResearchMaterialsPanel(QWidget):
         self.project_state={'sharing':S.empty_store(),'approval':None}
         self.observations.clear(); self.artifacts.clear(); self.grants.clear(); self.materials.setRowCount(0)
         self.project_id.clear(); self.question.clear(); self.findings.clear()
+        self._load_mapping_editor(-1); self.steps.setCurrentIndex(0); self._set_feedback('')
 
     def _base(self):
         if self.base is None or not self.base.is_dir():raise ValueError('Choose an available workspace first')
@@ -96,6 +254,8 @@ class ResearchMaterialsPanel(QWidget):
         for row,m in enumerate(p['materials']):
             for col,key in enumerate(('id','role','path','format','mapping')):
                 self.materials.setItem(row,col,QTableWidgetItem(json.dumps(m[key]) if key=='mapping' and key in m else str(m.get(key,''))))
+        if self.materials.rowCount():self.materials.setCurrentCell(0,0)
+        else:self._load_mapping_editor(-1)
         self.project_state={'sharing':CR._optional(self.base,'research_sharing.json',S.empty_store()),
                             'approval':CR._optional(self.base,'research_approval.json')}
         S.validate_store(self.project_state['sharing']); self._show_grants()
@@ -103,6 +263,8 @@ class ResearchMaterialsPanel(QWidget):
         self.projectChanged.emit({'project_file':relative,'mode':p['mode'],'question':p['question'],
                                   'venue_profile':p.get('venue_profile','generic')})
         self.use_project.setChecked(True)
+        self.steps.setCurrentIndex(1)
+        self._set_feedback(f'Loaded {relative}. Review the materials before validation.','success')
 
     def _editor_project(self):
         materials=[]
@@ -121,6 +283,7 @@ class ResearchMaterialsPanel(QWidget):
         # Existing approvals/grants remain in history; hashes make them stale.
         WS.atomic_write(path,P.canonical(p)); self.load_project(self.project_path.text())
         self.findings.setPlainText('Project saved. Validate inputs and record fresh approval/consent after any hash change.')
+        self._set_feedback('Project saved. Revalidate inputs and refresh approval or consent after changes.','success')
 
     def validate_inputs(self)->dict:
         p=self._editor_project()
@@ -135,6 +298,8 @@ class ResearchMaterialsPanel(QWidget):
             item.setData(0,Qt.UserRole,row['id']); item.setCheckState(0,Qt.Unchecked); self.observations.addTopLevelItem(item)
         self.findings.setPlainText(json.dumps(self.registry['issues'],ensure_ascii=False,indent=2) or 'No findings')
         self._show_artifacts()
+        self.steps.setCurrentIndex(2)
+        self._set_feedback('Validation finished. Review the findings and select observations for approval.','success')
         return {'project':p,'inventory':self.inventory,'registry':self.registry}
 
     def _persist(self,name,value):
@@ -149,6 +314,7 @@ class ResearchMaterialsPanel(QWidget):
         self._persist('research_approval',a); self.project_state['approval']=a
         self._show_artifacts(); self.approvalChanged.emit(a)
         self.findings.setPlainText(R.render_observations(self.registry,ids)+'\n\n'+json.dumps(a['trial_context'],ensure_ascii=False,indent=2))
+        self._set_feedback(f'Approval saved for {len(ids)} observation(s). Sharing still requires separate consent.','success')
 
     def _show_artifacts(self):
         self.artifacts.clear()
@@ -177,6 +343,7 @@ class ResearchMaterialsPanel(QWidget):
                 allow_run_derivations=self.derivations.isChecked())
         self._persist('research_sharing',store); self.project_state['sharing']=store
         self.artifacts.clearSelection(); self._show_grants()
+        self._set_feedback('Sharing grant saved for the selected artifacts.','success')
 
     def _show_grants(self):
         self.grants.clear(); store=self.project_state['sharing']
@@ -190,6 +357,7 @@ class ResearchMaterialsPanel(QWidget):
         if item is None:raise ValueError('Select the grant to revoke')
         store=S.revoke(self.project_state['sharing'],item.data(0,Qt.UserRole),revoked_at=datetime.now(timezone.utc).isoformat())
         self._persist('research_sharing',store); self.project_state['sharing']=store; self._show_grants()
+        self._set_feedback('Grant revoked. Previously transmitted data cannot be recalled.','info')
 
     def start_options(self):
         if not self.use_project.isChecked():return {}
@@ -204,7 +372,7 @@ class ResearchMaterialsPanel(QWidget):
         return {'project_file':self.relative,'research_mode':self.project['mode'],'question':self.project['question']}
 
     def set_busy(self,busy:bool)->None:
-        for widget in (self.use_project,self.project_path,self.load_btn,self.project_id,self.mode,self.question,self.materials,
+        for widget in (self.steps,self.mapping_editor,self.use_project,self.project_path,self.load_btn,self.project_id,self.mode,self.question,self.materials,
              self.add_btn,self.remove_btn,self.save_btn,self.validate_btn,self.observations,self.reviewer,
              self.approve_btn,self.artifacts,self.scope,self.recipient,self.derivations,self.grant_btn,self.grants,self.revoke_btn):
             widget.setEnabled(not busy)

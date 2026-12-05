@@ -9,7 +9,6 @@ old behavior: a single call via Crew.ask.
 """
 from __future__ import annotations
 
-import json
 from typing import Any
 
 
@@ -81,24 +80,12 @@ def ask_ensemble(
     from . import budget as B
     from . import crew as C
 
-    models = list(B.ROLE_MODELS.get(role) or [])[: max(1, voters)]
+    models = list(crew.role_models.get(role) or B.ROLE_MODELS.get(role) or [])[: max(1, voters)]
     outputs: list[dict] = []
     for m in models:
         try:
-            # Force a specific model by temporarily reordering ROLE_MODELS?
-            # Crew.ask has no force_model — simulate it by trying the model at the head
-            # of the shortened list. A simple approach that does not touch the core: call ask
-            # with max_try=1 after temporarily swapping slot 0.
-            lst = B.ROLE_MODELS.get(role) or []
-            old_order = list(lst)
-            try:
-                lst.remove(m)
-                lst.insert(0, m)
-                txt = crew.ask(role, stage, messages,
-                               want_tokens=want_tokens, max_try=1)
-            finally:
-                lst.clear()
-                lst.extend(old_order)
+            txt = crew.ask(role, stage, messages, want_tokens=want_tokens,
+                           max_try=1, model_override=m)
             if (txt or "").strip():
                 outputs.append({"model": m, "output": txt})
         except Exception:

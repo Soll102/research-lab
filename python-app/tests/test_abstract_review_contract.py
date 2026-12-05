@@ -1,4 +1,4 @@
-"""Negative regressions for abstract shape and malformed scored reviews."""
+"""Negative regressions for abstract shape and unscored revision findings."""
 import json
 import re
 from pathlib import Path
@@ -31,27 +31,28 @@ def test_abstract_is_one_prose_paragraph_and_body_budget_does_not_change_it():
         assert abs(sum(sections.values())-target) < 50
 
 
-def test_invalid_score_structure_cannot_grant_accept():
-    validate = R.preserving_validator(require_scores=True)
+def test_score_only_response_cannot_grant_accept():
+    validate = R.preserving_validator()
     with pytest.raises(ValueError):
-        validate('{"verdict":"Accept","total":80,"scores":{},"must_fix":[]}')
-    good = {"scores":dict(novelty=20,method=20,clarity=20,honesty=20),"total":80,"verdict":"Accept","must_fix":[]}
-    assert validate(json.dumps(good))["verdict"] == "Accept"
+        validate('{"total":100,"scores":{}}')
+    result = validate('{"verdict":"Accept","must_fix":[]}')
+    assert result["verdict"] == "Accept" and result["scored"] is False
+    assert "total" not in result and "scores" not in result
 
 
 @pytest.mark.parametrize("scores", [None, {"novelty":float("nan"),"method":20,"clarity":20,"honesty":20}])
-def test_quality_review_requires_all_finite_components(scores):
+def test_legacy_component_scores_are_discarded(scores):
     data = {"verdict":"Accept", "total":80, "must_fix":[]}
     if scores is not None:
         data["scores"] = scores
-    with pytest.raises(ValueError):
-        R.preserving_validator(require_scores=True)(json.dumps(data))
+    result = R.preserving_validator()(json.dumps(data))
+    assert result["verdict"] == "Accept" and "total" not in result and "scores" not in result
 
 
 def test_scoped_adverse_findings_survive_invalid_review_and_empty_repair():
-    validate = R.preserving_validator(require_scores=True)
+    validate = R.preserving_validator()
     with pytest.raises(ValueError):
-        validate(json.dumps({"verdict":"Accept","total":999,"must_fix":[],"section_fixes":[
+        validate(json.dumps({"verdict":"invalid","must_fix":[],"section_fixes":[
             {"section":"Methods","issues":["Describe the actual resampling unit."]}]}))
     repaired = validate(json.dumps({"scores":dict(novelty=20,method=20,clarity=20,honesty=20),
         "total":80,"verdict":"Accept","must_fix":[],"section_fixes":[]}))
@@ -81,13 +82,13 @@ def test_actual_draft_anchors_reject_observed_false_review_findings(issue, excer
         R.grounded_validator("# Study\n\n"+abstract(180), "research")(json.dumps(review))
 
 
-def test_valid_anchored_adverse_finding_survives_score_repair():
+def test_valid_anchored_adverse_finding_survives_json_repair():
     passage = "Point estimates are calculated from bootstrap samples instead of the observed counts."
     report = "# Study\n\n" + abstract(180) + "\n\n## 3. Methodology\n\n" + passage
     validate = R.grounded_validator(report, "research")
     issue = "Calculate point estimates from the original observed counts."
     with pytest.raises(ValueError):
-        validate(json.dumps({"total":999,"verdict":"Revise","must_fix":[issue],
+        validate(json.dumps({"verdict":"invalid","must_fix":[issue],
             "section_fixes":[{"section":"3. Methodology","excerpt":passage,"issues":[issue]}]}))
     repaired = validate(json.dumps({"scores":dict(novelty=20,method=20,clarity=20,honesty=20),
         "total":80,"verdict":"Accept","must_fix":[],"section_fixes":[]}))
@@ -95,7 +96,7 @@ def test_valid_anchored_adverse_finding_survives_score_repair():
     assert repaired["section_fixes"][0]["excerpt"] == passage
 
 
-def test_scored_review_excerpt_ids_bind_to_the_actual_section():
+def test_review_excerpt_ids_bind_to_the_actual_section():
     report = "# Study\n\n"+abstract(180)+"\n\n## 3. Methodology\n\nPoint estimates are calculated via bootstrap samples."
     options = R.draft_excerpt_options(report, "research")
     method = next(r for r in options if r["section"] == "phuong_phap")
@@ -240,7 +241,7 @@ def test_scoped_abstract_revision_repairs_inside_accounted_requests(tmp_path, mo
 def test_adverse_review_survives_schema_repair():
     validate = R.preserving_validator()
     with pytest.raises(ValueError):
-        validate('{"verdict":"Revise","total":999,"must_fix":["Correct the interpretation."]}')
+        validate('{"verdict":"Revise","must_fix":["Correct the interpretation."],"section_fixes":"invalid"}')
     corrected = validate('{"verdict":"Accept","total":90,"must_fix":[]}')
     assert corrected["verdict"] == "Revise" and "Correct the interpretation." in corrected["must_fix"]
 
