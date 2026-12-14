@@ -314,3 +314,35 @@ def test_automatic_batch_callers_keep_their_existing_workflow(tmp_path, monkeypa
     assert result["execution_status"] == "complete"
     assert not result["semi_autonomous"] and not result["gates_required"]
     assert not (crew.dir / "human_decisions.json").exists()
+
+
+def test_desktop_resume_keeps_saved_caps_instead_of_new_setup_values(tmp_path, monkeypatch):
+    from core.workers import CrewWorker
+
+    events = []
+    workflow(monkeypatch, events)
+    original = make(tmp_path, max_requests=45, power_step_timeout=75)
+    assert original.run()["status"] == "awaiting_approval"
+    worker = CrewWorker("An unrelated future task", "offline-key", {},
+                        resume_from=original.dir, max_requests=400, power_step_timeout=900,
+                        preserve_resume_settings=True)
+    gates, results = [], []
+    worker.gate.connect(lambda payload: gates.append(payload) or worker.decide(True))
+    worker.done.connect(results.append)
+    worker.run()
+    assert results[0]["execution_status"] == "complete"
+    assert all(gate["limits"]["max_requests"] == 45 for gate in gates)
+    saved = CS.read_json(original.dir, "context/checkpoint.json")
+    assert saved["options"]["power_step_timeout"] == 75
+    assert saved["max_requests"] == 45
+    assert events.count("node:manager") == 1
+
+
+def test_agent_activity_events_match_real_node_boundaries(tmp_path, monkeypatch):
+    events = []
+    workflow(monkeypatch, events)
+    crew = make(tmp_path, gate=lambda *_: True)
+    assert crew.run(max_revise=0)["execution_status"] == "complete"
+    activity = [(step.node, step.state) for step in crew.steps if step.node]
+    assert activity == [(name, state) for name in ("manager", "literature", "critic", "experiment", "writer")
+                        for state in ("running", "succeeded")]

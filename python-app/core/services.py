@@ -1617,20 +1617,46 @@ def _chat_stream(messages: list[dict], api_key: str, model: str,
         stats = {}
     from . import providers
     provider_config = provider_config or providers.current_config()
+    stats["http_attempts"] = 0
+    stats["logical_calls"] = 1
+    for key in ("mandatory_reasoning_retried", "stopped", "finish", "provider_error"):
+        stats.pop(key, None)
+
+    def send(requested_effort):
+        if should_stop is not None and should_stop():
+            raise RequestCancelled("Chat stopped before dispatch.")
+        if provider_config.kind == "openrouter" and api_key:
+            # Authorize before debiting chat quota, including the one possible
+            # reasoning negotiation. _post checks the route again at dispatch.
+            from . import budget
+            from .model_policy import authorize_chat_request
+            authorize_chat_request(model, messages, provider_config)
+            try:
+                budget.BUDGET.wait_slot("chat", model, "chat", "chat", should_stop=should_stop)
+            except RuntimeError:
+                if should_stop is not None and should_stop():
+                    raise RequestCancelled("Chat stopped while waiting for quota.") from None
+                raise
+        try:
+            response = _post(messages, api_key, model, max_tokens, True, effort=requested_effort,
+                             provider_config=provider_config)
+        except requests.RequestException:
+            stats["http_attempts"] += 1
+            raise
+        stats["http_attempts"] += 1
+        return response
+
+    r = None
     try:
-        r = _post(messages, api_key, model, max_tokens, True, effort=effort, provider_config=provider_config)
-    except requests.RequestException:
-        stats["http_attempts"] = 1
-        raise
-    stats["http_attempts"] = 1
-    try:
+        r = send(effort)
         if r.status_code != 200:
             _buffer_response(r, threading.Event())
         if provider_config.kind == "openrouter" and _mandatory_reasoning(r, model):
             _NO_DISABLE_REASONING.add(model)
             _close_response(r)
-            r = _post(messages, api_key, model, max_tokens, True, effort=FALLBACK_EFFORT,
-                      provider_config=provider_config)
+            r = None  # never close the first response twice if admission or the retry fails
+            r = send(FALLBACK_EFFORT)
+            stats["mandatory_reasoning_retried"] = True
             if r.status_code != 200:
                 _buffer_response(r, threading.Event())
         if r.status_code != 200:
@@ -1683,8 +1709,11 @@ def _chat_stream(messages: list[dict], api_key: str, model: str,
                     yield acc
         if not acc.strip():
             raise RuntimeError("AI returned no content (the model was blocked or does not support it).")
+    except RequestCancelled:
+        stats["stopped"] = True
     finally:
-        _close_response(r)
+        if r is not None:
+            _close_response(r)
 
 
 def _clip(items: list, n: int) -> list:
@@ -1932,6 +1961,7 @@ def _chat_complete(messages: list[dict], api_key: str, model: str, max_tokens: i
             raise ValueError("Model response deadline must be finite.")
     deadline = min(default_deadline, deadline) if deadline is not None else default_deadline
     stats["http_attempts"] = 0
+    stats["logical_calls"] = 1
     stats["response_bytes"] = 0
     stats["usage_attempts"] = []
     stats["request_receipts"] = []

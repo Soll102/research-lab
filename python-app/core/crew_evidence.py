@@ -11,6 +11,7 @@ import json
 import re
 
 from . import crew_context as CC, crew_state as CS, workspace as WS
+from .crew_entailment import support_issue
 
 SCHEMA = 1
 MAX_CHECKS = 24
@@ -403,6 +404,17 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
                     "claim_span": {"start": claim_start, "end": claim_start + len(claim)} if claim_start >= 0 else None,
                     "provenance": source["provenance"] if source else "unresolved",
                     "section": candidate["section"] if candidate else str(raw.get("section") or "")[:200]})
+    # Validate support on the *combined* evidence, not the first record
+    # copied from a child. A verified address is not a semantic judgment.
+    paper_ids = {s["paper_idx"] for s in sources
+                 if s.get("kind") in {"paper_abstract", "paper_fulltext", "bibliographic_record"}}
+    for row in out:
+        row.pop("entailment_issue", None)
+        if row["grounded"] and row["verdict"] == "supported":
+            evidence = [(q["paper_idx"], q["quote"]) for q in row.get("evidence", [row])]
+            issue = support_issue(row["claim"], evidence, paper_ids)
+            if issue:
+                row.update(verdict="uncertain", entailment_issue=issue)
     return out
 
 
@@ -503,7 +515,8 @@ def invalidate_stale_audit(crew, report: str) -> None:
     crew._write("08d_article_audit.json", json.dumps(stale, ensure_ascii=False, indent=2))
 
 
-def audit(crew, checks, report: str, *, assigned=None) -> dict:
+def audit(crew, checks, report: str, *, assigned=None, persist=True) -> dict:
+    """Assess an assignment; a batch must not replace the whole-document audit."""
     ledger = ensure(crew)
     assignment_errors = []
     if assigned is not None:
@@ -558,8 +571,9 @@ def audit(crew, checks, report: str, *, assigned=None) -> dict:
               "issues": len(issues) + bool(assignment_errors),
               "scope": "All assigned selected claims; selection is not exhaustive whole-article verification",
               "status": "incomplete" if not coverage_complete else "needs_attention" if issues else "assessed"}
-    crew.article_audit = result
-    crew._write("08d_article_audit.json", json.dumps(result, ensure_ascii=False, indent=2))
+    if persist:
+        crew.article_audit = result
+        crew._write("08d_article_audit.json", json.dumps(result, ensure_ascii=False, indent=2))
     return result
 
 

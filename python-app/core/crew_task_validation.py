@@ -48,6 +48,137 @@ def implementation_blocks(text: str) -> list[tuple[str, str]]:
     return [(lang, code) for lang, code in blocks if lang.strip().lower() not in excluded and code.strip()]
 
 
+# Match direct English output requirements, not any range mentioned in the topic.
+_COUNT = r"(?:[0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,9})"
+_BOUNDS = (rf"(?:between[ \t]+)?(?P<lower>{_COUNT})[ \t]*"
+           rf"(?:[-\u2010\u2011\u2013\u2014]|to\b|and\b)[ \t]*(?P<upper>{_COUNT})")
+_WRITE = r"(?:write|draft|compose|produce|create|generate|prepare|deliver|provide|return)"
+_ARTIFACT = (r"(?:(?:technical|research|brief|concise|short|long|blog)\s+){0,3}"
+             r"(?:explainer|article|essay|report|summary|answer|response|note|review|overview|analysis|post|paper)")
+_WORD_RANGES = (
+    re.compile(rf"\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_BOUNDS}[-\u2010\u2011 \t]+words?\s+{_ARTIFACT}\b", re.I),
+    re.compile(
+        rf"(?:\b(?:write|answer|respond|reply)\s+in\s+"
+        rf"|\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_ARTIFACT}\s+(?:of|in)\s+"
+        rf"|\b(?:keep|limit)\s+(?:it|(?:(?:the|your|this)\s+)?{_ARTIFACT})\s+(?:(?:to|within)\s+)?"
+        rf"|(?m:^[ \t]*(?:length|word count)[ \t]*:[ \t]*)){_BOUNDS}[ \t]+words?\b", re.I),
+)
+_BULLET_REQUEST = re.compile(
+    r"\b(?:keep|include|provide|use|write|present|show|put|format|give)\s+"
+    r"(?:(?:the\s+)?comparison\s+(?:as|in)\s+)?(?:exactly\s+)?(?:a\s+single|single|one)\s+"
+    r"(?:(?:short|concise|compact)\s+)?(?:(?:bulleted\s+)?comparison(?:\s+bullet)?\s+(?:block|list)"
+    r"|bullet(?:ed)?\s+(?:block|list))\b[^.!?\n]{0,48}", re.I)
+_TABLE = r"(?:markdown\s+|pipe[-\s]+)?tables?\b"
+_NO_MARKDOWN_TABLE = re.compile(
+    rf"(?:^|[,;/]\s*|[.!?]\s+|\n\s*)(?:no|not\s+a)\s+{_TABLE}"
+    rf"|\b(?:do\s+not|don['\u2019]t|never)\s+(?:use|include|output|return|give)\s+(?:(?:a|any)\s+)?{_TABLE}"
+    rf"|\b(?:avoid|rather\s+than|instead\s+of)\s+(?:a\s+)?{_TABLE}", re.I)
+
+
+def _requested_ranges(prompt: str) -> list[tuple[int, int]]:
+    return list(dict.fromkeys(
+        (int(m["lower"].replace(",", "")), int(m["upper"].replace(",", "")))
+        for pattern in _WORD_RANGES for m in pattern.finditer(prompt)
+    ))
+
+
+def _comparison_bullets(blocks) -> list[int]:
+    """Count Markdown list groups in comparison/evidence sections or after comparison labels."""
+    from .crew_editorial import EXPLAINER_ALIASES, EXPLAINER_HEADINGS
+
+    headings = {EXPLAINER_HEADINGS[1].casefold(), *EXPLAINER_ALIASES[1]}
+    groups, comparison_groups, items = [], [], []
+    heading_level = None
+    comparison_lead = saw_label = False
+    for block in [*blocks, None]:
+        if block is not None and block.kind == "bullet":
+            items.append(block.indent)
+            continue
+        if items:
+            count = items.count(min(items))  # a nested item isn't a separate alternative
+            groups.append(count)
+            if heading_level is not None or comparison_lead:
+                comparison_groups.append(count)
+            items.clear()
+        if block is None:
+            break
+        comparison_lead = False
+        if block.kind == "head":
+            if heading_level is not None and block.level <= heading_level:
+                heading_level = None
+            title = block.text.casefold().strip(" *_:")
+            if title in headings or re.search(r"\bcomparisons?\b", title):
+                heading_level, saw_label = block.level, True
+        elif block.kind == "para":
+            label = block.text.rsplit("\n", 1)[-1].casefold().strip(" *_:")
+            if label in headings or re.fullmatch(r"(?:the\s+)?comparison(?:\s+block)?", label):
+                comparison_lead = saw_label = True
+    # For an unlabelled response, only a unique bullet group is unambiguous.
+    return groups if not saw_label and len(groups) == 1 else comparison_groups
+
+
+def _pipe_cells(line: str) -> list[str]:
+    cells = re.split(r"(?<!\\)\|", line.strip())
+    if len(cells) < 2:
+        return []
+    if not cells[0]:
+        cells = cells[1:]
+    if cells and not cells[-1]:
+        cells = cells[:-1]
+    return [cell.strip() for cell in cells]
+
+
+def _has_pipe_table(blocks) -> bool:
+    """A rendered Markdown table needs an adjacent pipe header and delimiter row."""
+    for block in blocks:
+        if block.kind != "para":
+            continue
+        lines = block.text.splitlines()
+        for header, line in zip(lines, lines[1:]):
+            columns = _pipe_cells(line)
+            if (columns and all(re.fullmatch(r":?-+:?", cell) for cell in columns)
+                    and len(_pipe_cells(header)) == len(columns)):
+                return True
+    return False
+
+
+def _explicit_format_checks(prompt: str, text: str, requirements: list, issues: list) -> None:
+    from .chat import blocks_of
+    from .crew_article import word_count
+
+    # Work on the output directive only; don't treat fenced or quoted examples as commands.
+    visible = "\n".join(block.text for block in blocks_of(prompt) if block.kind not in {"code", "quote"})
+    visible = re.sub(r"\x60+[^\x60\n]+\x60+", " ", visible)
+    ranges = _requested_ranges(visible)
+    for lower, upper in ranges:
+        count = word_count(text)
+        requirement = {"kind": "word_range", "min_words": lower, "max_words": upper, "observed": count}
+        requirements.append(requirement)
+        if lower > upper:
+            issues.append(f"Requested an invalid word range: minimum {lower} exceeds maximum {upper}.")
+        elif not lower <= count <= upper:
+            requirement["issue"] = f"Requested {lower}\u2013{upper} words; response contains {count}."
+            issues.append(requirement["issue"])
+    comparison = any(re.search(r"\b(?:comparison|comparing)\b", m[0], re.I)
+                     and re.search(r"\bbullet(?:s|ed)?\b", m[0], re.I)
+                     for m in _BULLET_REQUEST.finditer(visible))
+    no_tables = bool(_NO_MARKDOWN_TABLE.search(visible))
+    if not comparison and not no_tables:
+        return
+    blocks = blocks_of(unwrap_markdown(text))
+    if comparison:
+        groups = _comparison_bullets(blocks)
+        requirements.append({"kind": "single_comparison_bullet_block",
+                             "observed_blocks": len(groups), "observed_items": sum(groups)})
+        if len(groups) != 1 or groups[0] < 2:
+            issues.append("Requested one comparison block containing at least two separate unordered bullets.")
+    if no_tables:
+        table_present = _has_pipe_table(blocks)
+        requirements.append({"kind": "no_markdown_table", "table_present": table_present})
+        if table_present:
+            issues.append("Requested no Markdown table; found a pipe table in the response.")
+
+
 def check(question: str, response: str) -> dict:
     prompt = question or ""
     text = response or ""
@@ -55,6 +186,7 @@ def check(question: str, response: str) -> dict:
     from .crew_claims import generated_citation_issues
     issues.extend(generated_citation_issues(text, "paper"))
     requirements = []
+    _explicit_format_checks(prompt, text, requirements, issues)
     maximum = re.search(r"(?:fewer\s+than|less\s+than|under|at\s+most|no\s+more\s+than)\s+(\d+)\s+words", prompt, re.I)
     if maximum:
         value = int(maximum[1])
@@ -100,8 +232,13 @@ def check(question: str, response: str) -> dict:
                     ast.parse(textwrap.dedent(code))
                 except SyntaxError as exc:
                     issues.append(f"Python implementation has a syntax error on line {exc.lineno}: {exc.msg}")
+    # Keep the legacy no-known-violation flag for gates; new renderers should use
+    # assessment_status, since having nothing to check is not an affirmative pass.
+    passed = bool(text.strip()) and not issues
+    status = ("failed" if not passed else "passed" if requirements else "unassessed")
     return {"schema": 1, "requirements": requirements, "issues": issues,
-            "passed": bool(text.strip()) and not issues,
+            "assessment_status": status,
+            "passed": passed,
             "scope": "Explicit output constraints, Python syntax and generated-source citation labels; semantic correctness needs independent review"}
 
 

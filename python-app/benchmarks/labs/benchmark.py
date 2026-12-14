@@ -101,25 +101,177 @@ def citation_indices(body):
     return CLAIMS.citation_indices(body)
 
 
-def evaluate(case, report, papers, status, track="writing"):
+def _profile_record(attempt_dir, case_kind, report):
+    """Honor a compact profile only when its native length receipt binds this draft."""
+    from core import crew_editorial as EDIT
+    from benchmarks.labs.provenance import read_json, safe_path
+
+    default = {"name": "default", "status": "legacy_or_not_recorded", "max_words": None}
+    if attempt_dir is None:
+        return default, []
+    attempt = Path(attempt_dir)
+    issues = []
+
+    def load_artifact(name):
+        try:
+            if attempt.is_symlink() or (hasattr(attempt, "is_junction") and attempt.is_junction()):
+                raise ValueError("Linked attempt directory")
+            if not safe_path(attempt, name).exists():
+                return {}
+            data = read_json(attempt, name)
+            if not isinstance(data, dict):
+                raise ValueError("Expected a record")
+            return data
+        except (ValueError, OSError):
+            issues.append(f"Cannot verify {name}; article profile unavailable.")
+            return {}
+
+    length, summary = load_artifact("08c_length_check.json"), load_artifact("run.json")
+    receipt_profile, run_profile = length.get("editorial_profile"), summary.get("editorial_profile")
+    if any(p not in (None, "default", "explainer") for p in (receipt_profile, run_profile)):
+        issues.append("Unrecognized editorial profile in run artifacts.")
+    if receipt_profile is not None and run_profile is not None and receipt_profile != run_profile:
+        issues.append("Editorial profile disagrees between draft and run artifacts.")
+    if "explainer" not in (receipt_profile, run_profile):
+        if issues:
+            return {"name": None, "status": "unverified", "max_words": None}, issues
+        return default, []
+    # The writer can produce a no-source brief even if an explainer was requested.
+    # Here the run declares the brief branch explicitly, not a relaxed article rubric.
+    if length.get("genre") == "evidence_gap" and not issues:
+        return {"name": "evidence_gap", "status": "recorded", "max_words": None}, []
+    target, ceiling = length.get("target"), length.get("max_words")
+    if (case_kind != "survey" or not report.strip() or receipt_profile != "explainer"
+            or length.get("report_sha256") != digest(report)
+            or type(target) is not int or not EDIT.EXPLAINER_MIN_WORDS <= target <= EDIT.EXPLAINER_MAX_WORDS
+            or type(ceiling) is not int or ceiling != EDIT.explainer_limit(target)
+            or type(length.get("words")) is not int or length["words"] != ARTICLE.word_count(report)
+            or ("task_kind" in summary and summary["task_kind"] != case_kind)
+            or ("article_words" in summary and summary["article_words"] != target)):
+        issues.append("Explainer length receipt is missing, malformed or does not bind this draft.")
+    if issues:
+        return {"name": "explainer", "status": "unverified", "max_words": None}, issues
+    return {"name": "explainer", "status": "verified", "max_words": ceiling}, []
+
+
+_WORD_RANGE = re.compile(
+    r"\b(?:write|draft|produce|return|deliver)\b[^.\n]{0,70}?\b(\d{2,5})\s*(?:[-–—]|to)\s*"
+    r"(\d{2,5})\s*(?:[-–—]\s*)?words?\b", re.I)
+_SINGLE_COMPARISON = re.compile(
+    r"\b(?:a single|one)\s+(?:concise\s+|compact\s+)?comparison\s+block\s+in\s+"
+    r"(?:separate\s+)?(?:bullets|bullet points)\b", re.I)
+_PIPE_TABLE = re.compile(r"(?m)^[ \t]*\|?[ \t]*:?-{3,}:?(?:[ \t]*\|[ \t]*:?-{3,}:?)+[ \t]*\|?[ \t]*$")
+
+
+def _comparison_runs(text):
+    """Count top-level bullet groups outside fenced blocks; blank lines may separate items."""
+    groups, fence, current = [], "", 0
+    for line in text.splitlines():
+        marker = re.match(r"^[ \t]*([~" + chr(96) + r"])\1{2,}", line)
+        if marker and not fence:
+            if current:
+                groups.append(current)
+            current, fence = 0, marker.group(1)
+        elif marker and marker.group(1) == fence:
+            fence = ""
+        elif not fence:
+            if re.match(r"^[ ]{0,3}(?:[-*+]|\d+[.)])[ \t]+\S", line):
+                current += 1
+            elif current and line.strip() and not re.match(r"^(?:[ \t]{2,})\S", line):
+                groups.append(current)
+                current = 0
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _task_coverage(case, report, sections, profile, *, discovery=False):
+    from core import crew_task_validation as TASK, crew_editorial as EDIT
+    scope = "Recognized output constraints only; does not establish instruction completeness or scientific correctness."
+    if discovery or not report.strip():
+        return {"status": "not_applicable" if discovery else "unassessed", "passed": None,
+                "evaluated": 0, "requirements": [], "issues": [], "scope": scope}
+    question = case.get("question", "")
+    raw = TASK.check(question, report)
+    requirements, issues = list(raw["requirements"]), list(raw["issues"])
+    # The native validator may now recognize these constraints itself.
+    # Reuse its result; the benchmark only fills gaps in older producer versions.
+    native_kinds = {rule["kind"] for rule in requirements}
+    deferred = []
+    bounds = _WORD_RANGE.search(question)
+    if bounds and "word_range" not in native_kinds:
+        lower, upper = map(int, bounds.groups())
+        if lower <= upper:
+            count = ARTICLE.word_count(report)
+            requirements.append({"kind": "word_range", "minimum": lower, "maximum": upper, "observed": count})
+            if not lower <= count <= upper:
+                issues.append(f"Requested {lower}–{upper} words; response contains {count}.")
+        else:
+            deferred.append("ambiguous_word_range")
+    if "single_comparison_bullet_block" not in native_kinds and _SINGLE_COMPARISON.search(question):
+        if profile["name"] == "explainer" and profile["status"] == "verified":
+            roles, _, _ = ARTICLE.explainer_layout(sections, references=True)
+            comparison = [s["text"] for role, s in zip(roles, sections)
+                          if role == EDIT.EXPLAINER_HEADINGS[1]]
+            groups = _comparison_runs("\n".join(comparison))
+            requirements.append({"kind": "single_comparison_bullet_block",
+                                 "observed_blocks": len(groups), "observed_items": sum(groups)})
+            if len(comparison) != 1 or len(groups) != 1 or groups[0] < 2:
+                issues.append("Requested one comparison block with separate bullets in the evidence section.")
+        else:
+            deferred.append("single_comparison_bullet_block_without_verified_explainer_profile")
+    if ("no_markdown_table" not in native_kinds
+            and re.search(r"\b(?:not a|no|without(?: a)?)\s+Markdown\s+table\b", question, re.I)):
+        table_present = bool(_PIPE_TABLE.search(report))
+        requirements.append({"kind": "no_markdown_table", "table_present": table_present})
+        if table_present:
+            issues.append("Requested no Markdown table; detected a pipe-table delimiter.")
+    status = "failed" if issues else "partial" if deferred and requirements else "passed" if requirements else "unassessed"
+    return {"status": status,
+            "passed": False if issues else True if status == "passed" else None,
+            "evaluated": len(requirements), "requirements": requirements,
+            "unassessed_requirements": deferred, "issues": issues, "scope": scope}
+
+
+def _with_citation_applicability(score, *, required, observed):
+    """Do not turn an empty must-cite gold set into a perfect citation score."""
+    applicable = bool(required)
+    if not applicable:
+        score.update(must_cite_recall=None, f1=None)
+        if not observed:
+            score["precision"] = None
+    return {**score, "applicable": applicable}
+
+
+def evaluate(case, report, papers, status, track="writing", *, attempt_dir=None):
     from benchmarks.labs.scoring import citation_diagnostics
-    _, sections = REV.split_sections(report, case["kind"])
-    body = "\n".join(s["text"] for s in sections if s["title"].lower() not in {"references", "sources"})
-    if not sections:
-        body = report
+    prefix, sections = REV.split_sections(report, case["kind"])
+    body = "\n".join([prefix, *(s["text"] for s in sections
+                               if s["title"].casefold() not in {"references", "sources"})])
     indices = citation_indices(body)
     bad = sorted(n for n in indices if not 1 <= n <= len(papers))
     selected = [p["id"] for p in papers]
+    required, relevant = case["must_cite"], case["relevant"]
     probes = [{"pattern": p, "present": bool(re.search(p, body, re.I))} for p in case["concepts"]]
-    return {"status": status, "output_present": bool(report.strip()),
-        "completed": status in SUCCESS and bool(report.strip()),
-        "words": ARTICLE.word_count(report), "citation": citation_diagnostics(indices, papers, case["must_cite"], case["relevant"]),
-        "article_validation": ARTICLE.article_checks(report, case["kind"], papers) if track != "discovery" else None,
-        "retrieval": citation_scores(selected, case["must_cite"], case["relevant"]) if track != "writing" else None,
+    output_present = bool(report.strip())
+    profile, tooling_issues = _profile_record(attempt_dir, case["kind"], report)
+    article_checks = None
+    if track != "discovery" and output_present and not tooling_issues:
+        article_checks = ARTICLE.article_checks(report, case["kind"], papers, explainer_limit=profile["max_words"])
+    return {"status": status, "output_present": output_present,
+        "completed": status in SUCCESS and output_present,
+        "words": ARTICLE.word_count(report),
+        "citation": _with_citation_applicability(citation_diagnostics(indices, papers, required, relevant),
+                                                  required=required, observed=indices),
+        "article_profile": profile, "tooling_issues": tooling_issues,
+        "article_validation": article_checks,
+        "task_validation": _task_coverage(case, report, sections, profile, discovery=track == "discovery"),
+        "retrieval": _with_citation_applicability(citation_scores(selected, required, relevant),
+                                                   required=required, observed=selected) if track != "writing" else None,
         "bad_citation_indices": bad, "reference_issues": CLAIMS.reference_issues(report, papers, case["kind"]),
         "language_issues": ARTICLE.language_issues(report, case["kind"]),
         "duplicate_paragraphs": len(ARTICLE.duplicate_paragraphs(report)),
-        "concept_probes": probes, "concept_coverage": sum(p["present"] for p in probes) / len(probes),
+        "concept_probes": probes, "concept_coverage": sum(p["present"] for p in probes) / len(probes) if probes else None,
         "independent_quality": None,
         "scope": "Concept presence and valid references do not prove semantic support or scientific quality."}
 
@@ -686,41 +838,57 @@ def _reusable_assessment(root, row, case, report, refs, sources, model, track):
         return False
 
 
-def aggregate(rows, selected=None):
+def aggregate(rows, selected=None, *, citation_selected=None):
     selected = len(rows) if selected is None else selected
     if type(selected) is not int or selected < len(rows):
         raise ValueError("Selected count must include every recorded case")
+    eligible = [r["metrics"] for r in rows if r["metrics"]["citation"].get("applicable") is not False]
+    if citation_selected is None:
+        citation_selected = selected - (len(rows) - len(eligible))
+    if type(citation_selected) is not int or not len(eligible) <= citation_selected <= selected:
+        raise ValueError("Citation denominator must include every applicable recorded case")
+    citation_mean = (sum((m["citation"]["f1"] or 0) for m in eligible if m["completed"])
+                     / citation_selected if citation_selected else None)
     return {"cases": len(rows), "recorded": len(rows), "selected": selected,
         "pending": max(0, selected - len(rows)), "completed": sum(r["metrics"]["completed"] for r in rows),
         "completion_rate": sum(r["metrics"]["completed"] for r in rows) / selected if selected else None,
         "failed": sum(not r["metrics"]["completed"] for r in rows),
         "judged": sum(r["metrics"]["independent_quality"] is not None for r in rows),
-        "mean_citation_f1_all_cases": sum(r["metrics"]["citation"]["f1"] if r["metrics"]["completed"] else 0
-                                           for r in rows) / selected if selected else None,
+        "mean_citation_f1_all_cases": citation_mean,  # Compatibility alias, with explicit denominator below.
+        "mean_citation_f1_applicable_cases": citation_mean,
+        "citation_f1_denominator": citation_selected,
         "mean_judge_score": (sum(r["metrics"]["independent_quality"]["total"] for r in rows
                                   if r["metrics"]["independent_quality"] is not None) /
                              sum(r["metrics"]["independent_quality"] is not None for r in rows))
                              if any(r["metrics"]["independent_quality"] is not None for r in rows) else None}
 
 
-def publish(root, manifest, rows, *, scoring=None):
+def publish(root, manifest, rows, *, scoring=None, citation_selected=None):
     if manifest.get("schema") == 2:
         manifest["suite_status"] = "complete" if len(rows) == len(manifest["case_ids"]) else "in_progress"
         write(root / "manifest.json", manifest)
-    result = {"manifest": manifest, "summary": aggregate(rows, selected=len(manifest.get("case_ids", rows))), "cases": rows}
+    result = {"manifest": manifest,
+              "summary": aggregate(rows, selected=len(manifest.get("case_ids", rows)),
+                                   citation_selected=citation_selected), "cases": rows}
     if scoring is not None:
         result['scoring'] = scoring
     write(root / "results.json", result)
     lines = ["# LabsPaperBench results", "", f"Track: **{manifest['track']}** · Variant: **{manifest['variant']}**",
-             "", "Failures and pending cases remain in the selected denominator. No internal self-score is calculated. "
+             "", "Failures and pending cases remain in the selected completion denominator. "
+             "Citation F1 excludes cases with no must-cite sources; missing applicable cases still contribute zero. "
+             "No internal self-score is calculated. "
              "Model assessments are fallible estimates, separate from measured diagnostics and blinded human review.", "",
-             "| Case | Status | Words | Citation F1 | Must-cite recall | Model estimate | Calls |",
-             "|---|---|---:|---:|---:|---:|---:|"]
+             "| Case | Status | Words | Citation F1 | Must-cite recall | Task checks | Model estimate | Calls |",
+             "|---|---|---:|---:|---:|---|---:|---:|"]
+    def number(value):
+        return "N/A" if value is None else f"{value:.2f}"
     for r in rows:
         m = r["metrics"]
-        score = m["independent_quality"]["total"] if m["independent_quality"] else "—"
-        lines.append(f"| {r['id']} | {m['status']} | {m['words']} | {m['citation']['f1']:.2f} | "
-                     f"{m['citation']['must_cite_recall']:.2f} | {score} | {r['calls']} |")
+        score = m["independent_quality"]["total"] if m["independent_quality"] else "-"
+        task = m.get("task_validation") or {}
+        coverage = "N/A" if task.get("status") in (None, "not_applicable", "unassessed") else f"{task['status']} ({task['evaluated']})"
+        lines.append(f"| {r['id']} | {m['status']} | {m['words']} | {number(m['citation']['f1'])} | "
+                     f"{number(m['citation']['must_cite_recall'])} | {coverage} | {score} | {r['calls']} |")
     lines += ["", "```json", json.dumps(result["summary"], indent=2), "```", "",
               "Frozen abstracts support a narrow development test. This result does not certify paper quality or publication readiness."]
     write(root / "REPORT.md", "\n".join(lines) + "\n")
@@ -736,6 +904,7 @@ def run(args, *, should_stop=None, on_event=None):
     cases = [c for c in suite["cases"] if not args.case or c["id"] in args.case]
     if not cases or (args.case and set(args.case) - {c["id"] for c in cases}):
         raise ValueError("Unknown or empty case selection")
+    citation_selected = sum(bool(c["must_cite"]) for c in cases)
     if storage.get_api_provider() != "custom":
         require_free_model(args.model)
     if args.judge_model:
@@ -795,7 +964,7 @@ def run(args, *, should_stop=None, on_event=None):
             path = root / "inputs" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             WS.atomic_write(path, (args.data / name).read_bytes())
-    publish(root, manifest, rows)
+    publish(root, manifest, rows, citation_selected=citation_selected)
     role_models = {role: [args.model] for role in B.ROLE_MODELS}
     for case in cases:
         if should_stop is not None and should_stop():
@@ -867,7 +1036,7 @@ def run(args, *, should_stop=None, on_event=None):
         report = crew.literature if args.track == "discovery" else crew.report
         refs = crew.papers if args.track == "discovery" else CONTRACT.registry(crew)
         production_elapsed = round(time.monotonic() - started, 2)
-        metrics = evaluate(case, report, refs, status, args.track)
+        metrics = evaluate(case, report, refs, status, args.track, attempt_dir=attempt)
         if args.track == "pipeline":
             metrics["execution_status"] = summary.get("execution_status", "error")
             metrics["completed"] = metrics["completed"] and metrics["execution_status"] == "complete"
@@ -912,7 +1081,7 @@ def run(args, *, should_stop=None, on_event=None):
         write(base / "benchmark_papers.json", refs)
         write(base / "evaluation.json", row)
         rows.append(row)
-        publish(root, manifest, rows)
+        publish(root, manifest, rows, citation_selected=citation_selected)
         event = {"event": "case_end", "case": case["id"], "status": status,
                  "calls": crew.calls, "error": error}
         if on_event:

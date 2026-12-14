@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import copy
+import math
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -35,10 +37,35 @@ def enabled(crew) -> bool:
     return any(getattr(crew, key, False) for key in ("long_run", "autonomous_web", "gates_required"))
 
 
+def run_deadline(crew) -> float | None:
+    """Restore only unspent active seconds. Time away from the app is free."""
+    if not crew.max_run_seconds:
+        return None
+    return time.monotonic() + getattr(crew, "_resume_remaining_seconds", crew.max_run_seconds)
+
+
+def _time_receipt(crew) -> dict:
+    limit = getattr(crew, "max_run_seconds", 0)
+    if not limit:
+        return {}
+    deadline = getattr(crew, "_run_deadline", None)
+    # retry_from may checkpoint a restored crew before its clock restarts.
+    remaining = (getattr(crew, "_resume_remaining_seconds", limit) if deadline is None
+                 else max(0.0, min(limit, deadline - time.monotonic())))
+    return {"remaining_run_seconds": remaining}
+
+
+def _needs_review(ctx: dict) -> bool:
+    # Structural validation can pass while the evidence still has known gaps.
+    return (ctx.get("validation_passed") is False
+            or (ctx.get("readiness") or {}).get("state") == "needs_review")
+
+
 def save_usage(crew) -> None:
     if enabled(crew):
         # Caller holds the crew lock; a late response cannot overwrite a newer count.
         record = {key: getattr(crew, key) for key in USAGE}
+        record.update(_time_receipt(crew))
         if getattr(crew, "production_budget", None) is not None:
             record["production_budget"] = crew.production_budget.snapshot()
         crew._write("context/usage_checkpoint.json", json.dumps(
@@ -66,7 +93,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
     record = {
         "schema": SCHEMA,
         "workflow_version": PROTOCOL.WORKFLOW_VERSION,
-        "status": ("needs_review" if current.get("phase") == "complete" and ctx.get("validation_passed") is False
+        "status": ("needs_review" if current.get("phase") == "complete" and _needs_review(ctx)
                    else "complete" if current.get("phase") == "complete"
                    else "awaiting_approval" if current.get("pending_gates") and getattr(crew, "gates_required", False)
                    else "paused"),
@@ -76,6 +103,8 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "state": {key: getattr(crew, key) for key in STATE},
         "context": ctx, "progress": current,
         "article_quality": getattr(crew, "article_quality", False),
+        "editorial_profile": getattr(crew, "editorial_profile", "default"),
+        "requested_article_words": getattr(crew, "requested_article_words", crew.article_words),
         "autonomous_web": getattr(crew, "autonomous_web", False),
         "semi_autonomous": getattr(crew, "semi_autonomous", False),
         "gates_required": getattr(crew, "gates_required", False),
@@ -83,6 +112,8 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "revision_request": getattr(crew, "revision_request", {}),
         "article_audit": getattr(crew, "article_audit", None),
         "max_run_seconds": getattr(crew, "max_run_seconds", 0),
+        **_time_receipt(crew),
+        "max_requests": crew.max_requests,
         "production_budget": (crew.production_budget.snapshot()
                               if getattr(crew, "production_budget", None) is not None else None),
     }
@@ -100,6 +131,13 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "question": crew.question, "task_kind": crew.task_kind,
         "semi_autonomous": record["semi_autonomous"], "gates_required": record["gates_required"],
         "progress": current, "calls": crew.calls,
+        "run_experiments": crew.run_experiments,
+        "max_requests": crew.max_requests,
+        # Session allowance is not the immutable, run-wide request limit.
+        # Keep the GUI marker small; full receipts stay in the checkpoints.
+        "production_budget": ({k: record["production_budget"][k] for k in ("requests", "max_requests")}
+                              if record["production_budget"] is not None else None),
+        "power_step_timeout": crew.power_step_timeout,
     }, ensure_ascii=False, indent=2))
 
 
@@ -119,8 +157,9 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     record = read_json(base, "context/checkpoint.json")
     if record.get("workflow_version") != PROTOCOL.WORKFLOW_VERSION:
         raise ValueError("This checkpoint uses an older research workflow. Keep the draft and start a new run.")
-    review_retry = ((record.get("context") or {}).get("validation_passed") is False and
-                    bool((record.get("state") or {}).get("report")))
+    review_retry = ((record.get("progress") or {}).get("phase") == "complete"
+                    and _needs_review(record.get("context") or {})
+                    and bool((record.get("state") or {}).get("report")))
     if record.get("schema") != SCHEMA or (record.get("status") == "complete" and not review_retry and not allow_completed):
         raise ValueError("This run has no resumable checkpoint (or is already complete).")
     if review_retry:
@@ -167,6 +206,9 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
         if typed['mode']!='new_experiment': allow_run=False
     kwargs["power_step_timeout"] = power_step_timeout
     kwargs["article_quality"] = bool(record.get("article_quality", False))
+    # Optional so checkpoints from before editorial profiles remain readable.
+    kwargs["editorial_profile"] = record.get("editorial_profile", "default")
+    kwargs["article_words"] = record.get("requested_article_words", kwargs["article_words"])
     kwargs["autonomous_web"] = bool(record.get("autonomous_web", False))
     # A current preference can add human review, but cannot remove a saved
     # requirement or silently approve an unanswered gate.
@@ -175,6 +217,16 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     kwargs["max_run_seconds"] = int(record.get("max_run_seconds", 0))
     usage = (read_json(base, "context/usage_checkpoint.json")
              if WS._jail("context/usage_checkpoint.json", base=base).is_file() else {})
+    # Use the tighter bound: an interrupted node can consume time after the
+    # last durable node checkpoint. Legacy records lack both time receipts.
+    remaining = kwargs["max_run_seconds"]
+    for receipt in (record, usage):
+        if "remaining_run_seconds" in receipt:
+            seconds = receipt["remaining_run_seconds"]
+            if (type(seconds) not in (int, float) or not 0 <= seconds <= kwargs["max_run_seconds"]
+                    or not math.isfinite(seconds)):
+                raise ValueError("Invalid remaining active time in saved run")
+            remaining = min(remaining, seconds)
     saved_budget = usage.get("production_budget", record.get("production_budget"))
     if record.get("production_budget") is not None and usage and usage.get("production_budget") is None:
         raise ValueError("Production budget is missing from the usage checkpoint")
@@ -199,6 +251,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew = Crew(api_key=api_key, out_dir=base, workspace_base=workspace,
                 allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
                 max_requests=max_requests, **kwargs)
+    crew._resume_remaining_seconds = remaining
     crew.gates_required = crew.gates_required or bool(record.get("gates_required", False))
     if saved_provider and provider.kind == "custom":
         from dataclasses import replace

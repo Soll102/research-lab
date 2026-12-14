@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 
@@ -92,11 +93,12 @@ class CrewWorker(QThread):
                  section_words: int = 1800, resume_from=None, article_quality: bool = False,
                  project_file: str | None = None, research_mode: str | None = None,
                  role_models: dict[str, list[str]] | None = None,
-                 autonomous_web: bool = True):
+                 autonomous_web: bool = True, preserve_resume_settings: bool = False):
         super().__init__()
         self.resume_from = resume_from
         self.project_file=project_file
         self.research_mode=research_mode
+        self.preserve_resume_settings = preserve_resume_settings
         self._gate_event = threading.Event()
         self._gate_ok = True
         self.args = dict(question=question, api_key=api_key,
@@ -152,11 +154,22 @@ class CrewWorker(QThread):
         try:
             if self.resume_from:
                 from . import crew_state
+                restore_options = {k: self.args[k] for k in ("allow_run", "should_stop", "gate",
+                                                             "max_requests", "power_step_timeout", "semi_autonomous")}
+                if self.preserve_resume_settings:
+                    saved = crew_state.read_json(Path(self.resume_from), "context/checkpoint.json")
+                    from .config import CREW_BUDGET_MODES
+                    original = saved.get("options") or {}
+                    restore_options.update(
+                        max_requests=saved.get("max_requests") or (saved.get("production_budget") or {}).get("max_requests")
+                        or CREW_BUDGET_MODES.get(original.get("budget_mode"), {}).get("max_requests", 80),
+                        power_step_timeout=original.get("power_step_timeout", 180),
+                        semi_autonomous=bool(saved.get("semi_autonomous", False)),
+                    )
                 crew = crew_state.resume(
                     self.resume_from, self.args["api_key"],
                     log=lambda s: self.step.emit(s),
-                    **{k: self.args[k] for k in ("allow_run", "should_stop", "gate",
-                                                "max_requests", "power_step_timeout", "semi_autonomous")})
+                    **restore_options)
                 if crew.gates_required:
                     crew.gate = self._gate_cb
             else:

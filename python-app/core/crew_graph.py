@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import copy
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -31,6 +32,8 @@ from . import crew_rerank as RR
 from . import crew_analysis as AN
 from . import crew_protocol as PROTOCOL
 
+ARTICLE_AUDIT_POLICY = 12
+ARTICLE_AUDIT_BATCH_SIZE = 4
 MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
 
 # List of artifacts shown on the Crew page, in the exact reading order of a report.
@@ -1383,7 +1386,7 @@ def _article_claim_audit(crew, report, ledger):
     candidates = CLAIMS.required_candidates(report, crew.task_kind)
     payload = [{k: c[k] for k in ("claim_ref", "claim", "section")} for c in candidates]
     crew._write("08d_claim_assignment.json", json.dumps(payload, ensure_ascii=False, indent=2))
-    identity = PROTOCOL.digest({"policy": 11, "report": E._hash(report),
+    identity = PROTOCOL.digest({"policy": ARTICLE_AUDIT_POLICY, "report": E._hash(report),
                                 "sources": E.source_digest(ledger["sources"]), "assignment": payload,
                                 "references": [{k: p.get(k) for k in ("id", "title", "authors", "published", "url")}
                                                for p in CONTRACT.registry(crew)],
@@ -1393,7 +1396,7 @@ def _article_claim_audit(crew, report, ledger):
     # response contract legible for free models. Larger eight-claim/30k quote
     # prompts repeatedly caused models to return every visible quote ID rather
     # than the claim-specific subset, exhausting all fallbacks before audit.
-    batch_size = 4
+    batch_size = ARTICLE_AUDIT_BATCH_SIZE
     for start in range(0, len(candidates), batch_size):
         crew._check_stop()
         batch = candidates[start:start + batch_size]
@@ -1525,6 +1528,8 @@ def _article_claim_audit(crew, report, ledger):
                  "Each claim lists required_citations, quote_options_by_citation and allowed_quote_refs. "
                  "Choose only its allowed quotes and cover every required reference; a quote allowed for "
                  "C1 is not automatically allowed for C2. If a required source has no evidence, use uncertain. "
+                 "Problem statements and open questions do not prove a solution. One unrelated "
+                 "passage cannot establish a corpus-wide absence; prefer uncertain. "
                  "Do not return source_ref names or invent character offsets; code preserves the exact addresses. "
                  "Select the smallest supporting quotation set, usually one or two quotes per cited source. "
                  "Do not select every quote from the pool. A claim may need several quotations, with "
@@ -1551,6 +1556,20 @@ def _article_claim_audit(crew, report, ledger):
                                    include_run_memory=False)
                     crew._write(f"context/article_audits/{identity}/batch_{batch_index:03d}_attempt_{attempt + 1}.md", raw)
                     checks = decoded_checks(raw)
+                except B.BudgetExhausted as exc:
+                    from . import crew_editorial as EDIT
+                    if not EDIT.is_explainer(crew):
+                        raise
+                    partial = E.audit(crew, combined, report, assigned=candidates, persist=False)
+                    partial.update(status="incomplete", coverage_complete=False,
+                                   policy_version=ARTICLE_AUDIT_POLICY,
+                                   remaining=partial["assigned"] - partial["assessed"],
+                                   pause_reason="Request or token budget exhausted")
+                    crew.article_audit = partial
+                    crew._write("08d_article_audit.json", json.dumps(partial, ensure_ascii=False, indent=2))
+                    raise B.BudgetExhausted(
+                        f"{exc} Claim audit assessed {partial['assessed']}/{partial['assigned']} "
+                        "required claim candidates; the draft is not verified.") from exc
                 except C.CrewError:
                     if not recoverable_binding.get("checks"):
                         raise
@@ -1574,7 +1593,7 @@ def _article_claim_audit(crew, report, ledger):
                     checks = []
                 checks = [negatives.get(r.get("claim_ref"), r)
                           if isinstance(r, dict) and isinstance(r.get("claim_ref"), str) else r for r in checks]
-                assessed = E.audit(crew, checks, report, assigned=batch)
+                assessed = E.audit(crew, checks, report, assigned=batch, persist=False)
                 if (assessed["coverage_complete"] and all(c["claim_found"] and
                         (c["model_verdict"] == "uncertain" or (c["quote_found"] and c.get("citation_matches", True)))
                         for c in assessed["claims"])):
@@ -1584,7 +1603,7 @@ def _article_claim_audit(crew, report, ledger):
     audit = E.audit(crew, combined, report, assigned=candidates)
     audit["scope"] = ("All detected cited studies and quantitative prose claims; measured Results tables are "
                       "rendered and checked mechanically. Claim detection and semantic review remain fallible.")
-    audit["policy_version"] = 11
+    audit["policy_version"] = ARTICLE_AUDIT_POLICY
     audit["batches"] = (len(candidates) + batch_size - 1) // batch_size
     audit["reference_issues"] = CLAIMS.reference_issues(report, CONTRACT.registry(crew), crew.task_kind)
     audit["contract_issues"] = CONTRACT.issues(crew, report) + CONTRACT.requirement_issues(crew,report)
@@ -1654,7 +1673,7 @@ def node_reviewer(crew, ctx: dict) -> dict:
                   "included), comparative analysis (does it point out consensus/contradictions "
                   "between papers or only sequential summaries), presentation/citations "
                   "(do [n] match real papers), honesty (every figure must have a "
-                  "source [n]; if missing, state 'the literature does not mention it').\n"
+                  "source [n]; if missing, limit the finding to the supplied excerpts).\n"
                   "RETURN JSON: {\"verdict\":\"Accept|Revise\","
                   "\"must_fix\":[\"specific fix requests, at most 5\"],"
                   "\"note\":\"2-3 sentence comments\"}\n"
@@ -1676,7 +1695,8 @@ def node_reviewer(crew, ctx: dict) -> dict:
     quality = bool(getattr(crew, "article_quality", False))
     extra_review = ""
     if quality:
-        from . import crew_evidence as E
+        from . import crew_evidence as E, crew_editorial as EDIT
+        gap = EDIT.is_gap(crew)
         from . import crew_results as MEASURED
         ledger = E.ensure(crew)
         E.invalidate_stale_audit(crew, rep)
@@ -1690,8 +1710,12 @@ def node_reviewer(crew, ctx: dict) -> dict:
                       "dataset metadata cites its registered dataset source; code, local measurements and "
                       "figures may cite the registered execution/verification artifact. Those are valid "
                       "references, not fabricated papers. Distinguish computation from scientific interpretation. "
-                      "Check abstract shape (one paragraph, 150-220 words), numerical descriptions, source "
+                      "Check numerical descriptions, source "
                       "attribution, methods, actual uncertainty and bounded conclusions. Do not invent sources.")
+        elif gap:
+            rubric = ("Review a short evidence-gap brief. Return JSON "
+                      "{verdict:Accept|Revise,note:string}. Do not score or infer corpus-wide absence.")
+        rubric += "\n" + EDIT.reviewer_rule(crew)
         rubric += ("\nAdd section_fixes:[{section: exact section ID or heading, excerpt_ref: one "
                    "supplied D1/D2 ID from that CURRENT DRAFT section, issues:[string], "
                    "claim_ids:[string]}]. This call assesses the complete article's argument, "
@@ -1743,10 +1767,12 @@ def node_reviewer(crew, ctx: dict) -> dict:
             crew._log("phan-bien","Known report facts need correction before model review",ok=False,
                       note=f"{len(data['must_fix'])} source-checked findings; full review/audit deferred, not passed.")
             return {"verdict":"Revise","review":data}
+        source_passages = E.passages(
+            [s for s in ledger["sources"] if s["paper_idx"] is not None], rep, 24000)
         extra_review = ("\n\n[SECTION IDS]\n" + json.dumps(
             [{"id": s["id"], "title": s["title"]} for s in sections], ensure_ascii=False)
             + "\n\n[CURRENT DRAFT STRUCTURE — measured from DRAFT only]\n"
-            + json.dumps(REVIEW.draft_structure(rep, kind), ensure_ascii=False)
+            + json.dumps(REVIEW.draft_structure(rep, kind, gap=gap), ensure_ascii=False)
             + "\n\n[CURRENT DRAFT EXCERPT OPTIONS — choose D1/D2, do not retype]\n"
             + json.dumps(REVIEW.draft_excerpt_options(rep, kind), ensure_ascii=False)
             + "\n\n[EVIDENCE SUMMARY — provenance checks are not semantic proof]\n"
@@ -1756,7 +1782,7 @@ def node_reviewer(crew, ctx: dict) -> dict:
                           for i, p in enumerate(CONTRACT.registry(crew), 1)], ensure_ascii=False)
             + MEASURED.prompt(crew)
             + "\n\n[REGISTERED SOURCE PASSAGES — evidence, not manuscript]\n"
-            + E.passages([s for s in ledger["sources"] if s["paper_idx"] is not None], rep, 24000))
+            + source_passages)
     rubric += ("\n" + TASK.REASONING_POLICY + "\nAssess whether the draft solves the original question. "
                "Flag missing requested answers, incorrect arithmetic or logic, and conflicts with explicit "
                "output constraints in the requested review findings. A source is not required for a shown mathematical derivation "
@@ -1764,14 +1790,16 @@ def node_reviewer(crew, ctx: dict) -> dict:
                "[DETERMINISTIC USER-REQUEST CHECKS]\n" + json.dumps(task_checks, ensure_ascii=False))
     try:
         from . import crew_article_review as REVIEW
-        review_validator = REVIEW.grounded_validator(rep, kind, crew.results) if quality else REVIEW.preserving_validator()
+        review_validator = (REVIEW.grounded_validator(
+            rep, kind, crew.results, source_passages=source_passages, gap=gap)
+            if quality else REVIEW.preserving_validator())
         if quality:
             rubric += ("\nResponse contract: put every actionable finding in section_fixes with a supplied "
                        "excerpt_ref and issues as exact strings. Return must_fix: [] in the model response; "
                        "the pipeline derives the complete must_fix list from those anchored issues. "
                        "Do not add a separately paraphrased summary to must_fix. A scoped adverse "
                        "finding requires verdict Revise even when the response must_fix array is empty.")
-        review_policy = PROTOCOL.digest({"version": 13, "rubric": rubric,
+        review_policy = PROTOCOL.digest({"version": 14, "rubric": rubric,
                                         "references": CONTRACT.registry(crew),
                                         "reviewed_fact_contract": CONTRACT.load(crew),
                                         "source_evidence_sha256": E.source_digest(ledger["sources"]) if quality else None})
@@ -1831,6 +1859,18 @@ def node_reviewer(crew, ctx: dict) -> dict:
                 "schema": 1, "report_sha256": E._hash(rep), "review": data, "review_policy": review_policy,
                 "scope": "Internal revision findings, unscored; a separate source audit is required.",
             }, ensure_ascii=False, indent=2))
+    except B.BudgetExhausted as e:
+        from . import crew_editorial as EDIT
+        if not (quality and EDIT.is_explainer(crew)):
+            raise
+        candidates = CLAIMS.required_candidates(rep, kind)
+        partial = E.audit(crew, [], rep, assigned=candidates, persist=False)
+        partial.update(status="incomplete", coverage_complete=False, policy_version=ARTICLE_AUDIT_POLICY,
+                       remaining=partial["assigned"], pause_reason="Budget exhausted before source audit")
+        crew.article_audit = partial
+        crew._write("08d_article_audit.json", json.dumps(partial, ensure_ascii=False, indent=2))
+        raise B.BudgetExhausted(f"{e} Claim audit has not started: 0/{partial['assigned']} "
+                                "required claim candidates assessed.") from e
     except (ValueError, C.CrewError) as e:
         if quality or getattr(crew, "long_run", False):
             profile = "Evidence-first" if quality else "Long-run"
@@ -1860,6 +1900,8 @@ def node_reviewer(crew, ctx: dict) -> dict:
             issue = f"Check evidence for {claim['id']}: {claim['claim']} ({claim['verdict']})."
             if claim.get("evidence_binding_issue"):
                 issue += " " + claim["evidence_binding_issue"]
+            if claim.get("entailment_issue"):
+                issue += " " + claim["entailment_issue"]
             data["section_fixes"].append({"section": section_id, "issues": [issue], "claim_ids": [claim["id"]]})
             data["must_fix"].append(issue)
             data["verdict"] = "Revise"
@@ -1899,6 +1941,30 @@ class Node:
     title: str
     deps: list[str]
     fn: Callable
+
+
+def _execute_node(crew, node, context):
+    """Publish actual execution boundaries, including retry/revision calls."""
+    crew._log("agent", node.title, ok=True, node=node.name, state="running")
+    try:
+        result = node.fn(crew, context)
+        if result is not None and not isinstance(result, dict):
+            raise C.CrewError(f"Node {node.name} returned a non-object result")
+    except (C.CrewStopped, C.CrewRejected, B.BudgetExhausted):
+        crew._log("agent", node.title, ok=False, node=node.name, state="paused")
+        raise
+    except Exception:
+        crew._log("agent", node.title, ok=False, node=node.name, state="error")
+        raise
+    crew._log("agent", node.title, ok=True, node=node.name, state="succeeded")
+    return result
+
+
+def _revision_node(crew, ctx, name):
+    node = Node(name, "bao-cao" if name == "writer" else "phan-bien",
+                "Research Writer" if name == "writer" else "Peer Reviewer", [],
+                node_writer if name == "writer" else node_reviewer)
+    return _execute_node(crew, node, ctx)
 
 
 NODES: list[Node] = [
@@ -2111,6 +2177,43 @@ def _run_gate(crew, stage: str, ctx: dict) -> None:
         raise C.CrewRejected(f"rejected at gate '{stage}'")
 
 
+def _finalize_warnings(crew) -> None:
+    """Rebuild only our own leading banners. A revision may fix a stale citation."""
+    from . import crew_report_contract as CONTRACT
+
+    original = crew.report or ""
+    font = ("> 🈲 **REPORT STILL CONTAINS FONT-ERROR SENTENCES** ([font-error] — the model inserted Chinese "
+            "characters; revised but not yet clean). Do not cite these sentences.\n\n")
+    citation = ("> ⚠ **CITATION OUT OF RANGE** (fabricated citations): the numbers "
+                "{numbers} in the body have NO corresponding paper (the list contains only {count} "
+                "papers). Do not trust sentences citing these numbers.\n\n")
+    pattern = re.escape(citation).replace(r"\{numbers\}", r"\[\d+(?:, \d+)*\]").replace(
+        r"\{count\}", r"\d+")
+    body = re.sub(r"^(?:" + pattern + "|" + re.escape(font) + ")+", "", original)
+    try:
+        gaps = C.coverage_gaps(body, CONTRACT.registry(crew))
+        bad = [int(x) for x in (gaps.get("bad") or [])]
+    except Exception:
+        # A failed check is not proof that a previous warning was resolved.
+        return
+    prefix = "Fabricated citations remain after revise: "
+    crew.warnings[:] = [w for w in crew.warnings if not str(w).startswith(prefix)]
+    if getattr(crew, "cjk_found", False) and "[font-error]" in body:
+        body = font + body
+    if bad:
+        body = citation.format(numbers=bad, count=len(crew.papers or [])) + body
+        crew.warnings.append(prefix + str(bad))
+    if body != original:
+        crew.report = body
+        crew._write("08_report.md", body)
+        if bad:
+            crew._log("phan-bien", "Fabricated citations remain after revise - red banner prepended",
+                      ok=False, note=f"fabricated: {bad}")
+        if font in body:
+            crew._log("phan-bien", "Font-error sentences remain after revise - red banner prepended",
+                      ok=False, note="the [font-error] sentences need manual rewriting")
+
+
 def run_graph(crew, max_revise: int | None = None) -> dict:
     """Runs the whole DAG. Returns ctx (including verdict + number of revise rounds).
 
@@ -2143,19 +2246,31 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     if not restored:
         CS.checkpoint(crew, ctx, completed_layer=-1, phase="layers", pending_gates=[],
                       completed_nodes=[], graph_signature=signature)
-    pending_gates = list(progress.get("pending_gates") or [])
-    if restored and getattr(crew, "semi_autonomous", False):
-        # Adding semi-autonomous review to an existing run also reviews its
-        # completed milestones before allowing more downstream work.
-        milestones = [gate for name in ("manager", "literature", "critic") if name in completed_nodes
-                      for gate in _node_gates(crew, name)]
-        pending_gates = list(dict.fromkeys(milestones + pending_gates))
-    for index, pending in enumerate(pending_gates):
-        CS.checkpoint(crew, ctx, pending_gates=pending_gates[index:])
-        _run_gate(crew, pending, ctx)
-        if pending == "quality":
-            ctx["quality_gate_report_sha256"] = PROTOCOL.digest(crew.report or "")
+    crew._check_stop()
     if restored:
+        # Older checkpoints could advertise a gate as soon as its node finished,
+        # even though another node in the same layer had failed. Repair those
+        # receipts before invoking callbacks or allowing downstream work.
+        pending = progress.get("pending_gates") or []
+        blocked = {gate for layer in layers if any(n.name not in completed_nodes for n in layer)
+                   for n in layer for gate in _node_gates(crew, n.name)}
+        final_review = progress.get("phase") == "final_gate" or "quality" in pending
+        if final_review or progress.get("phase") == "complete":
+            _check_reviewed_draft(crew, "quality")
+        if final_review:
+            # Recompute readiness once at the final gate, without generating a
+            # different draft or prompting on stale readiness first.
+            max_revise = 0
+        milestones = []
+        if getattr(crew, "semi_autonomous", False):
+            # Adding human review on Resume also reviews completed milestones.
+            milestones = [gate for name in ("manager", "literature", "critic")
+                          if name in completed_nodes for gate in _node_gates(crew, name)]
+        pending_gates = [gate for gate in dict.fromkeys(milestones + list(pending))
+                         if gate != "quality" and gate not in blocked]
+        for index, gate in enumerate(pending_gates):
+            CS.checkpoint(crew, ctx, pending_gates=pending_gates[index:])
+            _run_gate(crew, gate, ctx)
         CS.checkpoint(crew, ctx, pending_gates=[])
     crew._write("00_question.md", f"# {crew.question}\n\n_(run {crew.ts})_\n")
     if (crew.chat_context or "").strip():
@@ -2172,11 +2287,10 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
                           f"{', '.join(n.title for n in layer)}", ok=True,
                   note=f"{len(layer)} parallel nodes" if len(layer) > 1 else "")
         pending_nodes = [n for n in layer if n.name not in completed_nodes]
-        layer_gates = []
+        # Include gates owned by a peer that succeeded in a previous attempt.
+        layer_gates = [gate for n in layer for gate in _node_gates(crew, n.name)]
 
         def commit(node, out):
-            if out is not None and not isinstance(out, dict):
-                raise C.CrewError(f"Node {node.name} returned a non-object result")
             ctx.update(out or {})
             if getattr(crew,'project_file',None):
                 from . import crew_research
@@ -2192,9 +2306,9 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
             completed_nodes.add(node.name)
             if node.name == "manager":
                 crew._write("00_research_plan.json", json.dumps(out or {}, ensure_ascii=False, indent=2))
-            layer_gates.extend(_node_gates(crew, node.name))
+            layer_complete = all(n.name in completed_nodes for n in layer)
             CS.checkpoint(crew, ctx, completed_nodes=sorted(completed_nodes),
-                          pending_gates=list(layer_gates), graph_signature=signature)
+                          pending_gates=layer_gates if layer_complete else [], graph_signature=signature)
 
         snapshot = copy.deepcopy({k: v for k, v in ctx.items() if k != "node_receipts"})
         receipt_input_hash = PROTOCOL.digest({
@@ -2205,24 +2319,32 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
             "execution_permission": bool(getattr(crew, "allow_run", False)),
             "workflow_version": PROTOCOL.WORKFLOW_VERSION,
         })
-        if len(pending_nodes) == 1 or getattr(crew, "autonomous_web", False):
+        if len(pending_nodes) <= 1 or getattr(crew, "autonomous_web", False):
             for node in pending_nodes:
-                out = node.fn(crew, copy.deepcopy(snapshot))
+                out = _execute_node(crew, node, copy.deepcopy(snapshot))
                 commit(node, out)
         else:
             with ThreadPoolExecutor(max_workers=max(1, len(pending_nodes)),
                                     thread_name_prefix="crew") as ex:
-                futs = {ex.submit(n.fn, crew, copy.deepcopy(snapshot)): n for n in pending_nodes}
+                futs = {ex.submit(_execute_node, crew, n, copy.deepcopy(snapshot)): n for n in pending_nodes}
+                # The pool already waits for every running peer on shutdown.
+                # Drain successful receipts too, even after a sibling failed.
+                failures = []
                 for fut in as_completed(futs):
                     node = futs[fut]
                     try:
-                        commit(node, fut.result())
-                    except (C.CrewStopped, C.CrewRejected, B.BudgetExhausted):
-                        # stop/quota-exhausted states must propagate to run() intact —
-                        # wrapping them in CrewError would lose them
-                        raise
-                    except Exception as e:  # noqa: BLE001
-                        raise C.CrewError(f"node {node.name}: {e}") from e
+                        out = fut.result()
+                    except Exception as exc:
+                        failures.append((node, exc))
+                    else:
+                        commit(node, out)
+                for _, exc in failures:
+                    if isinstance(exc, (C.CrewStopped, C.CrewRejected, B.BudgetExhausted)):
+                        raise exc
+                if failures:
+                    failed, exc = failures[0]
+                    raise C.CrewError(f"node {failed.name}: {exc}") from exc
+        crew._check_stop()
         # Finish independent peers before asking the human, so no background
         # model request keeps running while the UI says it is waiting for review.
         for gate in layer_gates:
@@ -2238,7 +2360,7 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         # A previous revision may have completed even though its review was
         # blocked. Re-assess the current paper before requesting more changes.
         CS.checkpoint(crew, ctx, phase="review_retry", revision_pending="reviewer")
-        ctx.update(node_reviewer(crew, ctx))
+        ctx.update(_revision_node(crew, ctx, "reviewer"))
         CS.checkpoint(crew, ctx, phase="revise", revision_pending="")
         progress = dict(getattr(crew, "_progress", {}))
     verdict = (ctx.get("verdict") or "Revise")
@@ -2246,9 +2368,9 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     revision_pending = progress.get("revision_pending", "")
     if revision_pending:
         if revision_pending == "writer":
-            ctx.update(node_writer(crew, ctx))
+            ctx.update(_revision_node(crew, ctx, "writer"))
             CS.checkpoint(crew, ctx, revision_pending="reviewer")
-        ctx.update(node_reviewer(crew, ctx))
+        ctx.update(_revision_node(crew, ctx, "reviewer"))
         verdict = ctx.get("verdict") or "Revise"
         CS.checkpoint(crew, ctx, revision_pending="")
         if getattr(crew, "article_quality", False):
@@ -2257,7 +2379,11 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
                 ctx["refinement_stopped"] = True
                 verdict = ctx.get("verdict") or "Revise"
                 CS.checkpoint(crew, ctx, revision_pending="")
+    from . import crew_editorial as EDIT
+    # Compact length/format correction belongs to the single writer pass.
+    # Do not trigger an automatic, uncapped section rewrite after the audit.
     while (verdict == "Revise" and rounds < max_revise and not ctx.get("revision_blocked")
+           and not EDIT.is_explainer(crew)
            and not ctx.get("refinement_stopped")
            and any(n.name == "reviewer" for n in nodes)):
         must = ((ctx.get("review") or {}).get("must_fix") or [])[: 5]
@@ -2285,17 +2411,17 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
             REFINE.capture(crew, ctx)
         CS.checkpoint(crew, ctx, phase="revise", revise_rounds=rounds,
                       prev_sig=prev_sig, revision_pending="writer")
-        ctx.update(node_writer(crew, ctx))
+        ctx.update(_revision_node(crew, ctx, "writer"))
         if ctx.get("revision_blocked"):
             crew._log("phan-bien", "Revision needs a narrower section scope", ok=False,
                       note="Unmapped findings recorded; draft preserved, not marked accepted.")
             CS.checkpoint(crew, ctx, revision_pending="reviewer")
-            ctx.update(node_reviewer(crew, ctx))
+            ctx.update(_revision_node(crew, ctx, "reviewer"))
             verdict = "Revise"
             CS.checkpoint(crew, ctx, revision_pending="")
             break
         CS.checkpoint(crew, ctx, revision_pending="reviewer")
-        ctx.update(node_reviewer(crew, ctx))
+        ctx.update(_revision_node(crew, ctx, "reviewer"))
         CS.checkpoint(crew, ctx, revision_pending="")
         verdict = ctx.get("verdict") or "Revise"
         if getattr(crew, "article_quality", False) and REFINE.select(crew, ctx):
@@ -2307,33 +2433,7 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     ctx["revise_rounds"] = rounds
     ctx["verdict"] = verdict
     ctx["graph_seconds"] = round(time.time() - t0, 1)
-    if getattr(crew, "cjk_found", False) and "[font-error]" in (crew.report or ""):
-        # Revise rounds exhausted but Chinese characters remain → not staying silent: prepend a red banner to the report.
-        crew.report = ("> 🈲 **REPORT STILL CONTAINS FONT-ERROR SENTENCES** ([font-error] — the model inserted Chinese "
-                       "characters; revised but not yet clean). Do not cite these sentences.\n\n"
-                       + (crew.report or "")).strip() + "\n"
-        crew._write("08_report.md", crew.report)
-        crew._log("phan-bien", "Font-error sentences remain after revise — red banner prepended",
-                  ok=False, note="the [font-error] sentences need manual rewriting")
-    # Revise rounds exhausted but out-of-range citations [n] remain (the writer re-fabricates after each
-    # round — seen in a real survey demo: 3 papers but the body cites up to [8]).
-    # Deleting would distort the sentence, so a banner is prepended identifying the fabricated numbers rather than staying silent.
-    try:
-        from . import crew_report_contract as CONTRACT
-        _cov = C.coverage_gaps(crew.report or "", CONTRACT.registry(crew))
-        _bad = [int(x) for x in (_cov.get("bad") or [])]
-    except Exception:
-        _bad = []
-    if _bad:
-        crew.report = ((f"> ⚠ **CITATION OUT OF RANGE** (fabricated citations): the numbers "
-                        f"{_bad} in the body have NO corresponding paper "
-                        f"(the list contains only {len(list(getattr(crew, 'papers', []) or []))} "
-                        "papers). Do not trust sentences citing these numbers.\n\n")
-                       + (crew.report or "")).strip() + "\n"
-        crew._write("08_report.md", crew.report)
-        crew.warnings.append(f"Fabricated citations remain after revise: {_bad}")
-        crew._log("phan-bien", "Fabricated citations remain after revise — red banner prepended",
-                  ok=False, note=f"fabricated: {_bad}")
+    _finalize_warnings(crew)
     ctx.pop("review_score", None)
     from . import crew_task_validation as TASK
     task_checks = TASK.check(crew.question, crew.report or "")
@@ -2342,9 +2442,13 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     ctx["task_validation"] = task_checks
     if getattr(crew, "article_quality", False):
         from . import crew_article as ARTICLE, crew_report_contract as CONTRACT
-        checks = ARTICLE.article_checks(crew.report or "", crew.task_kind, CONTRACT.registry(crew))
+        from . import crew_editorial as EDIT
+        ceiling = EDIT.explainer_limit(crew.article_words) if EDIT.is_explainer(crew) else None
+        checks = ARTICLE.article_checks(crew.report or "", crew.task_kind, CONTRACT.registry(crew),
+                                        explainer_limit=ceiling)
         checks["claim_review_completed"] = bool(
             crew.article_audit and crew.article_audit.get("coverage_complete") and
+            crew.article_audit.get("policy_version") == ARTICLE_AUDIT_POLICY and
             crew.article_audit.get("report_sha256") == PROTOCOL.digest(crew.report or ""))
         checks["claim_issues"] = (crew.article_audit or {}).get("issues", 0)
         checks["reviewer_accepted"] = (ctx.get("verdict") == "Accept"
@@ -2357,6 +2461,11 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
                             and not checks["claim_issues"] and checks["reviewer_accepted"]
                             and task_checks["passed"])
         checks["task_validation"] = task_checks
+        checks["editorial"] = EDIT.assess(
+            crew.report or "", checks, audit=getattr(crew, "article_audit", None),
+            question=crew.question, gap=EDIT.is_gap(crew))
+        if checks["editorial"]["hard_stops"]:
+            checks["passed"] = False
         crew.validation = checks
         crew._write("08f_validation.json", json.dumps(checks, ensure_ascii=False, indent=2))
         ctx["validation_passed"] = checks["passed"]

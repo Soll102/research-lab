@@ -413,7 +413,13 @@ def test_graph_performs_targeted_revision_without_redrafting_accepted_sections(t
     # behavior is exercised independently in test_research_pipeline.py.
     def complete_source_audit(crew, report, ledger):
         assigned = E.document_candidates(report, crew.task_kind, 12)
-        audit = {"report_sha256": E._hash(report), "claims": [], "assessed": len(assigned),
+        # Keep the isolated mock internally consistent: an empty claim list
+        # cannot certify nonzero assignments under the editorial gate.
+        rows = [{"claim": row["claim"], "quote": row["claim"], "verdict": "supported",
+                 "grounded": True, "quote_found": True, "claim_found": True,
+                 "citation_matches": True} for row in assigned]
+        audit = {"report_sha256": E._hash(report), "policy_version": G.ARTICLE_AUDIT_POLICY,
+                 "claims": rows, "assessed": len(assigned),
                  "assigned": len(assigned), "issues": 0, "coverage_complete": True,
                  "scope": "Test-assigned claims", "status": "assessed"}
         crew.article_audit = audit

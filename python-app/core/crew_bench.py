@@ -98,7 +98,8 @@ def inspect_benchmark(root: Path, *, should_stop=None) -> dict:
         report = safe_path(root, f"cases/{sid}/benchmark_report.md").read_text(encoding="utf8")
         papers = read_json(root, f"cases/{sid}/benchmark_papers.json")
         receipt = row["execution_receipt"]
-        measured = B.evaluate(cases[sid], report, papers, receipt["status"], manifest["track"])
+        measured = B.evaluate(cases[sid], report, papers, receipt["status"], manifest["track"],
+                              attempt_dir=safe_path(root, row["attempt_rel"]))
         measured["completed"] = bool(measured["completed"] and receipt["execution_status"] == "complete")
         citation = measured["citation"]
         from . import crew_revision as REV

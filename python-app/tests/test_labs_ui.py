@@ -740,6 +740,103 @@ class LabsUiTests(unittest.TestCase):
         self.assertFalse(worker.isRunning())
         worker.deleteLater()
 
+    def test_pdf_export_caption_and_proposed_name_use_current_report_readiness(self):
+        run = self.saved_run("run-20261029-160000", {"schema": 1, "status": "needs_review"})
+        win = self.window()
+        win._refresh_labs_runs()
+        win._open_labs_run()
+        report = win._crew_report
+        ready = run / "readiness.json"
+        receipt = {"schema": 1, "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+                   "state": "reviewed_draft", "report_sha256": PROTOCOL.digest(report),
+                   "publication_ready": False}
+        for label, value, expected, tip in (
+                ("verified", receipt, "Export PDF", "not approve"),
+                ("needs_review", {**receipt, "state": "needs_review"}, "Export draft PDF", "still needs review"),
+                ("stale", {**receipt, "report_sha256": PROTOCOL.digest(report + "changed")},
+                 "Export draft PDF", "different report version"),
+                ("missing", None, "Export draft PDF", "No current review could be verified"),
+                ("malformed", "[false]", "Export draft PDF", "No current review could be verified"),
+                ("old workflow", {**receipt, "workflow_version": 0},
+                 "Export draft PDF", "No current review could be verified")):
+            with self.subTest(label=label):
+                if value is None:
+                    ready.unlink(missing_ok=True)
+                else:
+                    ready.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+                # Recheck the caption even if the Markdown render is cached.
+                win._render_crew_report()
+                self.assertEqual(win.btn_crew_pdf.text(), expected)
+                self.assertIn(tip, win.btn_crew_pdf.toolTip())
+                with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=("", "")) as dialog, \
+                        patch.object(ui_main, "report_to_pdf") as render:
+                    win.btn_crew_pdf.click()
+                _, title, default, _ = dialog.call_args.args
+                self.assertEqual(title, "Export report PDF" if label == "verified" else expected)
+                self.assertEqual(Path(default).name.endswith("-draft.pdf"), label != "verified")
+                render.assert_not_called()
+
+    def test_pdf_export_rechecks_after_render_and_keeps_local_save_behavior(self):
+        run = self.saved_run("run-20261029-160000", {"schema": 1, "status": "needs_review"})
+        win = self.window()
+        win._refresh_labs_runs()
+        win._open_labs_run()
+        report_file = run / "08_report.md"
+        exact = report_file.read_text(encoding="utf-8")
+        ready = run / "readiness.json"
+        reviewed = {"schema": 1, "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+                    "state": "reviewed_draft", "report_sha256": PROTOCOL.digest(exact),
+                    "publication_ready": False}
+        ready.write_text(json.dumps(reviewed), encoding="utf-8")
+        win._render_crew_report()
+        self.assertEqual(win.btn_crew_pdf.text(), "Export PDF")
+
+        # The displayed/held content changed since the caption was rendered.
+        # Export must recheck the exact, untrimmed content before asking to save.
+        current = exact + "\n"
+        win._crew_report = current
+        picked = self.base / "my-copy"
+        before = ready.read_bytes(), report_file.read_bytes()
+        with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(picked), "")) as dialog, \
+                patch.object(ui_main, "report_to_pdf") as render, \
+                patch.object(ui_main.QDesktopServices, "openUrl"):
+            win.btn_crew_pdf.click()
+        self.assertEqual(dialog.call_args.args[1], "Export draft PDF")
+        self.assertEqual(win.btn_crew_pdf.text(), "Export draft PDF")
+        self.assertIn("different report version", win.btn_crew_pdf.toolTip())
+        render.assert_called_once_with(current, str(picked.with_suffix(".pdf")))
+        self.assertEqual(before, (ready.read_bytes(), report_file.read_bytes()))
+        self.assertIn("Draft PDF exported", win.statusBar().currentMessage())
+
+    def test_resume_limits_retain_pending_human_only_quality_gate(self):
+        from core.run_budget import RunBudget
+        budget = RunBudget(max_requests=1)
+        budget.reserve("one", 1, 1)
+        run = self.saved_run("run-20261029-140000", {
+            "schema": 1, "status": "paused", "production_budget": budget.snapshot()})
+        self.assertFalse(ui_main.MainWindow._labs_checkpoint_resumable(run))
+        marker = {"schema": 1, "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+                  "status": "awaiting_approval", "gates_required": True,
+                  "production_budget": {"requests": 1, "max_requests": 1}}
+        for phase, gate, enabled in (("layers", "literature", False), ("final_gate", "quality", True)):
+            marker["progress"] = {"phase": phase, "pending_gates": [gate]}
+            (run / "context" / "resume.json").write_text(json.dumps(marker), encoding="utf-8")
+            self.assertEqual(ui_main.MainWindow._labs_checkpoint_resumable(run), enabled)
+
+    def test_run_success_does_not_label_unvalidated_content_as_complete(self):
+        win = self.window()
+        win._on_crew_done({"status": "needs_review", "execution_status": "complete",
+                           "validation_passed": False})
+        self.assertIn("Run complete. Draft needs review", win.lbl_crew_run_status.text())
+        self.assertEqual(win.lbl_crew_run_status.property("state"), "warning")
+        win._on_crew_done({"status": "needs_review", "execution_status": "error",
+                           "production_usage": {"requests": 13, "max_requests": 13}})
+        self.assertIn("Run request limit reached", win.lbl_crew_run_status.text())
+        win._on_crew_done({"status": "awaiting_approval", "pending_gates": ["literature"],
+                           "production_usage": {"requests": 13, "max_requests": 13}})
+        self.assertIn("Run request limit reached", win.lbl_crew_run_status.text())
+        self.assertNotIn("Resume", win.crew_timeline.text())
+
     def test_history_resume_schema_current_permission_and_caps(self):
         resumable = self.saved_run("run-20261029-120000", {
             "schema": 1, "status": "paused",

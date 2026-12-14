@@ -2618,11 +2618,11 @@ class MainWindow(QMainWindow):
         b_exp.setObjectName("chipbtn")
         b_exp.clicked.connect(lambda: self._export_crew_report())
         foot.addWidget(b_exp, 0)
-        b_pdf = QPushButton("Export PDF")
-        b_pdf.setObjectName("chipbtn")
-        b_pdf.setToolTip("Export the report to a PDF file (right inside the app, nothing to install)")
-        b_pdf.clicked.connect(lambda: self._export_crew_pdf())
-        foot.addWidget(b_pdf, 0)
+        self.btn_crew_pdf = QPushButton("Export PDF")
+        self.btn_crew_pdf.setObjectName("chipbtn")
+        self.btn_crew_pdf.setToolTip("Save a PDF copy. This does not approve the report for publication.")
+        self.btn_crew_pdf.clicked.connect(self._export_crew_pdf)
+        foot.addWidget(self.btn_crew_pdf, 0)
         export_row.addStretch(1)
         rv.insertLayout(2, export_row)
         result_layout.addLayout(foot)
@@ -3088,17 +3088,63 @@ class MainWindow(QMainWindow):
                 continue
         return None
 
+    _RUN_LIMIT_NOTICE = "Run request limit reached; start a new run. Saved results are still available."
+
+    @staticmethod
+    def _run_request_limit_reached(snapshot):
+        if not isinstance(snapshot, dict):
+            return False
+        cap, used = snapshot.get("max_requests"), snapshot.get("requests")
+        return type(cap) is int and type(used) is int and 0 <= cap <= used
+
+    @classmethod
+    def _labs_resume_blocker(cls, run_dir, record):
+        """Preflight only. The worker still validates all receipts before use."""
+        from .crew_protocol import WORKFLOW_VERSION
+        from . import workspace as WS
+        if (not record or record.get("status") == "complete"
+                or record.get("workflow_version") != WORKFLOW_VERSION):
+            return "Open only - no resumable checkpoint."
+
+        # The last gate only records the human decision. It neither revises the
+        # draft nor grants publication or any further model requests.
+        progress = record.get("progress") or {}
+        if (record.get("status") == "awaiting_approval" and record.get("gates_required")
+                and isinstance(progress, dict) and progress.get("phase") == "final_gate"
+                and progress.get("pending_gates") == ["quality"] and not progress.get("revision_pending")):
+            return ""
+
+        # A node may fail after additional paid requests, so check its newer
+        # usage receipt too. Never compare total calls to a per-session cap.
+        if cls._run_request_limit_reached(record.get("production_budget")):
+            return cls._RUN_LIMIT_NOTICE
+        try:
+            path = WS._jail("context/usage_checkpoint.json", base=Path(run_dir))
+            if path.is_file():
+                # UI caps are 400 requests; even lengthy receipts fit here.
+                limit = 1024 * 1024
+                with path.open("rb") as source:
+                    raw = source.read(limit + 1)
+                if len(raw) > limit:
+                    raise ValueError("Oversized usage record")
+                usage = json.loads(raw)
+                if not isinstance(usage, dict):
+                    raise ValueError("Invalid usage record")
+                if cls._run_request_limit_reached(usage.get("production_budget")):
+                    return cls._RUN_LIMIT_NOTICE
+        except (OSError, ValueError, TypeError):
+            return "Could not verify the saved run budget. Open the saved results or start a new run."
+        return ""
+
     @classmethod
     def _labs_checkpoint_resumable(cls, run_dir):
-        from .crew_protocol import WORKFLOW_VERSION
-        record = cls._labs_resume_metadata(run_dir)
-        return (record is not None and record.get("status") != "complete"
-                and record.get("workflow_version") == WORKFLOW_VERSION)
+        return not cls._labs_resume_blocker(run_dir, cls._labs_resume_metadata(run_dir))
 
     def _labs_run_selected(self, _index=-1, *, busy=None):
         run_dir = self.cbo_labs_runs.currentData()
         busy = self._workspace_busy() if busy is None else busy
-        resumable = self._labs_checkpoint_resumable(run_dir)
+        blocker = self._labs_resume_blocker(run_dir, self._labs_resume_metadata(run_dir))
+        resumable = not blocker
         self._labs_resume_available = resumable
         self.cbo_run_requests.setEnabled(self.chk_long_run.isChecked() or resumable)
         self.spin_pow_time.setEnabled(
@@ -3106,10 +3152,9 @@ class MainWindow(QMainWindow):
         self.btn_labs_open_run.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setEnabled(resumable and not busy)
         self.btn_labs_resume.setToolTip(
-            "Continue from the saved checkpoint using current execution permission and caps."
-            if resumable else "Requires an unfinished schema-1 checkpoint in context/checkpoint.json.")
+            blocker or "Continue with the saved run limits. Execution permission must be granted again.")
         self.lbl_labs_run.setText(
-            f"{run_dir}\n" + ("Checkpoint available." if resumable else "Open only — no resumable checkpoint.")
+            f"{run_dir}\n" + (blocker or "Checkpoint available.")
             if run_dir else "No saved runs in this workspace yet.")
 
     def _open_labs_run(self):
@@ -3267,7 +3312,7 @@ class MainWindow(QMainWindow):
             max(0, self.cbo_kind.currentIndex()) % 4]
         if resume_from:
             record = self._labs_resume_metadata(resume_from)
-            if record is None or not self._labs_checkpoint_resumable(resume_from):
+            if self._labs_resume_blocker(resume_from, record):
                 self._labs_run_selected()
                 return
             options = record.get("options")
@@ -3320,6 +3365,7 @@ class MainWindow(QMainWindow):
         self.btn_polish.setEnabled(False)
         self._crew_report = ""
         self._crew_run_dir = ""
+        self._update_crew_pdf_caption("")
         self._report_render_signature = None
         # Sample the token chart only while the crew is actually running.
         self.hud.set_active(True)
@@ -3355,7 +3401,8 @@ class MainWindow(QMainWindow):
                         if (self.chk_long_run.isChecked() or resume_from) else 0,
                         resume_from=resume_from,
                         role_models=self._labs_role_model_plan(),
-                         gates_enabled=gates_enabled)
+                         gates_enabled=gates_enabled,
+                         preserve_resume_settings=True)
         if chat_ctx or seeds:
             self._crew_timeline_lines = [
                 f"Chat Context ({len(chat_ctx)} characters"
@@ -3759,10 +3806,21 @@ class MainWindow(QMainWindow):
         self.lbl_crew_dir.setText(f"Results: {self._crew_run_dir}" if self._crew_run_dir else "")
         self._render_quota_bar()
         st = summary.get("status")
-        if st == "awaiting_approval":
+        execution = summary.get("execution_status")
+        at_limit = self._run_request_limit_reached(summary.get("production_usage"))
+        blocked_gate = (st == "awaiting_approval" and at_limit
+                        and summary.get("pending_gates") != ["quality"])
+        if execution in ("error", "timeout"):
+            message = self._RUN_LIMIT_NOTICE if at_limit else "The run failed. Your draft and progress were saved."
+            self._set_crew_run_status("error", message)
+        elif blocked_gate:
+            self._set_crew_run_status("warning", self._RUN_LIMIT_NOTICE)
+        elif st == "awaiting_approval":
             self._set_crew_run_status("warning", "Awaiting your approval — use Runs → Resume to review.")
         elif st == "ok" and summary.get("validation_passed") is True:
             self._set_crew_run_status("success", "Research task complete — reviewed and validated.")
+        elif execution == "complete" and st in ("ok", "needs_review"):
+            self._set_crew_run_status("warning", "Run complete. Draft needs review.")
         elif st in ("ok", "needs_review", "rejected"):
             self._set_crew_run_status("warning", "Research task finished — review required.")
         elif st == "error":
@@ -3780,7 +3838,9 @@ class MainWindow(QMainWindow):
                      f"{audit.get('issues', 0)} issues ({audit.get('status', 'not_assessed')})")
         if summary.get("revision_blocked"):
             tail += " · narrower revision scope needed"
-        if st == "awaiting_approval":
+        if blocked_gate:
+            self.crew_timeline.setText(f"{self.crew_timeline.text()}<br><b>{self._RUN_LIMIT_NOTICE}</b>")
+        elif st == "awaiting_approval":
             self.crew_timeline.setText(
                 f"{self.crew_timeline.text()}<br>"
                 f"<b>Human approval required — use Runs → Resume. {c} requests · {t:,} tokens</b>")
@@ -3814,14 +3874,16 @@ class MainWindow(QMainWindow):
     def _render_crew_report(self):
         """Render 08_report.md into the Report tab — reuses the AI page's block
         renderer (labels, not <pre>) so it stays consistent with chat and free of font errors."""
-        text = (self._crew_report or "").strip()
-        if not text and self._crew_run_dir:
+        report = self._crew_report or ""
+        if not report.strip() and self._crew_run_dir:
             p = Path(self._crew_run_dir) / "08_report.md"
             if p.exists():
                 try:
-                    text = p.read_text(encoding="utf-8", errors="replace").strip()
+                    report = p.read_text(encoding="utf-8", errors="replace")
                 except Exception:
-                    text = ""
+                    report = ""
+        self._update_crew_pdf_caption(report)
+        text = report.strip()
         signature = (self._crew_run_dir, hash(text))
         if getattr(self, "_report_render_signature", None) == signature:
             return
@@ -3918,6 +3980,49 @@ class MainWindow(QMainWindow):
         d = self._crew_run_dir or str(base)
         QDesktopServices.openUrl(QUrl.fromLocalFile(d))
 
+    def _crew_pdf_review_state(self, text: str) -> str:
+        """Use only readiness for the exact Markdown being handed to the PDF writer."""
+        from . import crew_protocol, workspace as WS
+
+        if not self._crew_run_dir:
+            return "unknown"
+        try:
+            p = WS._jail("readiness.json", base=Path(self._crew_run_dir))
+            if not p.is_file():
+                return "unknown"
+            limit = 64 * 1024
+            with p.open("rb") as source:
+                raw = source.read(limit + 1)
+            if len(raw) > limit:
+                return "unknown"
+            record = json.loads(raw)
+            if (not isinstance(record, dict) or type(record.get("schema")) is not int
+                    or record["schema"] != 1 or record.get("workflow_version") != crew_protocol.WORKFLOW_VERSION):
+                return "unknown"
+            state, bound = record.get("state"), record.get("report_sha256")
+            if (state not in ("reviewed_draft", "needs_review")
+                    or not isinstance(bound, str) or not re.fullmatch(r"[0-9a-f]{64}", bound)):
+                return "unknown"
+            return state if bound == crew_protocol.digest(text) else "stale"
+        except (OSError, ValueError, TypeError, RecursionError):
+            return "unknown"
+
+    def _update_crew_pdf_caption(self, text: str) -> bool:
+        state = self._crew_pdf_review_state(text) if text.strip() else "empty"
+        draft_reasons = {
+            "needs_review": "This report still needs review.",
+            "stale": "The saved review is for a different report version.",
+            "unknown": "No current review could be verified.",
+        }
+        note = draft_reasons.get(state)
+        if note:
+            self.btn_crew_pdf.setText("Export draft PDF")
+            self.btn_crew_pdf.setToolTip("Save a local draft PDF. " + note)
+        else:
+            self.btn_crew_pdf.setText("Export PDF")
+            self.btn_crew_pdf.setToolTip("Save a PDF copy. This does not approve the report for publication.")
+        return bool(note)
+
     def _export_crew_pdf(self):
         text = self._crew_report
         if not text and self._crew_run_dir:
@@ -3930,16 +4035,19 @@ class MainWindow(QMainWindow):
         if not text:
             QMessageBox.information(self, "Export PDF", "No report to export.")
             return
-        default = self._export_default(f"crew-report-{config.stamp()}.pdf")
-        path, _ = QFileDialog.getSaveFileName(self, "Export report PDF", default,
-                                              "PDF (*.pdf);;All (*)")
+        draft = self._update_crew_pdf_caption(text)
+        suffix = "-draft.pdf" if draft else ".pdf"
+        default = self._export_default(f"crew-report-{config.stamp()}{suffix}")
+        title = "Export draft PDF" if draft else "Export report PDF"
+        path, _ = QFileDialog.getSaveFileName(self, title, default, "PDF (*.pdf);;All (*)")
         if not path:
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
         try:
             report_to_pdf(text, path)
-            self.statusBar().showMessage(f"PDF exported: {path}", 6000)
+            label = "Draft PDF exported" if draft else "PDF exported"
+            self.statusBar().showMessage(f"{label}: {path}", 6000)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Export error", str(e))
         from . import workspace as WS

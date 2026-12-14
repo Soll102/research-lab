@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .provenance import preflight_run, read_json, file_sha, identity_sha256
+from .provenance import preflight_run, read_json, file_sha, identity_sha256, safe_path
 
 
 def citation_diagnostics(indices: set[int], papers: list[dict], required: list[str], relevant: list[str]) -> dict:
@@ -36,8 +36,10 @@ def rescore_run(root: Path) -> dict:
         report = (base / 'benchmark_report.md').read_text(encoding='utf8')
         papers = read_json(root, f"cases/{row['id']}/benchmark_papers.json")
         frozen = row.get('execution_receipt', {}) if verified else {}
+        attempt = safe_path(root, row['attempt_rel']) if verified else None
         metrics = B.evaluate(cases[row['id']], report, papers,
-                             frozen.get('status', row['metrics']['status']), result['manifest']['track'])
+                             frozen.get('status', row['metrics']['status']), result['manifest']['track'],
+                             attempt_dir=attempt)
         metrics['execution_verified'] = verified
         if result['manifest']['track'] == 'pipeline':
             metrics['execution_status'] = frozen.get('execution_status', 'unknown')
@@ -53,12 +55,15 @@ def rescore_run(root: Path) -> dict:
         row['metrics'] = metrics
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid4().hex[:8]
     relative = 'assessments/' + stamp
-    result['scoring'] = {'schema': 1, 'version': 1, 'scorer_sha256': file_sha(Path(__file__)),
+    result['scoring'] = {'schema': 1, 'version': 2, 'scorer_sha256': file_sha(Path(__file__)),
                          'assessment_rel': relative, 'created_utc': stamp,
                          'prior_results_sha256': identity_sha256(before)}
     # Immutable history is durable before replacing the convenient current view.
     B.write(root / relative / 'prior_results.json', before)
-    result['summary'] = B.aggregate(result['cases'], selected=len(result['manifest']['case_ids']))
+    selected = result['manifest']['case_ids']
+    citation_selected = sum(bool(cases[sid]['must_cite']) for sid in selected)
+    result['summary'] = B.aggregate(result['cases'], selected=len(selected), citation_selected=citation_selected)
     B.write(root / relative / 'assessment.json', result)
-    B.publish(root, result['manifest'], result['cases'], scoring=result['scoring'])
+    B.publish(root, result['manifest'], result['cases'], scoring=result['scoring'],
+              citation_selected=citation_selected)
     return result
