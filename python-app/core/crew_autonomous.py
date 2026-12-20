@@ -327,13 +327,12 @@ class Discovery:
         return result
 
     def _fallback(self):
-        fetched = {step["action"].get("url") for step in self.state["steps"]
-                   if step["action"]["tool"] in {"read_url", "collect_data"}}
+        # Search ranking is not a relevance decision. A failed planner must not
+        # promote the first arbitrary frontier link into evidence (live search
+        # can return unrelated homepages even for precise academic queries).
+        # Only retry an untried original query; URL reads require an explicit,
+        # valid model action. If no query remains, abstain with incomplete coverage.
         done = {_key(step["action"]) for step in self.state["steps"]}
-        for row in self.state["frontier"]:
-            action = {"tool": "read_url", "url": row["url"], "reason": "Inspect an unread search result"}
-            if row["url"] not in fetched and self.state["page_count"] < self.limits["pages"]:
-                return _actions({"actions": [action]})
         if self.state["query_count"] < self.limits["queries"]:
             for query in self.plan.get("queries", []) + [self.crew.question]:
                 valid = _actions({"actions": [{"tool": "search_web", "query": query,
@@ -343,7 +342,7 @@ class Discovery:
         return []
 
     def _decide(self):
-        from .crew import extract_json, CrewError
+        from .crew import CrewError
         observed = WT.observation(self.state, self.crew.question, self.roadmap, self.plan)
         self.state["decision_count"] += 1
         try:
@@ -351,9 +350,25 @@ class Discovery:
                 {"role": "user", "content": WT.dumps(observed)}], want_tokens=1400,
                 request_deadline=self.client.deadline, include_run_memory=False)
             self.crew._write(f"context/discovery_decision_{self.state['decision_count']:03}.md", raw)
-            data = extract_json(raw, {})
-            if not isinstance(data, dict):
-                data = {}
+            # Accept a whole JSON envelope (optionally fenced), never salvage
+            # a nested action from malformed outer JSON and silently fall back.
+            text = raw.strip()
+            fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+            if fenced:
+                text = fenced.group(1)
+            try:
+                data = json.loads(text)
+                if (not isinstance(data, dict)
+                        or ("actions" in data and not isinstance(data["actions"], list))
+                        or ("complete" in data and type(data["complete"]) is not bool)
+                        or ("actions" not in data and data.get("complete") is not True)):
+                    raise ValueError("Expected a discovery envelope with actions or complete=true")
+            except (ValueError, TypeError) as exc:
+                message = "Invalid discovery planner response; no tools executed: " + str(exc)[:160]
+                self.state["tool_feedback"] = [message]
+                self.state["gaps"] = list(dict.fromkeys(self.state["gaps"] + [message]))
+                self.state["stop_reason"] = "invalid_planner_response"
+                return []
         except CrewError as exc:
             # Transport errors can use a deterministic next step. Cancellation,
             # daily quota and run-budget exceptions are never converted here.
