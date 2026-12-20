@@ -1,0 +1,74 @@
+"""Validate claim decisions at the batch boundary without inventing model answers."""
+from collections import Counter
+import json
+import re
+
+_VERDICTS = {"supported", "contradicted", "uncertain"}
+
+
+def inspect(raw, claim_addresses, quote_addresses, requirements, allowed, quote_citations, max_quotes):
+    """Return individually bound checks and separate schema/quote repair diagnostics.
+
+    Do not extract inner rows from malformed JSON or infer a row verdict from a
+    top-level verdict. Unknown and duplicate IDs cannot supply any decision.
+    """
+    if isinstance(raw, str):
+        raw = raw.strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.I)
+        try:
+            raw = json.loads(fenced[1] if fenced else raw)
+        except (ValueError, RecursionError):
+            raw = None
+    rows = raw.get("checks", raw.get("claim_checks")) if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return [], ["Return one valid JSON object with a checks array"], [], set()
+
+    def resolve(row):
+        ref = row.get("claim_ref") if isinstance(row, dict) else None
+        return claim_addresses.get(ref, ref) if isinstance(ref, str) else None
+
+    counts = Counter(resolve(row) for row in rows)
+    checks, schema_errors, binding_errors = [], [], []
+    if any(ref not in requirements for ref in counts):
+        schema_errors.append("Unknown or missing claim_ref; use only this batch's assigned IDs")
+    for alias, ref in claim_addresses.items():
+        if counts[ref] != 1:
+            problem = "Missing" if not counts[ref] else "Duplicate"
+            schema_errors.append(f"{problem} check for {alias}")
+    inverse = {ref: alias for alias, ref in claim_addresses.items()}
+    for row in rows:
+        ref = resolve(row)
+        if ref not in requirements or counts[ref] != 1:
+            continue
+        alias = inverse[ref]
+        verdict = row.get("verdict")
+        if not isinstance(verdict, str) or verdict not in _VERDICTS:
+            schema_errors.append(f"{alias} needs its own explicit verdict")
+            continue
+        quote = row.get("quote_ref")
+        selected = row.get("quote_refs", [quote] if quote is not None else [])
+        if (not isinstance(selected, list) or len(selected) > max_quotes
+                or any(not isinstance(q, str) for q in selected) or len(set(selected)) != len(selected)):
+            schema_errors.append(f"{alias} quote_refs must contain at most {max_quotes} distinct supplied quotation IDs")
+            continue
+        selected = [quote_addresses.get(q, q) for q in selected]
+        if len(set(selected)) != len(selected) or any(q not in quote_citations for q in selected):
+            schema_errors.append(f"{alias} has an unknown or duplicate quote_ref")
+            continue
+        if verdict == "supported" and not selected:
+            schema_errors.append(f"{alias} supported checks require actual supplied quotation IDs")
+            continue
+        entry = {"claim_ref": ref, "quote_refs": selected, "verdict": verdict}
+        outside = any(q not in allowed[ref] for q in selected)
+        selected_sources = {quote_citations[q] for q in selected}
+        missing = set(requirements[ref]) - selected_sources
+        if outside or (verdict == "supported" and missing):
+            entry.update(reported_model_verdict=verdict, verdict="uncertain", evidence_binding_issue=(
+                f"Required citations {requirements[ref]}; selected quotation sources "
+                f"{sorted(selected_sources, key=str)}; "
+                + ("one or more quote anchors were not retrieved for this claim; " if outside else "")
+                + (f"missing cited sources {sorted(missing)}." if missing else "claim-external quote evidence.")))
+            if verdict == "supported":
+                binding_errors.append(f"{alias} used incomplete or claim-external evidence")
+        checks.append(entry)
+    return checks, schema_errors, binding_errors, {ref for ref in requirements if counts[ref] > 1}

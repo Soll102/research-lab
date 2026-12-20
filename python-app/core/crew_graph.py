@@ -32,7 +32,7 @@ from . import crew_rerank as RR
 from . import crew_analysis as AN
 from . import crew_protocol as PROTOCOL
 
-ARTICLE_AUDIT_POLICY = 12
+ARTICLE_AUDIT_POLICY = 17
 ARTICLE_AUDIT_BATCH_SIZE = 4
 MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
 
@@ -1382,7 +1382,7 @@ def _coverage_note(crew, rep: str) -> str:
 def _article_claim_audit(crew, report, ledger):
     """Audit every detected cited study and quantitative prose claim in batches."""
     from . import crew_evidence as E, crew_claims as CLAIMS, crew_state as CS, workspace as WS
-    from . import crew_report_contract as CONTRACT
+    from . import crew_report_contract as CONTRACT, crew_claim_batch as BATCH
     candidates = CLAIMS.required_candidates(report, crew.task_kind)
     payload = [{k: c[k] for k in ("claim_ref", "claim", "section")} for c in candidates]
     crew._write("08d_claim_assignment.json", json.dumps(payload, ensure_ascii=False, indent=2))
@@ -1391,7 +1391,7 @@ def _article_claim_audit(crew, report, ledger):
                                 "references": [{k: p.get(k) for k in ("id", "title", "authors", "published", "url")}
                                                for p in CONTRACT.registry(crew)],
                                 "reviewed_facts": CONTRACT.load(crew)["facts"]})
-    combined = []
+    combined, incomplete_batches = [], []
     # Four claims and at most twelve retrieved anchors per claim keep the
     # response contract legible for free models. Larger eight-claim/30k quote
     # prompts repeatedly caused models to return every visible quote ID rather
@@ -1410,7 +1410,7 @@ def _article_claim_audit(crew, report, ledger):
                                               and isinstance(r.get("verdict"), str) for r in checks)
                 and len(checks) == len(refs) and {r.get("claim_ref") for r in checks} == refs
                 and all(r.get("verdict") in {"supported", "contradicted", "uncertain"} for r in checks)):
-            checks, negatives = [], {}
+            checks, accepted, negatives = [], {}, {}
             requirements, quote_rows, retrieved = E.claim_quote_bank(
                 ledger["sources"], batch, report, cap=18000, per_claim_limit=12)
             claim_addresses = {f"C{i}": c["claim_ref"] for i, c in enumerate(batch, 1)}
@@ -1435,94 +1435,49 @@ def _article_claim_audit(crew, report, ledger):
             shown_quotes = [{**q, "quote_ref": f"Q{i}"} for i, q in enumerate(quote_rows, 1)]
             crew._write(f"context/article_audits/{identity}/batch_{batch_index:03d}_addresses.json",
                         json.dumps({"claims": claim_addresses, "quotes": quote_addresses,"required_citations":requirements}, indent=2))
-            def decoded_checks(raw):
-                value = C.extract_json(raw, {}) or {}
-                rows = value.get("checks", value.get("claim_checks", [])) if isinstance(value, dict) else []
-                if not isinstance(rows, list):
-                    return rows
-                decoded = []
-                for row in rows:
-                    if not isinstance(row, dict):
-                        decoded.append(row)
-                        continue
-                    ref, quote = row.get("claim_ref"), row.get("quote_ref")
-                    entry = {**row, "claim_ref": claim_addresses.get(ref, ref) if isinstance(ref, str) else ref,
-                             "quote_ref": quote_addresses.get(quote, quote) if isinstance(quote, str) else quote}
-                    if "quote_refs" in row:
-                        entry["quote_refs"] = ([quote_addresses.get(q, q) if isinstance(q, str) else q
-                                                for q in row["quote_refs"]]
-                                               if isinstance(row["quote_refs"], list) else row["quote_refs"])
-                    selected=entry.get("quote_refs",[entry["quote_ref"]] if entry["quote_ref"] is not None else [])
-                    valid_quotes=(isinstance(selected,list) and len(selected)<=E.MAX_QUOTES_PER_CHECK
-                                  and all(isinstance(q,str) and q in quote_ids for q in selected)
-                                  and len(set(selected))==len(selected))
-                    if (isinstance(entry["claim_ref"],str) and entry["claim_ref"] in refs and valid_quotes
-                            and isinstance(entry.get("verdict"),str) and entry["verdict"] in {"supported","uncertain","contradicted"}):
-                        claim_ref=entry["claim_ref"]
-                        outside=any(q not in allowed[claim_ref] for q in selected)
-                        missing=set(requirements[claim_ref])-{quote_citations[q] for q in selected}
-                        if outside or (entry.get("verdict") == "supported" and selected and missing):
-                            entry["reported_model_verdict"]=entry.get("verdict")
-                            entry["verdict"]="uncertain"
-                            selected_sources = sorted({quote_citations[q] for q in selected}, key=str)
-                            reasons = []
-                            if outside:
-                                reasons.append("one or more quote anchors were not retrieved for this claim")
-                            if missing:
-                                reasons.append(f"missing cited sources {sorted(missing)}")
-                            entry["evidence_binding_issue"] = (
-                                f"Required citations {requirements[claim_ref]}; selected quotation sources "
-                                f"{selected_sources}; " + "; ".join(reasons) + ".")
-                    decoded.append(entry)
-                return decoded
-            recoverable_binding = {}
+            latest = None
+            repair_requested = False
+            ambiguities = set()
+
+            def record_batch(raw):
+                nonlocal latest
+                latest = BATCH.inspect(raw, claim_addresses, quote_addresses, requirements,
+                                       allowed, quote_citations, E.MAX_QUOTES_PER_CHECK)
+                ambiguities.update(latest[3])
+                for row in latest[0]:
+                    ref = row["claim_ref"]
+                    if not row.get("evidence_binding_issue"):
+                        accepted[ref] = row
+                        if row["verdict"] in {"uncertain", "contradicted"}:
+                            negatives[ref] = row
+                return latest
+
             def validate_batch(raw):
-                rows = decoded_checks(raw)
-                if not isinstance(rows, list):
-                    raise ValueError("Claim checks must be an array")
-                found, binding_errors = [], []
-                for row in rows:
-                    if not isinstance(row, dict) or not isinstance(row.get("claim_ref"), str):
-                        raise ValueError("Each check needs an assigned claim_ref")
-                    ref, verdict, quote = row["claim_ref"], row.get("verdict"), row.get("quote_ref")
-                    selected = row.get("quote_refs", [quote] if quote is not None else [])
-                    if (not isinstance(selected, list) or len(selected) > E.MAX_QUOTES_PER_CHECK
-                            or any(not isinstance(q, str) for q in selected)
-                            or len(set(selected)) != len(selected)):
-                        raise ValueError(f"quote_refs must contain at most {E.MAX_QUOTES_PER_CHECK} distinct supplied quotation IDs")
-                    if any(q not in quote_ids for q in selected):
-                        raise ValueError("Unknown quote_ref; use supplied anchors or an empty list/uncertain")
-                    if (row.get("reported_model_verdict") == "supported"
-                            and row.get("evidence_binding_issue")):
-                        binding_errors.append(
-                            f"Claim {ref} used incomplete or claim-external evidence")
-                    if ref in allowed and any(q not in allowed[ref] for q in selected) and not row.get("evidence_binding_issue"):
-                        raise ValueError(f"Claim {ref} cites {requirements[ref]}; use only its allowed quotation sources")
-                    if (ref in refs and verdict in ("uncertain", "contradicted")
-                            and not row.get("reported_model_verdict")):
-                        negatives[ref] = row
-                    if ref not in refs or verdict not in ("supported", "contradicted", "uncertain"):
-                        raise ValueError("Use only this batch's assigned IDs and explicit verdicts")
-                    if verdict == "supported" and not selected:
-                        raise ValueError("Supported checks require actual supplied quotation IDs")
-                    if verdict=="supported" and not set(requirements.get(ref,[])) <= {quote_citations[q] for q in selected}:
-                        raise ValueError(f"Supported claim {ref} needs evidence for every required citation {requirements[ref]}")
-                    found.append(ref)
-                if len(found) != len(refs) or len(set(found)) != len(found) or set(found) != refs:
-                    raise ValueError("Assess every assigned claim exactly once; no missing, duplicate or out-of-batch IDs")
-                if binding_errors:
-                    # Keep a structurally complete conservative result in case
-                    # every model repeats the same binding mistake. We still
-                    # force normal model fallback first; only total fallback
-                    # exhaustion may use these code-downgraded uncertainties.
-                    recoverable_binding["checks"] = rows
-                    raise ValueError("; ".join(binding_errors)
-                                     + "; retry with each claim's allowed quotes")
+                nonlocal repair_requested
+                _, schema_errors, binding_errors, _ = record_batch(raw)
+                if (schema_errors or binding_errors) and not repair_requested:
+                    repair_requested = True
+                    raise ValueError("; ".join(schema_errors + binding_errors) +
+                        ". One repair only. Add a separate explicit verdict to every row, "
+                        "use only allowed quoted IDs; keep valid adverse decisions.")
+            def protect_adverse(row):
+                ref = row["claim_ref"]
+                if ref in negatives:
+                    return negatives[ref]
+                if ref in ambiguities and row["verdict"] == "supported":
+                    # A clean retry can repair the address, not erase earlier
+                    # conflicting or duplicate decisions for the same claim.
+                    return {**row, "verdict": "uncertain", "reported_model_verdict": "supported",
+                            "evidence_binding_issue": "Earlier duplicate decisions require independent review."}
+                return row
+
             messages = [
                 {"role": "system", "content":
                  "Assess source support for EVERY supplied article claim candidate. Return JSON only: "
                  '{"checks":[{"claim_ref":"exact supplied ID","quote_refs":["Q1","Q2"],'
-                 '"verdict":"supported|contradicted|uncertain"}]}. '
+                 '"verdict":"supported"}]}. '
+                 "Each row needs its own verdict: supported, contradicted or uncertain. "
+                 "Never put a verdict at the top level. Double-quote every ID. "
                  "Return exactly one check per assigned claim_ref, without duplicates or invented IDs. "
                  "Use the short C1/C2 claim IDs and Q1/Q2 quote IDs supplied in this batch. "
                  "Each claim lists required_citations, quote_options_by_citation and allowed_quote_refs. "
@@ -1555,7 +1510,12 @@ def _article_claim_audit(crew, report, ledger):
                                    response_validator=validate_batch, include_workspace_context=False,
                                    include_run_memory=False)
                     crew._write(f"context/article_audits/{identity}/batch_{batch_index:03d}_attempt_{attempt + 1}.md", raw)
-                    checks = decoded_checks(raw)
+                    record_batch(raw)
+                    if (latest[1] or latest[2]) and not repair_requested:
+                        # Compatibility with transports that do not invoke the
+                        # response validator (e.g. a stub or length stop).
+                        repair_requested = True
+                        continue
                 except B.BudgetExhausted as exc:
                     from . import crew_editorial as EDIT
                     if not EDIT.is_explainer(crew):
@@ -1570,29 +1530,37 @@ def _article_claim_audit(crew, report, ledger):
                     raise B.BudgetExhausted(
                         f"{exc} Claim audit assessed {partial['assessed']}/{partial['assigned']} "
                         "required claim candidates; the draft is not verified.") from exc
-                except C.CrewError:
-                    if not recoverable_binding.get("checks"):
+                except C.CrewError as exc:
+                    # Only recover an observed contract failure here. Network,
+                    # provider, timeout and cancellation failures remain errors.
+                    if (latest is None or not (latest[1] or latest[2])
+                            or not (isinstance(exc.__cause__, ValueError)
+                                    or ("No remaining model" in str(exc)
+                                        and "Invalid response for evidence" in str(exc)))):
                         raise
-                    checks = recoverable_binding["checks"]
+                current, schema_errors, binding_errors, _ = latest
+                if schema_errors or binding_errors:
+                    valid = {r["claim_ref"]: r for r in current}
+                    checks = [protect_adverse(accepted.get(ref) or valid[ref])
+                              for ref in claim_addresses.values()
+                              if ref in accepted or ref in valid]
+                    if schema_errors:
+                        incomplete_batches.append({"batch": batch_index,
+                            "missing_checks": [alias for alias, ref in claim_addresses.items()
+                                               if ref not in {r["claim_ref"] for r in checks}],
+                            "schema_errors": schema_errors})
                     crew._write(
                         f"context/article_audits/{identity}/batch_{batch_index:03d}_binding_fallback.json",
-                        json.dumps({"checks": checks, "reason":
-                            "All model fallbacks used incomplete or claim-external evidence; "
-                            "code retained explicit uncertainty instead of aborting the full audit."},
-                            ensure_ascii=False, indent=2))
-                    crew._log("phan-bien", "Evidence binding fallback retained uncertainty", ok=False,
-                              note="All model fallbacks failed the claim-specific quote contract.")
-                for check in checks if isinstance(checks, list) else []:
-                    if (isinstance(check, dict) and isinstance(check.get("claim_ref"), str)
-                            and isinstance(check.get("verdict"), str)
-                            and check["claim_ref"] in refs
-                            and check["verdict"] in {"contradicted", "uncertain"}
-                            and not check.get("reported_model_verdict")):
-                        negatives[check["claim_ref"]] = check
-                if not isinstance(checks, list):
-                    checks = []
-                checks = [negatives.get(r.get("claim_ref"), r)
-                          if isinstance(r, dict) and isinstance(r.get("claim_ref"), str) else r for r in checks]
+                        json.dumps({"checks": checks, "schema_errors": schema_errors,
+                                    "binding_errors": binding_errors,
+                                    "reason": "Retained only uniquely bound decisions; missing checks remain unassessed."},
+                                   ensure_ascii=False, indent=2))
+                    crew._log("phan-bien", "Evidence batch retained partial decisions", ok=False,
+                              note=f"Batch {batch_index}: {len(checks)}/{len(refs)} bound decisions; "
+                                   "unresolved findings are not verified.")
+                    # Never cache a degraded result as a finished batch.
+                    break
+                checks = [protect_adverse(r) for r in current]
                 assessed = E.audit(crew, checks, report, assigned=batch, persist=False)
                 if (assessed["coverage_complete"] and all(c["claim_found"] and
                         (c["model_verdict"] == "uncertain" or (c["quote_found"] and c.get("citation_matches", True)))
@@ -1601,6 +1569,11 @@ def _article_claim_audit(crew, report, ledger):
                     break
         combined.extend(checks)
     audit = E.audit(crew, combined, report, assigned=candidates)
+    if incomplete_batches:
+        audit.update(coverage_complete=False, status="incomplete", incomplete_batches=incomplete_batches)
+        audit["assignment_errors"].extend(f"Unresolved response schema in batch {item['batch']}"
+                                          for item in incomplete_batches)
+        audit["issues"] += len(incomplete_batches)
     audit["scope"] = ("All detected cited studies and quantitative prose claims; measured Results tables are "
                       "rendered and checked mechanically. Claim detection and semantic review remain fallible.")
     audit["policy_version"] = ARTICLE_AUDIT_POLICY
@@ -1609,7 +1582,7 @@ def _article_claim_audit(crew, report, ledger):
     audit["contract_issues"] = CONTRACT.issues(crew, report) + CONTRACT.requirement_issues(crew,report)
     audit["issues"] += len(audit["contract_issues"])
     audit["issues"] += len(audit["reference_issues"])
-    if audit["reference_issues"]:
+    if audit["reference_issues"] and audit["coverage_complete"]:
         audit["status"] = "needs_attention"
     crew.article_audit = audit
     crew._write("08d_article_audit.json", json.dumps(audit, ensure_ascii=False, indent=2))
@@ -1730,7 +1703,9 @@ def node_reviewer(crew, ctx: dict) -> dict:
                    "paragraph findings. section_fixes must contain actionable defects only, never praise "
                    "or instructions about completing your own review JSON. Omit must_fix; code derives it "
                    "from the validated section issues, so do not duplicate or paraphrase those findings. "
-                   "Never invent a draft passage or quote the question as the article.")
+                   "Never invent a draft passage or quote the question as the article. When a finding "
+                   "attributes a reported value to the draft, select the excerpt containing that value. "
+                   "Distinguish an omitted value from a value the draft actually quotes.")
         rubric += " Excerpt IDs identify unchanged whole paragraphs or tables; they are evidence addresses, not article layout breaks."
         from . import crew_revision as REV
         from . import crew_article_review as REVIEW
@@ -1795,11 +1770,13 @@ def node_reviewer(crew, ctx: dict) -> dict:
             if quality else REVIEW.preserving_validator())
         if quality:
             rubric += ("\nResponse contract: put every actionable finding in section_fixes with a supplied "
-                       "excerpt_ref and issues as exact strings. Return must_fix: [] in the model response; "
+                       "excerpt_ref and issues as exact strings. Put one actionable issue in each string; "
+                       "never combine format/count complaints with semantic or goal-related findings. "
+                       "Return must_fix: [] in the model response; "
                        "the pipeline derives the complete must_fix list from those anchored issues. "
                        "Do not add a separately paraphrased summary to must_fix. A scoped adverse "
                        "finding requires verdict Revise even when the response must_fix array is empty.")
-        review_policy = PROTOCOL.digest({"version": 14, "rubric": rubric,
+        review_policy = PROTOCOL.digest({"version": 17, "rubric": rubric,
                                         "references": CONTRACT.registry(crew),
                                         "reviewed_fact_contract": CONTRACT.load(crew),
                                         "source_evidence_sha256": E.source_digest(ledger["sources"]) if quality else None})

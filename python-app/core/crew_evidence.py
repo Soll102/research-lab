@@ -11,7 +11,7 @@ import json
 import re
 
 from . import crew_context as CC, crew_state as CS, workspace as WS
-from .crew_entailment import support_issue
+from .crew_entailment import support_assessment
 
 SCHEMA = 1
 MAX_CHECKS = 24
@@ -410,10 +410,25 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
                  if s.get("kind") in {"paper_abstract", "paper_fulltext", "bibliographic_record"}}
     for row in out:
         row.pop("entailment_issue", None)
-        if row["grounded"] and row["verdict"] == "supported":
-            evidence = [(q["paper_idx"], q["quote"]) for q in row.get("evidence", [row])]
-            issue = support_issue(row["claim"], evidence, paper_ids)
-            if issue:
+        row.pop("quantity_grounding", None)
+        if row["grounded"]:
+            evidence_rows = row.get("evidence", [row])
+            cited = _claim_citations(document, row["claim"], (row.get("claim_span") or {}).get("start", -1))
+            # Extra selected quotations may not donate a value to a sentence
+            # that attributes it only to another paper.
+            evidence_rows = [q for q in evidence_rows if not cited or q["paper_idx"] in cited]
+            evidence = [(q["paper_idx"], q["quote"]) for q in evidence_rows]
+            assessment = support_assessment(row["claim"], evidence, paper_ids)
+            row["quantity_grounding"] = assessment["quantity_grounding"]
+            for quantity in row["quantity_grounding"]["quantities"]:
+                for candidate in quantity["evidence"]:
+                    addressed = evidence_rows[candidate["evidence_index"]]
+                    candidate.update(quote_ref=addressed.get("quote_ref", ""),
+                                     source_id=addressed.get("source_id", ""),
+                                     source_sha256=addressed.get("source_sha256"),
+                                     quote_span=addressed.get("quote_span"))
+            issue = assessment["issue"]
+            if issue and row["verdict"] == "supported":
                 row.update(verdict="uncertain", entailment_issue=issue)
     return out
 

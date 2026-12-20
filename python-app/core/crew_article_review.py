@@ -308,6 +308,49 @@ def _reconcile_objections(result, report, passages):
     return result
 
 
+_QUOTED_RESULT = re.compile(
+    r"\b(?:lists?|states?|reports?|quotes?|claims?|gives?|presents?|cites?)\s+"
+    r"(?P<context>[^.!?;\n]{0,96}?\bas\s+)?"
+    r"""['"‘“](?P<value>\d+(?:\.\d+)?\s*(?:%|×|x))['"’”]""", re.I)
+
+
+def _unanchored_result(issue, excerpts):
+    """Check literal numerical attributions, not requests to add a missing value."""
+    if re.search(r"\b(?:omit\w*|should|missing|instead|fails?|must|add|rather|not|never|doesn't|without reporting)\b",
+                 issue, re.I):
+        return False
+    for match in _QUOTED_RESULT.finditer(issue):
+        value = re.sub(r"\s+", "", match["value"].lower()).replace("×", "x")
+        pattern = r"(?<![\d.])" + re.escape(value[:-1]) + r"\s*" + (r"[×x]" if value[-1] == "x" else "%")
+        if not any(re.search(pattern, text, re.I) for text in excerpts):
+            return True
+    return False
+
+
+_ABSTRACT_FORMAT_OBJECTION = re.compile(
+    r"(?:exceeds?|above|over|more than)[^.!?\n]{0,45}220|(?:multiple|multi[- ]?)\s*paragraph"
+    r"|(?:below|under|fewer than|less than)\s+150\s+words"
+    r"|(?:below|under)\s+(?:the\s+)?required\s+150\s*(?:-|to)\s*220\b"
+    r"|outside\b[^.!?\n]{0,50}\b150\s*(?:[-–—]|to)\s*220\b", re.I)
+
+
+def _retained_format_clauses(issue):
+    """Do not erase a goal/evidence critique bundled with a false format finding."""
+    parts = re.split(r";\s*|(?<=[.!?])\s+", issue)
+    retained = []
+    for part in parts:
+        # If two concerns cannot be separated safely, leave the issue for review.
+        semantic = re.search(r"\b(?:evidence|comparison|analysis|claims?|sources?|"
+                             r"original question|requested|objective|limitations?)\b", part, re.I)
+        format_only = _ABSTRACT_FORMAT_OBJECTION.search(part) and not semantic
+        repair_only = re.fullmatch(
+            r"expand to at least 150 words(?: while remaining one paragraph)?[.!]?",
+            part.strip(), re.I)
+        if not format_only and not repair_only:
+            retained.append(part.strip())
+    return [part for part in retained if part]
+
+
 def grounded_validator(report, kind, measurement_results=None, *, source_passages="", gap=False):
     """Require actionable review findings to address actual current article text.
 
@@ -323,8 +366,32 @@ def grounded_validator(report, kind, measurement_results=None, *, source_passage
     preserve = preserving_validator()
     anchors = {}
     passages = list(_paper_excerpts(source_passages))
+    binding_repair_requested = False
+    unresolved_bindings = []
+
+    def binding(fix):
+        if not isinstance(fix, dict) or not isinstance(fix.get("section"), str):
+            raise ValueError("Each finding needs an actual section ID and draft excerpt")
+        section = lookup.get(fix["section"].casefold())
+        excerpt = fix.get("excerpt")
+        if "excerpt_ref" in fix:
+            option = options.get(fix["excerpt_ref"]) if isinstance(fix["excerpt_ref"], str) else None
+            if option is None or section is None or option["section"] != section["id"]:
+                raise ValueError("Choose a supplied D1/D2 excerpt_ref belonging to this exact draft section")
+            excerpt = option["excerpt"]
+        if section is None or not isinstance(excerpt, str) or len(excerpt.strip()) < 20 or excerpt not in section["text"]:
+            raise ValueError("Finding excerpt must quote at least 20 exact characters from its CURRENT DRAFT section")
+        retained = fix.get("retained_excerpts", [])
+        if not isinstance(retained, list) or any(not isinstance(x, str) or len(x.strip()) < 20
+                or x not in section["text"] for x in retained):
+            raise ValueError("Every retained review excerpt must still match its current section")
+        issues = fix.get("issues")
+        if not isinstance(issues, list) or any(not isinstance(x, str) or not x.strip() for x in issues):
+            raise ValueError("Scoped findings require nonempty issue strings")
+        return section, excerpt, retained, issues
 
     def validate(raw):
+        nonlocal binding_repair_requested
         data = extract_json(raw, {}) if isinstance(raw, str) else raw
         if not isinstance(data, dict):
             raise ValueError("Return one complete review JSON")
@@ -335,56 +402,98 @@ def grounded_validator(report, kind, measurement_results=None, *, source_passage
         scoped_issues = set()
         checked_fixes = []
         false_counts = set()
-        for fix in fixes:
-            if not isinstance(fix, dict) or not isinstance(fix.get("section"), str):
-                raise ValueError("Each finding needs an actual section ID and draft excerpt")
-            section = lookup.get(fix["section"].casefold())
-            excerpt = fix.get("excerpt")
-            if "excerpt_ref" in fix:
-                option = options.get(fix["excerpt_ref"]) if isinstance(fix["excerpt_ref"], str) else None
-                if option is None or section is None or option["section"] != section["id"]:
-                    raise ValueError("Choose a supplied D1/D2 excerpt_ref belonging to this exact draft section")
-                excerpt = option["excerpt"]
-            issues = fix.get("issues")
-            if section is None or not isinstance(excerpt, str) or len(excerpt.strip()) < 20 or excerpt not in section["text"]:
-                raise ValueError("Finding excerpt must quote at least 20 exact characters from its CURRENT DRAFT section")
-            retained = fix.get("retained_excerpts", [])
-            if not isinstance(retained, list) or any(not isinstance(x, str) or len(x.strip()) < 20
-                    or x not in section["text"] for x in retained):
-                raise ValueError("Every retained review excerpt must still match its current section")
-            if not isinstance(issues, list) or any(not isinstance(x, str) or not x.strip() for x in issues):
-                raise ValueError("Scoped findings require nonempty issue strings")
+        unanchored = set()
+        false_format = set()
+        binding_errors = []
+        for index, fix in enumerate(fixes):
+            try:
+                section, excerpt, retained, issues = binding(fix)
+            except ValueError as exc:
+                # Keep malformed findings as diagnostics, never as evidence or
+                # revision instructions guessed into a different section.
+                item = fix if isinstance(fix, dict) else {}
+                issues = item.get("issues", [])
+                issues = [issues] if isinstance(issues, str) else issues
+                binding_errors.append({"finding_index": index,
+                    "section": item.get("section"), "excerpt_ref": item.get("excerpt_ref"),
+                    "issues": [i for i in issues if isinstance(i, str) and i.strip()]
+                              if isinstance(issues, list) else [], "reason": str(exc)})
+                continue
             for issue in issues:
                 if _false_exclusion_conflict(issue,section["text"],measurement_results):
                     raise ValueError("The current run-bound table and the cited subtraction equations confirm these exclusion counts; this arithmetic-conflict allegation is false")
                 if re.search(r"Table\s*5\s*/\s*14", issue, re.I) and not re.search(r"Table\s*5\s*/\s*14", report, re.I):
                     raise ValueError("Table 5/14 does not occur in the CURRENT DRAFT; review the article, not the frozen question")
-                if not gap and section["id"] == "tom_tat" and not structure["tom_tat"]["format_issues"] and re.search(
-                        r"(?:exceeds?|above|over|more than)[^.!?\n]{0,45}220|(?:multiple|multi[- ]?)\s*paragraph", issue, re.I):
-                    raise ValueError("Measured current abstract satisfies 150–220 words and one paragraph; this format allegation is false")
+                if not gap and section["id"] == "tom_tat" and not structure["tom_tat"]["format_issues"] and _ABSTRACT_FORMAT_OBJECTION.search(issue):
+                    false_format.add((section["id"], issue))
                 if _false_count_omission(issue, [excerpt] + retained, passages):
                     false_counts.add((section["id"], issue))
+                if _unanchored_result(issue, [excerpt] + retained):
+                    unanchored.add((section["id"], issue))
                 scoped_issues.add(issue)
             checked_fixes.append({**fix, "section":section["id"], "excerpt":excerpt,
                                   "retained_excerpts":list(dict.fromkeys([excerpt]+retained))})
-        if any(not isinstance(x, str) or x not in scoped_issues for x in must):
+        invalid_issues = {i for error in binding_errors for i in error["issues"]}
+        if any(not isinstance(x, str) or x not in scoped_issues | invalid_issues for x in must):
             raise ValueError("Every must_fix must be copied from an actionable section issue with an exact draft excerpt")
-        if false_counts:
+        rejected = false_counts | unanchored | false_format
+        reason = ("The reported value you attribute to the draft is absent from the selected excerpt. "
+                  "Select the actual paragraph or withdraw the unsupported attribution."
+                  if unanchored else
+                  "The cited source passage explicitly includes the disputed count and object; recheck the omission allegation")
+        if false_format:
+            measured = structure["tom_tat"]["body_words"]
+            reason = (f"Measured current abstract has {measured} words in one paragraph and satisfies "
+                      "150–220 words. Withdraw the false format allegation.")
+        if rejected:
             # A provider retry must not erase unrelated adverse findings.
             for fix in checked_fixes:
-                fix["issues"] = [i for i in fix["issues"] if (fix["section"], i) not in false_counts]
+                fix["issues"] = [
+                    clause for i in fix["issues"]
+                    for clause in (_retained_format_clauses(i)
+                                   if (fix["section"], i) in false_format else
+                                   [] if (fix["section"], i) in rejected else [i])]
             checked_fixes = [f for f in checked_fixes if f["issues"]]
             if not checked_fixes:
-                raise ValueError("The cited source passage explicitly includes the disputed count and object; recheck the omission allegation")
+                raise ValueError(reason)
         for fix in checked_fixes:
             saved = anchors.setdefault(fix["section"], [])
             saved.extend(x for x in fix["retained_excerpts"] if x not in saved)
         derived_must = list(dict.fromkeys(x for f in checked_fixes for x in f["issues"]))
         result = preserve({**data, "must_fix":derived_must, "section_fixes":checked_fixes})
-        if false_counts:
-            raise ValueError("The cited source passage explicitly includes the disputed count and object; retain the other findings")
+        # Preserve unresolved state when validating the normalized result again
+        # (crew.ask and node_reviewer both validate), including a cached review.
+        previous = data.get("review_binding")
+        archived = previous.get("unresolved_findings", []) if isinstance(previous, dict) else []
+        for error in binding_errors + (archived if isinstance(archived, list) else []):
+            if isinstance(error, dict) and error not in unresolved_bindings:
+                unresolved_bindings.append(dict(error))
+        valid_issues = set(derived_must)
+        unresolved_bindings[:] = [e for e in unresolved_bindings
+            if not (isinstance(e.get("issues"), list) and e["issues"]
+                    and all(isinstance(i, str) and i in valid_issues for i in e["issues"]))]
+        if binding_errors and not binding_repair_requested:
+            binding_repair_requested = True
+            addresses = "; ".join(f"{ref}={row['section']}" for ref, row in options.items())
+            raise ValueError(binding_errors[0]["reason"] + ". One binding repair is allowed. "
+                "Copy section and excerpt_ref from the same supplied row; issues must be an array. "
+                "Keep every valid finding. Allowed excerpt_ref=section: " + addresses)
+        if rejected:
+            raise ValueError(reason + " Please retain the other findings.")
         for fix in result["section_fixes"]:
             fix["excerpt"] = anchors[fix["section"]][0]
             fix["retained_excerpts"] = anchors[fix["section"]]
-        return _reconcile_objections(result, report, passages)
+        result = _reconcile_objections(result, report, passages)
+        incomplete = bool(unresolved_bindings) or data.get("review_complete") is False
+        result["review_complete"] = not incomplete
+        result["review_status"] = "incomplete" if incomplete else "complete"
+        result["review_binding"] = {"repair_requested": binding_repair_requested,
+            "unresolved_findings": list(unresolved_bindings),
+            "scope": "Invalid findings are quarantined, not verified or silently corrected."}
+        if incomplete:
+            # Revise drives the existing readiness/human gate even if no valid
+            # issue survives. An invalid finding never becomes an acceptance.
+            result["verdict"] = "Revise"
+            result["revision_scope_unresolved"] = True
+        return result
     return validate
