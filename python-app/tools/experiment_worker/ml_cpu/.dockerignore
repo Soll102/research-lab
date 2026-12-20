@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!requirements.lock
+!runner.py
+!wheelhouse/
+!wheelhouse/*.whl

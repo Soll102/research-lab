@@ -57,9 +57,16 @@ def import_observations(material: dict, snapshot: Path, mapping: dict | None = N
     try:
         if fmt == 'json':
             obj = _exact_json(text)
-            if not isinstance(obj, dict) or set(obj) != {'observations'} or not isinstance(obj['observations'], list):
-                raise ValueError('JSON requires an observations list')
-            rows = obj['observations']; locations = [{'json_pointer':f'/observations/{i}'} for i in range(len(rows))]
+            from . import fixed_regression_handoff as fixed
+            if isinstance(obj, dict) and obj.get('kind') == fixed.KIND:
+                if material.get('role') != 'measurements':
+                    raise ValueError('Fixed regression handoff requires the measurements role')
+                pairs = fixed.observations(obj)
+                rows, locations = zip(*pairs)
+            else:
+                if not isinstance(obj, dict) or set(obj) != {'observations'} or not isinstance(obj['observations'], list):
+                    raise ValueError('JSON requires an observations list')
+                rows = obj['observations']; locations = [{'json_pointer':f'/observations/{i}'} for i in range(len(rows))]
         elif fmt == 'jsonl':
             for line, content in enumerate(text.splitlines(), 1):
                 if content.strip():
@@ -93,7 +100,7 @@ def import_observations(material: dict, snapshot: Path, mapping: dict | None = N
             if not isinstance(row, dict): raise ValueError('Observation must be an object')
             if 'binding' in row: raise ValueError('Imported rows cannot override source bindings')
             row['binding'] = {'material_id':material['id'], 'sha256':material['sha256'], 'location':location}
-    except (ValueError, csv.Error, TypeError) as exc:
+    except (ValueError, csv.Error, TypeError, OverflowError) as exc:
         location = {'line': line or getattr(exc, 'lineno', None), 'column': getattr(exc,'colno',None)}
         return {'schema':1,'observations':[],'issues':[issue('parse_error', material_id=material['id'],
                  location=location, message=str(exc))]}

@@ -119,9 +119,57 @@ def replace_bound_tables(document:str,tables:dict[str,str])->str:
     return text
 
 
+_FIXED_METRIC = re.compile(
+    r'\b(?:MSE|MAE|RMSE|R2|R\^2|mean squared error|mean absolute error|'
+    r'root mean squared error|coefficient of determination|accuracy|loss)\b|R²', re.I)
+_FIXED_ALIASES = {'mean squared error': 'mse', 'mean absolute error': 'mae',
+                  'coefficient of determination': 'r2', 'r²': 'r2', 'r^2': 'r2'}
+_FIXED_SUBJECT = {'baseline': 'Train-mean baseline', 'train-mean': 'Train-mean baseline',
+                  'ordinary least squares': 'One-feature ordinary least squares',
+                  'ols': 'One-feature ordinary least squares'}
+
+
+def _fixed_prose(paragraph, clean, fixed, in_results, add):
+    # Keep result prose auditable. Recommend the exact canonical table when a
+    # comparison would need unsupported arithmetic or a complex paraphrase.
+    metrics = {_FIXED_ALIASES.get(m[0].casefold(), m[0].casefold())
+               for m in _FIXED_METRIC.finditer(clean)}
+    prepared = _FIXED_METRIC.sub('metric', clean)
+    for unit in sorted({str(r.get('unit') or '') for r in fixed.values()}, key=len, reverse=True):
+        if unit:
+            prepared = re.sub(r'(?<![\w])' + re.escape(unit) + r'(?![\w])', 'unit', prepared, flags=re.I)
+    numbers = NUMBER.findall(prepared)
+    ids = re.findall(r'\[observation:([a-z0-9-]+)\]', paragraph)
+    chosen = [fixed[i] for i in ids if i in fixed]
+    if not (chosen or (numbers and (in_results or metrics))):
+        return None
+    values = {r['value'] for r in chosen if r['value'] is not None and r['trial_status'] == 'succeeded'}
+    if not chosen or len(chosen) != 1 or len(ids) != 1 or len(numbers) != 1 or set(numbers) != values:
+        add('unresolved_fixed_experiment_value', paragraph)
+        return False
+    row = chosen[0]
+    expected_metric = _FIXED_ALIASES.get(row['metric'].casefold(), row['metric'].casefold())
+    if metrics != {expected_metric}:
+        add('fixed_experiment_metric_mismatch', paragraph)
+        return False
+    unit = row['unit']
+    unit_present = bool(re.search(r'(?<![\w])' + re.escape(unit) + r'(?![\w^])', clean, re.I))
+    if (unit == 'dimensionless' and re.search(r'[%]|percent', clean, re.I)) or (
+            unit != 'dimensionless' and not unit_present):
+        add('fixed_experiment_unit_mismatch', paragraph)
+        return False
+    subjects = {name for token, name in _FIXED_SUBJECT.items()
+                if re.search(r'\b' + re.escape(token) + r'\b', clean, re.I)}
+    if subjects != {row['method']}:
+        add('fixed_experiment_method_mismatch', paragraph)
+        return False
+    return True
+
+
 def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
     R.verify_registry(registry)
     allowed=set(contract.get('selected_ids',[])); bank={r['id']:r for r in registry['observations'] if r['id'] in allowed}
+    fixed={sid:r for sid,r in bank.items() if isinstance(r['binding']['location'].get('fixed_regression'),dict)}
     issues=[]; checked=0; detected=0
     def add(code,excerpt,severity='error'):
         issues.append({'code':code,'severity':severity,'excerpt':excerpt[:1000]})
@@ -142,10 +190,28 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
         elif set(NUMBER.findall(caption))-set(figure.get('x_values',[]))-set(figure.get('y_values',[])):
             add('caption_numeric_mismatch',caption)
         detected+=1
-    text=re.sub(r'```[\s\S]*?```|(?m:^#+[^\n]*)','',text)
-    for paragraph in text.split('\n\n'):
+    if fixed:
+        text=re.sub(r'```[\s\S]*?```','',text)
+        blocks=re.split(r'\n\s*\n|\n(?=#+\s)',text)
+    else:
+        text=re.sub(r'```[\s\S]*?```|(?m:^#+[^\n]*)','',text)
+        blocks=text.split('\n\n')
+    # Track results headings before removing them. For fixed runs, do not
+    # silently accept a new number anywhere in the Results section.
+    scope=''
+    for block in blocks:
+        heading=re.match(r'(?m)^#+[^\n]*',block.lstrip())
+        if heading:
+            scope=heading[0].casefold()
+        paragraph=re.sub(r'(?m)^#+[^\n]*','',block)
         ids=re.findall(r'\[observation:([a-z0-9-]+)\]',paragraph)
         clean=re.sub(r'\[observation:[^\]]+\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
+        check=None
+        if fixed and not re.search(r'\b(?:references|bibliography|related work)\b',scope):
+            check=_fixed_prose(paragraph,clean,fixed,bool(re.search(r'\bresults\b',scope)),add)
+        if check is not None:
+            detected+=1; checked+=int(check)
+            continue
         numbers=NUMBER.findall(clean)
         if not numbers and not ids:continue
         detected+=1

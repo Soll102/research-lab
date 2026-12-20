@@ -134,9 +134,23 @@ def selected_rows(registry, selected_ids):
 def render_observations(registry: dict, selected_ids: list[str]) -> str:
     rows = selected_rows(registry, selected_ids)
     def cell(value): return 'unknown' if value is None else str(value).replace('|', '\\|').replace('\n', ' ')
-    lines = ['Imported results — origin: user_reported; collection and repetition independence are not independently established.',
-             '', '| ID | Method | Dataset / split | Metric | Value | Unit | Status | Reason | Reported conditions |',
-             '|---|---|---|---|---|---|---|---|---|']
+    fixed = [r['binding']['location'].get('fixed_regression') for r in rows]
+    fixed = [r for r in fixed if isinstance(r, dict)]
+    lines = ['Imported results - origin: user_reported; collection and repetition independence are not independently established.', '']
+    if fixed:
+        lines += ['Fixed-regression receipt and numeric replay checked; historical execution is not attested.',
+                  'Values are held-out measurements for the listed run and target; '
+                  'no uncertainty, significance, causation or generalization is inferred.', '',
+                  '| Run ID | Feature → target | Seed | Train / held-out rows | Metrics SHA-256 |',
+                  '|---|---|---|---|---|']
+        for record in {r['job_id']:r for r in fixed}.values():
+            fields = [record['job_id'], record['feature'] + ' → ' + record['target'], record['seed'],
+                      f"{record['train_rows']} / {record['test_rows']}", record['metrics_sha256']]
+            lines.append('| ' + ' | '.join(cell(v) for v in fields) + ' |')
+        lines.append('')
+    header = '| ID | Method | Dataset / split | Metric | Value | Unit | Status | Reason | Reported conditions |'
+    divider = '|---|---|---|---|---|---|---|---|---|'
+    lines += [header, divider]
     for row in rows:
         values = [row['id'], row['method'], row['dataset'] + ' / ' + row['split'], row['metric'],
                   row['value'], row.get('unit'), row['trial_status'], row.get('reason'),
