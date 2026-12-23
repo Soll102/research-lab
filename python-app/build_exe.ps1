@@ -110,16 +110,19 @@ $bundleFiles = @()
 foreach ($relative in $sourceIdentity.bundle_data) {
     if ($relative -cnotmatch '^[a-zA-Z0-9_./-]+$' -or ($relative -split '/') -contains '..' -or
         $relative.StartsWith('/')) { throw "Invalid manifest data path: $relative" }
+    # PyInstaller resolves input paths against --specpath, not the current
+    # directory. Only destinations inside the bundle are relative.
+    $source = Join-Path $PSScriptRoot $relative
     $destination = Split-Path -Parent $relative
     if ([string]::IsNullOrEmpty($destination)) { $destination = '.' }
     $bundleFiles += "--add-data"
-    $bundleFiles += "$relative;$destination"
+    $bundleFiles += "$source;$destination"
 }
 if ($bundleFiles.Count -eq 0) { throw "No exact manifest data inputs." }
 & $buildPython -I -B -m PyInstaller --noconfirm $taskBundleMode --windowed `
     --distpath $distPath `
     --workpath $workPath `
-    --icon app.ico `
+    --icon (Join-Path $PSScriptRoot "app.ico") `
     --specpath $workPath `
     @bundleFiles `
     --hidden-import PySide6.QtSvg `

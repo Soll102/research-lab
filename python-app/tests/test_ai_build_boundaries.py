@@ -39,6 +39,17 @@ def test_boundaries_guard_precedes_nonbuiltin_imports_and_launches_are_isolated(
         assert "sys.path.insert" not in text and "sys.path.append" not in text
 
 
+def test_boundaries_packaging_inputs_resolve_outside_the_generated_spec_directory():
+    script = (APP / "build_exe.ps1").read_text(encoding="utf-8")
+    # PyInstaller resolves icon and data paths relative to the generated spec.
+    # Keep destination paths relative so the app can find bundled resources.
+    assert "--specpath $workPath" in script
+    assert '--icon (Join-Path $PSScriptRoot "app.ico")' in script
+    assert '$source = Join-Path $PSScriptRoot $relative' in script
+    assert '$destination = Split-Path -Parent $relative' in script
+    assert '$bundleFiles += "$source;$destination"' in script
+
+
 def test_boundaries_packaging_exclusion_contract_matches_source_rejection():
     contract = _load_tool("check_release_inputs")
     script = (APP / "build_exe.ps1").read_text(encoding="utf-8")
