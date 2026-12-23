@@ -11,7 +11,7 @@ from benchmarks.labs.provenance import generation_identity, identity_sha256
 from core.run_budget import RunBudget
 
 
-def saved_run(root: Path, *, track='writing', variant='labs') -> Path:
+def saved_run(root: Path, *, track='writing', variant='labs', report=None) -> Path:
     suite, sources, identities = BENCH.dataset()
     selected = [c for c in suite['cases'] if c['id'].startswith('attention-')]
     config = {'model': 'nvidia/nemotron-3.5-super-vl:free', 'words': 3000, 'requests': 80,
@@ -29,7 +29,8 @@ def saved_run(root: Path, *, track='writing', variant='labs') -> Path:
     for case in selected:
         relative = 'cases/' + case['id']
         papers = [copy.deepcopy(sources[s]) for s in case['provided_sources']]
-        report = '# Draft\n\n## Introduction\n\nAttention has distinct computation and approximation costs [1].\n'
+        if report is None:
+            report = '# Draft\n\n## Introduction\n\nAttention has distinct computation and approximation costs [1].\n'
         metrics = BENCH.evaluate(case, report, papers, 'draft_written', track)
         if track == 'pipeline':
             metrics['execution_status'] = 'complete'

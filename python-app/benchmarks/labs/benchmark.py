@@ -21,6 +21,7 @@ from decimal import Decimal
 os.environ.setdefault("NEWSREPORTS_NO_AUTO_MODEL_REFRESH", "1")
 APP = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(APP))
+from core.research_resources import frozen_search
 from core import crew_article as ARTICLE, crew_claims as CLAIMS, crew_revision as REV
 from core import crew_literature as L, crew_report_contract as CONTRACT, workspace as WS
 
@@ -70,21 +71,6 @@ def dataset(data=DATA):
             re.compile(expression, re.I)
     identity = {name: digest((data / name).read_bytes()) for name in ("cases.json", "corpus.json")}
     return suite, sources, identity
-
-
-def frozen_search(sources):
-    """Keyword retrieval over the frozen corpus, with stable ordering and distractors."""
-    def search(query, per_source=6, year_from=1900):
-        words = set(re.findall(r"[a-z]{3,}", query.lower())) - {"the", "and", "for", "with", "methods", "research"}
-        ranked = []
-        for s in sources.values():
-            tokens = set(re.findall(r"[a-z]{3,}", (s["title"] + " " + s["abstract"]).lower()))
-            overlap = len(words & tokens)
-            if overlap and int(s["published"][:4]) >= year_from:
-                ranked.append((overlap, s))
-        ranked.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
-        return [copy.deepcopy(s) for _, s in ranked[:per_source]], []
-    return search
 
 
 def citation_scores(found, required, relevant):
@@ -1372,7 +1358,7 @@ def main():
         elif args.command == "score":
             rescore(args.run)
         elif args.command == "inspect":
-            from core.crew_bench import inspect_benchmark
+            from benchmarks.labs.inspection import inspect_benchmark
             print(json.dumps(inspect_benchmark(args.run), ensure_ascii=False, indent=2, allow_nan=False))
         elif args.command == "review":
             return review(args)

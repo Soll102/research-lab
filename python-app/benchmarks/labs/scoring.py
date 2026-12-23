@@ -19,7 +19,10 @@ def citation_diagnostics(indices: set[int], papers: list[dict], required: list[s
         score['precision'] = len(found & set(relevant)) / count
         precision, recall = score['precision'], score['must_cite_recall']
         score['f1'] = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    return {**score, 'bad_indices': bad}
+    return {**score, 'bad_indices': bad,
+            'precision_denominator': count, 'recall_denominator': len(required),
+            'relevant_cited': len(found & set(relevant)),
+            'required_cited': len(found & set(required))}
 
 
 def rescore_run(root: Path) -> dict:

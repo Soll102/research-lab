@@ -1,5 +1,7 @@
 """Independent diagnostics cannot be replaced by self-grades or stale saved metrics."""
 import copy
+import json
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmark_fixtures import BENCH, saved_run
+from benchmarks.labs.inspection import inspect_benchmark
 from core import crew_article_review as REVIEW, crew_bench as DIAGNOSTICS, crew_protocol as PROTOCOL
 
 
@@ -79,7 +82,7 @@ def test_inspection_recomputes_metrics_and_receipts_without_writing(tmp_path):
         row["metrics"]["independent_quality"] = {"total": 100}
     BENCH.write(root / "results.json", saved)
     before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    record = DIAGNOSTICS.inspect_benchmark(root)
+    record = inspect_benchmark(root)
     assert record["summary"]["completed"] == 2
     for row in record["cases"]:
         assert row["citation"]["must_cite_recall"] == 0
@@ -99,7 +102,7 @@ def test_failed_and_pending_cases_remain_in_selected_denominator(tmp_path):
     row["execution_receipt_sha256"] = identity_sha256(row["execution_receipt"])
     BENCH.write(root / row["attempt_rel"] / "execution_receipt.json", row["execution_receipt"])
     BENCH.publish(root, saved["manifest"], [row])
-    record = DIAGNOSTICS.inspect_benchmark(root)
+    record = inspect_benchmark(root)
     assert record["summary"]["selected"] == 2 and record["summary"]["failed"] == 1
     assert record["summary"]["pending"] == 1 and record["summary"]["completion_rate"] == 0
     assert record["cases"][1] == {"id": "attention-dense", "status": "pending", "completed": None}
@@ -109,7 +112,22 @@ def test_changed_manuscript_blocks_benchmark_inspection(tmp_path):
     root = saved_run(tmp_path / "suite")
     (root / "cases/attention-sparse/benchmark_report.md").write_text("Different article", encoding="utf8")
     with pytest.raises(ValueError, match="report changed"):
-        DIAGNOSTICS.inspect_benchmark(root)
+        inspect_benchmark(root)
+
+
+def test_cli_inspection_counts_introductory_citations_once_without_writes(tmp_path):
+    text = '# Draft\n\nPreface [2].\n\n## 1. Introduction\n\nBody.\n\n## References\n\n[3] Reference.\n'
+    root = saved_run(tmp_path / 'suite', report=text)
+    before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    result = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', BENCH.__file__, 'inspect', str(root)],
+                            cwd=tmp_path, capture_output=True, text=True, encoding='utf8', timeout=45)
+    assert result.returncode == 0, result.stderr
+    for row in json.loads(result.stdout)['cases']:
+        citation = row['citation']
+        assert citation['required_cited'] == citation['precision_denominator'] == 1
+        assert citation['must_cite_recall'] == 0.5
+        assert citation['precision'] == 1.0
+    assert before == {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
 
 
 def test_absent_reference_denominators_are_unmeasured(tmp_path):
@@ -121,7 +139,7 @@ def test_absent_reference_denominators_are_unmeasured(tmp_path):
     BENCH.write(root / "inputs/cases.json", suite)
     saved["manifest"]["dataset"] = BENCH.dataset(root / "inputs")[2]
     BENCH.publish(root, saved["manifest"], saved["cases"])
-    record = DIAGNOSTICS.inspect_benchmark(root)
+    record = inspect_benchmark(root)
     assert all(row["citation"]["must_cite_recall"] is None and row["citation"]["f1"] is None
                for row in record["cases"])
 
@@ -139,7 +157,7 @@ def test_incomplete_usage_is_unknown_instead_of_an_allowance(tmp_path):
     row["execution_receipt_sha256"] = identity_sha256(row["execution_receipt"])
     BENCH.write(root / row["attempt_rel"] / "execution_receipt.json", row["execution_receipt"])
     BENCH.publish(root, saved["manifest"], saved["cases"])
-    actual = DIAGNOSTICS.inspect_benchmark(root)["cases"][0]
+    actual = inspect_benchmark(root)["cases"][0]
     assert actual["tokens"] is None and actual["calls"] == 1 and not actual["usage_complete"]
 
 
@@ -154,13 +172,13 @@ def test_stopped_suite_is_unsuccessful_and_does_not_mutate_model_pools(tmp_path,
                      words=3000, requests=80, tokens=250000, step_seconds=180, minutes=20)
     assert BENCH.run(args, should_stop=lambda: True) == 1
     assert budget.ROLE_MODELS == original
-    record = DIAGNOSTICS.inspect_benchmark(args.output)
+    record = inspect_benchmark(args.output)
     assert record["summary"]["pending"] == 1 and record["summary"]["completed"] == 0
 
 
 def test_inspection_honors_cancellation_before_io(tmp_path):
     with pytest.raises(InterruptedError):
-        DIAGNOSTICS.inspect_benchmark(tmp_path / "missing", should_stop=lambda: True)
+        inspect_benchmark(tmp_path / "missing", should_stop=lambda: True)
 
 
 def test_same_writer_judge_is_refused_before_credential_access(tmp_path, monkeypatch):
