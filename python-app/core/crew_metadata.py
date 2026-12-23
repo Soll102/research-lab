@@ -40,12 +40,14 @@ def normalize(paper: dict, *, required: bool = False) -> dict:
             value = datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
             out[key] = value
         if value:
-            if not isinstance(value, str) or not re.fullmatch(r"\d{4}(?:-\d{2}-\d{2})?", value):
-                raise ValueError(f"Paper {key} must be YYYY or YYYY-MM-DD")
-            if len(value) == 10:
-                date.fromisoformat(value)
+            if not isinstance(value, str) or not re.fullmatch(r"[12]\d{3}(?:-\d{2}(?:-\d{2})?)?", value):
+                raise ValueError(f"Paper {key} must be YYYY, YYYY-MM or YYYY-MM-DD")
+            if len(value) >= 7:
+                date.fromisoformat(value if len(value) == 10 else value + "-01")
     if not out.get("published") and year is not None:
         out["published"] = str(out["year"])
+    if out.get("published"):
+        out["published_precision"] = {4: "year", 7: "month", 10: "day"}[len(out["published"])]
     if required:
         for key in ("id", "title", "url"):
             if not out.get(key):
@@ -67,4 +69,9 @@ def reference(paper: dict, index: int) -> str:
             + (f" {authors.rstrip('.')}." if authors else "")
             + (f" {', '.join(value for value in (venue, year) if value)}." if venue or year else "")
             + (f" {paper['url']}" if paper.get("url") else "")
+            + (f" doi:{paper['doi']}" if paper.get("citation_source_format") and paper.get("doi") else "")
+            + (f" arXiv:{paper['arxiv_id']}" if paper.get("citation_source_format") and paper.get("arxiv_id") else "")
+            + (f" [source ID: {paper['id']}]" if paper.get("citation_source_format") else "")
+            + (f" [approved document: {paper['source_document_id']}]"
+               if paper.get("citation_source_format") and paper.get("source_document_id") else "")
             + (f" [Frozen artifact]({paper['path']})" if paper.get("kind") and paper.get("path") else ""))

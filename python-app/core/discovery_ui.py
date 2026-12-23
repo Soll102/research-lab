@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (
 )
 
 
+from .content_safety import web_link
+
+
 def text_label(text: str, name: str, *, wrap: bool = True) -> QLabel:
     """Source text is data, including titles containing angle brackets."""
     label = QLabel(str(text or ""))
@@ -239,10 +242,12 @@ class ItemInspector(QScrollArea):
             str(item.get("abstract") or item.get("summary") or "No abstract supplied by this source.")
             if item and paper else str(item.get("desc") or "No description supplied by this publisher.")
             if item else f"Choose a {noun} from the list to read its details here.")
-        url = (item or {}).get("pdf_url") or (item or {}).get("url")
-        self.open_button.setText("Open PDF" if paper and (item or {}).get("pdf_url")
+        pdf = web_link((item or {}).get("pdf_url")) if paper else ""
+        url = pdf or web_link((item or {}).get("url"))
+        self.open_button.setText("Open PDF" if pdf
                                  else "Open paper" if paper else "Open source")
         self.open_button.setEnabled(bool(url))
+        self.open_button.setToolTip(url or "No usable web address for this item.")
         self.save_button.setText(f"Saved {noun}" if bookmarked else f"Save {noun}")
         self.save_button.setProperty("saved", bookmarked)
         repolish(self.save_button)
@@ -258,7 +263,8 @@ class ItemInspector(QScrollArea):
 
     def _open(self) -> None:
         item = self.item or {}
-        url = item.get("pdf_url") or item.get("url")
+        pdf = web_link(item.get("pdf_url")) if self.kind == "paper" else ""
+        url = pdf or web_link(item.get("url"))
         if url:
             QDesktopServices.openUrl(QUrl(str(url)))
 

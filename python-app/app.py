@@ -6,9 +6,10 @@ from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from core.config import APP_DISPLAY_NAME
 from core.ui_main import MainWindow
 
-APP_ID = "AILabs.Research"
+APP_ID = "ResearchLab.Research"
 
 
 def resource_path(name: str) -> Path:
@@ -70,8 +71,8 @@ def _chk_window():
     w.hud.refresh()
     title = w.windowTitle()
     w.close()
-    if "AI Labs" not in title:
-        raise RuntimeError(f"window title sai: {title!r}")
+    if not title.startswith(APP_DISPLAY_NAME):
+        raise RuntimeError(f"unexpected window title: {title!r}")
     return f"{title!r}, HUD ok"
 
 
@@ -92,8 +93,14 @@ def _chk_pdf():
     report_to_pdf("# T\n\n## Abstract\n\nA short abstract body.\n", out)
     size = Path(out).stat().st_size
     if size < 1000:
-        raise RuntimeError(f"PDF qua nho: {size} bytes")
+        raise RuntimeError(f"PDF is too small: {size} bytes")
     return f"{size} bytes"
+
+
+def _apply_qt_identity(app):
+    app.setApplicationName(APP_DISPLAY_NAME)
+    app.setOrganizationName(APP_DISPLAY_NAME)
+    app.setApplicationDisplayName(APP_DISPLAY_NAME)
 
 
 def main():
@@ -110,9 +117,7 @@ def main():
     from core.ui_design import configure_font_rendering, configure_typography
     configure_font_rendering()
     app = QApplication(sys.argv)
-    app.setApplicationName("AI Labs")
-    app.setApplicationDisplayName("AI Labs")
-    app.setOrganizationName("AI Labs")
+    _apply_qt_identity(app)
     configure_typography(app)
     icon = resource_path("app.ico")
     if icon.exists():

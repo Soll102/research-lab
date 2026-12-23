@@ -58,7 +58,7 @@ def crew(tmp_path):
 
 def test_changed_paper_metadata_invalidates_source_review(crew):
     assert C.load(crew)["status"] == "bound_source_review"
-    crew.papers[0]["url"] = "https://example.invalid/changed"
+    crew.papers[0]["doi"] = "10.1234/changed"
     with pytest.raises(ValueError, match="stale"):
         C.load(crew)
 

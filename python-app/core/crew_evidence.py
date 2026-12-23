@@ -40,7 +40,7 @@ def _text_spans(text: str, cap: int = 700, min_words: int = 4) -> list[tuple[int
     for a, b in paragraphs:
         paragraph = text[a:b]
         cuts = [0] + [m.end() for m in re.finditer(
-            r"(?<=[.!?])(?:[ \t]*\[\d+\])*\s+(?=[A-Z(\"'])", paragraph)] + [len(paragraph)]
+            r"(?<=[.!?])(?:[ \t]*\[(?:\d|observation:|trial:)[^\[\]\r\n]{0,499}\])*\s+(?=[A-Z(\"'])", paragraph)] + [len(paragraph)]
         for left, right in zip(cuts, cuts[1:]):
             while left < right:
                 end = min(left + cap, right)
@@ -129,7 +129,8 @@ def quote_prompt(sources: list[dict], query: str, cap: int = 30000) -> str:
             quote = source["text"][start:end]
             score = len(terms & _quote_terms(quote))
             rows.append((score, {"quote_ref": f"{ref}:{start}:{end}", "source_ref": ref,
-                                 "paper_idx": source["paper_idx"], "quote": quote}))
+                                 "paper_idx": source["paper_idx"], "quote": quote,
+                                 **({"text_scope": source["text_scope"]} if source.get("text_scope") else {})}))
     rows.sort(key=lambda item: (-item[0], item[1]["quote_ref"]))
     output, size = [], 0
     # Include a small relevant sample from every source, then fill by relevance.
@@ -162,11 +163,15 @@ def claim_quote_bank(sources, claims, document, cap=18000, per_claim_limit=12):
     requirements = {}
     ranked = []
     for claim in claims:
-        cited = _claim_citations(document, claim["claim"], claim["start"])
+        cited, local_refs, invalid, _ = _claim_reference_scope(document, claim["claim"], claim["start"])
         ref = claim["claim_ref"]
         requirements[ref] = sorted(cited)
-        selected = ([s for s in registered if s["paper_idx"] in cited]
-                    if cited else registered or sources)
+        if invalid:
+            selected = []
+        elif cited or local_refs:
+            selected = [s for s in sources if s["paper_idx"] in cited or _local_quote_matches(s, local_refs)]
+        else:
+            selected = [s for s in (registered or sources) if not _local_only_source(s)]
         # One audit check cannot consume more than this many anchors, so
         # exposing a larger per-claim pool only dilutes relevance and lets
         # unrelated same-source passages leak between claims.
@@ -199,27 +204,81 @@ def _hash(text: str) -> str:
 def build_sources(crew) -> list[dict]:
     sources = []
 
-    def add(kind, text, *, paper_idx=None, path="", label="", provenance="", source_ref=""):
-        if not isinstance(text, str) or not text.strip():
+    def add(kind, text, *, paper_idx=None, path="", label="", provenance="", source_ref="",
+            citation_metadata=None, text_scope=""):
+        if not isinstance(text, str) or (not text.strip() and citation_metadata is None):
             return
         digest = _hash(text)
         sid = "src-" + _hash(f"{kind}|{paper_idx}|{path}|{digest}")[:16]
         if not source_ref:
             source_ref = f"P{paper_idx}{'A' if kind == 'paper_abstract' else 'F'}" if paper_idx else "RUN"
-        sources.append({"id": sid, "source_ref": source_ref, "kind": kind, "paper_idx": paper_idx,
-                        "path": path, "label": label, "sha256": digest,
-                        "text": text, "provenance": provenance})
+        item = {"id": sid, "source_ref": source_ref, "kind": kind, "paper_idx": paper_idx,
+                "path": path, "label": label, "sha256": digest,
+                "text": text, "provenance": provenance}
+        if text_scope:
+            item["text_scope"] = text_scope
+        if citation_metadata is not None:
+            item["citation_metadata"] = citation_metadata
+            item["citation_metadata_sha256"] = _hash(json.dumps(
+                citation_metadata, sort_keys=True, ensure_ascii=False))
+        sources.append(item)
+
+    def text_metadata(paper, field, text, fallback):
+        info = paper.get(field + "_provenance")
+        if not isinstance(info, dict):
+            return fallback, {}
+        verified_bytes = info.get("text_sha256") == _hash(text)
+        # A receipt for a different text cannot attribute this excerpt. Scope
+        # and digests are recorded provenance, not attestation or completeness.
+        if info.get("text_sha256") is not None and not verified_bytes:
+            return fallback, {}
+        known = {"abstract_only", "retrieved_excerpt", "retrieved_page_text",
+                 "provided_excerpt", "provided_fulltext"}
+        scope = info.get("text_scope")
+        if not isinstance(scope, str) or scope not in known:
+            return fallback, {}
+        if scope.startswith("retrieved_") and not verified_bytes:
+            return fallback, {}
+        # Reloading a legacy supplied excerpt can attach a derived receipt
+        # without changing its bytes or scope. Keep the same ledger identity.
+        if scope == fallback and info.get("binding") == "provided_record" and not info.get("retrieved_at"):
+            return fallback, {}
+        return scope, {k: info[k] for k in
+                       ("text_scope", "retrieved_at", "source_url", "provider", "requested_version",
+                        "resolved_version", "response_sha256", "text_sha256", "binding")
+                       if isinstance(info.get(k), str) and len(info[k]) <= 1400}
 
     for i, paper in enumerate(getattr(crew, "papers", []) or [], 1):
         provenance = ("retrieved_public_web_unvalidated" if paper.get("source") == "Web" else "published_source")
-        add("paper_abstract", paper.get("abstract") or "", paper_idx=i,
+        metadata = {key: paper[key] for key in (
+            "id", "title", "authors", "published", "year", "venue", "url", "doi",
+            "arxiv_id", "source_document_id", "citation_status", "citation_source_format")
+                    if paper.get(key) is not None}
+        if paper.get("citation_source_format"):
+            provenance = "approved_imported_reference"
+        abstract = paper.get("abstract") if isinstance(paper.get("abstract"), str) else ""
+        extended = paper.get("extended") if isinstance(paper.get("extended"), str) else ""
+        abstract_scope, abstract_origin = text_metadata(paper, "abstract", abstract, "abstract_only")
+        extended_fallback = ("verified_paraphrase" if paper.get("snapshot_scope") == "verified_paraphrase"
+                             else "provided_excerpt")
+        extended_scope, extended_origin = (("verified_paraphrase", {}) if extended_fallback == "verified_paraphrase"
+                                           else text_metadata(paper, "extended", extended, extended_fallback))
+        add("paper_abstract", abstract, paper_idx=i,
             label=paper.get("title", ""), path=f"01_papers.json#/{i - 1}/abstract",
-            provenance=provenance)
-        # extended belongs to this exact paper. Saved full-text filenames use
-        # search-rank ordinals, which must NOT be mistaken for citation indices.
-        add("paper_fulltext", paper.get("extended") or "", paper_idx=i,
+            provenance=provenance, text_scope=abstract_scope,
+            citation_metadata=({**metadata, "text_scope": abstract_scope, "text_provenance": abstract_origin}
+                               if abstract.strip() else None))
+        # Keep the stored paper_fulltext kind for old consumers, but do not
+        # imply all supplied extended text is a complete paper.
+        add("paper_fulltext", extended, paper_idx=i,
             label=paper.get("title", ""), path=f"01_papers.json#/{i - 1}/extended",
-            provenance=provenance)
+            provenance=provenance, text_scope=extended_scope,
+            citation_metadata=({**metadata, "text_scope": extended_scope, "text_provenance": extended_origin}
+                               if extended.strip() else None))
+        if not (abstract.strip() or extended.strip()):
+            add("bibliographic_record", "", paper_idx=i,
+                path=f"01_imported_references.json#/{i - 1}", label=paper.get("title", ""),
+                provenance=provenance, source_ref=f"P{i}M", citation_metadata=metadata)
     from . import crew_report_contract as CONTRACT
     contract = CONTRACT.load(crew)
     for source in contract["sources"]:
@@ -266,11 +325,18 @@ def build_sources(crew) -> list[dict]:
         for i,context in enumerate(view['trial_context']):
             add('imported_trial_context',json.dumps(context,ensure_ascii=False),source_ref=f'TRIAL:{i}',
                 label='Supplied adverse trial scope',provenance='user_reported')
+    for material in getattr(crew, "approved_context_materials", []) or []:
+        text = material.get("content") or ""
+        add("approved_context_only", text, source_ref=f"CTX:{material.get('id', '')}",
+            path=f"research/materials/{material.get('id', '')}",
+            label=str(material.get("id") or "Approved context material"),
+            provenance=material.get("classification", "approved_context_only"))
     return sources
 
 
 def source_digest(sources: list[dict]) -> str:
-    return _hash(json.dumps([(s["id"], s["sha256"]) for s in sources], sort_keys=True))
+    return _hash(json.dumps([(s["id"], s["sha256"], s.get("citation_metadata_sha256"))
+                             for s in sources], sort_keys=True))
 
 
 def passages(sources: list[dict], query: str, cap: int = 40000,
@@ -278,20 +344,72 @@ def passages(sources: list[dict], query: str, cap: int = 40000,
     selected = [s for s in sources if paper_indices is None or
                 s["paper_idx"] in paper_indices or s["paper_idx"] is None
                 or s["kind"] not in {"paper_abstract", "paper_fulltext"}]
-    record = {f"{s.get('source_ref', s['id'])} | {s['id']} | {s['kind']} | paper [{s['paper_idx']}] | {s['path']}": s["text"]
-              for s in selected}
+    record = {f"{s.get('source_ref', s['id'])} | {s['id']} | {s.get('text_scope') or s['kind']} "
+              f"| paper [{s['paper_idx']}] | {s['path']}": s["text"] for s in selected}
     text, _ = CC.select_context(record, query, cap)
     return text or "(no source passages available)"
 
 
-def _claim_citations(document: str, claim: str, start: int) -> set[int]:
+_LOCAL_MARKER = re.compile(r"\[(observation|trial):([^\[\]\r\n]{0,499})\](?P<md_link>[ \t]*\()?", re.I)
+_TRAILING_MARKERS = re.compile(r"(?:[ \t]*\[(?:\d|observation:|trial:)[^\[\]\r\n]{0,499}\](?![ \t]*\())+")
+_LOCAL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_LOCAL_KINDS = {"M": "imported_observation", "TRIAL": "imported_trial_context"}
+
+
+def _claim_reference_scope(document, claim, start):
+    from . import crew_claims as CLAIMS
+
     text = claim
     if start >= 0:
-        trailing = re.match(r"(?:[ \t]*\[\d+(?:\s*(?:,|–|-)\s*\d+)*\])+", document[start + len(claim):])
+        trailing = _TRAILING_MARKERS.match(document[start + len(claim):])
         if trailing:
-            text += trailing.group(0)
-    from . import crew_claims as CLAIMS
-    return CLAIMS.citation_indices(text)
+            text += trailing[0]
+    records = list(CLAIMS.citation_records(text))
+    clean = CLAIMS._INLINE_CODE.sub(lambda m: " " * len(m[0]), text)
+    refs = set()
+    invalid = any(r["invalid"] for r in records)
+    locators = {}
+    for record in records:
+        for idx, labels in record["locators"].items():
+            locators.setdefault(str(idx), []).extend(labels)
+    for match in _LOCAL_MARKER.finditer(clean):
+        label, key = match[1].casefold(), match[2]
+        if match["md_link"] is not None:
+            invalid = True
+        elif label == "observation" and len(key) <= 64 and _LOCAL_ID.fullmatch(key):
+            refs.add("M:" + key)
+        elif label == "trial" and re.fullmatch(r"(?:0|[1-9][0-9]{0,3})", key):
+            refs.add("TRIAL:" + key)
+        else:
+            invalid = True
+    return {i for r in records for i in r["indices"]}, refs, invalid, locators
+
+
+def claim_local_refs(document, claim, start):
+    """Explicit local evidence addresses (not a source or execution grant)."""
+    return _claim_reference_scope(document, claim, start)[1]
+
+
+def _claim_citations(document: str, claim: str, start: int) -> set[int]:
+    return _claim_reference_scope(document, claim, start)[0]
+
+
+def _local_quote_matches(source, refs):
+    ref = source.get("source_ref") or ""
+    return ref in refs and source.get("kind") == _LOCAL_KINDS.get(ref.split(":", 1)[0])
+
+
+def _evidence_matches_scope(document, claim, start, quotes):
+    cited, local_refs, invalid, locators = _claim_reference_scope(document, claim, start)
+    present_papers = {q["paper_idx"] for q in quotes if q["quote_found"] and q["paper_idx"] is not None}
+    present_local = {q["source_ref"] for q in quotes if q["quote_found"] and _local_quote_matches(q, local_refs)}
+    wrong_local = any(q["quote_found"] and _local_only_source(q) and not _local_quote_matches(q, local_refs)
+                      for q in quotes)
+    return not invalid and not wrong_local and cited <= present_papers and local_refs <= present_local, locators
+
+
+def _local_only_source(source):
+    return source.get("kind") in _LOCAL_KINDS.values()
 
 
 def normalize_checks(checks, sources: list[dict], document: str, *, strict=True, kind="research", max_checks=MAX_CHECKS) -> list[dict]:
@@ -312,7 +430,10 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
             children = []
             if valid_refs:
                 for ref in refs:
-                    one = {k: v for k, v in raw.items() if k not in {"quote_refs", "quote_ref"}}
+                    # Aggregate rows project the first quote's source fields
+                    # for display only. Rebuild each identity from its own ID.
+                    one = {k: v for k, v in raw.items() if k not in
+                           {"quote_refs", "quote_ref", "paper_idx", "source_id", "source_ref", "quote"}}
                     one["quote_ref"] = ref
                     children.extend(normalize_checks([one], sources, document, strict=strict,
                                                      kind=kind, max_checks=1))
@@ -326,14 +447,15 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
                     continue
                 claim = fallback[0]
             evidence = [{k: c.get(k) for k in ("quote_ref", "source_ref", "source_id", "source_sha256",
-                                               "source_path", "paper_idx", "quote", "quote_span", "quote_found")}
+                                               "source_path", "paper_idx", "quote", "quote_span", "quote_found", "kind")}
                         for c in children]
-            cited = _claim_citations(document, claim["claim"], (claim.get("claim_span") or {}).get("start", -1))
-            covered = {e["paper_idx"] for e in evidence if e["quote_found"] and e["paper_idx"] is not None}
+            match, locators = _evidence_matches_scope(
+                document, claim["claim"], (claim.get("claim_span") or {}).get("start", -1), evidence)
             claim["quote_refs"], claim["evidence"] = refs if valid_refs else [], evidence
             claim["quote_found"] = bool(valid_refs and len(children) == len(refs)
                                          and all(c["quote_found"] for c in children))
-            claim["citation_matches"] = cited <= covered
+            claim["citation_matches"] = match
+            claim["citation_locators"] = locators
             claim["grounded"] = claim["quote_found"] and claim["claim_found"] and claim["citation_matches"]
             claim["verdict"] = claim["model_verdict"] if claim["grounded"] else "uncertain"
             claim["id"] = "claim-" + _hash(claim["claim_ref"] + "|" + json.dumps(refs, sort_keys=True))[:16]
@@ -345,13 +467,15 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
         quote = str(raw.get("quote") or "").strip()[:1200]
         quote_ref = str(raw.get("quote_ref") or "")
         quote_source = None
+        addressed_span = None
         if quote_ref:
-            qm = re.fullmatch(r"([^:]+):(\d+):(\d+)", quote_ref)
+            qm = re.fullmatch(r"([^\r\n]{1,160}):(\d{1,9}):(\d{1,9})", quote_ref)
             if qm and qm[1] in by_ref:
                 chosen = by_ref[qm[1]]
                 span = (int(qm[2]), int(qm[3]))
                 if span in _text_spans(chosen["text"], 700):
                     quote_source = chosen
+                    addressed_span = span
                     quote = chosen["text"][span[0]:span[1]]
         if not claim:
             continue
@@ -374,15 +498,32 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
         # fall back to a different paper that happens to contain the same words.
         candidates = [s for s in candidates if not invalid_idx and (idx is None or s["paper_idx"] == idx)]
         source = next((s for s in candidates if quote and quote in s["text"]), None)
-        claim_start = candidate["start"] if candidate else document.find(claim) if claim and not claim_ref else -1
-        quote_start = source["text"].find(quote) if source else -1
+        claim_start = candidate["start"] if candidate else -1
+        if not candidate and not claim_ref:
+            # Legacy literal claims have no D address. An explicit section
+            # must resolve uniquely, and duplicate text cannot guess an offset.
+            from .crew_revision import split_sections
+            supplied_section = str(raw.get("section") or "").strip().casefold()
+            left, right = 0, len(document)
+            if supplied_section:
+                _, sections = split_sections(document, kind)
+                scoped = [s for s in sections if supplied_section in (s["id"].casefold(), s["title"].casefold())]
+                left, right = (scoped[0]["start"], scoped[0]["end"]) if len(scoped) == 1 else (0, 0)
+            point = document.find(claim, left, right)
+            if point >= 0 and document.find(claim, point + len(claim), right) < 0:
+                claim_start = point
+        quote_start = (addressed_span[0] if addressed_span else source["text"].find(quote)) if source else -1
         reported = raw.get("model_verdict", raw.get("verdict"))
         verdict = reported if reported in ("supported", "contradicted", "uncertain") else "uncertain"
         # The anchored quotation must belong to a paper the sentence actually
         # cites. The current claim_ref/quote_ref schema does not supply paper_idx,
         # so validating only that optional field lets a P1 quote justify [2].
-        cited = _claim_citations(document, claim, claim_start)
-        citation_matches = not cited or (source is not None and cited <= {source["paper_idx"]})
+        citation_matches, locators = _evidence_matches_scope(
+            document, claim, claim_start,
+            [dict(source, quote_found=True)] if source is not None else [])
+        if source is not None and _local_only_source(source):
+            local_refs = _claim_reference_scope(document, claim, claim_start)[1]
+            citation_matches = citation_matches and _local_quote_matches(source, local_refs)
         grounded = source is not None and citation_matches and (claim_start >= 0 or not strict)
         status = verdict if grounded else "uncertain"
         chosen_id = source["id"] if source else sid
@@ -397,6 +538,7 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
                     "reported_model_verdict":raw.get("reported_model_verdict",verdict),
                     "evidence_binding_issue":raw.get("evidence_binding_issue",""),
                     "claim_found": claim_start >= 0, "citation_matches": citation_matches,
+                    "citation_locators": locators, "kind": source.get("kind") if source else None,
                     "grounded": grounded,
                     "source_sha256": source["sha256"] if source else None,
                     "source_path": source["path"] if source else None,
@@ -413,10 +555,12 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
         row.pop("quantity_grounding", None)
         if row["grounded"]:
             evidence_rows = row.get("evidence", [row])
-            cited = _claim_citations(document, row["claim"], (row.get("claim_span") or {}).get("start", -1))
-            # Extra selected quotations may not donate a value to a sentence
-            # that attributes it only to another paper.
-            evidence_rows = [q for q in evidence_rows if not cited or q["paper_idx"] in cited]
+            cited, local_refs, _, _ = _claim_reference_scope(
+                document, row["claim"], (row.get("claim_span") or {}).get("start", -1))
+            # An unrelated paper or observation may not donate a value.
+            evidence_rows = [q for q in evidence_rows
+                             if ((not cited and not local_refs and not _local_only_source(q))
+                                 or q["paper_idx"] in cited or _local_quote_matches(q, local_refs))]
             evidence = [(q["paper_idx"], q["quote"]) for q in evidence_rows]
             assessment = support_assessment(row["claim"], evidence, paper_ids)
             row["quantity_grounding"] = assessment["quantity_grounding"]
@@ -559,22 +703,8 @@ def audit(crew, checks, report: str, *, assigned=None, persist=True) -> dict:
         unresolved = []
     claims = normalize_checks(checks, ledger["sources"], report, kind=crew.task_kind,
                               max_checks=max(MAX_CHECKS, len(assigned or [])))
-    from . import crew_revision as REV
-    _, sections = REV.split_sections(report, crew.task_kind)
-    for claim in claims:
-        scope = next((s for s in sections if claim["section"] in (s["id"], s["title"])), None)
-        if scope:
-            start = report.find(claim["claim"], scope["start"], scope["end"])
-            claim["claim_found"] = start >= 0
-            claim["claim_span"] = {"start": start, "end": start + len(claim["claim"])} if start >= 0 else None
-            cited = _claim_citations(report, claim["claim"], start)
-            covered = ({e["paper_idx"] for e in claim["evidence"] if e["quote_found"]}
-                       if "evidence" in claim else {claim["paper_idx"]})
-            claim["citation_matches"] = not cited or cited <= covered
-            claim["grounded"] = (claim["quote_found"] and claim["claim_found"]
-                                 and claim["citation_matches"])
-            if not claim["grounded"]:
-                claim["verdict"] = "uncertain"
+    # normalize_checks already bound exact D/Q offsets and section. Searching
+    # again by substring would relocate repeated claims or their citations.
     issues = [c for c in claims if not c["grounded"] or c["verdict"] != "supported"]
     assigned_count = len(assigned) if assigned is not None else len(claims)
     completed = max(0, len(claims) - len(unresolved))

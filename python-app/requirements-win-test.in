@@ -1,0 +1,2 @@
+-r requirements-win-build.in
+pytest==9.1.1

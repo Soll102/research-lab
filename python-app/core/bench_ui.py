@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from . import bench_data as BD
 from .ui_design import SLATE, benchmark_stylesheet
 from .ui_icons import decorate_buttons
+from .loading_skeleton import LoadingSurface
 
 SORT_ROLE = Qt.UserRole + 1
 
@@ -286,7 +287,8 @@ class BenchmarksPage(QWidget):
         ev.addStretch()
         self.stack.addWidget(empty)
         self.stack.setCurrentIndex(1)
-        layout.addWidget(self.stack, 1)
+        self.loading_view = LoadingSurface(self.stack, "leaderboard", "Loading the leaderboard…")
+        layout.addWidget(self.loading_view, 1)
         footer = self.label(BD.AA_ATTR + " · A dash means no reported measurement.", "benchCaption")
         footer.setWordWrap(True)
         layout.addWidget(footer)
@@ -380,6 +382,7 @@ class BenchmarksPage(QWidget):
 
     def _status(self, text, state="success"):
         self.status.setText(text)
+        self.status.show()
         self.status.setProperty("state", state)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
@@ -408,33 +411,53 @@ class BenchmarksPage(QWidget):
         if self.loading:
             return
         self.loading = True
+        request = self._refresh_token = object()
         self.refresh_button.setEnabled(False)
         self.refresh_button.setText("Loading…")
-        self._status("Loading Artificial Analysis leaderboard…", "loading")
-        if not self.model.rowCount():
-            self.empty_title.setText("Loading leaderboard")
-            self.empty_body.setText("Fetching the Artificial Analysis leaderboard.")
-            self.settings_button.hide()
+        has_data = bool(self.model.rowCount())
+        self._status("Showing loaded scores — refreshing." if has_data else
+                     "Loading Artificial Analysis leaderboard.", "loading")
+        self.status.setVisible(has_data)
+        self.loading_view.set_loading(not has_data)
 
         def job():
             try:
                 payload = BD.fetch_aa(max_age_s=0 if force else 6 * 3600)
                 rows = BD.normalize_aa(payload)
-                return {"rows": rows, "error": "" if rows else
-                        "No scores returned. Check the Artificial Analysis API key in Settings, then refresh."}
+                if rows:
+                    return {"rows": rows}
+                if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+                    return {"empty": True}
+                return {"error": "No scores returned. Check the Artificial Analysis API key in Settings, then refresh."}
             except Exception:
                 return {"rows": [], "error": "Could not load the benchmark feed. Try refreshing again."}
 
         def paint(result):
+            if request is not self._refresh_token or not self.loading:
+                return
             self.loading = False
             self.refresh_button.setText("Refresh")
             self.refresh_button.setEnabled(True)
             if result.get("rows"):
                 self.show_rows(result["rows"])
+            elif result.get("empty") and not self.model.rowCount():
+                self._status("The leaderboard returned no scores.")
+                self.empty_title.setText("No model scores returned")
+                self.empty_body.setText("Try refreshing the leaderboard later.")
+                self.settings_button.hide()
+                self.stack.setCurrentIndex(1)
             else:
-                self.show_error(result.get("error") or "No benchmark data returned.")
+                self.show_error(result.get("error") or "No new scores returned. Showing the last loaded data.")
+            self.loading_view.set_loading(False)
+
+        def stopped():
+            if request is self._refresh_token and self.loading:
+                paint({"error": "Leaderboard refresh stopped. Try again."})
+
         try:
-            self.win._run(job, paint, modal=False)
+            self.win._run(job, paint, modal=False,
+                          on_error=lambda _: paint({"error": "Could not load the benchmark feed. Try refreshing again."}),
+                          on_finished=stopped)
         except Exception:
             paint({"error": "Could not start the benchmark refresh. Try again."})
 

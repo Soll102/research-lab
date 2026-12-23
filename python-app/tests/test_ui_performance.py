@@ -100,10 +100,26 @@ def test_resolved_theme_has_readable_neutral_text_and_matching_editor(dark):
         linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in channels]
         return sum(value * weight for value, weight in zip(linear, (.2126, .7152, .0722)))
 
-    for text in ("ink", "muted", "error"):
-        for background in ("canvas", "surface"):
-            a, b = sorted((luminance(SLATE[text]), luminance(SLATE[background])))
-            assert (b + .05) / (a + .05) >= 4.5, (dark, text, background)
+    def contrast(foreground, background):
+        a, b = sorted((luminance(SLATE[foreground]), luminance(SLATE[background])))
+        return (b + .05) / (a + .05)
+
+    ordinary = [(text, background) for text in ("ink", "strong", "muted", "error")
+                for background in ("canvas", "surface", "well", "selected")]
+    states = [(text, background)
+              for text, backgrounds in (
+                  ("accent_ink", ("primary", "primary_hover", "primary_pressed", "accent")),
+                  ("ink", ("hover_fill", "selected")),
+                  ("disabled", ("disabled_bg",)),
+                  ("secondary", ("sidebar",)),
+                  ("success", ("surface", "selected")),
+              )
+              for background in backgrounds]
+    for text, background in ordinary + states:
+        assert contrast(text, background) >= 4.5, (dark, text, background)
+    for edge, background in (("control_rule", "surface"), ("control_rule", "canvas"),
+                             ("focus", "surface"), ("primary_focus", "primary")):
+        assert contrast(edge, background) >= 3, (dark, edge, background)
     APP.setStyleSheet(style)
     label = QLabel("Nghiên cứu · Citation verification")
     label.ensurePolished()
@@ -122,7 +138,7 @@ def test_neutral_chart_series_remain_distinguishable_in_both_themes():
     theme_stylesheet(True)
 
 
-def test_primary_icon_ink_follows_theme_changes():
+def test_primary_icon_ink_stays_light_with_retired_dark_preference():
     from core.ui_icons import VectorIconEngine
     from PySide6.QtGui import QIcon
     engine = VectorIconEngine("download", "accent_ink")
@@ -133,7 +149,7 @@ def test_primary_icon_ink_follows_theme_changes():
     opaque = [(x, y) for y in range(20) for x in range(20)
               if dark.pixelColor(x, y).alpha() > 200]
     assert opaque
-    assert all(dark.pixelColor(x, y).lightness() < 40 for x, y in opaque)
+    assert all(dark.pixelColor(x, y).lightness() > 220 for x, y in opaque)
     assert all(light.pixelColor(x, y).lightness() > 220 for x, y in opaque)
     theme_stylesheet(True)
 
@@ -185,9 +201,10 @@ def test_usage_text_uses_shared_readable_theme_ink():
     assert all(value.objectName() == "usageValue" for value in values[1:])
     assert all(not value.styleSheet() for value in values)
 
-    dark = theme_stylesheet(True)
-    assert "QLabel#usageValue" in dark and "color: #E8EAED" in dark
-    light = theme_stylesheet(False)
-    assert "QLabel#usageValue" in light and "color: #344255" in light
+    import re
+    for retired_preference in (True, False):
+        resolved = theme_stylesheet(retired_preference)
+        block = re.search(r"QLabel#usageValue\s*\{([^}]*)\}", resolved)
+        assert block and f"color: {SLATE['ink']};" in block.group(1)
     theme_stylesheet(True)
     hud.deleteLater()

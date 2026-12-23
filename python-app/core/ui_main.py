@@ -9,12 +9,14 @@ Structure:
 """
 from __future__ import annotations
 import datetime as dt
+from copy import deepcopy
 import html
 import json
 import re
 import sys
 import time
 import unicodedata
+import uuid
 from pathlib import Path
 from PySide6.QtCore import (
     QEasingCurve, QEvent, QPoint, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal,
@@ -27,14 +29,17 @@ from PySide6.QtWidgets import (
     QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from . import budget, chat, config, md, storage, services
-from .ui_design import SLATE, configure_typography
+from . import budget, chat, config, credentials, md, storage, services
+from . import bookmark_library as BL
+from .content_safety import SensitiveContentError, check_content, web_link
+from .ui_design import SLATE, configure_labs_tool_scroll, configure_typography
 from .ui_icons import IconView, NAV_ICONS, decorate_button, decorate_buttons, icon
 from .discovery_ui import (
     DiscoveryRow, DiscoveryWorkspace, ItemInspector, RepositoryTable, SourceRail,
     display_count, text_label,
 )
 from .workers import CrewWorker, PolishWorker, Worker, StreamWorker
+from .loading_skeleton import LoadingSurface
 
 NAV_ITEMS = [
     ("news", "News"),
@@ -48,6 +53,7 @@ NAV_ITEMS = [
 ]
 
 _CREW_SPINNER_FRAMES = ("◴", "◷", "◶", "◵")
+_DISCOVERY_CACHE_AGE = 7 * 24 * 60 * 60
 
 
 def time_ago(iso) -> str:
@@ -596,6 +602,7 @@ def report_to_pdf(markdown_text: str, path: str, api_key: str | None = None) -> 
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(path)
+    printer.setCreator(config.APP_DISPLAY_NAME)
     # arXiv preprint margins: ~1 inch on every side (was 15mm — cramped).
     printer.setPageMargins(QMarginsF(25, 25, 25, 25), QPageLayout.Millimeter)
 
@@ -761,8 +768,8 @@ class AiAnswer:
             decorate_button(self.crew_btn)
             self.crew_btn.setObjectName("chipbtn")
             self.crew_btn.setToolTip(
-                "Send this Q&A turn to the Labs page: the question + conversation + "
-                "currently selected items become the research context")
+                "Attach up to six messages ending at this answer and the currently selected "
+                "items. Review the context in Labs before starting.")
             self.crew_btn.clicked.connect(self._send_to_crew)
             head.addWidget(self.crew_btn)
         v.addLayout(head)
@@ -862,7 +869,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         configure_typography(QApplication.instance())
-        self.setWindowTitle("AI Labs — OpenRouter Free")
+        self.setWindowTitle(f"{config.APP_DISPLAY_NAME} — OpenRouter Free")
         # Default (restore-down) size is 1920x1080; app.py shows the window
         # maximized so it fills a 1080p screen edge to edge on launch.
         self.resize(1920, 1080)
@@ -873,7 +880,7 @@ class MainWindow(QMainWindow):
         self._startup_work.setSingleShot(True)
         self._startup_work.timeout.connect(self._start_background_work)
         from . import model_catalog
-        model_catalog.restore_catalog()
+        model_catalog.restore_model_pool()
         self._model_scan_timer = QTimer(self)
         self._model_scan_timer.setInterval(60_000)
         self._model_scan_timer.timeout.connect(self._maybe_scan_models)
@@ -892,9 +899,8 @@ class MainWindow(QMainWindow):
         self._news_loaded = False
         self._trending_loaded = False
         self._ai_history_loaded = False
-        self.bookmarks: set = set(storage.get_bookmarks())
+        self.bookmarks: set = set(BL.saved_ids(storage.get_bookmarks()))
         self._workers: list = []
-        self.hn_kind = "top"
         self.trange = "daily"
         self.trend_query = ""  # empty = viewing trending; non-empty = viewing search results
         # --- AI state ---
@@ -908,6 +914,11 @@ class MainWindow(QMainWindow):
         self._queue: list = []            # finalized blocks waiting to be emitted (1-2 per tick)
         self._pump: QTimer | None = None  # block emission timer
         self._retry_cmd: tuple | None = None   # ("summary"/"ideas"/"chat", ...) for Retry
+        self._turn_requests: dict[str, dict] = {}
+        self._retry_consumed: set[str] = set()
+        self._last_retry_turn_id: str | None = None
+        self._active_turn_id: str | None = None
+        self._credential_load_errors: set[str] = set()
         self._last_answer: "AiAnswer | None" = None  # the answer turn that just finished
         self._cur_kind = ""
         self._cur_model = ""
@@ -918,29 +929,11 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.sidebar = self._build_sidebar()
-        layout.addWidget(self.sidebar)
+        self.sidebar_scroll = self._sidebar_area(self.sidebar)
+        layout.addWidget(self.sidebar_scroll)
 
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(0)
-        header = QFrame()
-        header.setObjectName("workspaceHeader")
-        header.setFixedHeight(54)
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(28, 0, 28, 0)
-        crumb = QLabel("AI Labs   /")
-        crumb.setObjectName("workspaceCrumb")
-        header_layout.addWidget(crumb)
-        self.lbl_location = text_label("News", "workspaceLocation", wrap=False)
-        header_layout.addWidget(self.lbl_location, 1)
-        self.lbl_workspace_context = QLabel("Personal workspace")
-        self.lbl_workspace_context.setObjectName("workspaceCrumb")
-        header_layout.addWidget(self.lbl_workspace_context)
-        content_layout.addWidget(header)
         self.stack = QStackedWidget()
-        content_layout.addWidget(self.stack, 1)
-        layout.addWidget(content, 1)
+        layout.addWidget(self.stack, 1)
         builders = {
             "news": self._build_news_page,
             "trend": self._build_trend_page,
@@ -959,12 +952,13 @@ class MainWindow(QMainWindow):
 
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("Ready.")
-        self.lbl_model = QLabel(f"{storage.get_api_provider()} · {storage.get_model()}")
+        provider, model = storage.get_api_provider(), storage.get_model()
+        self.lbl_model = QLabel(
+            "OpenRouter: choose a usable model in My pool"
+            if provider == "openrouter" and not self._runnable_openrouter_model(model)
+            else f"{provider} · {model}")
         self.lbl_model.setObjectName("statusright")
         self.statusBar().addPermanentWidget(self.lbl_model)
-
-        # The token HUD is not built here: it lives inside the Labs page, under
-        # the progress panel, so it scrolls with the run and needs no toggle.
 
         self._set_page("news")
         self._startup_work.start(50)
@@ -983,28 +977,46 @@ class MainWindow(QMainWindow):
     def _maybe_scan_models(self):
         from .model_catalog import automatic_scan_due
         if automatic_scan_due():
-            self._on_model_refresh()
+            self._on_model_refresh(automatic=True)
 
-    def _scroll_timeline_to_end(self):
-        """Follow the newest progress line while a run is going (cheap; only called on update)."""
+    def _reveal_crew_activity(self):
+        """Keep the current agent visible as the detailed log grows below it."""
         sc = getattr(self, "crew_timeline_scroll", None)
-        if sc is None:
+        progress = getattr(self, "agent_progress", None)
+        if (sc is None or progress is None or progress.last_phase is None
+                or self.btn_labs_step_details.isChecked()):
             return
-        bar = sc.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        sc.ensureWidgetVisible(progress.rows[progress.last_phase], 0, 4)
 
     def showEvent(self, event):
         # DWM owns the title bar, so it needs a per-window opt-in. Re-applied on
         # every show because winId() changes when the window is re-created.
-        enable_dark_title_bar(self, storage.get_setting("theme", "light") == "dark")
+        enable_dark_title_bar(self, False)
         super().showEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "labs_splitter"):
-            self._update_labs_responsive_layout()
+        if hasattr(self, "labs_gate_scroll"):
+            self._fit_labs_gate()
+
+    def _fit_labs_gate(self):
+        # At short desktop heights, keep more of the reviewed document visible
+        # while preserving every line of the mandatory gate summary by scroll.
+        self.labs_gate_scroll.setMaximumHeight(94 if self.height() < 540 else 160)
 
     # ---------- sidebar ----------
+
+    @staticmethod
+    def _sidebar_area(side):
+        # Keep all global destinations reachable, even in a short Labs window.
+        scroll = QScrollArea()
+        scroll.setObjectName("sidebarScroll")
+        side.setMinimumWidth(0)
+        configure_labs_tool_scroll(scroll, side, "Application navigation")
+        scroll.setFixedWidth(220)
+        scroll.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Ignored)
+        return scroll
+
     def _build_sidebar(self) -> QFrame:
         side = QFrame()
         side.setObjectName("sidebar")
@@ -1022,7 +1034,7 @@ class MainWindow(QMainWindow):
         mark_layout.setContentsMargins(5, 5, 5, 5)
         mark_layout.addWidget(IconView("flask-conical"), 0, Qt.AlignCenter)
         brand_row.addWidget(mark)
-        brand = QLabel("AI Labs")
+        brand = QLabel(config.APP_DISPLAY_NAME)
         brand.setObjectName("brand")
         brand_row.addWidget(brand, 1)
         v.addLayout(brand_row)
@@ -1054,33 +1066,14 @@ class MainWindow(QMainWindow):
         v.addStretch(1)
         add_group("PREFERENCES", ("settings",))
 
-        footer = QHBoxLayout()
-        footer.setSpacing(6)
-        btn_refresh = QPushButton("Refresh")
-        btn_refresh.setObjectName("refresh")
-        btn_refresh.setMinimumHeight(36)
-        btn_refresh.setToolTip("Reload news and trending")
-        btn_refresh.clicked.connect(self.on_refresh_all)
-        footer.addWidget(btn_refresh, 1)
-        self.btn_theme = QPushButton()
-        self.btn_theme.setObjectName("themeToggle")
-        self.btn_theme.setIcon(icon("sun" if storage.get_setting("theme", "light") == "dark" else "moon"))
-        self.btn_theme.setIconSize(QSize(17, 17))
-        self.btn_theme.setAccessibleName("Toggle light or dark theme")
-        self.btn_theme.setToolTip("Switch light / dark theme")
-        self.btn_theme.clicked.connect(self._toggle_theme)
-        footer.addWidget(self.btn_theme)
-        v.addLayout(footer)
         return side
 
     def _set_page(self, key: str):
         self.stack.setCurrentWidget(self.pages[key])
-        if hasattr(self, "lbl_location"):
-            self.lbl_location.setText(dict(NAV_ITEMS)[key])
-            self.lbl_workspace_context.setText({
-                "trend": "GitHub repositories", "papers": "Scholarly sources",
-            }.get(key, "Personal workspace"))
-        if key == "news" and hasattr(self, "hn_kind") and self.isVisible() and not getattr(self, "_news_loaded", False):
+        # Hidden discovery pages must not impose their height on the Labs workspace.
+        self.stack.setSizePolicy(QSizePolicy.Preferred,
+                                 QSizePolicy.Ignored if key == "crew" else QSizePolicy.Preferred)
+        if key == "news" and hasattr(self, "cbo_source") and self.isVisible() and not getattr(self, "_news_loaded", False):
             self._news_loaded = True
             self.load_news(False)
         if key == "ai" and not getattr(self, "_ai_history_loaded", False):
@@ -1090,10 +1083,6 @@ class MainWindow(QMainWindow):
         if key == "trend" and not getattr(self, "_trending_loaded", False):
             self._trending_loaded = True
             self.load_trending(False)
-        # Focus is local to Labs; navigating away must never strand the user
-        # without the application's navigation rail.
-        if hasattr(self, "btn_labs_focus"):
-            self.sidebar.setVisible(not (key == "crew" and self.btn_labs_focus.isChecked()))
         if key == "papers" and not self._papers_loaded:
             self._papers_loaded = True
             self.load_papers(False)  # first load when the page opens (lazy)
@@ -1106,6 +1095,10 @@ class MainWindow(QMainWindow):
             self._bench_refresh()
         previous = getattr(self, "_active_page", None)
         self._active_page = key
+        if key == "settings" and hasattr(self, "model_pool_panel"):
+            self._refresh_model_pool_panel()
+        if key == "saved":
+            self._render_saved()
         if key == "crew":
             self._quota_timer.start()
             self._tick_quota()
@@ -1120,43 +1113,58 @@ class MainWindow(QMainWindow):
             b.style().unpolish(b)
             b.style().polish(b)
 
-    def on_refresh_all(self):
-        self._news_loaded = self._trending_loaded = True
-        self.load_news(True)
-        self.load_trending(True)
-
     # ---------- helpers ----------
-    def _run(self, fn, ok, *args, modal=True, **kw):
+    def _set_page_loading(self, page, active):
+        surface = getattr(self, f"_{page}_loading_view", None)
+        if surface is not None:
+            surface.set_loading(active)
+
+    def _run(self, fn, ok, *args, modal=True, on_error=None, on_finished=None, **kw):
         w = Worker(fn, *args, **kw)
         w.done.connect(ok)
-        w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
+        if on_error is not None:
+            w.failed.connect(on_error)
+        else:
+            w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
         if modal:
             w.failed.connect(lambda e: QMessageBox.warning(self, "Error", e))
         self._workers.append(w)
+        if on_finished is not None:
+            w.finished.connect(on_finished)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
         return w
 
-    def _run_stream(self, gen_fn, done, on_chunk, *args, **kw):
+    def _run_stream(self, gen_fn, done, on_chunk, *args, on_error=None, **kw):
         """Run StreamWorker: on_chunk(part) as the AI streams its answer, done(out) when finished."""
         w = StreamWorker(gen_fn, *args, **kw)
         w.done.connect(done)
         if on_chunk:
             w.chunk.connect(on_chunk)
-        w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
+        # A stream can fail before start() returns. Attach cleanup first.
+        if on_error is not None:
+            w.failed.connect(on_error)
+        else:
+            w.failed.connect(lambda e: self.statusBar().showMessage(f"Error: {e}", 6000))
         self._workers.append(w)
         w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
         w.start()
         return w
 
+    def _update_news_selection_count(self):
+        if hasattr(self, "lbl_count"):
+            selected = len(self.sel_news)
+            self.lbl_count.setText(
+                f"{selected} {'story' if selected == 1 else 'stories'} selected for AI"
+                if selected else "")
+            self.lbl_count.setToolTip("Selected stories across News feeds. Papers and repositories are not counted here.")
+            self.lbl_count.setVisible(bool(selected) and self.cbo_source.currentText() not in {"X", "Reddit"})
+
     def _update_count(self):
         n = len(self.sel_news) + len(self.sel_repos) + len(self.sel_papers)
-        if hasattr(self, "lbl_count"):
-            self.lbl_count.setText(f"{n} selected · {len(self.bookmarks)} saved")
+        self._update_news_selection_count()
         if hasattr(self, "btn_sum_news"):
-            self.btn_sum_news.setText(f"Abstract ({n})" if n else "Abstract selected")
-        if hasattr(self, "nav"):
-            self.nav["saved"].setText("Saved")
+            self.btn_sum_news.setText(f"Abstract all selected ({n})" if n else "Abstract selected")
         self._render_ai_selected()
 
     def _card(self, selected: bool) -> QFrame:
@@ -1202,36 +1210,38 @@ class MainWindow(QMainWindow):
 
     # ---------- NEWS PAGE ----------
     def _build_news_page(self) -> QWidget:
+        from . import news_feeds
+        from .news_social_ui import NewsSocialPanel
+
         index = QWidget()
         index.setObjectName("discoveryIndex")
         v = QVBoxLayout(index)
         v.setContentsMargins(20, 24, 20, 16)
         v.setSpacing(12)
         v.addWidget(text_label("News", "discoveryHeading"))
-        v.addWidget(text_label("Hacker News and Dev.to", "discoveryLead"))
+        self._news_lead = text_label("AI research and engineering from four publisher feeds. X and Reddit are source links.", "discoveryLead")
+        v.addWidget(self._news_lead)
         self.lbl_count = QLabel("")
         self.lbl_count.setObjectName("meta")
-        bar = QHBoxLayout()
+        self._news_toolbar = QWidget()
+        bar = QHBoxLayout(self._news_toolbar)
+        bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(4)
-        self.seg_news: dict[str, QPushButton] = {}
-        for key, label in [("top", "Top"), ("new", "New"), ("best", "Best")]:
-            b = QPushButton(label)
-            b.setCheckable(True)
-            b.setChecked(key == "top")
-            b.setObjectName("seg_active" if key == "top" else "seg")
-            b.clicked.connect(lambda _=False, k=key: self._set_hn_kind(k))
-            self.seg_news[key] = b
-            bar.addWidget(b)
+        self.btn_news_source_site = QPushButton("Open publisher")
+        self.btn_news_source_site.setToolTip("Read directly on the official publisher site")
+        self.btn_news_source_site.clicked.connect(self._open_news_publisher)
+        bar.addWidget(self.btn_news_source_site)
         bar.addStretch(1)
         reload_button = QPushButton("Refresh")
-        reload_button.setToolTip("Reload news")
-        reload_button.clicked.connect(lambda: self.load_news(True))
+        reload_button.setToolTip("Reload the selected publisher, or all four in All feeds")
+        reload_button.clicked.connect(lambda: self.load_news(True, selected_only=True))
         bar.addWidget(reload_button)
-        v.addLayout(bar)
+        v.addWidget(self._news_toolbar)
         self.cbo_source = QComboBox()
-        self.cbo_source.addItems(["All", "HackerNews", "Dev.to"])
+        self.cbo_source.addItems(["All", *news_feeds.BY_LABEL, "X", "Reddit"])
         self.cbo_source.setAccessibleName("News source")
         self.cbo_source.currentIndexChanged.connect(lambda _: self._render_news())
+        self.cbo_source.currentIndexChanged.connect(lambda _: self._render_news_feed_status())
         v.addWidget(self.cbo_source)
         self.txt_search = QLineEdit()
         self.txt_search.setPlaceholderText("Search stories…")
@@ -1242,14 +1252,26 @@ class MainWindow(QMainWindow):
         self._search_timer.timeout.connect(self._render_news)
         self.txt_search.textChanged.connect(lambda _: self._search_timer.start(300))
         v.addWidget(self.txt_search)
+        self.news_state = text_label("", "discoveryState")
+        self.news_state.hide()
+        self._news_feed_status_visible = False
+        self._news_refreshing_keys = set()
+        self._news_source_results = {}
+        self._news_source_from_cache = set()
+        v.addWidget(self.news_state)
         self.news_scroll, self.news_layout = self._scroll_with_layout()
         self.news_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.news_layout.setContentsMargins(0, 0, 0, 0)
         self.news_layout.setSpacing(0)
-        v.addWidget(self.news_scroll, 1)
+        self._news_loading_view = LoadingSurface(self.news_scroll, "stories", "Loading news…")
+        v.addWidget(self._news_loading_view, 1)
+        self.news_social = NewsSocialPanel()
+        self.news_social.hide()
+        v.addWidget(self.news_social, 1)
         v.addWidget(self.lbl_count)
         self.btn_sum_news = QPushButton("Abstract selected")
         self.btn_sum_news.setObjectName("primary")
+        self.btn_sum_news.setToolTip("Summarize checked items from News, Papers and Trending together.")
         self.btn_sum_news.clicked.connect(self.on_summarize)
         v.addWidget(self.btn_sum_news)
         self._focused_news = None
@@ -1259,19 +1281,24 @@ class MainWindow(QMainWindow):
         self.news_inspector = ItemInspector("news")
         self.news_inspector.bookmarkRequested.connect(lambda: self._bookmark_inspected("news"))
         self.news_inspector.selectionRequested.connect(lambda _: self._toggle_news(self._focused_news))
-        self.news_sources = SourceRail("Sources", self.cbo_source, ["All sources", "Hacker News", "Dev.to"])
-        self.btn_saved_stories = QPushButton("Saved stories")
+        self.news_sources = SourceRail("Sources", self.cbo_source,
+                                      ["All feeds", *news_feeds.BY_LABEL, "X profiles", "Reddit communities"])
+        self.btn_saved_stories = QPushButton("Saved in this feed")
         self.btn_saved_stories.setObjectName("sourceLink")
         self.btn_saved_stories.setCheckable(True)
         self.btn_saved_stories.toggled.connect(self._set_saved_stories)
         self.news_sources.footer.addWidget(self.btn_saved_stories)
         # The same saved view is reachable when the source rail is collapsed.
-        self.btn_saved_stories_compact = QCheckBox("Saved stories only")
+        self.btn_saved_stories_compact = QCheckBox("Saved stories in this feed only")
         self.btn_saved_stories_compact.toggled.connect(self.btn_saved_stories.setChecked)
-        v.insertWidget(5, self.btn_saved_stories_compact)
+        saved_slot = QWidget()
+        saved_layout = QVBoxLayout(saved_slot)
+        saved_layout.setContentsMargins(0, 0, 0, 0)
+        saved_layout.addWidget(self.btn_saved_stories_compact)
+        v.insertWidget(5, saved_slot)
         self._render_news()
         return DiscoveryWorkspace(self.news_sources, self.cbo_source, index, self.news_inspector,
-                                  compact_controls=(self.btn_saved_stories_compact,))
+                                  compact_controls=(saved_slot,))
 
     def _set_saved_stories(self, checked: bool):
         self._news_saved_only = checked
@@ -1280,84 +1307,144 @@ class MainWindow(QMainWindow):
         self.btn_saved_stories_compact.blockSignals(False)
         self._render_news()
 
-    def _set_hn_kind(self, k: str):
-        self.hn_kind = k
-        for key, b in self.seg_news.items():
-            b.setChecked(key == k)
-            b.setObjectName("seg_active" if key == k else "seg")
-            b.style().unpolish(b)
-            b.style().polish(b)
-        self.load_news(True)
+    def _open_news_publisher(self):
+        from . import news_feeds
+        current = news_feeds.BY_LABEL.get(self.cbo_source.currentText())
+        if current:
+            QDesktopServices.openUrl(QUrl(current.page))
+        elif self.cbo_source.currentText() == "All":
+            menu = QMenu(self.btn_news_source_site)
+            for publisher in news_feeds.PUBLISHERS:
+                action = menu.addAction(publisher.label)
+                action.triggered.connect(
+                    lambda _=False, url=publisher.page: QDesktopServices.openUrl(QUrl(url)))
+            self._news_site_menu = menu
+            menu.popup(self.btn_news_source_site.mapToGlobal(QPoint(0, self.btn_news_source_site.height())))
 
-    def load_news(self, force: bool):
-        # Cache exists → render instantly, fresh load runs in the background below
-        cached = storage.get_cache("news_" + self.hn_kind, 30 * 60)
-        if cached:
-            self.news = cached
-            self._render_news()
-            if not force:
-                self._refresh_news_bg()
-                return
-        elif not force:
-            self.statusBar().showMessage("Loading news for the first time…")
-        else:
-            self.statusBar().showMessage("Loading news…")
+    def _show_news_feed_status(self, show: bool):
+        self._news_feed_status_visible = show
+        self.news_state.setVisible(show and self.cbo_source.currentText() not in {"X", "Reddit"})
 
-        kind = self.hn_kind  # pin the kind to avoid races on rapid clicks
+    def _render_news_feed_status(self):
+        from . import news_feeds
+        current = self.cbo_source.currentText()
+        if current in {"X", "Reddit"}:
+            self._show_news_feed_status(False)
+            return
+        publisher = news_feeds.BY_LABEL.get(current)
+        displayed = [publisher] if publisher else news_feeds.PUBLISHERS
+        lines = []
+        for source in displayed:
+            key = source.key
+            result = self._news_source_results.get(key)
+            cached = key in self._news_source_from_cache
+            if key in self._news_refreshing_keys:
+                message = "Refreshing (showing saved articles)" if cached else "Refreshing"
+            elif result and result.status != "ready":
+                message = result.label
+                if result.http_status and result.status not in news_feeds.TERMINAL:
+                    message += f" (HTTP {result.http_status})"
+                if cached:
+                    message += " · showing last good articles"
+                if result.status not in news_feeds.TERMINAL:
+                    message += " · use Open publisher"
+            elif cached:
+                message = "Showing saved articles"
+            else:
+                continue
+            lines.append(f"{source.label}: {message}")
+        self.news_state.setText("\n".join(lines))
+        self._show_news_feed_status(bool(lines))
+
+    def load_news(self, force: bool, *, selected_only: bool = False):
+        from . import news_feeds
+        current = self.cbo_source.currentText()
+        if selected_only and current in {"X", "Reddit"}:
+            return
+        publisher = news_feeds.BY_LABEL.get(current) if selected_only else None
+        keys = {publisher.key} if publisher else set(news_feeds.BY_KEY)
+        # Populate only new per-publisher cache entries. Old HN/Dev.to cache
+        # and bookmarks are left for Saved, never imported into active News.
+        available = news_feeds.active_items(self.news)
+        for source in news_feeds.PUBLISHERS:
+            if not any(item["source_key"] == source.key for item in available):
+                cached = news_feeds.active_items(storage.get_cache(
+                    news_feeds.cache_key(source.key), 90 * 24 * 60 * 60), source.key)
+                if cached:
+                    available.extend(cached)
+                    self._news_source_from_cache.add(source.key)
+        self.news = sorted(available, key=lambda item: item["published"], reverse=True)
+        self.sel_news.intersection_update(item["id"] for item in self.news)
+        self._news_refreshing_keys = set(keys)
+        self._render_news()
+        self._render_news_feed_status()
+        request = self._news_load_token = object()
 
         def job():
-            hn = services.fetch_hackernews(kind, 25)
-            try:
-                dev = services.fetch_devto(20)
-            except Exception:
-                dev = []
-            merged = sorted(hn + dev, key=lambda x: x.get("published", ""), reverse=True)
-            storage.set_cache("news_" + kind, merged)
-            return kind, merged
+            return news_feeds.fetch_publishers(keys)
 
-        def ok(res):
-            k, data = res
-            if k != self.hn_kind:  # user switched to another kind → discard this result
+        def ok(results):
+            if request is not self._news_load_token:
                 return
-            self.news = data
+            merged = news_feeds.active_items(self.news)
+            self._news_source_results.update(results)
+            self._news_refreshing_keys.clear()
+            for key, result in results.items():
+                if result.status in news_feeds.TERMINAL:
+                    valid = news_feeds.active_items(result.items, key)
+                    merged = [item for item in merged if item["source_key"] != key] + valid
+                    self._news_source_from_cache.discard(key)
+                    try:
+                        storage.set_cache(news_feeds.cache_key(key), valid)
+                    except (OSError, TypeError, ValueError):
+                        # A storage failure does not erase articles already received.
+                        pass
+                elif any(item["source_key"] == key for item in merged):
+                    self._news_source_from_cache.add(key)
+            self.news = sorted(merged, key=lambda item: item["published"], reverse=True)
+            self.sel_news.intersection_update(item["id"] for item in self.news)
+            self._news_loaded = any(result.status in news_feeds.TERMINAL
+                                    for result in self._news_source_results.values())
             self._render_news()
+            self._render_news_feed_status()
             self._render_saved()
-            self.statusBar().showMessage(f"Loaded {len(data)} news.", 4000)
+            self._update_count()
+            successes = sum(result.status in news_feeds.TERMINAL for result in results.values())
+            self.statusBar().showMessage(
+                f"Updated {successes}/{len(keys)} news sources. {len(self.news)} articles available.", 6000)
 
-        self._run(job, ok)
-
-    def _refresh_news_bg(self):
-        """Background load: update quietly when done, no loading message."""
-        kind = self.hn_kind
-
-        def job():
-            hn = services.fetch_hackernews(kind, 25)
-            try:
-                dev = services.fetch_devto(20)
-            except Exception:
-                dev = []
-            merged = sorted(hn + dev, key=lambda x: x.get("published", ""), reverse=True)
-            storage.set_cache("news_" + kind, merged)
-            return kind, merged
-
-        def ok(res):
-            k, data = res
-            if k != self.hn_kind:
+        def failed(_error):
+            if request is not self._news_load_token:
                 return
-            self.news = data
+            self._news_refreshing_keys.clear()
+            for key in keys:
+                self._news_source_results[key] = news_feeds.FeedResult(news_feeds.BY_KEY[key], "unavailable")
+                if any(item["source_key"] == key for item in self.news):
+                    self._news_source_from_cache.add(key)
             self._render_news()
-            self._render_saved()
+            self._render_news_feed_status()
 
-        self._run(job, ok)
+        def finished():
+            if request is self._news_load_token and self._news_refreshing_keys:
+                # Accepted result/error already clears its request. A finished
+                # worker with no result (e.g. cancellation) must do the same.
+                self._news_refreshing_keys.clear()
+                self._render_news()
+                self._render_news_feed_status()
+
+        self._run(job, ok, modal=False, on_error=failed, on_finished=finished)
 
     def _filtered_news(self) -> list[dict]:
+        from . import news_feeds
         src = self.cbo_source.currentText()
         q = self.txt_search.text().strip().lower()
         out = []
         for n in self.news:
+            if n.get("source") not in news_feeds.BY_LABEL:
+                continue
             if src != "All" and n.get("source") != src:
                 continue
-            if self._news_saved_only and n.get("id") not in self.bookmarks:
+            if self._news_saved_only and not self._is_bookmarked(n, "news"):
                 continue
             if q and q not in n.get("title", "").lower() and q not in (n.get("desc") or "").lower():
                 continue
@@ -1365,14 +1452,38 @@ class MainWindow(QMainWindow):
         return out
 
     def _render_news(self):
+        from . import news_feeds
+        source = self.cbo_source.currentText()
+        social = source in {"X", "Reddit"}
+        for widget in (self._news_lead, self._news_toolbar, self.txt_search, self._news_loading_view,
+                       self.btn_sum_news, self.news_inspector,
+                       self.btn_saved_stories, self.btn_saved_stories_compact):
+            widget.setVisible(not social)
+        self._update_news_selection_count()
+        self._show_news_feed_status(self._news_feed_status_visible)
+        self.news_social.setVisible(social)
+        if social:
+            self._set_page_loading("news", False)
+            self.news_social.configure(source)
+            return
+        publisher = news_feeds.BY_LABEL.get(source)
+        waiting = (publisher.key in self._news_refreshing_keys if publisher
+                   else bool(self._news_refreshing_keys))
+        has_rows = any(item.get("source") == source for item in self.news) if publisher else bool(self.news)
+        # Search/saved filters are local and must never trigger network loading.
+        self._set_page_loading("news", waiting and not has_rows)
         self._clear_layout(self.news_layout)
         items = self._filtered_news()
         self._news_rows = {}
         self._news_chk = {}
         if not items:
-            self.news_layout.addWidget(self._empty_label(
-                "No matching stories. Clear the search or choose another source."
-                if self.news else "No stories loaded. Press Refresh to get the latest news."))
+            if self._news_saved_only:
+                empty = "No matching saved stories in this feed. Open Saved for the whole library."
+            elif self.news:
+                empty = "No matching stories. Clear the search or choose another source."
+            else:
+                empty = "No stories loaded. Press Refresh to get the latest news."
+            self.news_layout.addWidget(self._empty_label(empty))
             self._focused_news = None
             self.news_inspector.show_item(None)
             return
@@ -1400,7 +1511,7 @@ class MainWindow(QMainWindow):
             details = [f"{display_count(item[key])} {label}" for key, label in
                        (("points", "points"), ("comments", "comments")) if item.get(key) is not None]
             metadata = " · ".join(value for value in (metadata, " · ".join(details)) if value)
-        self.news_inspector.show_item(item, bookmarked=nid in self.bookmarks,
+        self.news_inspector.show_item(item, bookmarked=self._is_bookmarked(item, "news"),
                                       selected=nid in self.sel_news, metadata=metadata)
 
     def _toggle_news(self, nid: str):
@@ -1413,44 +1524,47 @@ class MainWindow(QMainWindow):
         self._inspect_news(self._focused_news)
         self._update_count()
 
-    def _toggle_theme(self):
-        from . import ui_design
-        dark = storage.get_setting("theme", "light") != "dark"
-        storage.set_setting("theme", "dark" if dark else "light")
-        app = QApplication.instance()
-        if app is not None:
-            app.setStyleSheet(ui_design.theme_stylesheet(dark))
-        self.btn_theme.setIcon(icon("sun" if dark else "moon"))
-        self.btn_theme.setAccessibleName("Switch to light theme" if dark else "Switch to dark theme")
-        self.btn_theme.setToolTip("Switch to light theme" if dark else "Switch to dark theme")
-        for page in self.findChildren(QWidget):
-            if page.objectName() == "benchmarksPage":
-                page.setStyleSheet(ui_design.benchmark_stylesheet())
-            elif page.objectName() == "labsQuestion":
-                page.setStyleSheet(ui_design.question_stylesheet())
-        for tabs in self.findChildren(QTabWidget):
-            tabs.setStyleSheet(ui_design.labs_tabs_stylesheet())
-        self._render_news()
+    def _bookmark_ids_for(self, item, kind):
+        if not isinstance(item, dict):
+            return ()
+        ids = getattr(self, "_saved_aliases", {}).get(BL.library_key(kind, item))
+        if ids:
+            return ids
+        bid = BL.bookmark_id(item.get("id"))
+        return (bid,) if bid and bid in self.bookmarks else ()
+
+    def _is_bookmarked(self, item, kind):
+        return bool(self._bookmark_ids_for(item, kind))
 
     def _bookmark_inspected(self, kind: str):
         item = (self.news_inspector.item if kind == "news" else self.paper_inspector.item
                 if kind == "paper" else self._focused_repo)
-        if item:
-            self._toggle_mark(item["id"])
-
-    def _toggle_mark(self, nid: str, btn: QPushButton | None = None):
-        self.bookmarks = set(storage.toggle_bookmark(nid))
-        if btn is not None:
-            btn.setText("★" if nid in self.bookmarks else "☆")
-            decorate_button(btn)
-            btn.setToolTip("Remove bookmark" if nid in self.bookmarks else "Save")
-        self._inspect_news(self._focused_news)
-        self._inspect_paper(self._focused_paper)
-        self._inspect_repo(self.repo_table.currentRow())
-        if self._news_saved_only:
-            self._render_news()
-        self._update_count()
+        if not isinstance(item, dict):
+            return
+        was_saved = self._is_bookmarked(item, kind)
+        if not self._refresh_saved_index():
+            self.statusBar().showMessage("Could not read the Saved library. No bookmarks changed.", 8000)
+            return
+        try:
+            ids = self._bookmark_ids_for(item, kind)
+            if was_saved:
+                storage.remove_bookmarks(ids)
+            elif not ids:
+                storage.save_bookmark(kind, item)
+        except (OSError, TypeError, ValueError):
+            self.statusBar().showMessage("Could not update the Saved library. No bookmarks changed.", 8000)
         self._render_saved()
+
+    def _sync_saved_bookmark_controls(self):
+        if hasattr(self, "news_inspector"):
+            if self._news_saved_only:
+                self._render_news()
+            else:
+                self._inspect_news(self._focused_news)
+        if hasattr(self, "paper_inspector"):
+            self._inspect_paper(self._focused_paper)
+        if hasattr(self, "repo_table"):
+            self._inspect_repo(self.repo_table.currentRow())
 
     # ---------- TRENDING PAGE ----------
     def _build_trend_page(self) -> QWidget:
@@ -1459,7 +1573,14 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(w)
         v.setContentsMargins(28, 28, 28, 20)
         v.setSpacing(16)
-        v.addWidget(text_label("Trending repositories", "discoveryHeading"))
+        heading = QHBoxLayout()
+        heading.addWidget(text_label("Trending repositories", "discoveryHeading"), 1)
+        self.btn_trend_refresh = QPushButton("Refresh")
+        self.btn_trend_refresh.setAccessibleName("Refresh Trending repositories")
+        self.btn_trend_refresh.setToolTip("Refresh the current GitHub trending view or repository search.")
+        self.btn_trend_refresh.clicked.connect(lambda: self.load_trending(True))
+        heading.addWidget(self.btn_trend_refresh, 0, Qt.AlignVCenter)
+        v.addLayout(heading)
         v.addWidget(text_label("Browse GitHub projects by period and language.", "discoveryLead"))
 
         bar = QHBoxLayout()
@@ -1511,7 +1632,8 @@ class MainWindow(QMainWindow):
         self.trend_scroll = self.repo_table
         self.repo_table.currentCellChanged.connect(lambda row, *_: self._inspect_repo(row))
         self.repo_table.cellDoubleClicked.connect(lambda *_: self._open_repo())
-        v.addWidget(self.repo_table, 1)
+        self._trend_loading_view = LoadingSurface(self.repo_table, "repositories", "Loading GitHub repositories…")
+        v.addWidget(self._trend_loading_view, 1)
         self._focused_repo = None
         self.repo_summary = QFrame()
         self.repo_summary.setObjectName("repoSummary")
@@ -1557,6 +1679,11 @@ class MainWindow(QMainWindow):
         key = f"trend_v4_{self.trange}_{lang or 'all'}"  # v4: scrape the real trending page; v3 was broken by another variant using a different schema
         rng, lg = self.trange, lang  # pin to avoid races
         token = storage.get_github_token()
+        request = self._repo_load_token = object()
+
+        def current():
+            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
+            return request is self._repo_load_token and not self.trend_query and (rng, lg) == (self.trange, cur)
 
         def job():
             data = services.fetch_trending(rng, lg, 25, token)
@@ -1565,25 +1692,61 @@ class MainWindow(QMainWindow):
 
         def ok(res):
             k, l, data = res
-            if k != self.trange:
-                return
-            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
-            if l != cur:
+            if not current():
                 return
             self.repos = data
             self._render_trending()
+            self._trending_loaded = True
             self.statusBar().showMessage(f"Loaded {len(data)} repos.", 4000)
 
-        cached = storage.get_cache(key, 60 * 60)
-        if cached:
-            self.repos = cached
+        self._run_repo_load(key, request, current, job, ok)
+
+    def _run_repo_load(self, key, request, current, job, accepted):
+        self._prepare_repo_load(key)
+        settled = False
+
+        def ok(result):
+            nonlocal settled
+            settled = True
+            if current():
+                accepted(result)
+                self._set_page_loading("trend", False)
+
+        def failed(error):
+            nonlocal settled
+            settled = True
+            if current():
+                self._trend_error(services.feed_error_message(error))
+                self._set_page_loading("trend", False)
+
+        def finished():
+            if request is self._repo_load_token:
+                self._set_page_loading("trend", False)
+                if not settled:
+                    self._render_trending()
+
+        try:
+            self._run(job, ok, modal=False, on_error=failed, on_finished=finished)
+        except (OSError, RuntimeError):
+            failed("Could not start the repository refresh.")
+            finished()
+
+    def _prepare_repo_load(self, key):
+        same_view = getattr(self, "_repos_data_key", key) == key
+        if not (same_view and self.repos and self.repo_table.rowCount()):
+            cached = storage.get_cache(key, _DISCOVERY_CACHE_AGE)
+            if cached:
+                self.repos = cached
+            elif not same_view:
+                self.repos = []
             self._render_trending()
-            if not force:
-                self._run(job, ok)  # background refresh
-                return
-        else:
-            self.statusBar().showMessage("Loading trending…")
-        self._run(job, ok)
+        self._repos_data_key = key
+        self.trend_state.setProperty("error", False)
+        self.trend_state.style().unpolish(self.trend_state)
+        self.trend_state.style().polish(self.trend_state)
+        self.trend_state.setText("Showing loaded repositories — refreshing.")
+        self.trend_state.setVisible(bool(self.repos))
+        self._set_page_loading("trend", not self.repos)
 
     def _sync_search_mode(self):
         """Update the ✕ button + hint line based on whether viewing trending or search results."""
@@ -1601,7 +1764,7 @@ class MainWindow(QMainWindow):
         q = self.txt_repo_search.text().strip()
         if not q:
             return
-        if q == self.trend_query:
+        if q == self.trend_query and not self.trend_state.property("error"):
             return  # already viewing exactly these results
         self.trend_query = q
         self._sync_search_mode()
@@ -1616,14 +1779,14 @@ class MainWindow(QMainWindow):
         self.load_trending(True)
 
     def _trend_error(self, e: str):
-        """Errors show right inside the list (no dialog mid-search)."""
-        self.repos = []
-        self._render_trending()
-        self.trend_state.setText(f"Repository search failed: {e}\nTry another keyword or check your network.")
+        """Keep results from this query when a refresh cannot reach GitHub."""
+        self.trend_state.setText(f"Could not refresh GitHub: {e}"
+                                 + (" Showing previously loaded repositories." if self.repos else ""))
         self.trend_state.setProperty("error", True)
         self.trend_state.style().unpolish(self.trend_state)
         self.trend_state.style().polish(self.trend_state)
         self.trend_state.show()
+        self._trending_loaded = False
         self.statusBar().showMessage(f"Error: {e}", 10000)
 
     def _load_repo_search(self, force: bool):
@@ -1631,6 +1794,11 @@ class MainWindow(QMainWindow):
         lang = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
         key = f"reposearch_v1_{q.lower()}_{lang or 'all'}"
         token = storage.get_github_token()
+        request = self._repo_load_token = object()
+
+        def current():
+            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
+            return request is self._repo_load_token and (q, lang) == (self.trend_query, cur)
 
         def job():
             data = services.search_repos(q, lang, 25, token)
@@ -1639,28 +1807,17 @@ class MainWindow(QMainWindow):
 
         def ok(res):
             qq, l, data = res
-            if qq != self.trend_query:  # user searched a different term / exited search
-                return
-            cur = "" if self.cbo_lang.currentText() == "All languages" else self.cbo_lang.currentText()
-            if l != cur:
+            if not current():
                 return
             self.repos = data
             self._render_trending()
+            self._trending_loaded = True
             if data:
                 self.statusBar().showMessage(f"Found {len(data)} repos for “{qq}”.", 4000)
             else:
                 self.statusBar().showMessage(f"No repos match “{qq}”.", 6000)
 
-        cached = storage.get_cache(key, 30 * 60)
-        if cached:
-            self.repos = cached
-            self._render_trending()
-            if not force:
-                return
-        else:
-            self.statusBar().showMessage(f"Searching “{q}”…")
-        w = self._run(job, ok, modal=False)
-        w.failed.connect(lambda e: self._trend_error(str(e)))
+        self._run_repo_load(key, request, current, job, ok)
 
     def _render_trending(self):
         previous = (self._focused_repo or {}).get("id")
@@ -1691,14 +1848,15 @@ class MainWindow(QMainWindow):
                 f"{display_count(item.get('stars'))} total stars · "
                 f"{display_count(item.get('forks'))} forks · {item.get('lang') or 'Language unavailable'}"
                 + (f"\n{item['desc']}" if item.get("desc") else ""))
-        self.btn_repo_open.setEnabled(bool(item and item.get("url")))
+        self.btn_repo_open.setEnabled(bool(item and web_link(item.get("url"))))
         for button in (self.btn_repo_save, self.btn_repo_abstract, self.btn_repo_ideas):
             button.setEnabled(bool(item))
-        self.btn_repo_save.setText("Saved repo" if item and item["id"] in self.bookmarks else "Save repo")
+        self.btn_repo_save.setText("Saved repo" if self._is_bookmarked(item, "repo") else "Save repo")
 
     def _open_repo(self):
-        if self._focused_repo and self._focused_repo.get("url"):
-            QDesktopServices.openUrl(QUrl(str(self._focused_repo["url"])))
+        url = web_link((self._focused_repo or {}).get("url"))
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _repo_action(self, action):
         if self._focused_repo:
@@ -1742,7 +1900,7 @@ class MainWindow(QMainWindow):
         self._paper_sources = {
             "arXiv — latest": "arxiv",
             "HF Daily — hot today": "hf",
-            "Semantic Scholar — most cited": "semantic",
+            "Semantic Scholar — relevance, then citations": "semantic",
             "OpenAlex — most cited": "openalex",
         }
         for label in self._paper_sources:
@@ -1776,6 +1934,9 @@ class MainWindow(QMainWindow):
         filters.addWidget(self.cbo_ptopic)
         filters.addStretch(1)
         v.addLayout(filters)
+        self.paper_state = text_label("", "discoveryState")
+        self.paper_state.hide()
+        v.addWidget(self.paper_state)
         index = QWidget()
         index.setObjectName("discoveryIndex")
         results = QVBoxLayout(index)
@@ -1786,7 +1947,8 @@ class MainWindow(QMainWindow):
         self.papers_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.papers_layout.setContentsMargins(0, 0, 0, 0)
         self.papers_layout.setSpacing(0)
-        results.addWidget(self.papers_scroll, 1)
+        self._papers_loading_view = LoadingSurface(self.papers_scroll, "papers", "Loading papers…")
+        results.addWidget(self._papers_loading_view, 1)
         summarize = QPushButton("Abstract selected")
         summarize.clicked.connect(self.on_summarize)
         results.addWidget(summarize)
@@ -1817,15 +1979,23 @@ class MainWindow(QMainWindow):
         query = self.txt_pquery.text().strip()
         year = self.cbo_pyear.currentText()
         key = f"papers_v2_{src}_{query.lower().strip()}_{year}"
-        cached = storage.get_cache(key, 30 * 60)
-        if cached:
-            self.papers = cached
+        same_view = getattr(self, "_papers_data_key", key) == key
+        if not (same_view and self.papers and self._paper_rows):
+            cached = storage.get_cache(key, _DISCOVERY_CACHE_AGE)
+            if cached:
+                self.papers = cached
+            elif not same_view:
+                self.papers = []
             self._render_papers()
-            if not force:
-                return
+        self._papers_data_key = key
+        request = self._paper_load_token = object()
+        self.paper_state.setText("Showing loaded papers — refreshing.")
+        self.paper_state.setVisible(bool(self.papers))
+        self._set_page_loading("papers", not self.papers)
         # clear feedback: button locks + "Loading…" label during the network call (arXiv can take 5-15s)
         self.statusBar().showMessage("Loading papers…")
-        self.lbl_papers_info.setText("Loading…")
+        if not self.papers:
+            self.lbl_papers_info.setText("Loading…")
         self.b_load.setEnabled(False)
         self.b_load.setText("Loading…")
 
@@ -1837,38 +2007,66 @@ class MainWindow(QMainWindow):
         def done():
             self.b_load.setEnabled(True)
             self.b_load.setText("Load papers")
+            self._set_page_loading("papers", False)
 
         def ok(data):
+            if request is not self._paper_load_token:
+                return
             done()
             cur = (self._paper_sources.get(self.cbo_psource.currentText(), ""),
                    self.txt_pquery.text().strip(),
                    self.cbo_pyear.currentText())
             if cur != (src, query, year):  # user changed the filters → discard this result
                 self.statusBar().showMessage("Discarded result (search filters changed).", 4000)
+                self.paper_state.hide()
+                self.lbl_papers_info.setText("Filters changed — press Load papers.")
                 return
             self.papers = data
             self._render_papers()
+            self.paper_state.hide()
+            self._papers_loaded = True
             if data:
                 self.statusBar().showMessage(f"Loaded {len(data)} papers.", 4000)
             else:
                 self.lbl_papers_info.setText("0 papers — try another topic or clear the year filter")
                 self.statusBar().showMessage("No papers for this topic.", 6000)
 
-        w = self._run(job, ok, modal=False)
-        w.failed.connect(lambda e: self._papers_failed(str(e)))
+        def failed(error):
+            if request is not self._paper_load_token:
+                return
+            done()
+            cur = (self._paper_sources.get(self.cbo_psource.currentText(), ""),
+                   self.txt_pquery.text().strip(), self.cbo_pyear.currentText())
+            if cur == (src, query, year):
+                self._papers_failed(services.feed_error_message(error))
+            else:
+                self.paper_state.hide()
+                self.lbl_papers_info.setText("Filters changed — press Load papers.")
+
+        def finished():
+            if request is self._paper_load_token and not self.b_load.isEnabled():
+                done()
+                self.paper_state.hide()
+                self._render_papers(reset_scroll=False)
+
+        try:
+            self._run(job, ok, modal=False, on_error=failed, on_finished=finished)
+        except (OSError, RuntimeError):
+            failed("Could not start the paper refresh.")
+            finished()
 
     def _papers_failed(self, e: str):
         self.b_load.setEnabled(True)
         self.b_load.setText("Load papers")
-        self.lbl_papers_info.setText("Failed to load papers — see the status bar")
-        self._clear_layout(self.papers_layout)
-        self._paper_rows = {}
-        self._paper_chk = {}
-        self._focused_paper = None
-        self.paper_inspector.show_item(None)
-        err = self._empty_label(f"Failed to load papers: {e}\nTry pressing again, change the source (arXiv/HF), or check your network.")
-        err.setObjectName("discoveryError")
-        self.papers_layout.addWidget(err)
+        if not self.papers:
+            self.lbl_papers_info.setText("Failed to load papers")
+        else:
+            selected = sum(item["id"] in self.sel_papers for item in self.papers)
+            self.lbl_papers_info.setText(f"{len(self.papers)} papers · {selected} selected")
+        self.paper_state.setText(f"Could not refresh papers: {e}"
+                                 + (" Showing previously loaded papers." if self.papers else ""))
+        self.paper_state.show()
+        self._papers_loaded = False
         self.statusBar().showMessage(f"Error: {e}", 10000)
 
     def _render_papers(self, reset_scroll: bool = True):
@@ -1902,7 +2100,7 @@ class MainWindow(QMainWindow):
             row.checkbox.toggled.connect(lambda _=False, i=pid: self._toggle_paper(i))
             self._paper_chk[pid] = row.checkbox
             self._paper_rows[pid] = row
-            if p.get("pdf_url"):
+            if web_link(p.get("pdf_url")):
                 b_pdf = QPushButton("PDF ↗")
                 b_pdf.setObjectName("chipbtn")
                 decorate_button(b_pdf)
@@ -1923,7 +2121,7 @@ class MainWindow(QMainWindow):
             for key, name in (("citations", "citations"), ("upvotes", "upvotes")):
                 if _as_int(item.get(key)):
                     metadata += f" · {display_count(item[key])} {name}"
-        self.paper_inspector.show_item(item, bookmarked=pid in self.bookmarks,
+        self.paper_inspector.show_item(item, bookmarked=self._is_bookmarked(item, "paper"),
                                        selected=pid in self.sel_papers, metadata=metadata)
 
     def _toggle_paper(self, pid: str):
@@ -1955,37 +2153,42 @@ class MainWindow(QMainWindow):
         v.setSpacing(8)
 
         head = QHBoxLayout()
-        t = QLabel("Labs")
-        t.setObjectName("pagehead")
-        head.addWidget(t, 1)
-        self.lbl_quota = QLabel("…")
-        self.lbl_quota.setObjectName("usageSummary")
-        head.addWidget(self.lbl_quota, 0, Qt.AlignVCenter)
-        b_q = QPushButton("Refresh Quota")
-        b_q.setObjectName("chipbtn")
-        b_q.setToolTip("Read the real remaining request count from OpenRouter (does not cost a request)")
-        b_q.clicked.connect(self._refresh_quota)
-        head.addWidget(b_q, 0, Qt.AlignVCenter)
-        self.btn_labs_focus = QPushButton("Focus results")
-        self.btn_labs_focus.setCheckable(True)
-        self.btn_labs_focus.setObjectName("chipbtn")
-        self.btn_labs_focus.setShortcut("Ctrl+Shift+F")
-        self.btn_labs_focus.setToolTip(
-            "Hide setup, workspace bar, navigation and usage panel (Ctrl+Shift+F). "
-            "Run, Stop and gate approvals stay available.")
-        self.btn_labs_focus.toggled.connect(self._toggle_labs_focus)
-        head.addWidget(self.btn_labs_focus)
-        # Run controls must remain reachable while reading, using Files, or
-        # focusing results — never bury Stop at the bottom of the setup scroll.
-        self.btn_crew_run = QPushButton("Run Labs")
+        head.setSpacing(6)
+        title = QLabel("Labs")
+        title.setObjectName("pagehead")
+        head.addWidget(title)
+        for name, label, callback in (
+            ("setup", "Setup", lambda: self._show_labs_tool(self.labs_setup_scroll)),
+            ("progress", "Progress", lambda: self._show_labs_result(0)),
+            ("review", "Review", self._show_labs_review),
+        ):
+            button = QPushButton(label)
+            button.setObjectName("labsWorkspaceStep")
+            button.setMinimumHeight(34)
+            button.setCheckable(True)
+            button.clicked.connect(callback)
+            setattr(self, f"btn_labs_{name}", button)
+            head.addWidget(button)
+        head.addStretch(1)
+        self.btn_crew_run = QPushButton("Start research")
         self.btn_crew_run.setObjectName("primary")
+        self.btn_crew_run.setMinimumHeight(34)
         self.btn_crew_run.clicked.connect(self._on_crew_start)
         head.addWidget(self.btn_crew_run)
         self.btn_crew_stop = QPushButton("Stop")
         self.btn_crew_stop.setObjectName("danger")
+        self.btn_crew_stop.setMinimumHeight(34)
         self.btn_crew_stop.setEnabled(False)
+        self.btn_crew_stop.hide()
         self.btn_crew_stop.clicked.connect(self._on_crew_stop)
         head.addWidget(self.btn_crew_stop)
+        self.btn_labs_more = QPushButton("More")
+        self.btn_labs_more.setMinimumHeight(34)
+        self.btn_labs_more.setAccessibleName("More Labs pages")
+        self.labs_more_menu = QMenu(self.btn_labs_more)
+        self.btn_labs_more.setMenu(self.labs_more_menu)
+        self.labs_more_actions = {}
+        head.addWidget(self.btn_labs_more)
         v.addLayout(head)
 
         # ===================== WORKSPACE BAR =====================
@@ -2018,345 +2221,100 @@ class MainWindow(QMainWindow):
         self.btn_ws_folder.setToolTip("Open the current storage folder in the file manager")
         self.btn_ws_folder.clicked.connect(self._open_workspace_folder)
         wv.addWidget(self.btn_ws_folder, 0)
-        v.addWidget(ws_bar)
         self._render_workspace_label()
 
-        self.labs_splitter = QSplitter(Qt.Horizontal)
-        self.labs_splitter.setChildrenCollapsible(False)
-        self.labs_splitter.setHandleWidth(9)
+        # The work area's outer stack owns the only visible surface.
+        self.labs_work_area = QStackedWidget()
+        self.labs_work_area.setObjectName("labsWorkArea")
+        self.labs_work_area.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.labs_tools_host = QWidget()
-        self.labs_tools_host.setMinimumWidth(0)
-        self.labs_tools_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
-        self.labs_tools_host_layout = QVBoxLayout(self.labs_tools_host)
-        self.labs_tools_host_layout.setContentsMargins(0, 0, 0, 0)
-        self.labs_tools_host_layout.setSpacing(6)
-        self.labs_tools_picker = QComboBox()
-        self.labs_tools_picker.setObjectName("labsTabPicker")
-        self.labs_tools_picker.setAccessibleName("Labs tools")
-        self.labs_tools_picker.setVisible(False)
-        self.labs_tools_host_layout.addWidget(self.labs_tools_picker)
+        self.labs_tools_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        tool_layout = QVBoxLayout(self.labs_tools_host)
+        tool_layout.setContentsMargins(0, 0, 0, 0)
+        tool_layout.setSpacing(6)
+        self.lbl_labs_tool_page = QLabel("")
+        self.lbl_labs_tool_page.setObjectName("sectionhead")
+        self.lbl_labs_tool_page.hide()
+        tool_layout.addWidget(self.lbl_labs_tool_page)
         self.labs_tools = QTabWidget()
         self.labs_tools.setDocumentMode(True)
-        self.labs_tools.setMinimumHeight(0)
-        from .ui_design import labs_tabs_stylesheet
-        self.labs_tools.tabBar().setDrawBase(False)
-        self.labs_tools.tabBar().setUsesScrollButtons(True)
-        self.labs_tools.tabBar().setExpanding(False)
-        self.labs_tools.tabBar().setElideMode(Qt.ElideRight)
-        self.labs_tools.setStyleSheet(labs_tabs_stylesheet())
-        self.labs_tools.setMinimumWidth(0)
+        self.labs_tools.tabBar().hide()
         self.labs_tools.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.labs_tools_host_layout.addWidget(self.labs_tools, 1)
-        self.labs_splitter.addWidget(self.labs_tools_host)
+        tool_layout.addWidget(self.labs_tools, 1)
+        self.labs_work_area.addWidget(self.labs_tools_host)
         results = QWidget()
         self.labs_results_panel = results
         results.setMinimumWidth(0)
-        results.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        results.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         result_layout = QVBoxLayout(results)
         result_layout.setContentsMargins(0, 0, 0, 0)
         result_layout.setSpacing(6)
-        self.labs_splitter.addWidget(results)
-        v.addWidget(self.labs_splitter, 1)
+        self.labs_work_area.addWidget(results)
 
         # ===================== RUN SETUP CARD =====================
-        setup = QFrame()
-        setup.setObjectName("card")
-        sv = QVBoxLayout(setup)
-        sv.setContentsMargins(12, 10, 12, 10)
-        sv.setSpacing(10)
-        sv.setAlignment(Qt.AlignTop)
-
-        question_label = QLabel("Research question")
-        question_label.setObjectName("sectionhead")
-        sv.addWidget(question_label)
+        from .labs_ui import LabsSetup
         self.txt_question = ResearchQuestionInput()
-        self.txt_question.setPlaceholderText(
-            "Scientific research question, e.g.: “Compare local vs global attention mechanisms in Transformers for long documents?”")
         self.txt_question.sendRequested.connect(self._on_crew_start)
-        sv.addWidget(self.txt_question)
+        setup = self.labs_setup = LabsSetup(self.txt_question)
+        sv = setup.layout()
+        setup.workflowChanged.connect(self._labs_workflow_changed)
+        setup.attachRequested.connect(self._labs_attach_files)
+        setup.materialsRequested.connect(self._labs_open_materials)
+        setup.removeRequested.connect(self._labs_remove_input)
 
         # context notice from the chat page (hidden when there is none)
         ctx_row = QHBoxLayout()
         ctx_row.setSpacing(6)
         self.lbl_crew_ctx = QLabel("")
+        self.lbl_crew_ctx.setTextFormat(Qt.PlainText)
         self.lbl_crew_ctx.setObjectName("selhint")
         self.lbl_crew_ctx.setWordWrap(True)
         ctx_row.addWidget(self.lbl_crew_ctx, 1)
+        self.btn_crew_ctx_preview = QPushButton("Preview")
+        self.btn_crew_ctx_preview.clicked.connect(self._preview_crew_context)
+        ctx_row.addWidget(self.btn_crew_ctx_preview)
         self.btn_crew_ctx_clear = QPushButton("✕")
         self.btn_crew_ctx_clear.setObjectName("chipx")
         self.btn_crew_ctx_clear.setFixedSize(18, 18)
         self.btn_crew_ctx_clear.setToolTip("Remove the chat context")
+        self.btn_crew_ctx_clear.setAccessibleName("Remove attached chat and selected items")
         self.btn_crew_ctx_clear.clicked.connect(self._clear_crew_context)
         ctx_row.addWidget(self.btn_crew_ctx_clear, 0, Qt.AlignTop)
         self.crew_ctx_row = QWidget()
         self.crew_ctx_row.setLayout(ctx_row)
         self.crew_ctx_row.setVisible(False)
-        sv.addWidget(self.crew_ctx_row)
+        sv.insertWidget(sv.indexOf(self.txt_question) + 1, self.crew_ctx_row)
         self._crew_pending_ctx = ""
         self._crew_pending_seeds: list = []
 
-        opts1 = QGridLayout()
-        opts1.setSpacing(10)
-
-        self.cbo_kind = QComboBox()
-        self.cbo_kind.addItems(["Scientific Paper", "Research", "Literature Survey",
-                                "Future Forecast"])
-        _kind_saved = storage.get_setting("crew_task_kind", "paper")
-        self.cbo_kind.setCurrentIndex(
-            {"paper": 0, "research": 1, "survey": 2, "forecast": 3}.get(_kind_saved, 0))
-        self.cbo_kind.setToolTip(
-            "Task type: Scientific Paper (paper-style report format, document analysis) · "
-            "Research (multi-angle analysis) · Literature Survey · Future Forecast.")
-        self.cbo_kind.setFixedWidth(160)
-        self.cbo_kind.currentIndexChanged.connect(
-            lambda i: storage.set_setting(
-                "crew_task_kind",
-                ["paper", "research", "survey", "forecast"][max(0, i) % 4]))
-        opts1.addWidget(QLabel("Task"), 0, 0)
-        opts1.addWidget(self.cbo_kind, 0, 1)
-
-        # Budget mode (Eco/Balanced/Premium)
-        self.cbo_budget = QComboBox()
-        self.cbo_budget.addItems(["Eco", "Balanced", "Premium"])
-        _mode_saved = storage.get_setting("crew_budget_mode", "balanced")
-        self.cbo_budget.setCurrentIndex(
-            {"eco": 0, "balanced": 1, "premium": 2}.get(_mode_saved, 1))
-        self.cbo_budget.setToolTip(
-            "Eco: fast ~55 requests, no gap/verify/ensemble. "
-            "Balanced: ~80 requests + gap detection. "
-            "Premium: ~120 requests + verify/taxonomy/ensemble/reasoning.")
-        self.cbo_budget.setFixedWidth(110)
-        self.cbo_budget.currentIndexChanged.connect(
-            lambda i: storage.set_setting(
-                "crew_budget_mode", ["eco", "balanced", "premium"][max(0, i) % 3]))
-        opts1.addWidget(QLabel("Budget"), 1, 0)
-        opts1.addWidget(self.cbo_budget, 1, 1)
-
-        self.spin_papers = QComboBox()
-        self.spin_papers.addItems([f"{n} paper" for n in (4, 6, 8, 12, 16)])
-        self.spin_papers.setCurrentIndex(2)
-        self.spin_papers.setToolTip("Max papers kept after filtering")
-        self.spin_papers.setFixedWidth(110)
-        opts1.addWidget(QLabel("Sources"), 2, 0)
-        opts1.addWidget(self.spin_papers, 2, 1)
-
-        self.chk_gate = QCheckBox("Semi-autonomous research")
-        self.chk_gate.setToolTip(
-            "Review four decisions: research direction before discovery, selected sources, "
-            "method before experiments/writing, and the final draft. Agents work automatically "
-            "between reviews. Decisions and pending approvals survive Stop/Resume. "
-            "Unanswered reviews pause after 15 minutes. Turn off for autonomous new runs.")
-        # A new preference makes the requested workflow the default even for
-        # installations that retained the former optional-gates default of False.
-        self.chk_gate.setChecked(bool(storage.get_setting("crew_semi_autonomous", True)))
-        self.chk_gate.toggled.connect(
-            lambda on: storage.set_setting("crew_semi_autonomous", bool(on)))
-        opts1.addWidget(self.chk_gate, 3, 0, 1, 2)
-        sv.addLayout(opts1)
-
-        self.chk_autonomous = QCheckBox("Agent-directed web discovery")
-        self.chk_autonomous.setChecked(bool(storage.get_setting("crew_autonomous_web", True)))
-        self.chk_autonomous.setToolTip(
-            "Let Labs choose searches, read public websites and PDFs, follow links and collect data "
-            "within the approved research scope. "
-            "It checks evidence gaps and saves every action for Resume. Eco/Balanced/Premium "
-            "control collection limits. Experiments remain a separate option.")
-        self.chk_autonomous.toggled.connect(
-            lambda on: storage.set_setting("crew_autonomous_web", bool(on)))
-        sv.addWidget(self.chk_autonomous)
-
-        # Writing controls are separate from execution and advanced research
-        # settings. Selecting a long run never opts the user into running code.
-        self.chk_long_run = QCheckBox("Long run")
-        self.chk_long_run.setChecked(bool(storage.get_setting("crew_long_run", False)))
-        self.chk_long_run.setToolTip(
-            "Enable section-by-section writing and durable research context. "
-            "Request and per-step time caps below still apply, as does daily quota.")
-        sv.addWidget(self.chk_long_run)
-        self.chk_deep_report = QCheckBox("Deep report (section-by-section)")
-        self.chk_deep_report.setChecked(bool(storage.get_setting("crew_deep_report", False)))
-        self.chk_deep_report.setToolTip(
-            "Write an outline, then each section separately. Uses more requests; "
-            "article and section lengths are targets, not guarantees.")
-        self.chk_deep_report.toggled.connect(
-            lambda on: storage.set_setting("crew_deep_report", bool(on)))
-        sv.addWidget(self.chk_deep_report)
-        self.chk_article_quality = QCheckBox("Evidence-first articles")
-        self.chk_article_quality.setChecked(bool(storage.get_setting("crew_article_quality", True)))
-        self.chk_article_quality.setToolTip(
-            "Source-linked evidence, argument-based section outlines and targeted revisions. "
-            "Enables section-by-section writing and uses extra requests; does not enable experiments.")
-        sv.addWidget(self.chk_article_quality)
-
-        def choice(values, key, default, unit):
-            combo = QComboBox()
-            for value in values:
-                combo.addItem(f"{value:,} {unit}", value)
-            saved = combo.findData(_as_int(storage.get_setting(key, default)))
-            combo.setCurrentIndex(saved if saved >= 0 else combo.findData(default))
-            combo.currentIndexChanged.connect(
-                lambda _, w=combo, k=key: storage.set_setting(k, w.currentData()))
-            return combo
-
-        long_opts = QGridLayout()
-        long_opts.setHorizontalSpacing(8)
-        long_opts.setVerticalSpacing(8)
-        self.cbo_article_words = choice(
-            (3000, 6000, 9000, 12000, 20000, 30000), "crew_article_words", 12000, "words")
-        self.cbo_section_words = choice(
-            (400, 800, 1200, 1800, 2400), "crew_section_words", 1800, "words")
-        self.cbo_context_chars = choice(
-            (90000, 180000, 360000, 600000), "crew_context_chars", 180000, "chars")
-        self.cbo_run_requests = choice(
-            (150, 250, 400), "crew_long_requests", 250, "requests")
-        self.cbo_run_requests.setToolTip(
-            "Maximum model requests for Long run or Resume; ordinary runs use the "
-            "Budget mode cap. Daily quota may stop any session sooner.")
-        self.cbo_context_chars.setToolTip(
-            "Research context budget in characters, not tokens. Model limits may reduce it.")
-        for row, (label, widget) in enumerate((
-                ("Article target", self.cbo_article_words),
-                ("Section target", self.cbo_section_words),
-                ("Research context", self.cbo_context_chars),
-                ("Run cap", self.cbo_run_requests))):
-            lab = QLabel(label)
-            lab.setBuddy(widget)
-            long_opts.addWidget(lab, row, 0)
-            long_opts.addWidget(widget, row, 1)
-        sv.addLayout(long_opts)
-        long_note = QLabel(
-            "Long run enables deep report, not experiments. Caps apply per session "
-            "and per step, not to total wall-clock time. Targets are not guarantees.")
-        long_note.setObjectName("hint")
-        long_note.setWordWrap(True)
-        sv.addWidget(long_note)
-
-        self.chk_exp = QCheckBox("Experiments (allow code execution)")
-        self.chk_exp.setToolTip(
-            "OFF: analysis only, no code runs. ON: writes and executes experiments "
-            "in the configured sandbox after AST scan. Long run never enables this.")
-        self.chk_exp.setChecked(bool(storage.get_setting("crew_run_experiments", False)))
-        self.chk_exp.toggled.connect(
-            lambda on: storage.set_setting("crew_run_experiments", bool(on)))
-        sv.addWidget(self.chk_exp)
-
-        self.btn_labs_advanced = QPushButton("Advanced settings")
-        self.btn_labs_advanced.setObjectName("chipbtn")
-        self.btn_labs_advanced.setCheckable(True)
-        sv.addWidget(self.btn_labs_advanced)
-        self.labs_advanced = QWidget()
-        advanced_layout = QVBoxLayout(self.labs_advanced)
-        advanced_layout.setContentsMargins(0, 0, 0, 0)
-        sv.addWidget(self.labs_advanced)
-        opts2 = QGridLayout()
-        opts2.setSpacing(10)
-        self.chk_deep = QCheckBox("Deep (pool ~150)")
-        self.chk_deep.setToolTip(
-            "OFF (default): pool ~30, judge 1-2 requests. ON: each source is probed 18 "
-            "(pool ~150 after dedup) + triage with mercury-decide before the judge round.")
-        self.chk_deep.setChecked(bool(storage.get_setting("crew_deep", False)))
-        self.chk_deep.toggled.connect(
-            lambda on: storage.set_setting("crew_deep", bool(on)))
-        opts2.addWidget(self.chk_deep, 0, 0, 1, 2)
-
-
-        self.chk_reason = QCheckBox("Show AI thinking")
-        self.chk_reason.setToolTip(
-            "OFF (default): each step shows only its title + model + tokens. ON: also show "
-            "the reasoning and the raw answer of each step as it runs.")
-        self.chk_reason.setChecked(bool(storage.get_setting("crew_want_reasoning", False)))
-        self.chk_reason.toggled.connect(
-            lambda on: storage.set_setting("crew_want_reasoning", bool(on)))
-        opts2.addWidget(self.chk_reason, 1, 0, 1, 2)
-
-
-        self.chk_power = QCheckBox("Max effort")
-        self.chk_power.setToolTip(
-            "Max mode: every role uses effort=high and the maximum token budget. "
-            "The hallucination filter stays enabled.")
-        self.chk_power.setChecked(bool(storage.get_setting("crew_power", False)))
-        opts2.addWidget(self.chk_power, 3, 0, 1, 1)
-
-        self.spin_pow_cap = QComboBox()
-        self.spin_pow_cap.addItems(["8k", "16k", "32k", "64k"])
-        self.spin_pow_cap.setCurrentIndex(2)
-        self.spin_pow_cap.setFixedWidth(80)
-        self.spin_pow_cap.setToolTip("Token answer budget cap per step when max is on")
-        opts2.addWidget(self.spin_pow_cap, 3, 1, 1, 1)
-
-        self.spin_pow_time = choice((10, 15, 30, 60), "crew_step_minutes", 15, "min")
-        self.spin_pow_time.setToolTip(
-            "Timeout for each model step when Long run, Max effort or Resume is used. "
-            "This is not a total run time limit.")
-        long_opts.addWidget(self.spin_pow_time, 4, 1)
-        long_opts.addWidget(QLabel("Step timeout"), 4, 0)
-        advanced_layout.addLayout(opts2)
-
-        def _toggle_advanced(on):
-            self.labs_advanced.setVisible(on)
-            self.btn_labs_advanced.setText("Hide advanced settings" if on else "Show advanced settings")
-            storage.set_setting("labs_advanced_open", bool(on))
-        self.btn_labs_advanced.setChecked(bool(storage.get_setting("labs_advanced_open", False)))
-        self.btn_labs_advanced.toggled.connect(_toggle_advanced)
-        _toggle_advanced(self.btn_labs_advanced.isChecked())
-
-        def _writing_options():
-            long_run = self.chk_long_run.isChecked()
-            writing = long_run or self.chk_deep_report.isChecked() or self.chk_article_quality.isChecked()
-            self.cbo_article_words.setEnabled(writing)
-            self.cbo_section_words.setEnabled(writing)
-            self.cbo_context_chars.setEnabled(long_run)
-            resume_ready = getattr(self, "_labs_resume_available", False)
-            self.cbo_run_requests.setEnabled(long_run or resume_ready)
-            self.spin_pow_cap.setEnabled(self.chk_power.isChecked())
-            self.spin_pow_time.setEnabled(self.chk_power.isChecked() or long_run or resume_ready)
-        def _toggle_long(on):
-            storage.set_setting("crew_long_run", bool(on))
-            if on:
-                self.chk_deep_report.setChecked(True)
-            self.chk_deep_report.setEnabled(not on)
-            _writing_options()
-        def _toggle_quality(on):
-            storage.set_setting("crew_article_quality", bool(on))
-            if on:
-                self.chk_deep_report.setChecked(True)
-            _writing_options()
-        self.chk_article_quality.toggled.connect(_toggle_quality)
-        self.chk_long_run.toggled.connect(_toggle_long)
-        self.chk_deep_report.toggled.connect(_writing_options)
-        self.chk_power.toggled.connect(_writing_options)
-        _toggle_quality(self.chk_article_quality.isChecked())
-        _toggle_long(self.chk_long_run.isChecked())
-
-        # sandbox status (checked on the background thread — docker info / wsl --list)
-        self.lbl_sandbox = QLabel("Sandbox: checking…")
+        # Sandbox details live with the experiment tools, outside ordinary Setup.
+        self.lbl_sandbox = QLabel("Experiments run in a sandbox only after you approve them.")
         self.lbl_sandbox.setObjectName("hint")
         self.lbl_sandbox.setWordWrap(True)
-        sv.addWidget(self.lbl_sandbox)
+        self.lbl_sandbox.setVisible(False)
         self.labs_setup_scroll = setup_scroll = QScrollArea()
-        setup_scroll.setFrameShape(QFrame.NoFrame)
-        setup_scroll.setWidgetResizable(True)
-        setup_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        setup_scroll.setWidget(setup)
+        configure_labs_tool_scroll(setup_scroll, setup, "Setup form")
         self.labs_tools.addTab(setup_scroll, "Setup")
         from .workspace_ui import WorkspacePanel
         self.workspace_panel = WorkspacePanel()
-        self.labs_tools.addTab(self.workspace_panel, "Files")
+        self.workspace_panel.layout().insertWidget(0, ws_bar)
+        self.workspace_panel.inputsChanged.connect(self.labs_setup.show_files)
+        self.workspace_panel.research_panel.projectChanged.connect(self._labs_project_changed)
+        self.labs_tools.addTab(self.workspace_panel, "Workspace files")
         self.labs_tools.addTab(self.workspace_panel.research_panel, "Research materials")
         from .research_authoring_ui import ConferenceAuthoringPanel,AuthoringController
         self.authoring_panel=ConferenceAuthoringPanel(lambda:self._authoring.plot(),lambda:self._authoring.compile())
         self._authoring=AuthoringController(self,self.authoring_panel)
         self.workspace_panel.research_panel.projectChanged.connect(
             lambda record:self.authoring_panel.venue.setCurrentText(record.get('venue_profile','generic')))
-        self.labs_tools.addTab(self.authoring_panel,'Authoring')
         from .orchestra_ui import OrchestraControls,OrchestraController
         self.orchestra_panel=OrchestraControls();self._orchestra=OrchestraController(self,self.orchestra_panel)
-        self.labs_tools.addTab(self.orchestra_panel,'Writing engine')
+        self.btn_run_optional_engine = QPushButton("Run experimental engine")
+        self.btn_run_optional_engine.clicked.connect(self._labs_run_optional_engine)
+        self.btn_run_optional_engine.setMinimumHeight(34)
+        self.orchestra_panel.controls_layout.addWidget(self.btn_run_optional_engine)
         from .research_quality_ui import ResearchQualityPanel,ResearchQualityController
         self.quality_panel=ResearchQualityPanel();self._quality=ResearchQualityController(self,self.quality_panel)
-        self.labs_tools.addTab(self.quality_panel,'Research quality')
-        self.labs_tools.currentChanged.connect(
-            lambda i: self.workspace_panel.reload() if i == 1 else None)
 
         runs = QWidget()
         runs_layout = QVBoxLayout(runs)
@@ -2384,42 +2342,89 @@ class MainWindow(QMainWindow):
         self.lbl_labs_run.setTextFormat(Qt.PlainText)
         runs_layout.addWidget(self.lbl_labs_run)
         resume_note = QLabel(
-            "Open reads saved reports and artifacts. Resume uses the saved question, "
-            "settings and input snapshots, with a fresh session allowance from Setup's "
-            "run cap and step timeout. Saved human approvals remain required. "
-            "Code runs only if Experiments is checked now.")
+            "Resume keeps the topic, settings, budget, and saved data. "
+            "Review decisions still apply to the content you reviewed. "
+            "Legacy experiment runs can be opened, but code requires a new reviewed job.")
         resume_note.setObjectName("hint")
         resume_note.setWordWrap(True)
         runs_layout.addWidget(resume_note)
         self.labs_tools.addTab(runs, "Runs")
-        self.labs_tools.currentChanged.connect(
-            lambda i: self._refresh_labs_runs() if self.labs_tools.widget(i) is runs else None)
+        self.labs_runs_page = runs
         from .pipeline_bench_ui import PipelineBenchmarkPanel
         self.pipeline_benchmark_panel = PipelineBenchmarkPanel(self)
         self.pipeline_benchmark_scroll = QScrollArea()
-        self.pipeline_benchmark_scroll.setFrameShape(QFrame.NoFrame)
-        self.pipeline_benchmark_scroll.setWidgetResizable(True)
-        self.pipeline_benchmark_scroll.setWidget(self.pipeline_benchmark_panel)
-        self.labs_tools.addTab(self.pipeline_benchmark_scroll, "Benchmark")
+        configure_labs_tool_scroll(self.pipeline_benchmark_scroll, self.pipeline_benchmark_panel, "Benchmark controls")
         self.labs_model_roles_page = self._build_labs_model_roles_page()
-        self.labs_tools.addTab(self.labs_model_roles_page, "Model roles")
-        self.labs_tools.currentChanged.connect(
-            lambda index: self._refresh_labs_model_role_options()
-            if self.labs_tools.widget(index) is self.labs_model_roles_page else None)
+        self.labs_utility_stack = QStackedWidget()
+        self.labs_utility_stack.setMinimumSize(0, 0)
+        self.labs_utility_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        experiment_tools = QScrollArea()
+        experiment_body = QWidget()
+        experiment_layout = QVBoxLayout(experiment_body)
+        experiment_intro = QLabel("Choose a reviewed local job. Neither option starts until you approve its exact snapshot.")
+        experiment_intro.setObjectName("hint")
+        experiment_intro.setWordWrap(True)
+        experiment_layout.addWidget(experiment_intro)
+        self.btn_start_experiment = QPushButton("Review and run a script...")
+        self.btn_start_experiment.clicked.connect(self._labs_open_isolated_experiment)
+        experiment_layout.addWidget(self.btn_start_experiment)
+        self.btn_regression_batch = QPushButton("Run fixed CSV regression batch...")
+        self.btn_regression_batch.clicked.connect(self._labs_open_regression_batch)
+        experiment_layout.addWidget(self.btn_regression_batch)
+        experiment_layout.addWidget(self.lbl_sandbox)
+        self.lbl_sandbox.setVisible(True)
+        self.btn_new_experiment = QPushButton("Create experiment notes (no code runs)")
+        self.btn_new_experiment.clicked.connect(self._labs_new_experiment)
+        experiment_layout.addWidget(self.btn_new_experiment)
+        for button in (self.btn_new_experiment, self.btn_start_experiment, self.btn_regression_batch):
+            button.setMinimumHeight(34)
+        experiment_layout.addStretch(1)
+        configure_labs_tool_scroll(experiment_tools, experiment_body, "Experiment controls")
+        self.labs_utility_pages = {
+            "experiments": (experiment_tools, "Experiments"),
+            "authoring": (self.authoring_panel, "Export and formatting"),
+            "roles": (self.labs_model_roles_page, "Models and roles"),
+            "quality": (self.quality_panel, "Writing evaluation"),
+            "benchmark": (self.pipeline_benchmark_scroll, "Benchmark"),
+            "engine": (self.orchestra_panel, "Experimental engine"),
+        }
+        for panel, _ in self.labs_utility_pages.values():
+            self.labs_utility_stack.addWidget(panel)
+        self.labs_tools.addTab(self.labs_utility_stack, "Tools")
 
-        for index in range(self.labs_tools.count()):
-            full_label = self.labs_tools.tabText(index)
-            short_label = {
-                "Research materials": "Materials",
-                "Writing engine": "Writing",
-                "Research quality": "Quality",
-            }.get(full_label, full_label)
-            self.labs_tools.setTabText(index, short_label)
-            self.labs_tools.setTabToolTip(index, full_label)
-            self.labs_tools_picker.addItem(full_label, index)
-        self.labs_tools_picker.currentIndexChanged.connect(
-            lambda index: self.labs_tools.setCurrentIndex(index) if index >= 0 else None)
-        self.labs_tools.currentChanged.connect(self._sync_labs_tools_picker)
+        self.labs_usage_page = QScrollArea()
+        usage_body = QWidget()
+        usage_layout = QVBoxLayout(usage_body)
+        self.lbl_quota = QLabel("")
+        self.lbl_quota.setObjectName("usageSummary")
+        self.lbl_quota.setWordWrap(True)
+        usage_layout.addWidget(self.lbl_quota)
+        refresh_quota = QPushButton("Refresh OpenRouter quota")
+        refresh_quota.setToolTip("Read the current request allowance. This does not run a model.")
+        refresh_quota.clicked.connect(self._refresh_quota)
+        usage_layout.addWidget(refresh_quota, 0, Qt.AlignLeft)
+        self.hud = TokenHUD(parent=usage_body)
+        usage_layout.addWidget(self.hud)
+        usage_layout.addStretch(1)
+        configure_labs_tool_scroll(self.labs_usage_page, usage_body, "Request usage")
+        self.labs_tools.addTab(self.labs_usage_page, "Request usage")
+
+        def more(key, label, callback, menu=None):
+            action = (menu if menu is not None else self.labs_more_menu).addAction(label)
+            action.triggered.connect(callback)
+            self.labs_more_actions[key] = action
+
+        more("files", "Workspace files", lambda: self._show_labs_tool(self.workspace_panel))
+        more("materials", "Research materials", self._labs_open_materials)
+        more("runs", "Saved runs", lambda: self._show_labs_tool(self.labs_runs_page))
+        self.labs_more_menu.addSeparator()
+        more("experiments", "Experiments", self._labs_show_experiments)
+        advanced = self.labs_more_menu.addMenu("Advanced tools")
+        for key, (_, label) in self.labs_utility_pages.items():
+            if key != "experiments":
+                more(key, label, lambda _=False, k=key: self._show_labs_utility(k), advanced)
+        more("usage", "Request usage", lambda: self._show_labs_tool(self.labs_usage_page), advanced)
+        self.labs_tools.currentChanged.connect(self._labs_tools_changed)
 
         # ---- HITL gate panel (hidden until a gate fires) ----
         self.gate_panel = QFrame()
@@ -2429,6 +2434,7 @@ class MainWindow(QMainWindow):
         gv.setSpacing(6)
         gh = QHBoxLayout()
         self.lbl_gate_title = QLabel("Gate")
+        self.lbl_gate_title.setTextFormat(Qt.PlainText)
         self.lbl_gate_title.setObjectName("crewhead")
         self.lbl_gate_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         gh.addWidget(self.lbl_gate_title, 1)
@@ -2441,6 +2447,10 @@ class MainWindow(QMainWindow):
         self.btn_gate_stop.clicked.connect(lambda: self._gate_decide(False))
         gh.addWidget(self.btn_gate_stop)
         gv.addLayout(gh)
+        self.btn_gate_experiment = QPushButton("Pause and create experiment notes...")
+        self.btn_gate_experiment.clicked.connect(self._labs_new_experiment)
+        self.btn_gate_experiment.setVisible(False)
+        gv.addWidget(self.btn_gate_experiment)
         self.lbl_gate_body = QLabel("")
         self.lbl_gate_body.setObjectName("hint")
         self.lbl_gate_body.setTextFormat(Qt.PlainText)
@@ -2448,7 +2458,7 @@ class MainWindow(QMainWindow):
         self.lbl_gate_body.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lbl_gate_body.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.lbl_gate_body.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        gate_scroll = QScrollArea()
+        gate_scroll = self.labs_gate_scroll = QScrollArea()
         gate_scroll.setWidgetResizable(True)
         gate_scroll.setFrameShape(QFrame.NoFrame)
         gate_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2460,64 +2470,57 @@ class MainWindow(QMainWindow):
 
         # ===================== RESULTS AREA (3 TABS) =====================
         self.crew_tabs = QTabWidget()
+        self.crew_tabs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.crew_tabs.setDocumentMode(True)
-        self.crew_tabs.tabBar().setDrawBase(False)
-        self.crew_tabs.setStyleSheet(labs_tabs_stylesheet())
+        self.crew_tabs.tabBar().hide()
 
         # tab 1 — progress: the timeline + a detail card per step
         tab_prog = QWidget()
         tv = QVBoxLayout(tab_prog)
         tv.setContentsMargins(2, 6, 2, 2)
         tv.setSpacing(6)
-        self.crew_timeline = QLabel("Not run yet. Labs has these roles: find papers → "
-                                    "synthesize methods → analyze evidence → critique → "
-                                    "write the scientific report → peer review.")
+        from .labs_ui import AgentProgress
+        self.agent_progress = AgentProgress()
+        self.crew_timeline = QLabel("Start a task from Setup to see its progress here.")
         self.crew_timeline.setObjectName("crewtimeline")
         self.crew_timeline.setWordWrap(True)
-        # A long label must not push the page's minimum width. The timeline,
-        # detail stream and existing usage panel each have a resizable pane.
         self.crew_timeline.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.crew_timeline.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.lbl_crew_run_status = QLabel("Ready — waiting for a research task.")
         self.lbl_crew_run_status.setObjectName("crewRunStatus")
         self.lbl_crew_run_status.setProperty("state", "idle")
         self.lbl_crew_run_status.setAccessibleName("Research task status")
+        self.lbl_crew_run_status.setTextFormat(Qt.PlainText)
+        self.lbl_crew_run_status.setWordWrap(True)
+        self.lbl_crew_run_status.hide()
         self._crew_status_message = "Ready — waiting for a research task."
         self._crew_status_frame = 0
         self._crew_activity_timer = QTimer(self)
         self._crew_activity_timer.setInterval(130)
         self._crew_activity_timer.timeout.connect(self._tick_crew_run_status)
-        result_layout.addWidget(self.lbl_crew_run_status)
-        self.labs_progress_splitter = QSplitter(Qt.Vertical)
-        self.labs_progress_splitter.setHandleWidth(8)
-        self.labs_progress_splitter.setChildrenCollapsible(False)
-        tv.addWidget(self.labs_progress_splitter, 1)
-        tl_scroll = QScrollArea()
-        tl_scroll.setWidgetResizable(True)
-        tl_scroll.setMinimumHeight(70)
-        tl_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        tl_scroll.setFrameShape(QFrame.NoFrame)
-        tl_body = QWidget()
-        tl_lay = QVBoxLayout(tl_body)
-        tl_lay.setContentsMargins(0, 0, 6, 0)
-        tl_lay.setAlignment(Qt.AlignTop)
-        tl_lay.addWidget(self.crew_timeline)
-        tl_scroll.setWidget(tl_body)
-        self.crew_timeline_scroll = tl_scroll
-        self.labs_progress_splitter.addWidget(tl_scroll)
-        self.crew_scroll, self.crew_layout = self._scroll_with_layout()
-        self.crew_scroll.setMinimumHeight(100)
-        self.labs_progress_splitter.addWidget(self.crew_scroll)
-
-        # Existing usage panel; focus mode hides it to give the run log room.
-        hud_panel = self.labs_hud_panel = QFrame()
-        hud_panel.setObjectName("card")
-        hv = QVBoxLayout(hud_panel)
-        hv.setContentsMargins(10, 6, 10, 8)
-        hv.setSpacing(4)
-        self.hud = TokenHUD(parent=hud_panel)
-        hv.addWidget(self.hud)
-        self.labs_progress_splitter.addWidget(hud_panel)
+        v.addWidget(self.lbl_crew_run_status)
+        v.addWidget(self.labs_work_area, 1)
+        progress_area = QScrollArea()
+        progress_body = QWidget()
+        progress_layout = QVBoxLayout(progress_body)
+        progress_layout.setContentsMargins(12, 12, 12, 12)
+        progress_layout.setSpacing(10)
+        progress_layout.addWidget(self.agent_progress)
+        progress_layout.addWidget(self.crew_timeline)
+        self.btn_labs_step_details = QPushButton("Step details")
+        self.btn_labs_step_details.setCheckable(True)
+        self.btn_labs_step_details.setEnabled(False)
+        progress_layout.addWidget(self.btn_labs_step_details, 0, Qt.AlignLeft)
+        self.crew_detail_body = QWidget()
+        self.crew_layout = QVBoxLayout(self.crew_detail_body)
+        self.crew_layout.setContentsMargins(0, 0, 0, 0)
+        self.crew_detail_body.hide()
+        progress_layout.addWidget(self.crew_detail_body)
+        progress_layout.addStretch(1)
+        self.btn_labs_step_details.toggled.connect(self.crew_detail_body.setVisible)
+        configure_labs_tool_scroll(progress_area, progress_body, "Run progress")
+        tv.addWidget(progress_area, 1)
+        self.crew_timeline_scroll = progress_area
 
         self.crew_tabs.addTab(tab_prog, "Progress")
 
@@ -2534,6 +2537,20 @@ class MainWindow(QMainWindow):
             "QLabel#msghead { font-size:18px; } QLabel#code { font-size:13px; }")
         rv.addWidget(self.crew_rep_scroll, 1)
         self.crew_tabs.addTab(tab_rep, "Report")
+        self.cbo_report_version = QComboBox()
+        self.cbo_report_version.setAccessibleName("Report version")
+        self.cbo_report_version.setToolTip("Preview and export use the same selected version.")
+        self.cbo_report_version.addItem("Original draft", "original")
+        self.cbo_report_version.currentIndexChanged.connect(self._select_labs_report_version)
+        self.cbo_report_version.hide()
+        self.lbl_report_version = QLabel("No report selected")
+        self.lbl_report_version.setTextFormat(Qt.PlainText)
+        self.lbl_report_version.setWordWrap(True)
+        self.lbl_report_version.setObjectName("hint")
+        version_row = QHBoxLayout()
+        version_row.addWidget(self.lbl_report_version, 1)
+        version_row.addWidget(self.cbo_report_version)
+        rv.insertLayout(0, version_row)
 
         # tab 3 — artifacts: every artifact of the run
         tab_art = QWidget()
@@ -2545,30 +2562,50 @@ class MainWindow(QMainWindow):
         self.crew_artifacts_layout.setSpacing(10)
         av.addWidget(self.crew_art_scroll, 1)
         self.crew_tabs.addTab(tab_art, "Artifacts")
+        self.crew_tabs.currentChanged.connect(self._labs_result_changed)
         result_layout.addWidget(self.crew_tabs, 1)
+        artifact_head = QHBoxLayout()
+        artifacts_title = QLabel("Run artifacts")
+        artifacts_title.setObjectName("sectionhead")
+        artifact_head.addWidget(artifacts_title, 1)
+        b_open = QPushButton("Results folder")
+        b_open.setObjectName("chipbtn")
+        b_open.clicked.connect(self._open_crew_dir)
+        artifact_head.addWidget(b_open)
+        av.insertLayout(0, artifact_head)
 
-        # ---- QC & export toolbar (QC plan + LaTeX export) ----
+        # These secondary controls replace the current result surface on demand.
+        draft_tools = QScrollArea()
+        draft_body = QWidget()
+        draft_layout = QVBoxLayout(draft_body)
+        draft_layout.setAlignment(Qt.AlignTop)
+        draft_title = QLabel("Draft checks and formats")
+        draft_title.setObjectName("sectionhead")
+        draft_layout.addWidget(draft_title)
         qc_row = QHBoxLayout()
         qc_row.setSpacing(8)
-        # "&&" is Qt's escape for a literal ampersand. A single "&" is a mnemonic
-        # marker, so "QC & Polish" rendered as "QC  Polish" with the & invisible.
-        self.btn_polish = QPushButton("QC && Polish")
-        self.btn_polish.setObjectName("primary")
-        self.btn_polish.setToolTip(
-            "Deterministic QC scans (0 requests) + controlled polish of flagged blocks "
-            "+ Crossref reference check. Never overwrites 08_report.md.")
+        self.btn_check_draft = QPushButton("Check draft locally")
+        self.btn_check_draft.setToolTip("Check the selected draft without network or model requests.")
+        self.btn_check_draft.clicked.connect(self._on_local_report_check)
+        qc_row.addWidget(self.btn_check_draft)
+        self.btn_polish = QPushButton("Polish original with AI...")
+        self.btn_polish.setToolTip("With your confirmation, check references online and send original-draft excerpts to the configured model.")
         self.btn_polish.clicked.connect(self._on_polish_start)
         qc_row.addWidget(self.btn_polish)
         self.cbo_polish_lang = QComboBox()
         self.cbo_polish_lang.addItem("English only", "en")
         self.cbo_polish_lang.setEnabled(False)
         self.cbo_polish_lang.setFixedWidth(160)
-        qc_row.addWidget(self.cbo_polish_lang)
+        self.cbo_polish_lang.hide()
         self.spn_polish_rounds = QComboBox()
         self.spn_polish_rounds.addItems(["1", "2", "3", "4", "5"])
-        self.spn_polish_rounds.setCurrentIndex(4)
+        self.spn_polish_rounds.setCurrentIndex(0)
         self.spn_polish_rounds.setFixedWidth(55)
         self.spn_polish_rounds.setToolTip("Max polish rounds (stop rules may end earlier)")
+        self.spn_polish_rounds.setAccessibleName("Maximum AI polish rounds")
+        rounds_label = QLabel("Rounds")
+        rounds_label.setBuddy(self.spn_polish_rounds)
+        qc_row.addWidget(rounds_label)
         qc_row.addWidget(self.spn_polish_rounds)
         self.cbo_latex_tpl = QComboBox()
         self.cbo_latex_tpl.addItem("LaTeX: plain", "plain")
@@ -2580,9 +2617,9 @@ class MainWindow(QMainWindow):
         self.cbo_latex_tpl.setToolTip("CVPR 2027 and ICLR 2026 export a complete project with official "
                                     "styles under the run's latex folder. Other layouts retain legacy hints.")
         self.lbl_qc = QLabel("")
+        self.lbl_qc.setTextFormat(Qt.PlainText)
         self.lbl_qc.setObjectName("hint")
         self.lbl_qc.setWordWrap(True)
-        rv.insertWidget(1, self.lbl_qc)
         export_row = QHBoxLayout()
         export_row.addWidget(self.cbo_latex_tpl)
         self.btn_bib = QPushButton("BibTeX")
@@ -2601,31 +2638,42 @@ class MainWindow(QMainWindow):
         self.btn_tex.setEnabled(False)
         self.btn_tex.clicked.connect(lambda: self._export_polish_file("tex_path", "LaTeX", "*.tex"))
         export_row.addWidget(self.btn_tex)
-        rv.insertLayout(0, qc_row)
-
-        foot = QHBoxLayout()
+        qc_row.addStretch(1)
+        draft_layout.addLayout(qc_row)
+        draft_layout.addWidget(self.lbl_qc)
+        export_row.addStretch(1)
+        draft_layout.addLayout(export_row)
+        configure_labs_tool_scroll(draft_tools, draft_body, "Draft checks and formats")
+        self.crew_tabs.addTab(draft_tools, "Draft tools")
         self.lbl_crew_dir = QLabel("")
         self.lbl_crew_dir.setObjectName("hint")
         self.lbl_crew_dir.setTextFormat(Qt.PlainText)
+        self.lbl_crew_dir.setWordWrap(True)
         self.lbl_crew_dir.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.lbl_crew_dir.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        result_layout.addWidget(self.lbl_crew_dir)
-        b_open = QPushButton("Results folder")
-        b_open.setObjectName("chipbtn")
-        b_open.clicked.connect(self._open_crew_dir)
-        foot.addWidget(b_open, 0)
-        b_exp = QPushButton("Export Report .md")
-        b_exp.setObjectName("chipbtn")
-        b_exp.clicked.connect(lambda: self._export_crew_report())
-        foot.addWidget(b_exp, 0)
+        av.insertWidget(1, self.lbl_crew_dir)
+
+        report_actions = QHBoxLayout()
+        report_actions.addStretch(1)
+        self.btn_crew_markdown = QPushButton("Export Report .md")
+        self.btn_crew_markdown.setObjectName("chipbtn")
+        self.btn_crew_markdown.clicked.connect(lambda: self._export_crew_report())
+        report_actions.addWidget(self.btn_crew_markdown)
         self.btn_crew_pdf = QPushButton("Export PDF")
-        self.btn_crew_pdf.setObjectName("chipbtn")
+        self.btn_crew_pdf.setObjectName("primary")
         self.btn_crew_pdf.setToolTip("Save a PDF copy. This does not approve the report for publication.")
         self.btn_crew_pdf.clicked.connect(self._export_crew_pdf)
-        foot.addWidget(self.btn_crew_pdf, 0)
-        export_row.addStretch(1)
-        rv.insertLayout(2, export_row)
-        result_layout.addLayout(foot)
+        report_actions.addWidget(self.btn_crew_pdf)
+        self.btn_labs_report_actions = QPushButton("Report options")
+        report_menu = QMenu(self.btn_labs_report_actions)
+        self.labs_report_actions = {
+            "draft_tools": report_menu.addAction("Draft checks and formats"),
+            "artifacts": report_menu.addAction("Run artifacts"),
+        }
+        self.labs_report_actions["draft_tools"].triggered.connect(lambda: self._show_labs_result(3))
+        self.labs_report_actions["artifacts"].triggered.connect(lambda: self._show_labs_result(2))
+        self.btn_labs_report_actions.setMenu(report_menu)
+        report_actions.addWidget(self.btn_labs_report_actions)
+        rv.insertLayout(1, report_actions)
 
         self._crew_stop_flag = {"stop": False}
         self._crew_worker = None
@@ -2634,6 +2682,8 @@ class MainWindow(QMainWindow):
         self._crew_run_dir = ""
         self._crew_report = ""
         self._crew_kind = storage.get_setting("crew_task_kind", "research")
+        self._report_versions = {}
+        self._report_version_key = "original"
         self._render_quota_bar()
         self._quota_last_attempt = None
         self._quota_attempt_day = None
@@ -2641,27 +2691,19 @@ class MainWindow(QMainWindow):
         self._quota_timer = QTimer(self)
         self._quota_timer.setInterval(1000)
         self._quota_timer.timeout.connect(self._tick_quota)
-        self.labs_splitter.setStretchFactor(0, 0)
-        self.labs_splitter.setStretchFactor(1, 1)
-        self.labs_progress_splitter.setStretchFactor(0, 0)
-        self.labs_progress_splitter.setStretchFactor(1, 1)
-        self.labs_progress_splitter.setStretchFactor(2, 0)
-        self._labs_splitters = (
-            (self.labs_splitter, "labs_panel_sizes", [520, 1200]),
-            (self.labs_progress_splitter, "labs_progress_sizes", [130, 450, 240]),
-            (self.workspace_panel.splitter, "labs_file_sizes", [300, 400]),
-        )
-        for splitter, key, defaults in self._labs_splitters:
-            sizes = storage.get_setting(key, defaults)
-            if not self._valid_labs_sizes(sizes, len(defaults)):
-                sizes = defaults
-            splitter.setSizes(sizes)
-            splitter.splitterMoved.connect(
-                lambda *_, s=splitter, k=key: self._save_labs_splitter(s, k))
-        self._labs_normal_sizes = {}
-        self.btn_labs_focus.setChecked(bool(storage.get_setting("labs_focus_results", False)))
-        QTimer.singleShot(0, self._update_labs_responsive_layout)
+        # Preserve the file editor split; obsolete Labs split/focus settings
+        # are intentionally neither loaded nor overwritten.
+        file_splitter = self.workspace_panel.splitter
+        file_sizes = storage.get_setting("labs_file_sizes", [300, 400])
+        if self._valid_labs_sizes(file_sizes, file_splitter.count()):
+            file_splitter.setSizes(file_sizes)
+        file_splitter.splitterMoved.connect(
+            lambda *_: self._save_labs_splitter(file_splitter, "labs_file_sizes"))
         self._labs_run_selected()
+        self._labs_workflow_changed(self.labs_setup.workflow())
+        self._show_labs_tool(self.labs_setup_scroll)
+        self._refresh_labs_sandbox()
+        self._render_crew_report()
         return w
 
     def _build_labs_model_roles_page(self) -> QWidget:
@@ -2675,21 +2717,22 @@ class MainWindow(QMainWindow):
         title.setObjectName("sectionhead")
         layout.addWidget(title)
         note = QLabel(
-            "Scan OpenRouter's live catalog, then choose a preferred free model for each Labs role. "
-            "New or previously failing models are tested one at a time before joining the pool. "
-            "Previously passed models are skipped until a runtime error requires another test. "
-            "New choices take effect on the next run and keep the role's remaining models as fallbacks.")
+            "Choose preferred models for each Labs role from the enabled, compatible models in My pool. "
+            "Scanning refreshes the public list only. Add and test models in Settings. "
+            "Role changes apply on your next run.")
         note.setObjectName("hint")
         note.setWordWrap(True)
         layout.addWidget(note)
 
-        self.chk_labs_model_scan = QCheckBox("Automatically sync free models")
+        self.chk_labs_model_scan = QCheckBox("Automatically refresh the public catalog")
+        self.chk_labs_model_scan.setMinimumHeight(34)
         self.chk_labs_model_scan.setChecked(bool(storage.get_setting("models_auto_refresh", True)))
         self.chk_labs_model_scan.toggled.connect(self._set_auto_model_scan)
         layout.addWidget(self.chk_labs_model_scan)
         interval_row = QHBoxLayout()
         interval_row.addWidget(QLabel("Scan interval"))
         self.cbo_labs_model_scan_hours = QComboBox()
+        self.cbo_labs_model_scan_hours.setMinimumHeight(34)
         from .model_catalog import scan_hours
         for hours in (1, 6, 12, 24):
             self.cbo_labs_model_scan_hours.addItem(f"Every {hours} hour(s)", hours)
@@ -2701,7 +2744,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(interval_row)
 
         scan_row = QHBoxLayout()
-        self.btn_labs_model_scan = QPushButton("Scan OpenRouter models")
+        self.btn_labs_model_scan = QPushButton("Refresh free catalog")
         self.btn_labs_model_scan.setObjectName("chipbtn")
         self.btn_labs_model_scan.setMinimumHeight(34)
         self.btn_labs_model_scan.clicked.connect(self._on_labs_model_scan)
@@ -2711,24 +2754,28 @@ class MainWindow(QMainWindow):
         self.lbl_labs_model_catalog.setWordWrap(True)
         scan_row.addWidget(self.lbl_labs_model_catalog, 1)
         layout.addLayout(scan_row)
+        pool_link = QPushButton("Manage my pool in Settings")
+        pool_link.setMinimumHeight(34)
+        pool_link.clicked.connect(self._show_model_pool_settings)
+        layout.addWidget(pool_link, 0, Qt.AlignLeft)
         log_button = QPushButton("View model test log")
         log_button.setObjectName("chipbtn")
+        log_button.setMinimumHeight(34)
         log_button.clicked.connect(self._show_model_test_log)
         layout.addWidget(log_button, 0, Qt.AlignLeft)
 
-        self.labs_model_roles_scroll = QScrollArea()
-        self.labs_model_roles_scroll.setWidgetResizable(True)
-        self.labs_model_roles_scroll.setFrameShape(QFrame.NoFrame)
         self.labs_model_roles_content = QWidget()
         self.labs_model_roles_layout = QGridLayout(self.labs_model_roles_content)
         self.labs_model_roles_layout.setContentsMargins(4, 6, 4, 6)
         self.labs_model_roles_layout.setHorizontalSpacing(12)
         self.labs_model_roles_layout.setVerticalSpacing(8)
-        self.labs_model_roles_scroll.setWidget(self.labs_model_roles_content)
-        layout.addWidget(self.labs_model_roles_scroll, 1)
+        layout.addWidget(self.labs_model_roles_content)
+        layout.addStretch(1)
+        self.labs_model_roles_scroll = QScrollArea()
+        configure_labs_tool_scroll(self.labs_model_roles_scroll, page, "Models and role assignments")
         self.labs_model_role_combos = {}
         self._refresh_labs_model_role_options()
-        return page
+        return self.labs_model_roles_scroll
 
     def _refresh_labs_model_role_options(self):
         """Rebuild role pickers from the current catalog, keeping valid saved choices."""
@@ -2745,8 +2792,10 @@ class MainWindow(QMainWindow):
         from .model_catalog import assignments
         saved = assignments()
         catalog = _B.FREE_MODELS
-        eligible = sorted((info for info in catalog.values() if info.chat_eligible),
+        eligible = sorted((info for info in catalog.values()
+                           if info.chat_eligible and self._runnable_openrouter_model(info.id)),
                           key=lambda info: (info.name.casefold(), info.id))
+        eligible_ids = {info.id for info in eligible}
         roles = sorted(_B.ROLE_MODELS, key=lambda role: _B.ROLE_LABEL.get(role, role).casefold())
         self.labs_model_role_combos = {}
         for row, role in enumerate(roles):
@@ -2759,8 +2808,9 @@ class MainWindow(QMainWindow):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
             combo.setMinimumWidth(0)
+            combo.setMinimumHeight(34)
             combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            defaults = [mid for mid in _B.ROLE_MODELS[role] if mid in catalog and catalog[mid].chat_eligible]
+            defaults = [mid for mid in _B.ROLE_MODELS[role] if mid in eligible_ids]
             default_name = catalog[defaults[0]].name if defaults else "no text model"
             combo.addItem(f"Automatic · {default_name}", "")
             for info in eligible:
@@ -2782,9 +2832,9 @@ class MainWindow(QMainWindow):
             record = storage.get_setting(CATALOG_KEY, {})
             checked = record.get("checked_at") if isinstance(record, dict) else None
             stamp = (dt.datetime.fromtimestamp(checked).strftime("%d/%m %H:%M")
-                     if isinstance(checked, (float, int)) else "bundled list; scan to verify")
+                     if isinstance(checked, (float, int)) and checked > 0 else "scan to refresh listings")
             self.lbl_labs_model_catalog.setText(
-                f"{len(catalog)} free model(s) · {len(eligible)} available for text roles · {stamp}")
+                f"{len(eligible)} enabled compatible model(s) · {stamp}")
 
     def _save_labs_role_model(self, role: str, model: str | None):
         from .model_catalog import set_assignment
@@ -2829,10 +2879,20 @@ class MainWindow(QMainWindow):
                 widget.blockSignals(False)
         if enabled and hasattr(self, "_model_scan_timer"):
             self._maybe_scan_models()
+        elif not enabled:
+            worker = getattr(self, "_model_scan_worker", None)
+            if worker is not None and getattr(worker, "_automatic_scan", False):
+                worker.requestInterruption()
 
     # ---------- quota ----------
     def _render_quota_bar(self):
         s = budget.BUDGET.snapshot()
+        source = s.get("quota_source")
+        if source == "unavailable":
+            self.lbl_quota.setText("Quota unavailable")
+            self.lbl_quota.setToolTip("Quota refresh applies only to the current OpenRouter account.")
+            self.lbl_quota.setStyleSheet("")
+            return
         used, cap = s.get("day_used", s["calls"]), s["cap"]
         left = s["crew_remaining"]
         # Short label to fit the header; full details are in the tooltip (hover).
@@ -2850,6 +2910,9 @@ class MainWindow(QMainWindow):
         if bm:
             top = sorted(bm.items(), key=lambda kv: -kv[1])[:3]
             detail.append(" · ".join(f"{k.split('/')[-1][:18]} ×{v}" for k, v in top))
+        if source == "local-only":
+            self.lbl_quota.setText("Local estimate: " + self.lbl_quota.text())
+            detail.insert(0, "Local estimate only; not verified by OpenRouter.")
         self.lbl_quota.setToolTip("\n".join(detail))
         if s.get("save_failed"):
             # Keep the usage readout on the shared neutral text color; make the
@@ -2866,85 +2929,314 @@ class MainWindow(QMainWindow):
         if not self.pages["crew"].isVisible():
             return
         self._render_quota_bar()
+        scope = storage.openrouter_quota_scope()
+        if scope is None:
+            return
         day = budget.utc_date()
         now = time.monotonic()
         if (not self._quota_sync_inflight and
-                (self._quota_attempt_day != day or self._quota_last_attempt is None
+                (getattr(self, "_quota_attempt_scope", scope) != scope
+                 or self._quota_attempt_day != day or self._quota_last_attempt is None
                  or now - self._quota_last_attempt >= 300)):
             self._refresh_quota(automatic=True)
 
     def _refresh_quota(self, _checked=False, *, automatic=False):
         if self._quota_sync_inflight:
             return
-        key = storage.get_api_key()
-        if not key:
+        scope = storage.openrouter_quota_scope()
+        if scope is None:
             if not automatic:
-                self.statusBar().showMessage("No API key yet — see Settings.", 5000)
+                self.statusBar().showMessage("Quota refresh is available only for OpenRouter.", 5000)
             return
         self._quota_sync_inflight = True
         self._quota_last_attempt = time.monotonic()
         self._quota_attempt_day = budget.utc_date()
+        self._quota_attempt_scope = scope
         if not automatic:
-            self.statusBar().showMessage("Reading quota…")
-        def job():
-            return budget.BUDGET.refresh_quota(key)
+            self.statusBar().showMessage("Reading OpenRouter quota.")
+        worker = Worker(budget.BUDGET.refresh_quota)
 
         def ok(_snap):
-            self._quota_sync_inflight = False
+            if storage.openrouter_quota_scope() != scope:
+                return
             self._render_quota_bar()
             if not automatic:
                 self.statusBar().showMessage("Quota updated.", 4000)
 
         def failed(error):
-            self._quota_sync_inflight = False
-            self.statusBar().showMessage(f"Could not read quota: {error}", 6000)
+            if not automatic and storage.openrouter_quota_scope() == scope:
+                self.statusBar().showMessage(f"Could not read quota: {error}", 6000)
 
-        w = self._run(job, ok, modal=False)
-        w.failed.connect(failed)
+        def cleanup():
+            self._quota_sync_inflight = False
+            if worker in self._workers:
+                self._workers.remove(worker)
+            self._render_quota_bar()
+
+        worker.done.connect(ok)
+        worker.failed.connect(failed)
+        worker.finished.connect(cleanup)
+        self._workers.append(worker)
+        worker.start()
         self._render_quota_bar()
 
-    # ---------- Labs layout / workspace ----------
     @staticmethod
     def _valid_labs_sizes(sizes, count):
         return (isinstance(sizes, list) and len(sizes) == count
                 and all(type(n) is int and 0 < n < 100000 for n in sizes))
 
-    def _sync_labs_tools_picker(self, index):
-        if index < 0 or not hasattr(self, "labs_tools_picker"):
-            return
-        self.labs_tools_picker.blockSignals(True)
-        self.labs_tools_picker.setCurrentIndex(index)
-        self.labs_tools_picker.blockSignals(False)
+    def _show_labs_tool(self, page):
+        if self.labs_tools.indexOf(page) >= 0:
+            if self.labs_tools.currentWidget() is page:
+                self._labs_tools_changed(self.labs_tools.currentIndex())
+            else:
+                self.labs_tools.setCurrentWidget(page)
 
-    def _update_labs_responsive_layout(self):
-        if not hasattr(self, "labs_tools_host"):
+    def _labs_tools_changed(self, index):
+        page = self.labs_tools.widget(index)
+        if page is None:
             return
-        compact = self.labs_splitter.width() < 900
-        if compact != getattr(self, "_labs_compact", None):
-            self._labs_compact = compact
-            self.labs_splitter.setOrientation(Qt.Vertical if compact else Qt.Horizontal)
-            self.labs_tools_host.setMinimumWidth(0 if compact else 320)
-            self.labs_results_panel.setMinimumWidth(0 if compact else 420)
-            self.labs_tools_host.setMinimumHeight(0)
-            self.labs_results_panel.setMinimumHeight(0)
-            key = "labs_panel_sizes_compact" if compact else "labs_panel_sizes"
-            defaults = [700, 300] if compact else [370, 1200]
-            sizes = storage.get_setting(key, defaults)
-            if not self._valid_labs_sizes(sizes, 2):
-                sizes = defaults
-            self.labs_splitter.setSizes(sizes)
-        picker_visible = self.labs_tools_host.width() < 640
-        self.labs_tools_picker.setVisible(picker_visible)
-        self.labs_tools.tabBar().setVisible(not picker_visible)
+        if page is self.workspace_panel:
+            self.workspace_panel.reload()
+        elif page is self.labs_runs_page:
+            self._refresh_labs_runs()
+        elif page is self.labs_usage_page:
+            self._render_quota_bar()
+        if page is self.labs_utility_stack:
+            current = self.labs_utility_stack.currentWidget()
+            title = next((label for widget, label in self.labs_utility_pages.values()
+                          if widget is current), "Tools")
+        else:
+            title = self.labs_tools.tabText(index)
+        self.lbl_labs_tool_page.setText(title)
+        self.lbl_labs_tool_page.setVisible(page is not self.labs_setup_scroll)
+        self.labs_work_area.setCurrentWidget(self.labs_tools_host)
+        self._update_labs_navigation()
+
+    def _show_labs_utility(self, key):
+        page, _ = self.labs_utility_pages[key]
+        if key == "roles":
+            self._refresh_labs_model_role_options()
+        self.labs_utility_stack.setCurrentWidget(page)
+        self._show_labs_tool(self.labs_utility_stack)
+
+    def _show_labs_review(self):
+        self._show_labs_result(self._labs_gate_result_index if not self.gate_panel.isHidden() else 1)
+
+    def _show_labs_result(self, index):
+        if self.crew_tabs.currentIndex() == index:
+            self._labs_result_changed(index)
+        else:
+            self.crew_tabs.setCurrentIndex(index)
+
+    def _labs_result_changed(self, _index):
+        self.labs_work_area.setCurrentWidget(self.labs_results_panel)
+        self._update_labs_navigation()
+
+    def _update_labs_navigation(self):
+        in_results = self.labs_work_area.currentWidget() is self.labs_results_panel
+        setup = not in_results and self.labs_tools.currentWidget() is self.labs_setup_scroll
+        waiting = not self.gate_panel.isHidden()
+        self.btn_labs_setup.setChecked(setup)
+        self.btn_labs_progress.setChecked(in_results and self.crew_tabs.currentIndex() == 0
+                                          and not waiting)
+        self.btn_labs_review.setChecked(in_results and (self.crew_tabs.currentIndex() > 0 or waiting))
+        self.btn_labs_review.setText("Review required" if waiting else "Review")
+        self.btn_crew_run.setVisible(setup and self.btn_crew_stop.isHidden())
+        self.lbl_crew_run_status.setVisible(self.lbl_crew_run_status.property("state") != "idle")
+
+    def _clear_labs_step_details(self):
+        self._clear_layout(self.crew_layout)
+        self.btn_labs_step_details.setChecked(False)
+        self.btn_labs_step_details.setEnabled(False)
+
+    def _labs_workflow_changed(self, workflow):
+        self.btn_crew_run.setText("Start writing" if workflow == "paper_from_existing_results"
+                                  else "Start research")
+        self.labs_setup.show_error()
+        if hasattr(self, "workspace_panel"):
+            panel = self.workspace_panel.research_panel
+            if panel.project and panel.project.get("mode") != workflow:
+                panel.use_project.setChecked(False)
+            self.labs_setup.show_files(self.workspace_panel.inputs
+                                       if workflow == "literature_synthesis" else [])
+
+    def _labs_project_changed(self, record):
+        mode = record.get("mode")
+        if mode in self.labs_setup.radios:
+            self.labs_setup.radios[mode].setChecked(True)
+        if not self.txt_question.toPlainText().strip():
+            self.txt_question.setPlainText(record.get("question", ""))
+
+    def _labs_show_experiments(self):
+        self._show_labs_utility("experiments")
+
+    def _labs_open_isolated_experiment(self):
+        from .experiment_ui import ExperimentDialog
+        self._labs_open_experiment_dialog(ExperimentDialog, "approved-jobs")
+
+    def _labs_open_regression_batch(self):
+        from .experiment_batch_ui import RegressionBatchDialog
+        self._labs_open_experiment_dialog(RegressionBatchDialog, "approved-batches")
+
+    def _labs_open_experiment_dialog(self, dialog_class, subfolder):
+        from . import experiment_settings as S, workspace as WS
+        if self._workspace_busy() or getattr(self, "_isolated_experiment_dialog", None) is not None:
+            return
+        try:
+            S.require_enabled()
+            base = WS.active_base()
+            dialog = dialog_class(base / "experiments" / subfolder, self)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Isolated experiment unavailable", str(exc))
+            return
+        self._isolated_experiment_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._isolated_experiment_dialog = None
+            dialog.deleteLater()
+
+    def _labs_open_materials(self):
+        from . import workspace as WS
+        from uuid import uuid4
+        panel = self.workspace_panel.research_panel
+        try:
+            panel.set_base(WS.ensure_layout())
+            if not panel.project and not panel.project_id.text():
+                identifier = "project-" + uuid4().hex[:12]
+                panel.project_id.setText(identifier)
+                panel.project_path.setText(f"research/{identifier}.json")
+                panel.mode.setCurrentIndex(panel.mode.findData(self.labs_setup.workflow()))
+                panel.question.setText(self.txt_question.toPlainText().strip())
+            self._show_labs_tool(panel)
+        except (ValueError, OSError) as exc:
+            self.labs_setup.show_error(str(exc))
+
+    def _labs_materials_blocker(self, exc):
+        """Leave the blocking issue visible on the next actionable step."""
+        panel = self.workspace_panel.research_panel
+        message = str(exc).rstrip(". ")
+        lower = message.lower()
+        tip = "Check the saved project and try Start writing again."
+        index = 0
+        if not panel.relative:
+            tip = "Save a Write from results project, then add and validate its data."
+        elif "share" in lower or "recipient" in lower or "consent" in lower:
+            index, tip = 3, "Choose the approved observations and authorize the intended recipient in Sharing."
+        elif "approval" in lower or "observation" in lower:
+            index, tip = 2, "Review and approve the observations for this exact input snapshot."
+        elif "validat" in lower or "material" in lower or "inventory" in lower:
+            if panel.relative:
+                index, tip = 1, "Check the files, then Validate / freeze inputs."
+            else:
+                tip = "Save a Write from results project, then add and validate its data."
+        self._labs_open_materials()
+        panel.steps.setCurrentIndex(index)
+        panel._set_feedback(f"Can't start writing: {message}. {tip}", "error")
+
+    def _labs_attach_files(self):
+        from .labs_ui import attach_text_files
+        from . import workspace as WS
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose attachments", "",
+                                               "Text and data (*.md *.txt *.csv *.tsv *.json *.jsonl *.log *.bib *.ris)")
+        if not paths:
+            return
+        try:
+            base = WS.ensure_layout()
+            if self.workspace_panel.base != base:
+                self.workspace_panel.reload()
+                if self.workspace_panel.base != base:
+                    return
+            if self.labs_setup.workflow() == "paper_from_existing_results":
+                self._labs_open_materials()
+                panel = self.workspace_panel.research_panel
+                if panel.mode.currentData() != "paper_from_existing_results":
+                    raise ValueError("The current project has a different purpose. Create or open a write-from-results project.")
+                from PySide6.QtWidgets import QTableWidgetItem
+                staged = attach_text_files(paths, base, [])
+                existing = {panel.materials.item(i, 2).text() for i in range(panel.materials.rowCount())
+                            if panel.materials.item(i, 2)}
+                for rel in staged:
+                    if rel in existing:
+                        continue
+                    row = panel.materials.rowCount()
+                    panel.materials.insertRow(row)
+                    suffix = Path(rel).suffix.lower()
+                    role = ("measurements" if suffix in (".csv", ".json", ".jsonl") else
+                            "idea" if suffix == ".md" else "experiment_log")
+                    values = ("input-" + Path(rel).name[:16], role, rel, "", "")
+                    for column, value in enumerate(values):
+                        panel.materials.setItem(row, column, QTableWidgetItem(value))
+                panel.steps.setCurrentIndex(1)
+                panel._set_feedback("Files added. Save the project, review the measurements, then approve their use.")
+            else:
+                selected = attach_text_files(paths, base, list(self.workspace_panel.inputs))
+                self.workspace_panel.inputs = selected
+                self.workspace_panel._inputs_changed()
+            self.labs_setup.show_error()
+        except (ValueError, OSError, UnicodeError) as exc:
+            self.labs_setup.show_error(str(exc))
+            if self.labs_setup.workflow() == "paper_from_existing_results":
+                self._labs_materials_blocker(exc)
+
+    def _labs_remove_input(self, rel):
+        if not self._workspace_busy():
+            self.workspace_panel.inputs = [p for p in self.workspace_panel.inputs if p != rel]
+            self.workspace_panel._inputs_changed()
+
+    def _labs_new_experiment(self):
+        if self._workspace_busy():
+            answer = QMessageBox.question(self, "Create a separate experiment",
+                "Pause this run and save a separate notes project? No experiment code will execute.",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Yes:
+                return
+            self._crew_stop_flag["stop"] = True
+            worker = self._crew_worker
+            if worker and worker.isRunning():
+                worker.finished.connect(self._labs_new_experiment)
+                return
+        from uuid import uuid4
+        from . import workspace as WS, research_project as RP
+        try:
+            base = WS.ensure_layout()
+            identifier = "experiment-" + uuid4().hex[:12]
+            project = {"schema": 1, "project_id": identifier, "mode": "new_experiment",
+                       "question": getattr(self, "_crew_question", "") or self.txt_question.toPlainText().strip(),
+                       "materials": []}
+            RP.validate_project(project)
+            rel = f"research/{identifier}.json"
+            WS.atomic_write(WS._jail(rel, base=base), RP.canonical(project))
+            panel = self.workspace_panel.research_panel
+            panel.set_base(base)
+            panel.load_project(rel)
+            panel._set_feedback("Notes saved. Code has not run. Use More > Experiments to review a script or fixed batch.")
+            self._show_labs_tool(panel)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Experiments", str(exc))
+
+    def _labs_start_experiment(self):
+        panel = self.workspace_panel.research_panel
+        project = panel.project or {}
+        if project.get("mode") == "new_experiment":
+            QMessageBox.information(
+                self, "Saved experiment project",
+                "This project is not sent to a model or executed automatically. Its question, methods and "
+                "data remain in Materials. To run a separate script, choose More > Experiments > "
+                "Review and run a script, then explicitly select the script and data for that job.")
+            return
+        self._labs_open_isolated_experiment()
+
+    def _labs_run_optional_engine(self):
+        if self.orchestra_panel.engine.currentData() != "paper_orchestra_adapted":
+            self.orchestra_panel.status.setText("Select PaperOrchestra to run the experimental engine. To start a standard Labs run, use the start button.")
+            return
+        self._orchestra.start()
 
     def _save_labs_splitter(self, splitter, key):
-        self._update_labs_responsive_layout()
         sizes = splitter.sizes()
-        # Hiding panes gives them zero size. Never save those over the user's
-        # normal layout; exiting focus should restore the prior proportions.
-        if not self.btn_labs_focus.isChecked() and self._valid_labs_sizes(sizes, splitter.count()):
-            if splitter is self.labs_splitter and getattr(self, "_labs_compact", False):
-                key = "labs_panel_sizes_compact"
+        if self._valid_labs_sizes(sizes, splitter.count()):
             if not hasattr(self, "_layout_save_timer"):
                 self._pending_layout = {}
                 self._layout_save_timer = QTimer(self)
@@ -2981,6 +3273,11 @@ class MainWindow(QMainWindow):
         orchestra=getattr(self,'_orchestra',None)
         if orchestra is not None and not orchestra.can_close():
             event.ignore();self.statusBar().showMessage('Stopping adapted engine and waiting for owned-container cleanup…');return
+        experiment = getattr(self, "_isolated_experiment_dialog", None)
+        if experiment is not None and not experiment.can_close():
+            event.ignore()
+            self.statusBar().showMessage("Cancelling experiment and waiting for owned-container cleanup.")
+            return
         authoring=getattr(self,'_authoring',None)
         if authoring is not None and not authoring.can_close():
             event.ignore()
@@ -2988,6 +3285,7 @@ class MainWindow(QMainWindow):
             return
         scan_worker = getattr(self, "_model_scan_worker", None)
         if scan_worker is not None:
+            scan_worker.requestInterruption()
             event.ignore()
             if not getattr(self, "_close_after_model_scan", False):
                 self._close_after_model_scan = True
@@ -3011,34 +3309,6 @@ class MainWindow(QMainWindow):
         self._flush_labs_layout()
         super().closeEvent(event)
 
-    def _toggle_labs_focus(self, on):
-        if on:
-            self._labs_normal_sizes = {}
-            for splitter, key, defaults in self._labs_splitters:
-                layout_key = ("labs_panel_sizes_compact"
-                              if splitter is self.labs_splitter and getattr(self, "_labs_compact", False)
-                              else key)
-                sizes = (splitter.sizes() if self.labs_tools_host.isVisible()
-                         else storage.get_setting(layout_key, defaults))
-                self._labs_normal_sizes[layout_key] = (
-                    sizes if self._valid_labs_sizes(sizes, splitter.count()) else defaults)
-        self.labs_tools_host.setVisible(not on)
-        self.labs_workspace_bar.setVisible(not on)
-        self.labs_hud_panel.setVisible(not on)
-        in_labs = self.stack.currentWidget() is getattr(self, "pages", {}).get("crew")
-        self.sidebar.setVisible(not (on and in_labs))
-        if not on:
-            for splitter, key, _ in self._labs_splitters:
-                layout_key = ("labs_panel_sizes_compact"
-                              if splitter is self.labs_splitter and getattr(self, "_labs_compact", False)
-                              else key)
-                sizes = self._labs_normal_sizes.get(layout_key)
-                if sizes:
-                    splitter.setSizes(sizes)
-        self.btn_labs_focus.setText("Exit focus" if on else "Focus results")
-        storage.set_setting("labs_focus_results", bool(on))
-        QTimer.singleShot(0, self._update_labs_responsive_layout)
-
     def _refresh_labs_runs(self):
         """Discover recent runs without reading their input snapshots or reports."""
         from . import workspace as WS
@@ -3055,12 +3325,27 @@ class MainWindow(QMainWindow):
         self.cbo_labs_runs.blockSignals(True)
         self.cbo_labs_runs.clear()
         for path in sorted(paths, key=lambda p: p.name, reverse=True)[:100]:
-            self.cbo_labs_runs.addItem(path.name, str(path))
+            header = self._labs_run_header(path)
+            question = " ".join(str(header.get("question") or "").split())
+            label = f"{question[:74]} | {path.name}" if question else path.name
+            self.cbo_labs_runs.addItem(label, str(path))
             self.cbo_labs_runs.setItemData(self.cbo_labs_runs.count() - 1, str(path), Qt.ToolTipRole)
         index = self.cbo_labs_runs.findData(previous)
         self.cbo_labs_runs.setCurrentIndex(index if index >= 0 else 0)
         self.cbo_labs_runs.blockSignals(False)
         self._labs_run_selected()
+
+    @staticmethod
+    def _labs_run_header(run_dir):
+        from . import workspace as WS
+        try:
+            path = WS._jail("run.json", base=Path(run_dir))
+            with path.open("rb") as source:
+                raw = source.read(128 * 1024 + 1)
+            record = json.loads(raw) if len(raw) <= 128 * 1024 else {}
+            return record if isinstance(record, dict) else {}
+        except (OSError, TypeError, ValueError):
+            return {}
 
     @staticmethod
     def _labs_resume_metadata(run_dir):
@@ -3089,6 +3374,20 @@ class MainWindow(QMainWindow):
         return None
 
     _RUN_LIMIT_NOTICE = "Run request limit reached; start a new run. Saved results are still available."
+    _LEGACY_EXPERIMENT_NOTICE = ("Open only: this saved experiment used the old generate-and-run workflow. "
+                                 "To run code, prepare and approve a new isolated job in More > Experiments.")
+
+    @staticmethod
+    def _labs_legacy_experiment(record):
+        if not isinstance(record, dict):
+            return False
+        options = record.get("options")
+        options = options if isinstance(options, dict) else {}
+        project = record.get("research_project")
+        return bool(record.get("run_experiments") or options.get("run_experiments")
+                    or record.get("research_mode") == "new_experiment"
+                    or options.get("research_mode") == "new_experiment"
+                    or (isinstance(project, dict) and project.get("mode") == "new_experiment"))
 
     @staticmethod
     def _run_request_limit_reached(snapshot):
@@ -3105,6 +3404,8 @@ class MainWindow(QMainWindow):
         if (not record or record.get("status") == "complete"
                 or record.get("workflow_version") != WORKFLOW_VERSION):
             return "Open only - no resumable checkpoint."
+        if cls._labs_legacy_experiment(record):
+            return cls._LEGACY_EXPERIMENT_NOTICE
 
         # The last gate only records the human decision. It neither revises the
         # draft nor grants publication or any further model requests.
@@ -3146,13 +3447,10 @@ class MainWindow(QMainWindow):
         blocker = self._labs_resume_blocker(run_dir, self._labs_resume_metadata(run_dir))
         resumable = not blocker
         self._labs_resume_available = resumable
-        self.cbo_run_requests.setEnabled(self.chk_long_run.isChecked() or resumable)
-        self.spin_pow_time.setEnabled(
-            self.chk_long_run.isChecked() or self.chk_power.isChecked() or resumable)
         self.btn_labs_open_run.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setEnabled(resumable and not busy)
         self.btn_labs_resume.setToolTip(
-            blocker or "Continue with the saved run limits. Execution permission must be granted again.")
+            blocker or "Continue the document workflow with the saved run limits.")
         self.lbl_labs_run.setText(
             f"{run_dir}\n" + (blocker or "Checkpoint available.")
             if run_dir else "No saved runs in this workspace yet.")
@@ -3165,19 +3463,31 @@ class MainWindow(QMainWindow):
             return
         try:
             import json
-            info_path = Path(run_dir) / "run.json"
-            info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+            info = self._labs_run_header(run_dir)
             self._crew_kind = info.get("task_kind", "research")
             self._crew_question = str(info.get("question") or "")
             self._crew_run_dir = run_dir
             self._crew_report = ""
             self._polish_result = {}
             self.lbl_qc.setText("")
-            self._clear_layout(self.crew_layout)
+            self._clear_labs_step_details()
+            self.agent_progress.reset()
+            checkpoint = self._labs_resume_metadata(run_dir) or {}
+            progress = checkpoint.get("progress")
+            if isinstance(progress, dict):
+                self.agent_progress.restore(progress)
+            self._load_labs_report_versions()
+            active = self._crew_pdf_review_state(self._crew_report) if self._crew_report.strip() else "empty"
+            if active == "reviewed_draft":
+                self._set_crew_run_status("success", "Saved run: original draft was reviewed. Check the selected version before export.")
+            elif active == "empty":
+                self._set_crew_run_status("warning", "Saved run: no report yet. Open Report options → Run artifacts or use Saved runs → Resume.")
+            else:
+                self._set_crew_run_status("warning", "Saved run: draft needs review.")
             self._crew_timeline_lines = []
             self.crew_timeline.setText(
                 f"Opened {html.escape(Path(run_dir).name)}. "
-                "Saved outputs are in Report and Artifacts; session logs are in run.json.")
+                "Saved outputs are under Review → Report options → Run artifacts.")
             for button in (self.btn_bib, self.btn_ris, self.btn_tex):
                 button.setEnabled(False)
             self._clear_layout(self.crew_artifacts_layout)
@@ -3186,7 +3496,7 @@ class MainWindow(QMainWindow):
             self._render_crew_report()
             self.lbl_crew_dir.setText(f"Results: {run_dir}")
             self.lbl_crew_dir.setToolTip(run_dir)
-            self.crew_tabs.setCurrentIndex(1)
+            self._show_labs_result(1)
         except (OSError, ValueError, TypeError, AttributeError) as e:
             QMessageBox.warning(self, "Open run", f"Could not open the saved run: {e}")
 
@@ -3209,6 +3519,10 @@ class MainWindow(QMainWindow):
                      getattr(getattr(self,'pipeline_benchmark_panel',None),'worker',None)))
 
     def _set_workspace_busy(self, busy):
+        self.labs_setup.set_busy(busy)
+        self.btn_new_experiment.setEnabled(not busy)
+        self._refresh_labs_sandbox(busy=busy)
+        self.btn_run_optional_engine.setEnabled(not busy)
         self.btn_ws_create.setEnabled(not busy)
         self.btn_ws_open.setEnabled(not busy)
         self.workspace_panel.set_busy(busy)
@@ -3263,7 +3577,7 @@ class MainWindow(QMainWindow):
         self._render_workspace_label()
         self.workspace_panel.reload(discard=True)
         self._refresh_labs_runs()
-        self.labs_tools.setCurrentIndex(1)
+        self._show_labs_tool(self.workspace_panel)
         self.statusBar().showMessage("Workspace ready — runs, experiments, notes, exports and data stay here.", 8000)
 
     def _open_workspace_folder(self):
@@ -3280,9 +3594,13 @@ class MainWindow(QMainWindow):
         return str(WS.exports_dir() / name)
 
     # ---------- run ----------
-    def _on_crew_start(self, _checked=False, *, resume_from=None):
-        if not resume_from and hasattr(self,'orchestra_panel') and self.orchestra_panel.engine.currentData()=='paper_orchestra_adapted':
-            self._orchestra.start();return
+    def _on_crew_start(self, _checked=False, *, resume_from=None, experiment=False):
+        if experiment:
+            self._labs_start_experiment()
+            return
+        if resume_from and self._labs_legacy_experiment(self._labs_resume_metadata(resume_from)):
+            self.labs_setup.show_error(self._LEGACY_EXPERIMENT_NOTICE)
+            return
         if self._workspace_busy():
             self.statusBar().showMessage('Wait for the active workspace job or press Stop.',4000);return
         if self._crew_worker is not None and self._crew_worker.isRunning():
@@ -3299,35 +3617,64 @@ class MainWindow(QMainWindow):
         if not self.workspace_panel.discard_changes():
             return
         q = self.txt_question.toPlainText().strip()
-        gates_enabled = self.chk_gate.isChecked()
+        from .labs_ui import run_options
+        options = run_options(self.labs_setup.workflow(), self.labs_setup.words.currentData(),
+                              self.labs_setup.requests.value())
+        self.labs_setup.show_error()
         project_options={}
         if not resume_from:
             try:
-                project_options=self.workspace_panel.research_panel.start_options()
-                if project_options:q=project_options['question']
+                panel = self.workspace_panel.research_panel
+                if self.labs_setup.workflow() == "paper_from_existing_results":
+                    if not panel.relative:
+                        raise ValueError("No results project is saved")
+                    panel.use_project.setChecked(True)
+                project_options = panel.start_options()
+                expected = self.labs_setup.workflow()
+                if project_options and project_options['research_mode'] != expected:
+                    raise ValueError("The project's purpose does not match this workflow. Check the project in Materials.")
+                if project_options:
+                    if expected != "paper_from_existing_results" and q and q != project_options['question']:
+                        raise ValueError("The topic differs from the approved project. Save the topic in Materials before starting.")
+                    q = project_options['question']
+                    options['autonomous_web'] = expected == "literature_synthesis"
             except (ValueError,PermissionError,OSError) as exc:
-                QMessageBox.warning(self,'Research materials',str(exc))
+                self.labs_setup.show_error(str(exc))
+                if self.labs_setup.workflow() == "paper_from_existing_results":
+                    self._labs_materials_blocker(exc)
                 return
-        task_kind = ["paper", "research", "survey", "forecast"][
-            max(0, self.cbo_kind.currentIndex()) % 4]
+        task_kind = options['task_kind']
         if resume_from:
             record = self._labs_resume_metadata(resume_from)
             if self._labs_resume_blocker(resume_from, record):
                 self._labs_run_selected()
                 return
-            options = record.get("options")
+            saved_options = record.get("options")
             # resume.json keeps task metadata at the top level; full legacy
             # checkpoints keep the same fields inside the options object.
-            options = options if isinstance(options, dict) else record
+            saved_options = saved_options if isinstance(saved_options, dict) else record
             # The draft in Setup belongs to a new run, not this saved task.
             # Keep QC/artifact state aligned with what the worker restores.
-            q = str(options.get("question") or "")
-            task_kind = str(options.get("task_kind") or "research")
-            gates_enabled = gates_enabled or bool(record.get("semi_autonomous") or record.get("gates_required"))
+            q = str(saved_options.get("question") or "")
+            task_kind = str(saved_options.get("task_kind") or "research")
+            options['gates_enabled'] = bool(record.get("semi_autonomous") or record.get("gates_required"))
         if not resume_from and len(q) < 8:
-            QMessageBox.information(self, "Labs", "Enter a research question (at least a few words).")
+            self.labs_setup.show_error("Enter a research question and scope (at least 8 characters).")
             return
-        key = storage.get_api_key()
+        if not resume_from and self._openrouter_pool_empty():
+            message = "No runnable OpenRouter model. In Settings → Free model catalog, add and test a model in My pool."
+            self.labs_setup.show_error(message)
+            self.statusBar().showMessage(message, 10000)
+            return
+        use_context = not resume_from and not project_options
+        chat_ctx = self._crew_pending_ctx if use_context else ""
+        seeds = deepcopy(self._crew_pending_seeds) if use_context else []
+        try:
+            key = storage.get_api_key()
+            check_content((q, chat_ctx, seeds), key)
+        except (credentials.CredentialStoreError, SensitiveContentError) as exc:
+            self.labs_setup.show_error(str(exc))
+            return
         if not key:
             QMessageBox.information(self, "Labs", "No OpenRouter API key yet — go to Settings.")
             return
@@ -3337,22 +3684,11 @@ class MainWindow(QMainWindow):
                 f"Used {budget.BUDGET.day_used}/{budget.BUDGET.day_cap} requests today.\n"
                 f"Quota resets at {budget.reset_countdown()} — 00:00 UTC is 7:00 AM Vietnam time.")
             return
-        # "Real experiments": on → run the experiment node (allow_run=True); off →
-        # the DAG skips the code branch (run_experiments=False), no sandbox needed.
-        run_exp = self.chk_exp.isChecked()
-        if project_options.get('research_mode') in ('literature_synthesis','paper_from_existing_results'):
-            run_exp=False
-        storage.set_setting("crew_run_experiments", run_exp)
-        allow = run_exp
-        power = self.chk_power.isChecked()
-        storage.set_setting("crew_power", power)
-        timeout_s = 120
-        max_papers = [4, 6, 8, 12, 16][self.spin_papers.currentIndex()]
-        power_cap = [8192, 16384, 32768, 65536][self.spin_pow_cap.currentIndex()]
-        power_step = [600, 900, 1800, 3600][self.spin_pow_time.currentIndex()]
-
         self._crew_stop_flag = {"stop": False}
-        self._clear_layout(self.crew_layout)
+        self.agent_progress.reset()
+        if resume_from:
+            self.agent_progress.restore(record.get("progress") or {})
+        self._clear_labs_step_details()
         self._clear_layout(self.crew_report_layout)
         self._clear_layout(self.crew_artifacts_layout)
         self.gate_panel.setVisible(False)
@@ -3360,49 +3696,29 @@ class MainWindow(QMainWindow):
         self.crew_timeline.setText("Starting…")
         self.btn_crew_run.setEnabled(False)
         self.btn_crew_stop.setEnabled(True)
+        self.btn_crew_stop.show()
         self.txt_question.setReadOnly(True)
         self._set_workspace_busy(True)
         self.btn_polish.setEnabled(False)
+        self.btn_check_draft.setEnabled(False)
         self._crew_report = ""
         self._crew_run_dir = ""
+        self._load_labs_report_versions()
         self._update_crew_pdf_caption("")
         self._report_render_signature = None
         # Sample the token chart only while the crew is actually running.
         self.hud.set_active(True)
-        self.crew_tabs.setCurrentIndex(0)
-        chat_ctx = (getattr(self, "_crew_pending_full_ctx", "")
-                    if self.chk_long_run.isChecked() else "") or getattr(self, "_crew_pending_ctx", "") or ""
-        seeds = list(getattr(self, "_crew_pending_seeds", "") or [])
-        if project_options:
-            chat_ctx=''; seeds=[]
+        self._show_labs_result(0)
         self._crew_kind = task_kind  # to read the right artifact when done
         self._crew_question = q
-        want_reasoning = self.chk_reason.isChecked()
-        deep = self.chk_deep.isChecked()
-        budget_mode = ["eco", "balanced", "premium"][
-            max(0, self.cbo_budget.currentIndex()) % 3]
-        w = CrewWorker(q, key, self._crew_stop_flag, allow_run=allow,
-                       timeout_s=timeout_s, max_papers=max_papers,
-                       power=power, power_cap=power_cap, power_step_timeout=power_step,
+        options['task_kind'] = task_kind
+        w = CrewWorker(q, key, self._crew_stop_flag, **options,
                        chat_context=chat_ctx, seed_papers=seeds,
-                       task_kind=task_kind, want_reasoning=want_reasoning,
-                       deep=deep, deep_report=self.chk_deep_report.isChecked(),
-                        article_quality=self.chk_article_quality.isChecked(),
-                        autonomous_web=self.chk_autonomous.isChecked(),
-                       budget_mode=budget_mode,
-                       run_experiments=run_exp,
-                       workspace_base=workspace_base, workspace_files=[] if project_options else list(self.workspace_panel.inputs),
+                        workspace_base=workspace_base, workspace_files=list(self.workspace_panel.inputs) if use_context else [],
                        project_file=project_options.get('project_file'),research_mode=project_options.get('research_mode'),
-                       long_run=self.chk_long_run.isChecked(),
-                       article_words=self.cbo_article_words.currentData(),
-                       section_words=self.cbo_section_words.currentData(),
-                       context_chars=self.cbo_context_chars.currentData(),
-                       max_requests=self.cbo_run_requests.currentData()
-                        if (self.chk_long_run.isChecked() or resume_from) else 0,
-                        resume_from=resume_from,
-                        role_models=self._labs_role_model_plan(),
-                         gates_enabled=gates_enabled,
-                         preserve_resume_settings=True)
+                         resume_from=resume_from,
+                         preserve_resume_settings=True,
+                         role_models=self._labs_role_model_plan())
         if chat_ctx or seeds:
             self._crew_timeline_lines = [
                 f"Chat Context ({len(chat_ctx)} characters"
@@ -3423,22 +3739,47 @@ class MainWindow(QMainWindow):
     def _on_crew_stop(self):
         if hasattr(self,'_quality'):self._quality.cancel()
         if hasattr(self,'_orchestra'):self._orchestra.cancel()
+        polish = getattr(self, "_polish_worker", None)
+        if polish is not None and polish.isRunning():
+            polish.args["stop_flag"]["stop"] = True
+            self.lbl_qc.setText("Stopping polish. The original draft is unchanged.")
+            self.btn_crew_stop.setEnabled(False)
+            return
         if self._crew_worker is None:
             return
         self._crew_stop_flag["stop"] = True
+        self.agent_progress.finish("paused")
+        self._set_crew_run_status("warning", "Stopping. Your progress will be saved.")
         self.btn_gate_ok.setEnabled(False)
         self.btn_gate_stop.setEnabled(False)
         self.gate_panel.setVisible(False)
+        self._update_labs_navigation()
         self.statusBar().showMessage("Stopping (waiting for the current step to finish)…", 5000)
         self.btn_crew_stop.setEnabled(False)
 
     def _clear_crew_context(self):
         """Remove the chat context attached to the Labs page."""
         self._crew_pending_ctx = ""
-        self._crew_pending_full_ctx = ""
         self._crew_pending_seeds = []
         self.lbl_crew_ctx.setText("")
         self.crew_ctx_row.setVisible(False)
+
+    def _preview_crew_context(self):
+        """Show exactly what will be saved with a new topic run and available to its model."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Chat and selected items for Labs")
+        dialog.resize(650, 470)
+        layout = QVBoxLayout(dialog)
+        text = QTextEdit()
+        text.setReadOnly(True)
+        text.setPlainText(self._crew_pending_ctx + (
+            "\n\nSelected source records\n" + json.dumps(self._crew_pending_seeds, ensure_ascii=False, indent=2)
+            if self._crew_pending_seeds else ""))
+        layout.addWidget(text)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
 
     def _send_to_crew(self, answer):
         """The → Labs button on an answer: take the question + conversation + selected
@@ -3451,23 +3792,25 @@ class MainWindow(QMainWindow):
         if not ai_text:
             return
         user_text = (getattr(answer, "user_text", "") or "").strip()
-        if not user_text:
-            # reloaded from old history where the user/assistant pair is mismatched
-            for m in reversed(self.conv.get("messages") or []):
-                if m.get("role") == "user" and (m.get("text") or "").strip():
-                    user_text = m["text"].strip()
-                    break
-        # context: the last few turns (old → new) + the current answer
+        # Never attach messages written after the selected answer. If the saved
+        # turn is ambiguous, only use the question and answer shown on its card.
+        messages = self.conv.get("messages") or []
+        end = getattr(answer, "message_index", -1)
+        if (0 <= end < len(messages) and messages[end].get("role") == "assistant"
+                and str(messages[end].get("text") or "").strip() == ai_text
+                and getattr(answer, "conversation_id", None) == self.conv.get("id")):
+            selected = messages[max(0, end - 5):end + 1]
+        else:
+            selected = [{"role": "user", "text": user_text}, {"role": "assistant", "text": ai_text}]
         turns = []
-        for m in (self.conv.get("messages") or [])[-6:]:
+        for m in selected:
             who = "You" if m.get("role") == "user" else "AI"
             t = (m.get("text") or "").strip()
             if t:
-                turns.append(f"{who}: {t[:1200]}")
-        if ai_text not in "\n".join(turns[-2:]):
-            turns.append(f"AI: {ai_text[:2000]}")
+                turns.append(f"{who}: {t[:1200]}" + ("…" if len(t) > 1200 else ""))
         n, r, p = self._chosen()
-        seeds = list(n) + list(r) + list(p)
+        seeds = deepcopy(list(n) + list(r) + list(p))
+        count = len(turns)
         if seeds:
             lines = ["Items selected in the app at send time:"]
             lines += [f"- [news] {x['title']} ({x['url']})" for x in n]
@@ -3476,77 +3819,115 @@ class MainWindow(QMainWindow):
             lines += [f"- [paper] {x['title']} — {(x.get('abstract') or '')[:300]} "
                       f"({x.get('url') or ''})" for x in p]
             turns.append("\n".join(lines))
-        self._crew_pending_ctx = "\n\n".join(turns)[: 6000]
-        full_turns = [f"{'You' if m.get('role') == 'user' else 'AI'}: {m.get('text', '')}"
-                      for m in self.conv.get("messages") or [] if m.get("text")]
-        if ai_text not in "\n\n".join(full_turns[-2:]):
-            full_turns.append("AI: " + ai_text)
-        if seeds:
-            full_turns.append("\n".join(lines))
-        self._crew_pending_full_ctx = "\n\n".join(full_turns)
+        self._crew_pending_ctx = "\n\n".join(turns)[:12000]
         self._crew_pending_seeds = seeds
         if not self.txt_question.toPlainText().strip():
             self.txt_question.setPlainText(user_text or ai_text.splitlines()[0][: 200])
-        n_items = f" + {len(seeds)} items selected" if seeds else ""
-        title = (self.conv.get("title") or "conversation").strip()[: 40]
-        self.lbl_crew_ctx.setText(f"Chat Context “{title}” ({len(turns)} turns{n_items})")
+        self.lbl_crew_ctx.setText(
+            f"Chat excerpts from {count} messages · {len(seeds)} selected items. "
+            "Saved with this topic and shared with the model when you start.")
         self.crew_ctx_row.setVisible(True)
         self._set_page("crew")
+        self._show_labs_tool(self.labs_setup_scroll)
         self.statusBar().showMessage(
-            "Sent the conversation to Labs — edit the question if needed, then press Run.", 6000)
+            "Review the chat excerpts and selected items before starting Labs.", 6000)
 
-    def _on_sandbox_setup(self):
-        pass
-
-    def _render_sandbox_status(self):
-        """Check the sandbox backend (docker info / wsl --list) on the background
-        thread — read-only, changes nothing. Results are shown on the Labs setup card."""
-        def job():
-            try:
-                from . import sandbox as _SB
-                return _SB.detect_backends()
-            except Exception:
-                return ["subprocess"]
-
-        def ok(backends):
-            if not backends:
-                txt = "Sandbox: check unavailable"
-            elif backends == ["subprocess"]:
-                txt = ("Sandbox: subprocess only (weakest) — for real experiments, "
-                       "please set up WSL or Docker")
-            else:
-                txt = "Sandbox: " + " → ".join(backends)
-            self.lbl_sandbox.setText(txt)
-
+    def _refresh_labs_sandbox(self, *, busy=None):
+        from . import experiment_settings as S
         try:
-            self._run(job, ok, modal=False)
-        except Exception:
-            self.lbl_sandbox.setText("Sandbox: could not be checked")
+            preferences = S.read()
+            enabled = preferences.enabled
+            message = (f"Sandbox on: {preferences.dependency_profile.label}, "
+                       f"{S.RUNTIME_LABELS[preferences.runtime]}. Each job requires approval."
+                       if enabled else "Experiments are off. Turn them on in Settings > Sandbox.")
+        except (OSError, ValueError, TypeError):
+            enabled = False
+            message = "Sandbox settings could not be read. Open Settings > Sandbox before running."
+        if hasattr(self, "btn_start_experiment"):
+            allowed = enabled and not (self._workspace_busy() if busy is None else busy)
+            for button in (self.btn_start_experiment, self.btn_regression_batch):
+                button.setEnabled(allowed)
+                button.setToolTip(message)
+        if hasattr(self, "lbl_sandbox"):
+            self.lbl_sandbox.setText(message)
 
-    # ---------- QC & polish ----------
+    # ---------- local check & AI polish ----------
+    def _on_local_report_check(self):
+        from .crew_polish import check_local_report
+        if not self._crew_run_dir or not self._crew_report.strip() or self._workspace_busy():
+            return
+        identity = (self._crew_run_dir, self._crew_report)
+        self.btn_check_draft.setEnabled(False)
+        self.lbl_qc.setText("Checking this draft locally (0 model requests).")
+
+        def finish(findings):
+            if identity != (self._crew_run_dir, self._crew_report):
+                return
+            lines = [f"Line {f.get('line', '?')}: {f.get('message', '')}" for f in findings[:6]]
+            note = f"Local check: {len(findings)} finding(s). 0 model requests. Not evidence verification."
+            self.lbl_qc.setText("\n".join([note, *lines]))
+
+        def failed(error):
+            if identity == (self._crew_run_dir, self._crew_report):
+                self.lbl_qc.setText(f"Local check could not read this draft's references: {error}")
+
+        w = Worker(check_local_report, identity[1], Path(identity[0]))
+        w.done.connect(finish)
+        w.failed.connect(failed)
+        self._workers.append(w)
+        def cleanup():
+            if w in self._workers:
+                self._workers.remove(w)
+            self.btn_check_draft.setEnabled(bool(self._crew_report.strip()) and not self._workspace_busy())
+        w.finished.connect(cleanup)
+        w.start()
+
     def _on_polish_start(self):
         if not self._crew_run_dir:
             self.statusBar().showMessage("Run Labs first — QC works on an existing run folder.", 5000)
             return
         if self._workspace_busy():
             return
+        if self._openrouter_pool_empty():
+            self.lbl_qc.setText("No runnable OpenRouter model. Add and test one in Settings → Free model catalog.")
+            return
         if not self.workspace_panel.discard_changes():
             return
-        key = storage.get_api_key()
+        try:
+            key = storage.get_api_key()
+        except credentials.CredentialStoreError as exc:
+            self.lbl_qc.setText(f"AI polish is unavailable: {exc}")
+            return
         if not key:
-            QMessageBox.information(self, "QC & Polish", "No OpenRouter API key — set it in Settings.")
+            self.lbl_qc.setText("Add your provider key in Settings. Local draft checks still work without a key.")
+            return
+        if not self._report_versions.get("original"):
+            self.lbl_qc.setText("Open an original draft before starting AI polish.")
+            return
+        rounds = int(self.spn_polish_rounds.currentText() or 1)
+        provider = storage.get_api_provider()
+        if QMessageBox.question(self, "Polish the original draft with AI?",
+                f"Check references online and send flagged excerpts to {provider}. "
+                f"Up to {rounds} round(s) and {2 * rounds} model requests. "
+                "The original stays unchanged; revisions need their own review.",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
         self.btn_polish.setEnabled(False)
+        self.btn_check_draft.setEnabled(False)
         self.btn_crew_run.setEnabled(False)
+        self.btn_crew_stop.setEnabled(True)
+        self.btn_crew_stop.show()
         self._set_workspace_busy(True)
+        self._update_labs_navigation()
         self.hud.set_active(True)
-        self.lbl_qc.setText("QC: scanning…")
+        self.lbl_qc.setText("AI polish: checking references and flagged sections.")
+        from .crew_protocol import digest
         w = PolishWorker(getattr(self, "_crew_question", "") or
                          self.txt_question.toPlainText().strip() or "QC",
                          key, self._crew_run_dir, {"stop": False},
                          task_kind=getattr(self, "_crew_kind", "research"),
                           lang="en",
-                          max_rounds=int(self.spn_polish_rounds.currentText() or 5),
+                          max_rounds=rounds, expected_report_sha256=digest(self._report_versions["original"]),
                           template=self.cbo_latex_tpl.currentData() or "plain",
                           role_models=self._labs_role_model_plan())
         w.step.connect(self._on_crew_step)
@@ -3557,9 +3938,13 @@ class MainWindow(QMainWindow):
         w.start()
 
     def _on_polish_done(self, result: dict):
-        self.btn_polish.setEnabled(True)
+        self.btn_polish.setEnabled(bool(self._report_versions.get("original")))
+        self.btn_check_draft.setEnabled(bool(self._crew_report.strip()))
         self.btn_crew_run.setEnabled(True)
+        self.btn_crew_stop.setEnabled(False)
+        self.btn_crew_stop.hide()
         self._set_workspace_busy(False)
+        self._update_labs_navigation()
         self.workspace_panel.reload(discard=True)
         self.hud.set_active(False)
         self._polish_result = result or {}
@@ -3568,21 +3953,28 @@ class MainWindow(QMainWindow):
             return
         left = result.get("findings_left", 0)
         clean = "clean" if result.get("clean") else f"{left} issue(s) left"
-        self.lbl_qc.setText(f"QC: {clean} · {result.get('rounds', 0)} round(s)")
-        for b in (self.btn_bib, self.btn_ris, self.btn_tex):
-            b.setEnabled(True)
-        self._render_polish_findings()
-        if result.get("report"):
-            self._crew_report = result["report"]
-            self._render_crew_report()
-            self.crew_tabs.setCurrentIndex(1)
+        outcome = result.get("status")
+        state = "Polish stopped; saved drafts are kept" if outcome in ("cancelled", "stopped") else f"Polish: {clean}"
+        used = f"{result.get('requests', 0)} model requests, {result.get('tokens', 0):,} tokens"
+        self.lbl_qc.setText(f"{state}. {used}.")
+        self._clear_layout(self.crew_artifacts_layout)
         self._read_crew_artifacts(self._crew_run_dir)
+        if isinstance(result.get("report"), str) and result["report"].strip():
+            self._load_labs_report_versions(preferred="revised", revised=result["report"])
+            self._render_crew_report()
+            if self.labs_work_area.currentWidget() is self.labs_results_panel and self.crew_tabs.currentIndex() == 3:
+                self._show_labs_result(1)
 
     # ---------- HITL gates ----------
     def _on_gate(self, payload):
-        if not payload:
+        if (not payload or (payload.get("gate_id") and (
+                self.sender() is not self._crew_worker or self._crew_stop_flag.get("stop")))):
             return
         stage = payload.get("stage") or ""
+        self._labs_gate_id = payload.get("gate_id")
+        self._labs_pending_gate = stage
+        self.agent_progress.gate(stage)
+        self.btn_gate_experiment.setVisible(stage == "plan")
         self.lbl_gate_title.setText(
             f"Gate · {payload.get('title') or stage}")
         lines = [payload.get("summary") or ""]
@@ -3611,9 +4003,15 @@ class MainWindow(QMainWindow):
             self.lbl_crew_dir.setText(f"Results: {run_dir}")
             self._clear_layout(self.crew_artifacts_layout)
             self._read_crew_artifacts(str(run_dir))
+            self._load_labs_report_versions()
             self._render_crew_report()
+        self._fit_labs_gate()
         self.gate_panel.setVisible(True)
-        self.crew_tabs.setCurrentIndex(1 if stage == "quality" and run_dir else 2 if run_dir else 0)
+        self.cbo_report_version.setEnabled(stage != "quality")
+        if stage == "quality" and run_dir:
+            self.lbl_report_version.setText(self.lbl_report_version.text() + " Final review applies to the original shown here.")
+        self._labs_gate_result_index = 1 if stage == "quality" and run_dir else 2 if run_dir else 0
+        self._show_labs_result(self._labs_gate_result_index)
         self.hud.set_active(False)
         self._set_crew_run_status("warning", f"Awaiting your approval: {payload.get('title') or stage}")
         self.btn_gate_ok.setEnabled(True)
@@ -3622,20 +4020,29 @@ class MainWindow(QMainWindow):
             f"Paused at gate “{payload.get('title') or stage}” — approve or stop.", 0)
 
     def _gate_decide(self, ok: bool):
+        if type(ok) is not bool or not self.btn_gate_ok.isEnabled():
+            return
+        worker = self._crew_worker
+        gate_id = getattr(self, "_labs_gate_id", None)
+        if worker is not None:
+            accepted = worker.decide(ok, gate_id=gate_id) if gate_id else worker.decide(ok)
+            if accepted is False:
+                self.statusBar().showMessage("This review has expired. Check the current run before continuing.", 6000)
+                return
+        self._labs_gate_id = None
+        self.cbo_report_version.setEnabled(True)
+        self.agent_progress.gate(getattr(self, "_labs_pending_gate", ""),
+                                  "succeeded" if ok else "paused")
         self.btn_gate_ok.setEnabled(False)
         self.btn_gate_stop.setEnabled(False)
         self.gate_panel.setVisible(False)
         self.hud.set_active(bool(ok))
         self._set_crew_run_status("running" if ok else "warning",
                                   "Approved — agents are continuing…" if ok else "Stopping after your review…")
+        if ok:
+            self._show_labs_result(0)
         self.statusBar().showMessage(
             "Approved — continuing." if ok else "Rejected — stopping (artifacts kept).", 6000)
-        w = self._crew_worker
-        if w is not None:
-            try:
-                w.decide(bool(ok))
-            except Exception:
-                pass
 
     def _render_polish_findings(self):
         path = (self._polish_result or {}).get("qc_path")
@@ -3677,8 +4084,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Export error", str(e))
 
     def _on_crew_step(self, step):
-        icon = "✓" if step.ok else "✗"
+        if getattr(step, "node", "") and getattr(step, "state", ""):
+            self.agent_progress.activity(step.node, step.state, step.title)
+        icon = "✓" if step.ok else "×"
         color = SLATE["success" if step.ok else "error"]
+        if getattr(step, "state", "") == "running":
+            icon, color = "·", "#B48A20"
+        elif getattr(step, "state", "") == "paused":
+            icon, color = "·", SLATE["muted"]
         line = (f'<span style="color:{color}; font-weight:600">{icon}</span> '
                 f"{time.strftime('%H:%M:%S')} "
                 f"<b>{html.escape(step.title)}</b>")
@@ -3697,18 +4110,19 @@ class MainWindow(QMainWindow):
         lines.append(line)
         self._crew_timeline_lines = lines
         self.crew_timeline.setText("<br>".join(lines[-24:]))
-        self._scroll_timeline_to_end()
+        if getattr(step, "node", "") and getattr(step, "state", ""):
+            QTimer.singleShot(0, self._reveal_crew_activity)
         self._render_quota_bar()
         # Detail card: the step's reasoning + raw answer. Only add it when
         # reasoning exists — every successful step has output, so adding cards by output
         # would fill the view with cards even with the option off (a bug we hit), opposite of the tooltip.
         if getattr(step, "reasoning", ""):
             self.crew_layout.addWidget(self._crew_detail_card(step))
-            sb = self.crew_scroll.verticalScrollBar()
-            sb.setValue(sb.maximum())
+            self.btn_labs_step_details.setEnabled(True)
 
     def _set_crew_run_status(self, state: str, message: str):
         """Update Labs task status and drive its accessible progress spinner."""
+        from .labs_ui import reduced_motion
         label = getattr(self, "lbl_crew_run_status", None)
         if label is None:
             return
@@ -3717,14 +4131,16 @@ class MainWindow(QMainWindow):
         label.setProperty("state", state)
         label.style().unpolish(label)
         label.style().polish(label)
+        self._crew_activity_timer.stop()
         if state == "running":
             label.setText(f"{_CREW_SPINNER_FRAMES[0]}  {message}")
-            self._crew_activity_timer.start()
+            if not reduced_motion():
+                self._crew_activity_timer.start()
         else:
-            self._crew_activity_timer.stop()
             marker = {"success": "✓", "warning": "!", "error": "×"}.get(state, "·")
             label.setText(f"{marker}  {message}")
         label.setAccessibleDescription(message)
+        self._update_labs_navigation()
 
     def _tick_crew_run_status(self):
         if not getattr(self, "lbl_crew_run_status", None):
@@ -3788,6 +4204,8 @@ class MainWindow(QMainWindow):
         return a
 
     def _on_crew_done(self, summary: dict):
+        self._labs_gate_id = None
+        self.cbo_report_version.setEnabled(True)
         self.gate_panel.setVisible(False)
         self.btn_gate_ok.setEnabled(False)
         self.btn_gate_stop.setEnabled(False)
@@ -3795,6 +4213,7 @@ class MainWindow(QMainWindow):
         self.btn_crew_run.setEnabled(True)
         self.btn_polish.setEnabled(True)
         self.btn_crew_stop.setEnabled(False)
+        self.btn_crew_stop.hide()
         self.txt_question.setReadOnly(False)
         self._set_workspace_busy(False)
         self.workspace_panel.reload(discard=True)
@@ -3810,15 +4229,23 @@ class MainWindow(QMainWindow):
         at_limit = self._run_request_limit_reached(summary.get("production_usage"))
         blocked_gate = (st == "awaiting_approval" and at_limit
                         and summary.get("pending_gates") != ["quality"])
+        if st == "awaiting_approval" and not blocked_gate:
+            self.agent_progress.gate((summary.get("pending_gates") or [getattr(self, "_labs_pending_gate", "")])[0])
+        elif execution in ("error", "timeout") or st == "error":
+            self.agent_progress.finish("error")
+        elif execution == "complete":
+            self.agent_progress.finish("succeeded")
+        else:
+            self.agent_progress.finish("paused")
         if execution in ("error", "timeout"):
             message = self._RUN_LIMIT_NOTICE if at_limit else "The run failed. Your draft and progress were saved."
             self._set_crew_run_status("error", message)
         elif blocked_gate:
             self._set_crew_run_status("warning", self._RUN_LIMIT_NOTICE)
         elif st == "awaiting_approval":
-            self._set_crew_run_status("warning", "Awaiting your approval — use Runs → Resume to review.")
+            self._set_crew_run_status("warning", "Awaiting your approval — open More → Saved runs → Resume.")
         elif st == "ok" and summary.get("validation_passed") is True:
-            self._set_crew_run_status("success", "Research task complete — reviewed and validated.")
+            self._set_crew_run_status("success", "Reviewed draft (original). Independently verify claims before publication.")
         elif execution == "complete" and st in ("ok", "needs_review"):
             self._set_crew_run_status("warning", "Run complete. Draft needs review.")
         elif st in ("ok", "needs_review", "rejected"):
@@ -3839,11 +4266,12 @@ class MainWindow(QMainWindow):
         if summary.get("revision_blocked"):
             tail += " · narrower revision scope needed"
         if blocked_gate:
-            self.crew_timeline.setText(f"{self.crew_timeline.text()}<br><b>{self._RUN_LIMIT_NOTICE}</b>")
+            self.crew_timeline.setText(
+                f"{self.crew_timeline.text()}<br><b>{self._RUN_LIMIT_NOTICE} {c} requests, {t:,} tokens</b>")
         elif st == "awaiting_approval":
             self.crew_timeline.setText(
                 f"{self.crew_timeline.text()}<br>"
-                f"<b>Human approval required — use Runs → Resume. {c} requests · {t:,} tokens</b>")
+                f"<b>Human approval required — use More → Saved runs → Resume. {c} requests · {t:,} tokens</b>")
         elif st == "rejected":
             self.crew_timeline.setText(
                 f"{self.crew_timeline.text()}<br>"
@@ -3865,26 +4293,65 @@ class MainWindow(QMainWindow):
                 f" · {c} requests</b>")
         self._clear_layout(self.crew_artifacts_layout)
         self._read_crew_artifacts(self._crew_run_dir)
+        self._load_labs_report_versions()
         self._render_crew_report()
-        if st == "ok" and (self._crew_report or "").strip():
-            self.crew_tabs.setCurrentIndex(1)   # auto-open the Report tab when there is a paper
+        if (self.labs_work_area.currentWidget() is self.labs_results_panel
+                and self.crew_tabs.currentIndex() == 0 and self._crew_report.strip()
+                and (st == "ok" or (st == "needs_review" and execution == "complete"))):
+            self._show_labs_result(1)
         self.statusBar().showMessage(
             f"Crew {st}{tail} — {c} requests, {t:,} tokens.", 10000)
 
-    def _render_crew_report(self):
-        """Render 08_report.md into the Report tab — reuses the AI page's block
-        renderer (labels, not <pre>) so it stays consistent with chat and free of font errors."""
-        report = self._crew_report or ""
-        if not report.strip() and self._crew_run_dir:
-            p = Path(self._crew_run_dir) / "08_report.md"
-            if p.exists():
+    def _load_labs_report_versions(self, preferred="original", *, revised=None):
+        from . import workspace as WS
+        versions = {}
+        if self._crew_run_dir:
+            for key, name in (("original", "08_report.md"), ("revised", "08_report_polished.md")):
                 try:
-                    report = p.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    report = ""
+                    path = WS._jail(name, base=Path(self._crew_run_dir))
+                    with path.open("rb") as src:
+                        raw = src.read(2 * 1024 * 1024 + 1)
+                    if len(raw) <= 2 * 1024 * 1024 and raw.strip():
+                        # Preserve the app's existing universal-newline review semantics.
+                        versions[key] = raw.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+                except (OSError, ValueError):
+                    continue
+        # Polish must display a persisted version, never a different result held only in memory.
+        if revised is not None and revised != versions.get("revised"):
+            preferred = "original"
+        if versions.get("original") == versions.get("revised"):
+            versions.pop("revised", None)
+        self._report_versions = versions
+        self._report_version_key = preferred if preferred in versions else next(iter(versions), "original")
+        self._crew_report = versions.get(self._report_version_key, "")
+        combo = self.cbo_report_version
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            for key in versions:
+                combo.addItem("Original draft" if key == "original" else "Revised draft", key)
+            combo.setCurrentIndex(combo.findData(self._report_version_key))
+            combo.setVisible(len(versions) > 1)
+        finally:
+            combo.blockSignals(False)
+
+    def _select_labs_report_version(self, _index):
+        key = self.cbo_report_version.currentData()
+        if not self.cbo_report_version.isEnabled():
+            self.cbo_report_version.setCurrentIndex(self.cbo_report_version.findData(self._report_version_key))
+            return
+        if key in self._report_versions:
+            self._report_version_key = key
+            self._crew_report = self._report_versions[key]
+            self.lbl_qc.setText("")
+            self._render_crew_report()
+
+    def _render_crew_report(self):
+        """Render the selected version; artifact discovery cannot change it."""
+        report = self._crew_report or ""
         self._update_crew_pdf_caption(report)
         text = report.strip()
-        signature = (self._crew_run_dir, hash(text))
+        signature = (self._crew_run_dir, self._report_version_key, report)
         if getattr(self, "_report_render_signature", None) == signature:
             return
         self._report_render_signature = signature
@@ -3937,8 +4404,6 @@ class MainWindow(QMainWindow):
             a.toggle_btn.toggled.connect(
                 lambda on, answer=a, name=name, text=text:
                     self._populate_crew_artifact(answer, name, text) if on else None)
-            if name == "08_report.md":
-                self._crew_report = text
 
     def _populate_crew_artifact(self, answer, name, text):
         """Build long artifact widgets only when first expanded."""
@@ -4015,6 +4480,21 @@ class MainWindow(QMainWindow):
             "unknown": "No current review could be verified.",
         }
         note = draft_reasons.get(state)
+        version = "Revised draft" if self._report_version_key == "revised" else "Original draft"
+        detail = (note or "Reviewed draft; not publication approval.") if text.strip() else "No report selected"
+        self.lbl_report_version.setText(f"{version} | {detail}" if text.strip() else detail)
+        result = self._polish_result or {}
+        matches_polish = bool(text.strip() and result.get("report") == text)
+        for button, key in ((self.btn_bib, "bib_path"), (self.btn_ris, "ris_path"), (self.btn_tex, "tex_path")):
+            button.setEnabled(matches_polish and isinstance(result.get(key), str) and Path(result[key]).is_file())
+        self.btn_crew_markdown.setEnabled(bool(text.strip()))
+        self.btn_crew_pdf.setEnabled(bool(text.strip()))
+        if not self._workspace_busy():
+            self.btn_check_draft.setEnabled(bool(text.strip()))
+            self.btn_polish.setEnabled(bool(self._report_versions.get("original")))
+        self.btn_crew_markdown.setText("Export draft .md" if note else "Export Report .md")
+        self.btn_crew_markdown.setToolTip(
+            "Save the original Markdown unchanged. " + (note or "Verify claims before publication."))
         if note:
             self.btn_crew_pdf.setText("Export draft PDF")
             self.btn_crew_pdf.setToolTip("Save a local draft PDF. " + note)
@@ -4025,13 +4505,6 @@ class MainWindow(QMainWindow):
 
     def _export_crew_pdf(self):
         text = self._crew_report
-        if not text and self._crew_run_dir:
-            try:
-                p = Path(self._crew_run_dir) / "08_report.md"
-                text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
-            except Exception as e:  # noqa: BLE001
-                QMessageBox.warning(self, "Export PDF", f"Could not read the report: {e}")
-                return
         if not text:
             QMessageBox.information(self, "Export PDF", "No report to export.")
             return
@@ -4050,19 +4523,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{label}: {path}", 6000)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Export error", str(e))
-        from . import workspace as WS
-        d = self._crew_run_dir or str(WS.results_base())
-        QDesktopServices.openUrl(QUrl.fromLocalFile(d))
 
     def _export_crew_report(self):
         text = self._crew_report
-        if not text and self._crew_run_dir:
-            p = Path(self._crew_run_dir) / "08_report.md"
-            text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
         if not text:
             QMessageBox.information(self, "Export report", "No report to export.")
             return
-        default = self._export_default(f"crew-report-{config.stamp()}.md")
+        draft = self._update_crew_pdf_caption(text)
+        suffix = "-draft" if draft else ""
+        default = self._export_default(f"crew-report-{config.stamp()}{suffix}.md")
         path, _ = QFileDialog.getSaveFileName(self, "Export report", default,
                                               "Markdown (*.md);;All (*)")
         if not path:
@@ -4089,137 +4558,111 @@ class MainWindow(QMainWindow):
         t = QLabel("Saved")
         t.setObjectName("pagehead")
         head.addWidget(t, 1)
-        b = QPushButton("↻ Refresh")
-        b.setToolTip("Reload the data, then re-render the list")
-        b.clicked.connect(self.on_refresh_all)
-        head.addWidget(b, 0, Qt.AlignVCenter)
+        self.btn_saved_refresh = QPushButton("Refresh")
+        self.btn_saved_refresh.setToolTip("Reload the local Saved library. No feeds are fetched.")
+        self.btn_saved_refresh.clicked.connect(self._render_saved)
+        head.addWidget(self.btn_saved_refresh, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        hint = QLabel("Saved stories, papers and repositories are collected here. "
-                      "The list comes from data loaded in this session — press “Refresh” if something is missing.")
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        v.addWidget(hint)
+        self.lbl_saved_count = QLabel("")
+        self.lbl_saved_count.setTextFormat(Qt.PlainText)
+        self.lbl_saved_count.setObjectName("hint")
+        self.lbl_saved_count.setWordWrap(True)
+        v.addWidget(self.lbl_saved_count)
 
         self.saved_scroll, self.saved_layout = self._scroll_with_layout()
+        self.saved_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         v.addWidget(self.saved_scroll, 1)
+        self._render_saved()
         return w
+
+    @staticmethod
+    def _saved_title(item: dict) -> QLabel:
+        title = str(item.get("title") or "Untitled saved item")
+        label = text_label(title, "title")
+        url = web_link(item.get("url"))
+        if url:
+            label.setTextFormat(Qt.RichText)
+            label.setText(f"<a href='{html.escape(url)}' style='text-decoration:none'>{html.escape(title)}</a>")
+            label.setOpenExternalLinks(True)
+            label.setToolTip(url)
+        return label
+
+    def _refresh_saved_index(self):
+        try:
+            ids, rows = storage.get_bookmark_library(
+                (("news", self.news), ("paper", self.papers), ("repo", self.repos)))
+        except (OSError, TypeError, ValueError):
+            return False
+        self.bookmarks = set(ids)
+        self._saved_rows = rows
+        self._saved_aliases = {
+            BL.library_key(item["kind"], item): tuple(item["ids"])
+            for item in rows if item["kind"] != "past"
+        }
+        return True
 
     def _render_saved(self):
         if not hasattr(self, "saved_layout"):
             return
+        refreshed = self._refresh_saved_index()
+        previous_scroll = self.saved_scroll.verticalScrollBar().value()
         self._clear_layout(self.saved_layout)
-        items = [n for n in self.news if n.get("id") in self.bookmarks]
-        papers = [p for p in self.papers if p.get("id") in self.bookmarks]
-        repos = [r for r in self.repos if r.get("id") in self.bookmarks]
-        if not items and not papers and not repos:
-            self.saved_layout.addWidget(self._empty_label(
-                "Nothing saved yet. Save a story, paper or repository from its details panel."))
-            return
-        for n in items:
-            nid = n["id"]
+        rows = getattr(self, "_saved_rows", [])
+        total = len(rows)
+        past = sum(row["kind"] == "past" for row in rows)
+        if past:
+            detailed = total - past
+            summary = (f"{detailed} saved item{'s' if detailed != 1 else ''} with details · "
+                       f"{past} older bookmark{'s' if past != 1 else ''} without details")
+        else:
+            summary = f"{total} saved item{'s' if total != 1 else ''}"
+        if not refreshed:
+            summary = "Could not read the Saved library. No bookmarks were changed." + (f" {summary}" if rows else "")
+        self.lbl_saved_count.setText(summary)
+        if not rows:
+            if refreshed:
+                self.saved_layout.addWidget(self._empty_label(
+                    "Nothing saved yet. Save a story, paper or repository from its details panel."))
+        old_section_added = False
+        for item in sorted(rows, key=lambda row: row["kind"] == "past"):
+            kind, bid = item["kind"], item["id"]
+            if kind == "past" and not old_section_added:
+                self.saved_layout.addWidget(text_label("Older bookmarks", "sourceHeading"))
+                old_section_added = True
             card = self._card(False)
             lay = QHBoxLayout(card)
-            lay.setContentsMargins(12, 10, 8, 10)
+            lay.setContentsMargins(12, 10, 10, 10)
             lay.setSpacing(10)
             body = QVBoxLayout()
-            body.setSpacing(2)
-            t = QLabel(f"<a href='{n['url']}' style='text-decoration:none'>{n['title']}</a>")
-            t.setObjectName("title")
-            t.setWordWrap(True)
-            t.setOpenExternalLinks(True)
-            t.setToolTip("Open in browser")
-            body.addWidget(t)
-            mrow = QHBoxLayout()
-            mrow.setSpacing(8)
-            mrow.addWidget(self._badge(n["source"]))
-            meta = QLabel(f"▲ {n.get('points', 0)} · {n.get('comments', 0)} comments · "
-                          f"{time_ago(n.get('published', ''))}")
-            meta.setObjectName("meta")
-            mrow.addWidget(meta)
-            mrow.addStretch(1)
-            body.addLayout(mrow)
-            if n.get("desc"):
-                d = QLabel(n["desc"][:200])
-                d.setObjectName("desc")
-                d.setWordWrap(True)
-                body.addWidget(d)
+            body.setSpacing(4)
+            body.addWidget(self._saved_title(item))
+            meta = " · ".join(value for value in (BL.KINDS.get(kind, ""),
+                                                  item["source"], item["published"][:10]) if value)
+            if kind == "past":
+                meta = f"Original ID: {bid}. The title/link are no longer in the local discovery cache."
+            body.addWidget(text_label(meta, "meta"))
             lay.addLayout(body, 1)
-            b = QPushButton("★")
-            decorate_button(b)
-            b.setObjectName("iconbtn")
-            b.setToolTip("Remove bookmark")
-            b.clicked.connect(lambda _=False, _id=nid: self._unmark(_id))
-            lay.addWidget(b, 0, Qt.AlignTop)
+            remove = QPushButton("Remove")
+            remove.setAccessibleName(f"Remove bookmark {item.get('title') or bid}")
+            remove.setToolTip("Remove from Saved. The original article, paper or repository is unchanged.")
+            remove.clicked.connect(lambda _=False, ids=tuple(item["ids"]): self._remove_saved_ids(ids))
+            lay.addWidget(remove, 0, Qt.AlignTop)
             self.saved_layout.addWidget(card)
-        for p in papers:
-            pid = p["id"]
-            card = self._card(False)
-            lay = QHBoxLayout(card)
-            lay.setContentsMargins(12, 10, 8, 10)
-            lay.setSpacing(10)
-            body = QVBoxLayout()
-            body.setSpacing(2)
-            title = html.escape(p.get("title", ""))
-            url = p.get("url") or ""
-            if url:
-                t = QLabel(f"<a href='{url}' style='text-decoration:none'>{title}</a>")
-                t.setOpenExternalLinks(True)
-            else:
-                t = QLabel(title)
-            t.setObjectName("title")
-            t.setWordWrap(True)
-            body.addWidget(t)
-            mrow = QHBoxLayout()
-            mrow.setSpacing(8)
-            mrow.addWidget(self._badge(p.get("source", "arXiv")))
-            bits = [(p.get("published") or "")[:4]]
-            if p.get("venue"):
-                bits.append(p["venue"])
-            meta = QLabel(html.escape(" · ".join(b for b in bits if b)))
-            meta.setObjectName("meta")
-            mrow.addWidget(meta)
-            mrow.addStretch(1)
-            body.addLayout(mrow)
-            if p.get("abstract"):
-                d = QLabel(p["abstract"][:200])
-                d.setObjectName("desc")
-                d.setWordWrap(True)
-                body.addWidget(d)
-            lay.addLayout(body, 1)
-            b = QPushButton("★")
-            decorate_button(b)
-            b.setObjectName("iconbtn")
-            b.setToolTip("Remove bookmark")
-            b.clicked.connect(lambda _=False, _id=pid: self._unmark(_id))
-            lay.addWidget(b, 0, Qt.AlignTop)
-            self.saved_layout.addWidget(card)
+        self.saved_scroll.verticalScrollBar().setValue(previous_scroll)
+        if refreshed:
+            self._sync_saved_bookmark_controls()
 
-        for repo in repos:
-            card = self._card(False)
-            row = QHBoxLayout(card)
-            row.setContentsMargins(16, 16, 16, 16)
-            body = QVBoxLayout()
-            body.addWidget(text_label(repo.get("full_name", ""), "title"))
-            body.addWidget(text_label(repo.get("desc", ""), "desc"))
-            body.addWidget(text_label(f"GitHub · {repo.get('lang') or 'Language unavailable'}", "meta"))
-            row.addLayout(body, 1)
-            open_button = QPushButton("Open GitHub")
-            open_button.setEnabled(bool(repo.get("url")))
-            open_button.clicked.connect(lambda _=False, url=repo.get("url", ""): QDesktopServices.openUrl(QUrl(url)))
-            row.addWidget(open_button)
-            remove_button = QPushButton("Remove")
-            remove_button.clicked.connect(lambda _=False, rid=repo["id"]: self._unmark(rid))
-            row.addWidget(remove_button)
-            self.saved_layout.addWidget(card)
+    def _remove_saved_ids(self, ids):
+        try:
+            storage.remove_bookmarks(ids)
+        except (OSError, TypeError, ValueError):
+            self.statusBar().showMessage("Could not remove the bookmark. Nothing was deleted.", 8000)
+        self._render_saved()
 
     def _unmark(self, nid: str):
-        self.bookmarks = set(storage.toggle_bookmark(nid))
-        self._update_count()
-        self._render_saved()
-        self._render_news()
-        self._render_papers()
-        self._inspect_repo(self.repo_table.currentRow())
+        # Retain the old single-ID action for compatibility with the app smoke.
+        self._remove_saved_ids((nid,))
 
     # ================= AI PAGE: MULTIPLE CONVERSATIONS =================
     # Three fixes compared to the old version:
@@ -4274,13 +4717,14 @@ class MainWindow(QMainWindow):
             models.insert(0, cur)
         for m in models:
             self.cbo_model.addItem(_pretty_model_name(m), m)
-        self.cbo_model.setCurrentIndex(max(0, models.index(cur) if cur in models else 0))
+        self.cbo_model.setCurrentIndex(models.index(cur) if cur in models else -1)
         self.cbo_model.setMinimumWidth(230)
-        self.cbo_model.setToolTip("AI model — pick from the list or type an OpenRouter model ID")
+        self.cbo_model.setToolTip("Pick an enabled compatible OpenRouter model from My pool.")
         self.cbo_model.activated.connect(lambda _i: self._on_model_changed(self._selected_model()))
         le = self.cbo_model.lineEdit()
         if le:
             # Gõ tay = người dùng nhập id thật, nên phải lấy text, không lấy data.
+            le.setPlaceholderText("Choose a model from My pool")
             le.returnPressed.connect(lambda: self._on_model_changed(self.cbo_model.currentText().strip()))
         row2.addWidget(self.cbo_model, 0)
         self.cbo_len = QComboBox()
@@ -4638,12 +5082,14 @@ class MainWindow(QMainWindow):
             self.chat_layout.addWidget(self._welcome)
         else:
             pending_user = ""
-            for m in msgs:
+            for message_index, m in enumerate(msgs):
                 if m.get("role") == "user":
                     pending_user = m.get("text", "")
                     self._append_user_msg(pending_user)
                 else:
                     a = self._add_ai_msg(self.conv.get("model") or "", pending_user)
+                    a.message_index = message_index
+                    a.conversation_id = self.conv.get("id")
                     pending_user = ""
                     a.text = m.get("text", "") or ""
                     for b in chat.blocks_of(m.get("text", "")):
@@ -5014,36 +5460,82 @@ class MainWindow(QMainWindow):
         q = self.txt_chat.toPlainText().strip()
         if not q:
             return
-        self.txt_chat.clear()
-        self._fit_chat_input()
-        self._send("chat", q, q)
+        if self._send("chat", q, q):
+            self.txt_chat.clear()
+            self._fit_chat_input()
 
-    def _send(self, kind: str, user_text: str, question: str = ""):
+    def _send(self, kind: str, user_text: str, question: str = "", *, _retry_record: dict | None = None):
         """Single entry point for every turn: save the user message, build the prompt, run the stream."""
         if self._ai_busy:
             self.statusBar().showMessage("AI is replying — press Stop or wait.", 4000)
-            return
-        key, model = self._creds()
-        n, r, p = self._chosen()
+            return False
+        if storage.get_api_provider() == "openrouter":
+            chosen = (_retry_record or {}).get("model") or storage.get_model()
+            if not self._runnable_openrouter_model(chosen):
+                self.statusBar().showMessage(
+                    "Choose an enabled compatible model in Settings → Free model catalog → My pool.", 10000)
+                return False
+        try:
+            key, model = self._creds()
+        except credentials.CredentialStoreError as exc:
+            self.statusBar().showMessage(f"Credential store unavailable: {exc}", 8000)
+            return False
         self._set_page("ai")
         conv = self._ensure_conversation()
-        hist = conv.get("messages") or []
-        if kind == "summary":
-            messages = services.msgs_summarize(n, r, p, hist)
-        elif kind == "ideas":
-            messages = services.msgs_ideas(n, r, p, hist)
+        if _retry_record is not None:
+            if conv.get("id") != _retry_record.get("session_id"):
+                return False
+            messages = deepcopy(_retry_record["messages"])
+            model = str(_retry_record.get("model") or model)
+            max_tokens = int(_retry_record.get("max_tokens") or 3000)
         else:
-            messages = services.msgs_ask(services.context_lines(n, r, p), question, hist)
+            n, r, p = self._chosen()
+            hist = conv.get("messages") or []
+            if kind == "summary":
+                messages = services.msgs_summarize(n, r, p, hist)
+            elif kind == "ideas":
+                messages = services.msgs_ideas(n, r, p, hist)
+            else:
+                messages = services.msgs_ask(services.context_lines(n, r, p), question, hist)
+            length = storage.get_setting("ai_length", services.DEFAULT_LENGTH)
+            max_tokens = services.LENGTH_CHOICES.get(length, 3000)
+        try:
+            check_content((user_text, messages), key)
+        except SensitiveContentError as exc:
+            self.statusBar().showMessage(str(exc), 10000)
+            return False
+        turn_id = uuid.uuid4().hex
+        if _retry_record is None:
+            # Only the latest turn in a conversation can be retried. Retire older
+            # snapshots when a new request starts, bounding in-memory prompt copies.
+            for old_id, old_record in list(self._turn_requests.items()):
+                if old_record.get("session_id") == conv["id"]:
+                    self._turn_requests.pop(old_id, None)
+                    self._retry_consumed.discard(old_id)
+        else:
+            self._turn_requests.pop(str(_retry_record.get("turn_id")), None)
+        request_record = {
+            "session_id": conv["id"], "turn_id": turn_id,
+            "kind": kind, "user_text": user_text, "question": question,
+            "messages": deepcopy(messages), "model": model, "max_tokens": max_tokens,
+        }
+        self._turn_requests[turn_id] = request_record
+        self._active_turn_id = turn_id
         self._retry_cmd = (kind, user_text, question)
-        if len(hist) == 0:
+        if not (conv.get("messages") or []):
             conv["title"] = storage.chat_title_from(question or user_text)
-        conv["messages"].append({"role": "user", "text": user_text, "ts": time.time()})
+        conv["messages"].append({"role": "user", "text": user_text, "ts": time.time(),
+                                 "turn_id": turn_id,
+                                 **({"retry_of": _retry_record["turn_id"]}
+                                    if _retry_record is not None else {})})
         self._append_user_msg(user_text)
         self._save_conv()
         answer = self._add_ai_msg(model, user_text)
-        self._run_chat(messages, answer, key, model, kind)
+        self._run_chat(messages, answer, key, model, kind, max_tokens)
+        return True
 
-    def _run_chat(self, messages: list, answer: AiAnswer, key: str, model: str, kind: str):
+    def _run_chat(self, messages: list, answer: AiAnswer, key: str, model: str, kind: str,
+                  max_tokens: int | None = None):
         self._set_busy(True)
         self._stop_flag = {"stop": False}
         self._stats = {}
@@ -5052,13 +5544,14 @@ class MainWindow(QMainWindow):
         self._last_answer = answer          # keep for tests / follow-up questions
         answer.set_thinking("AI is thinking…")
         self._start_pump(answer)
-        length = storage.get_setting("ai_length", services.DEFAULT_LENGTH)
-        max_tokens = services.LENGTH_CHOICES.get(length, 3000)
+        if max_tokens is None:
+            length = storage.get_setting("ai_length", services.DEFAULT_LENGTH)
+            max_tokens = services.LENGTH_CHOICES.get(length, 3000)
         self.statusBar().showMessage("AI is replying…")
-        w = self._run_stream(services.chat_stream, self._on_chat_done, self._on_chat_chunk,
-                             messages, key, model, max_tokens,
-                             lambda: self._stop_flag["stop"], self._stats)
-        w.failed.connect(lambda e: self._on_chat_failed(answer, str(e)))
+        self._run_stream(services.chat_stream, self._on_chat_done, self._on_chat_chunk,
+                         messages, key, model, max_tokens,
+                         lambda: self._stop_flag["stop"], self._stats,
+                         on_error=lambda e: self._on_chat_failed(answer, str(e)))
 
     def _on_chat_chunk(self, part: str):
         """Network chunks are only stored — not drawn. _pump_tick handles display."""
@@ -5068,6 +5561,7 @@ class MainWindow(QMainWindow):
         self._flush_pump(out or self._cur_text)
         text = (out or "").strip()
         answer = self._cur
+        turn_id = self._active_turn_id
         if answer is not None and text:
             answer.text = text
             if not answer.n_blocks:            # stream too short, no pump tick yet
@@ -5075,15 +5569,19 @@ class MainWindow(QMainWindow):
                     answer.add_block(b)
         if answer is not None and not text:
             answer.add_error("AI returned empty content.")
-            answer.add_note("No answer for this turn yet.", self._retry_last, "Retry")
+            self._add_retry_note(answer, turn_id, "No answer for this turn yet.")
         if text and self.conv.get("id"):
+            if answer is not None:
+                answer.message_index = len(self.conv["messages"])
+                answer.conversation_id = self.conv["id"]
             self.conv["messages"].append({"role": "assistant", "text": text, "ts": time.time(),
-                                          "kind": self._cur_kind, "model": self._cur_model})
+                                          "kind": self._cur_kind, "model": self._cur_model,
+                                          "turn_id": turn_id or ""})
             self._save_conv()
         if answer is not None:
             st = self._stats or {}
             if st.get("stopped"):
-                answer.add_note("You stopped mid-answer.", self._retry_last, "Retry")
+                self._add_retry_note(answer, turn_id, "You stopped mid-answer.")
             elif st.get("finish") == "length":
                 answer.add_note(
                     "The answer was cut off by the length limit — increase the length combo above "
@@ -5097,29 +5595,44 @@ class MainWindow(QMainWindow):
 
     def _on_chat_failed(self, answer: AiAnswer, err: str):
         self._flush_pump(self._cur_text)
+        turn_id = self._active_turn_id
         answer.add_error(err)
-        answer.add_note("No answer for this turn yet.", self._retry_last, "Retry")
+        self._add_retry_note(answer, turn_id, "No answer for this turn yet.")
         self._cur = None
         self._cur_stream = None
         self._set_busy(False)
         self.statusBar().showMessage(f"Error: {err}", 8000)
 
-    def _retry_last(self):
-        """Retry: drop the broken/failed answer and resend the same request.
-
-        Also remove the trailing user message: otherwise it is both in the sent history
-        and re-added → the model sees the same question twice.
-        """
-        if self._ai_busy or not self._retry_cmd:
+    def _add_retry_note(self, answer: AiAnswer, turn_id: str | None, message: str):
+        if not turn_id or turn_id not in self._turn_requests:
             return
-        kind, user_text, question = self._retry_cmd
-        msgs = self.conv.get("messages") or []
-        while msgs and msgs[-1].get("role") == "assistant":
-            msgs.pop()
-        if msgs and msgs[-1].get("role") == "user" and msgs[-1].get("text") == user_text:
-            msgs.pop()
-        self._render_conversation()
-        self._send(kind, user_text, question)
+        self._last_retry_turn_id = turn_id
+        answer.add_note(message, lambda t=turn_id: self._retry_turn(t), "Retry")
+
+    def _retry_turn(self, turn_id: str):
+        """Retry only this card's latest failed turn, using its original prompt snapshot.
+
+        Attempts remain in conversation history. The latest-turn check prevents an old
+        card from modifying or replaying after another turn has been sent or completed.
+        """
+        record = self._turn_requests.get(turn_id)
+        if not record or self._ai_busy or turn_id in self._retry_consumed:
+            return
+        session_id = str(record["session_id"])
+        if self.conv_id != session_id or self.conv.get("id") != session_id:
+            return
+        messages = self.conv.get("messages") or []
+        if not messages or messages[-1].get("turn_id") != turn_id:
+            return
+        self._retry_consumed.add(turn_id)
+        if not self._send(record["kind"], record["user_text"], record["question"],
+                          _retry_record=record):
+            self._retry_consumed.discard(turn_id)
+
+    def _retry_last(self):
+        """Compatibility wrapper for older callers; cards bind directly to a turn ID."""
+        if self._last_retry_turn_id:
+            self._retry_turn(self._last_retry_turn_id)
 
     def _prefill(self, prefix: str = ""):
         self.txt_chat.setPlainText(prefix)
@@ -5131,10 +5644,16 @@ class MainWindow(QMainWindow):
         m = (text or "").strip()
         if not m or m == storage.get_model():
             return
+        if storage.get_api_provider() == "openrouter" and not self._runnable_openrouter_model(m):
+            self._refresh_model_catalog_widgets()
+            self.statusBar().showMessage("Choose a model that is enabled and compatible in My pool.", 6000)
+            return
         storage.set_setting("custom_api_model" if storage.get_api_provider() == "custom"
                             else "openrouter_model", m)
         if hasattr(self, "lbl_model"):
             self.lbl_model.setText(f"{storage.get_api_provider()} · {m}")
+        if hasattr(self, "txt_model") and storage.get_api_provider() == "openrouter":
+            self.txt_model.setText(m)
         self.statusBar().showMessage(f"Model switched: {m}", 3000)
 
     # ---------- TRANG CÀI ĐẶT ----------
@@ -5190,10 +5709,73 @@ class MainWindow(QMainWindow):
         title = QLabel("Settings")
         title.setObjectName("settingsTitle")
         v.addWidget(title)
-        lead = QLabel("Manage your model connection, research integrations and local preferences.")
+        lead = QLabel(f"Manage model connections, research integrations and preferences for {config.APP_DISPLAY_NAME}.")
         lead.setObjectName("settingsLead")
         lead.setWordWrap(True)
         v.addWidget(lead)
+
+        self._credential_load_errors = set()
+
+        def read_credential(field: str, getter) -> str:
+            try:
+                return getter()
+            except credentials.CredentialStoreError:
+                # Keep the settings page usable while preventing a blank field
+                # from overwriting an inaccessible but recoverable credential.
+                self._credential_load_errors.add(field)
+                return ""
+
+        from . import experiment_settings as sandbox_settings
+        sandbox_card = add_card(
+            "Sandbox", "Run only reviewed local experiments. Turning this off blocks experiment execution; "
+            "research and writing still work. Each run needs separate approval.")
+        sandbox_form = add_form(sandbox_card)
+        self.lbl_sandbox_settings = QLabel("")
+        self.lbl_sandbox_settings.setTextFormat(Qt.PlainText)
+        self.lbl_sandbox_settings.setWordWrap(True)
+        self.lbl_sandbox_settings.setObjectName("settingsDescription")
+        try:
+            sandbox = sandbox_settings.read()
+        except (OSError, ValueError):
+            from dataclasses import replace as with_changes
+            sandbox = with_changes(sandbox_settings.defaults(), enabled=False)
+            self.lbl_sandbox_settings.setText("Saved settings could not be read. Experiments are blocked until saved.")
+        self.chk_labs_sandbox = QCheckBox("Enable reviewed experiments in Labs")
+        self.chk_labs_sandbox.setChecked(sandbox.enabled)
+        sandbox_form.addRow(self.chk_labs_sandbox)
+        self.cbo_sandbox_profile = QComboBox()
+        for profile in sandbox_settings.PROFILES.values():
+            self.cbo_sandbox_profile.addItem(profile.label, profile.key)
+        self.cbo_sandbox_profile.setCurrentIndex(self.cbo_sandbox_profile.findData(sandbox.profile))
+        add_field(sandbox_form, "Dependency profile", self.cbo_sandbox_profile)
+        self.cbo_sandbox_runtime = QComboBox()
+        for key, label in sandbox_settings.runtime_choices(sandbox):
+            self.cbo_sandbox_runtime.addItem(label, key)
+        self.cbo_sandbox_runtime.setCurrentIndex(self.cbo_sandbox_runtime.findData(sandbox.runtime))
+        add_field(sandbox_form, "Local container runtime", self.cbo_sandbox_runtime)
+        sandbox_hint = QLabel("Uses a pinned local image. If the chosen environment or image is missing, the "
+                              "run is blocked. No automatic install, image pull or host execution.")
+        sandbox_hint.setWordWrap(True)
+        sandbox_hint.setObjectName("settingsDescription")
+        sandbox_card.addWidget(sandbox_hint)
+        from .experiment_profiles import availability_hint
+        sandbox_availability = QLabel()
+        sandbox_availability.setTextFormat(Qt.PlainText)
+        sandbox_availability.setWordWrap(True)
+        sandbox_availability.setObjectName("settingsDescription")
+        def update_availability(*_):
+            status = availability_hint(self.cbo_sandbox_profile.currentData(), self.cbo_sandbox_runtime.currentData())
+            sandbox_availability.setText(status["message"])
+        self.cbo_sandbox_profile.currentIndexChanged.connect(update_availability)
+        self.cbo_sandbox_runtime.currentIndexChanged.connect(update_availability)
+        update_availability()
+        sandbox_card.addWidget(sandbox_availability)
+        self.btn_save_sandbox = QPushButton("Save sandbox settings")
+        self.btn_save_sandbox.setObjectName("settingsAction")
+        self.btn_save_sandbox.setMinimumHeight(38)
+        self.btn_save_sandbox.clicked.connect(self._save_sandbox_settings)
+        sandbox_card.addWidget(self.btn_save_sandbox, 0, Qt.AlignLeft)
+        sandbox_card.addWidget(self.lbl_sandbox_settings)
 
         provider_form = add_form(add_card(
             "Model provider", "Choose the service that powers AI chat and research runs."))
@@ -5206,15 +5788,17 @@ class MainWindow(QMainWindow):
         add_field(provider_form, "Active provider", self.cbo_provider)
 
         openrouter_form = add_form(add_card(
-            "OpenRouter", "Your API key is stored locally. Choose a model from the supported free catalog."))
+            "OpenRouter", "Your API key is kept in the operating-system credential store. Choose the chat model under My pool."))
         self.txt_key = QLineEdit()
         self.txt_key.setEchoMode(QLineEdit.Password)
-        self.txt_key.setText(storage.get_openrouter_api_key())
+        self.txt_key.setText(read_credential("openrouter_key", storage.get_openrouter_api_key))
         self.txt_key.setPlaceholderText("sk-or-v1-…")
         add_field(openrouter_form, "API key", self.txt_key)
         self.txt_model = QLineEdit()
-        self.txt_model.setText(storage.get_setting("openrouter_model", "") or config.DEFAULT_MODEL)
-        add_field(openrouter_form, "Model ID", self.txt_model)
+        self.txt_model.setReadOnly(True)
+        self.txt_model.setPlaceholderText("Select an enabled compatible model in My pool")
+        self.txt_model.setText(storage.get_setting("openrouter_model", "") or "")
+        add_field(openrouter_form, "Chat model ID", self.txt_model)
 
         custom_form = add_form(add_card(
             "Custom API provider",
@@ -5223,7 +5807,7 @@ class MainWindow(QMainWindow):
         self.txt_custom_base.setPlaceholderText("https://api.example.com/v1")
         self.txt_custom_base.setToolTip("Base URL, /v1 URL, or full /chat/completions endpoint")
         add_field(custom_form, "API base URL", self.txt_custom_base)
-        self.txt_custom_key = QLineEdit(storage.get_custom_api_key())
+        self.txt_custom_key = QLineEdit(read_credential("custom_api_key", storage.get_custom_api_key))
         self.txt_custom_key.setEchoMode(QLineEdit.Password)
         self.txt_custom_key.setPlaceholderText("API key")
         add_field(custom_form, "API key", self.txt_custom_key)
@@ -5252,12 +5836,12 @@ class MainWindow(QMainWindow):
             "Optional integrations", "Only add these keys if you use the related research sources."))
         self.txt_gh = QLineEdit()
         self.txt_gh.setEchoMode(QLineEdit.Password)
-        self.txt_gh.setText(storage.get_github_token())
+        self.txt_gh.setText(read_credential("github_token", storage.get_github_token))
         self.txt_gh.setPlaceholderText("ghp_… (from github.com/settings/tokens)")
         add_field(integrations_form, "GitHub token", self.txt_gh)
         self.txt_aa = QLineEdit()
         self.txt_aa.setEchoMode(QLineEdit.Password)
-        self.txt_aa.setText(storage.get_aa_key())
+        self.txt_aa.setText(read_credential("aa_key", storage.get_aa_key))
         self.txt_aa.setPlaceholderText("key from artificialanalysis.ai → account → API")
         self.txt_aa.setToolTip(
             "Optional. Used by the Artificial Analysis leaderboard page.\n"
@@ -5265,45 +5849,39 @@ class MainWindow(QMainWindow):
         add_field(integrations_form, "Leaderboard key", self.txt_aa)
 
         models_layout = add_card(
-            "Free model catalog", "Test new or failing free models sequentially before adding them. Previously passed models are skipped.")
-        self.chk_model_refresh = QCheckBox("Automatically sync free models at launch and on schedule")
+            "Free model catalog", "Browse public OpenRouter listings separately from the models you choose to use.")
+        self.chk_model_refresh = QCheckBox("Refresh the public catalog at launch and on schedule")
         self.chk_model_refresh.setToolTip(
-            "On: the app scans the free catalog and sends one bounded test request per new or failing model. "
-            "Tests use the free request quota. Healthy models already tested are skipped. Set the interval "
-            "and choose preferred models in Labs → Model roles. The last successful scan is saved for offline use.")
+            "This reads public metadata only. It needs no API key, does not use inference quota, "
+            "and does not add models. Change the refresh interval under Labs → More → Advanced tools → Models and roles.")
         self.chk_model_refresh.setChecked(bool(storage.get_setting("models_auto_refresh", True)))
-        self.chk_model_refresh.toggled.connect(
-            self._set_auto_model_scan)
+        self.chk_model_refresh.toggled.connect(self._set_auto_model_scan)
         models_layout.addWidget(self.chk_model_refresh)
-        model_refresh_row = QHBoxLayout()
-        model_refresh_row.setSpacing(10)
-        self.btn_model_refresh = QPushButton("Scan for new models")
-        self.btn_model_refresh.setObjectName("settingsAction")
-        self.btn_model_refresh.setMinimumHeight(38)
-        self.btn_model_refresh.setToolTip(
-            "Scan and test new or failing models using free request quota; skip previous passes")
-        self.btn_model_refresh.clicked.connect(self._on_model_refresh)
-        model_refresh_row.addWidget(self.btn_model_refresh)
-        self.lbl_models = QLabel("")
-        self.lbl_models.setObjectName("settingsDescription")
-        self.lbl_models.setWordWrap(True)
-        model_refresh_row.addWidget(self.lbl_models, 1)
-        models_layout.addLayout(model_refresh_row)
+        from .free_model_pool_ui import FreeModelPoolPanel
+        self.model_pool_panel = panel = FreeModelPoolPanel()
+        models_layout.addWidget(panel)
+        self.btn_model_refresh = panel.scan
+        self.lbl_models = panel.scan_status
+        panel.scanRequested.connect(self._on_model_refresh)
+        panel.addRequested.connect(lambda mid: self._update_pool_membership(mid, True, add=True))
+        panel.enableRequested.connect(self._update_pool_membership)
+        panel.removeRequested.connect(lambda mid: self._update_pool_membership(mid, None))
+        panel.verifyRequested.connect(self._on_verify_pool_model)
+        panel.useRequested.connect(self._use_pool_model_for_chat)
+        self._refresh_model_pool_panel(initial=True)
 
         probe_layout = add_card(
-            "Quick model test", "Send a short request to check whether a model is available to your key.")
+            "Custom provider test", "Send a short request to the saved custom provider.")
+        self.custom_probe_card = probe_layout.parentWidget()
         self.txt_probe = QLineEdit()
-        self.txt_probe.setText("respan/span-01-lite:free")
         self.txt_probe.setPlaceholderText("Enter an exact model ID")
-        self.txt_probe.setToolTip("Enter the exact model ID from openrouter.ai, then click Test")
+        self.txt_probe.setToolTip("Enter the exact model ID for your saved custom provider.")
         self.txt_probe.setMinimumHeight(38)
         probe_layout.addWidget(self.txt_probe)
         self.btn_probe = QPushButton("Test (costs 1-2 requests)")
         self.btn_probe.setObjectName("settingsAction")
         self.btn_probe.setMinimumHeight(38)
-        self.btn_probe.setToolTip("Send a short test request: tells you if the model is alive "
-                                  "(404 = not found, 403 = key blocked, 429 = overloaded). "
-                                  "Decision models cost 2 requests (test chat + decisions).")
+        self.btn_probe.setToolTip("Send a short test request to the saved custom provider.")
         self.btn_probe.clicked.connect(self._on_probe_model)
         probe_layout.addWidget(self.btn_probe, 0, Qt.AlignLeft)
         self.lbl_probe = QLabel("")
@@ -5317,6 +5895,8 @@ class MainWindow(QMainWindow):
         save_row.setContentsMargins(2, 2, 2, 2)
         self.lbl_saved = QLabel("")
         self.lbl_saved.setObjectName("ok")
+        if self._credential_load_errors:
+            self.lbl_saved.setText("Could not load a saved key from the OS credential store; re-enter it before saving.")
         save_row.addWidget(self.lbl_saved, 1)
         save_button = QPushButton("Save")
         save_button.setObjectName("primary")
@@ -5337,54 +5917,94 @@ class MainWindow(QMainWindow):
         v.addStretch(1)
         return scroll
 
-    def _on_model_refresh(self):
-        """One background scan shared by startup, schedule, Settings and Labs."""
+    @staticmethod
+    def _runnable_openrouter_model(mid):
+        from .model_policy import require_free_model
+        try:
+            require_free_model(mid)
+        except ValueError:
+            return False
+        return True
+
+    def _openrouter_pool_empty(self):
+        return (storage.get_api_provider() == "openrouter" and
+                not any(self._runnable_openrouter_model(mid) for mid in budget.FREE_MODELS))
+
+    def _show_model_pool_settings(self):
+        if "settings" in self.pages and hasattr(self, "model_pool_panel"):
+            self._set_page("settings")
+            self.pages["settings"].ensureWidgetVisible(self.model_pool_panel, 0, 12)
+
+    def _refresh_model_pool_panel(self, *, initial=False):
+        panel = getattr(self, "model_pool_panel", None)
+        if panel is None:
+            return
+        from . import model_catalog
+        catalog, pool = model_catalog.catalog_rows(), model_catalog.pool_rows()
+        panel.set_scan_allowed(storage.get_api_provider() == "openrouter")
+        panel.update_rows(catalog, pool)
+        panel.set_busy(getattr(self, "_model_scan_worker", None) is not None)
+        if initial:
+            record = storage.get_setting(model_catalog.CATALOG_KEY, {})
+            checked = record.get("metadata_checked_at") if isinstance(record, dict) else None
+            if catalog and type(checked) in (int, float) and checked > 0:
+                stamp = dt.datetime.fromtimestamp(checked).strftime("%d/%m %H:%M")
+                panel.scan_status.setText(f"Saved catalog: {len(catalog)} listed at {stamp}. Scan to update.")
+            if storage.get_api_provider() != "openrouter":
+                panel.scan_status.setText("Select and save OpenRouter as the active provider to scan or test models.")
+
+    def _update_pool_membership(self, mid, enabled, *, add=False):
+        from . import model_catalog
+        panel = self.model_pool_panel
+        try:
+            if enabled is None:
+                model_catalog.remove_pool_model(mid)
+                label = "Removed from My pool"
+            else:
+                model_catalog.set_pool_model(mid, enabled=enabled)
+                label = "Added to My pool" if add else "Enabled" if enabled else "Disabled"
+        except (OSError, ValueError, TypeError) as exc:
+            panel.show_action(f"Pool not changed: {exc}")
+            self._refresh_model_pool_panel()
+            return
+        self._refresh_model_catalog_widgets()
+        if add:
+            panel.select_pool(mid)
+        panel.show_action(f"{label}: {mid}")
+
+    def _use_pool_model_for_chat(self, mid):
+        panel = self.model_pool_panel
+        if storage.get_api_provider() != "openrouter" or not self._runnable_openrouter_model(mid):
+            panel.show_action("This model cannot be selected for OpenRouter chat.")
+            return
+        try:
+            storage.set_setting("openrouter_model", mid)
+        except (OSError, ValueError) as exc:
+            panel.show_action(f"Chat model not saved: {exc}")
+            return
+        self._refresh_model_catalog_widgets()
+        panel.show_action(f"Chat model selected: {mid}")
+
+    def _set_model_catalog_busy(self, busy):
+        panel = getattr(self, "model_pool_panel", None)
+        if panel is not None:
+            panel.set_busy(busy)
+        button = getattr(self, "btn_labs_model_scan", None)
+        if button is not None:
+            button.setEnabled(not busy)
+
+    def _model_catalog_job(self, operation, done, failed):
         if getattr(self, "_model_scan_worker", None) is not None:
             return
-
-        def status(text):
-            for name in ("lbl_models", "lbl_labs_model_catalog"):
-                label = getattr(self, name, None)
-                if label is not None:
-                    label.setText(text)
-
-        if storage.get_api_provider() != "openrouter":
-            status("Model discovery is available for OpenRouter only.")
-            return
-        status("Scanning OpenRouter's free catalog…")
-        for name in ("btn_model_refresh", "btn_labs_model_scan"):
-            button = getattr(self, name, None)
-            if button is not None:
-                button.setEnabled(False)
-
-        from .model_catalog import sync_catalog
-        worker = Worker(sync_catalog)
+        worker = Worker(lambda: operation(worker.isInterruptionRequested))
         self._model_scan_worker = worker
-
-        def done(changes):
-            self._refresh_model_catalog_widgets()
-            summary = (f"Scan complete · {changes['count']} free model(s) · "
-                       f"{len(changes['added'])} added · {len(changes['removed'])} removed · "
-                       f"{len(changes.get('tested', []))} tested · {len(changes.get('skipped', []))} skipped · "
-                       f"{len(changes.get('failed', []))} failed")
-            status(summary)
-            removed = ", ".join(changes["removed"]) or "None"
-            added = ", ".join(changes["added"]) or "None"
-            for name in ("lbl_models", "lbl_labs_model_catalog"):
-                label = getattr(self, name, None)
-                if label is not None:
-                    failed = ", ".join(changes.get("failed", [])) or "None"
-                    label.setToolTip(f"Added: {added}\nRemoved: {removed}\nFailed tests: {failed}\nFull log: Labs → Model roles → View model test log")
-
+        self._set_model_catalog_busy(True)
         worker.done.connect(done)
-        worker.failed.connect(lambda error: status(f"Scan failed; previous catalog kept: {error}"))
+        worker.failed.connect(failed)
 
         def cleanup():
             self._model_scan_worker = None
-            for name in ("btn_model_refresh", "btn_labs_model_scan"):
-                button = getattr(self, name, None)
-                if button is not None:
-                    button.setEnabled(True)
+            self._set_model_catalog_busy(False)
             if worker in self._workers:
                 self._workers.remove(worker)
 
@@ -5392,28 +6012,121 @@ class MainWindow(QMainWindow):
         self._workers.append(worker)
         worker.start()
 
+    def _on_model_refresh(self, _checked=False, *, automatic=False):
+        """Refresh public metadata only, shared by Settings, Labs and the schedule."""
+        if getattr(self, "_model_scan_worker", None) is not None:
+            return
+        panel = getattr(self, "model_pool_panel", None)
+
+        def status(text, detail=""):
+            for name in ("lbl_models", "lbl_labs_model_catalog"):
+                label = getattr(self, name, None)
+                if label is not None:
+                    label.setText(text)
+                    label.setToolTip(detail)
+
+        if storage.get_api_provider() != "openrouter":
+            status("Select and save OpenRouter as the active provider to scan.")
+            return
+        if panel is not None and not automatic:
+            panel.show_catalog()
+        status("Scanning the public OpenRouter catalog (no API key or model requests)…")
+        from .model_catalog import scan_available_models
+
+        def done(changes):
+            self._refresh_model_catalog_widgets()
+            outcome = changes.get("status", "partial")
+            label = {"complete": "Catalog updated", "partial": "Catalog partially updated",
+                     "cancelled": "Scan stopped"}.get(outcome, "Scan finished")
+            pending = len(changes.get("pending", []))
+            summary = (f"{label}: {changes.get('known_count', 0)} listed, {changes.get('count', 0)} runnable in My pool, "
+                       f"{pending} not tested, {len(changes.get('removed', []))} no longer listed.")
+            added = ", ".join(changes.get("added", [])) or "None"
+            retired = ", ".join(changes.get("removed", [])) or "None"
+            status(summary, f"New listings: {added}\nNo longer listed: {retired}\nScanning did not add any pool members.")
+
+        def failed(_error):
+            status("Could not refresh the OpenRouter service. The last saved catalog and My pool were kept.")
+
+        self._model_catalog_job(
+            lambda stop: scan_available_models(automatic=automatic, should_stop=stop), done, failed)
+
+    def _on_verify_pool_model(self, mid):
+        if getattr(self, "_model_scan_worker", None) is not None:
+            return
+        panel = self.model_pool_panel
+        if storage.get_api_provider() != "openrouter":
+            panel.show_action("Select and save OpenRouter before testing compatibility.")
+            return
+        from .model_catalog import PoolVerificationError, verify_pool_model
+        from .free_model_pool_ui import describe_verification, verification_failure_message
+        if QMessageBox.question(
+                self, "Test free model", f"Send one fixed compatibility test to OpenRouter for {mid}? "
+                "This uses your API key and may count as one request. No workspace data is sent.",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return
+        panel.show_action(f"Testing compatibility: {mid}")
+
+        def failure_copy(category):
+            return f"{verification_failure_message(category)} Model: {mid}."
+
+        def operation(stop):
+            # Worker.failed emits str(exc); transfer only fixed status copy
+            # rather than raw exceptions or the provider's response body.
+            try:
+                result = verify_pool_model(mid, should_stop=stop)
+            except PoolVerificationError as exc:
+                return failure_copy(exc.category)
+            except Exception:
+                return failure_copy("internal")
+            if not isinstance(result, dict):
+                return failure_copy("internal")
+            reason = result.get("verification_reason")
+            if result.get("verification") != "verified" and reason:
+                return failure_copy(reason)
+            return f"{describe_verification(result)}: {mid}"
+
+        def done(message):
+            self._refresh_model_catalog_widgets()
+            panel.show_action(message)
+
+        def failed(_error):
+            panel.show_action(failure_copy("internal"))
+
+        self._model_catalog_job(operation, done, failed)
+
     def _refresh_model_catalog_widgets(self):
         self._refresh_labs_model_role_options()
-        model = storage.get_model()
+        self._refresh_model_pool_panel()
+        provider, model = storage.get_api_provider(), storage.get_model()
         if hasattr(self, "cbo_model"):
             self.cbo_model.blockSignals(True)
             self.cbo_model.clear()
-            for mid, info in budget.FREE_MODELS.items():
-                if info.chat_eligible:
-                    self.cbo_model.addItem(_pretty_model_name(mid), mid)
+            if provider == "custom":
+                if model:
+                    self.cbo_model.addItem(model, model)
+            else:
+                for mid, info in budget.FREE_MODELS.items():
+                    if info.chat_eligible and self._runnable_openrouter_model(mid):
+                        self.cbo_model.addItem(_pretty_model_name(mid), mid)
             self.cbo_model.setCurrentIndex(self.cbo_model.findData(model))
             self.cbo_model.blockSignals(False)
         if hasattr(self, "txt_model"):
-            self.txt_model.setText(model)
+            self.txt_model.setText(storage.get_setting("openrouter_model", "") or "")
         if hasattr(self, "lbl_model"):
-            self.lbl_model.setText(f"{storage.get_api_provider()} · {model}")
+            if provider == "openrouter" and not self._runnable_openrouter_model(model):
+                self.lbl_model.setText("OpenRouter: choose a usable model in My pool")
+                self.lbl_model.setToolTip("Only enabled, compatible pool members can be used for chat.")
+            else:
+                self.lbl_model.setText(f"{provider} | {model}")
+                self.lbl_model.setToolTip("")
         if hasattr(self, "orchestra_panel"):
             for combo in (self.orchestra_panel.writer, self.orchestra_panel.reflection):
                 selected = combo.currentText()
                 combo.blockSignals(True)
                 combo.clear()
                 for mid, info in budget.FREE_MODELS.items():
-                    if info.chat_eligible and info.vision:
+                    if info.chat_eligible and info.vision and self._runnable_openrouter_model(mid):
                         combo.addItem(mid)
                 if combo.findText(selected) >= 0:
                     combo.setCurrentText(selected)
@@ -5422,11 +6135,18 @@ class MainWindow(QMainWindow):
     def _on_probe_model(self):
         """Test a model in a background worker (no UI freeze), show OK/FAIL + ms."""
         from . import services as _S
+        if storage.get_api_provider() != "custom":
+            self.lbl_probe.setText("Save the Custom provider settings before testing.")
+            return
         mid = self.txt_probe.text().strip()
         if not mid:
             self.lbl_probe.setText("Enter a model id first.")
             return
-        key = storage.get_api_key()
+        try:
+            key = storage.get_api_key()
+        except credentials.CredentialStoreError as exc:
+            self.lbl_probe.setText(f"Credential store unavailable: {exc}")
+            return
         if not key:
             self.lbl_probe.setText("No API key yet — paste it above and Save first.")
             return
@@ -5434,21 +6154,14 @@ class MainWindow(QMainWindow):
         self.btn_probe.setEnabled(False)
 
         def job():
-            r = _S.probe_model(mid, key)
-            # Decision models do not use the chat endpoint — automatically try
-            # the decisions endpoint too so the user does not have to guess.
-            if not r.get("ok") and "decisions" in (r.get("text") or "").lower():
-                d = _S.probe_decisions(mid, key)
-                d["text"] = "chat: not supported (decision model). decisions: " + d["text"]
-                return d
-            return r
+            return _S.probe_model(mid, key)
 
         def ok(res: dict):
             if res.get("ok"):
                 self.lbl_probe.setText(
-                    f"✅ {mid} SỐNG ({res.get('ms')}ms): {res.get('text')}")
+                    f"✅ {mid} available ({res.get('ms')}ms): {res.get('text')}")
             else:
-                self.lbl_probe.setText(f"❌ {mid} CHẾT: {res.get('text')}")
+                self.lbl_probe.setText(f"❌ {mid} unavailable: {res.get('text')}")
 
         w = Worker(job)
         w.done.connect(ok)
@@ -5465,45 +6178,64 @@ class MainWindow(QMainWindow):
         self._workers.append(w)
         w.start()
 
+    def _save_sandbox_settings(self):
+        from . import experiment_settings as S
+        try:
+            prefs = S.save(self.chk_labs_sandbox.isChecked(), self.cbo_sandbox_profile.currentData(),
+                           self.cbo_sandbox_runtime.currentData())
+        except (OSError, ValueError) as exc:
+            self.lbl_sandbox_settings.setText(f"Sandbox settings not saved: {exc}")
+            return
+        self.lbl_sandbox_settings.setText("Saved. Sandbox is on for Labs." if prefs.enabled
+                                          else "Saved. Experiment execution in Labs is off.")
+        self._refresh_labs_sandbox()
+
     def _save_settings(self):
-        storage.set_settings({
+        fields = {
             "openrouter_key": self.txt_key.text().strip(),
-            "openrouter_model": self.txt_model.text().strip() or config.DEFAULT_MODEL,
-            "api_provider": self.cbo_provider.currentData(),
-            "custom_api_base_url": self.txt_custom_base.text().strip(),
             "custom_api_key": self.txt_custom_key.text().strip(),
-            "custom_api_model": self.txt_custom_model.text().strip(),
-            "custom_api_context": int(self.txt_custom_context.text() or 128000),
-            "custom_api_max_output": int(self.txt_custom_output.text() or 8192),
-        })
-        model = storage.get_model()
-        storage.set_setting("github_token", self.txt_gh.text().strip())
-        if hasattr(self, "txt_aa"):
-            storage.set_setting("aa_key", self.txt_aa.text().strip())
-        import os as _os
-        _os.environ["GITHUB_TOKEN"] = self.txt_gh.text().strip()  # apply immediately, no restart needed
-        if hasattr(self, "cbo_model"):
-            # Combo now shows pretty names; sync by ID, not by text, or a raw
-            # model id would land in the visible box again.
-            _idx = self.cbo_model.findData(model)
-            if _idx >= 0:
-                self.cbo_model.setCurrentIndex(_idx)
-            else:
-                self.cbo_model.setCurrentText(model)
-                self.cbo_model.setCurrentIndex(-1)
-        self.lbl_model.setText(f"{storage.get_api_provider()} · {model}")
+            "github_token": self.txt_gh.text().strip(),
+            "aa_key": self.txt_aa.text().strip() if hasattr(self, "txt_aa") else "",
+        }
+        widget_names = {"openrouter_key": "txt_key", "custom_api_key": "txt_custom_key",
+                        "github_token": "txt_gh", "aa_key": "txt_aa"}
+        inaccessible = [field for field in self._credential_load_errors
+                        if not fields.get(field) and hasattr(self, widget_names[field])]
+        if inaccessible:
+            message = "Credential store is unavailable. Re-enter the affected key(s) before saving."
+            self.lbl_saved.setText(message)
+            self.statusBar().showMessage(message, 8000)
+            return
+        try:
+            storage.set_settings({
+                **fields,
+                "api_provider": self.cbo_provider.currentData(),
+                "custom_api_base_url": self.txt_custom_base.text().strip(),
+                "custom_api_model": self.txt_custom_model.text().strip(),
+                "custom_api_context": int(self.txt_custom_context.text() or 128000),
+                "custom_api_max_output": int(self.txt_custom_output.text() or 8192),
+            })
+        except credentials.CredentialStoreError as exc:
+            message = f"Could not save credentials: {exc}"
+            self.lbl_saved.setText(message)
+            self.statusBar().showMessage(message, 8000)
+            return
+        # Compatibility receipts are scoped to the saved key. Changing keys
+        # must remove stale verified choices from the visible routing lists.
+        from .model_catalog import restore_model_pool
+        restore_model_pool()
+        self._refresh_model_catalog_widgets()
         self.lbl_saved.setText("Saved!")
+        self._credential_load_errors.clear()
         self.statusBar().showMessage("Settings saved.", 3000)
 
     def _on_provider_changed(self, *_):
         if hasattr(self, "lbl_probe"):
-            provider = self.cbo_provider.currentData()
-            self.lbl_probe.setText("Custom provider test uses its configured base URL, key, and model."
-                                   if provider == "custom" else "OpenRouter test uses the configured free-model catalog.")
-        if hasattr(self, "txt_probe") and storage.get_api_provider() == "custom":
-            self.txt_probe.setText(storage.get_model())
-
-
+            custom = self.cbo_provider.currentData() == "custom"
+            self.custom_probe_card.setVisible(custom)
+            self.lbl_probe.setText("A test uses the saved Custom base URL, key and model.")
+            if custom and storage.get_api_provider() == "custom":
+                self.txt_probe.setText(storage.get_model())
 
 
 # Native usage display keeps Matplotlib off the startup and page-switch paths.

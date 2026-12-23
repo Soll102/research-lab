@@ -1,6 +1,7 @@
-"""Ultra-lightweight local storage: 1 JSON file (cache + bookmarks + conversations + settings).
+"""Local JSON storage for application data and non-secret settings.
 
-Key read priority: in-app settings (store.json) > .env file > environment variables.
+Provider credentials are kept in the operating-system credential manager. Environment
+variables remain an optional fallback, and legacy JSON secrets migrate on first use.
 """
 from __future__ import annotations
 import json
@@ -8,11 +9,13 @@ import os
 import time
 import uuid
 from copy import deepcopy
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from . import config as _config  # noqa: F401 — import to make sure .env has been loaded
 from .config import data_dir
 from .atomic_io import atomic_write
+from . import credentials as _credentials
 
 import threading as _th
 
@@ -26,6 +29,15 @@ _LOCK = _th.RLock()
 _READ_CACHE_PATH = None
 _READ_CACHE_SIGNATURE = None
 _READ_CACHE_DATA = {}
+_CREDENTIAL_BACKEND = None  # injectable only for offline tests; production uses the OS store
+_OPENROUTER_QUOTA_REVISION = "openrouter_quota_revision"
+
+_SECRET_FIELDS = {
+    "openrouter_key": ("openrouter_credential_ref", "openrouter", "OPENROUTER_API_KEY"),
+    "custom_api_key": ("custom_api_credential_ref", "custom:legacy", "AI_LABS_API_KEY"),
+    "github_token": ("github_credential_ref", "github", "GITHUB_TOKEN"),
+    "aa_key": ("aa_credential_ref", "artificial-analysis", "AA_API_KEY"),
+}
 
 MAX_CHATS = 60          # keep at most 60 conversations, newest first
 MAX_CHAT_MSGS = 80      # each conversation keeps at most 80 turns
@@ -83,9 +95,17 @@ def _save_all(d: dict) -> None:
         _READ_CACHE_DATA = deepcopy(d)
 
 # ---- settings ----
-def get_setting(key: str, default: Any = "") -> Any:
+def get_setting(key: str, default: Any = "", *, strict: bool = False) -> Any:
+    # Secret values must never be surfaced through the generic settings API.
+    if key in _SECRET_FIELDS:
+        return deepcopy(default)
     with _LOCK:
-        return deepcopy(_cached_all().get("settings", {}).get(key, default))
+        settings = _cached_all(strict=strict).get("settings", {})
+        if not isinstance(settings, dict):
+            if strict:
+                raise ValueError("Local settings must contain a JSON object")
+            return deepcopy(default)
+        return deepcopy(settings.get(key, default))
 
 def set_setting(key: str, value: Any) -> None:
     set_settings({key: value})
@@ -93,12 +113,156 @@ def set_setting(key: str, value: Any) -> None:
 
 def set_settings(values: dict) -> None:
     with _LOCK:
-        current = _cached_all().get("settings", {})
-        if all(key in current and current[key] == value for key, value in values.items()):
+        clean = deepcopy(values)
+        secret_fields = set(clean).intersection(_SECRET_FIELDS)
+        updates: dict[str, str | None] = {}
+        refs_to_save: dict[str, str] = {}
+        for field, (ref_field, ref_name, _env_name) in _SECRET_FIELDS.items():
+            if field in clean:
+                value = str(clean.pop(field) or "").strip()
+                updates[ref_name] = value or None
+                if value:
+                    refs_to_save[ref_field] = ref_name
+                else:
+                    refs_to_save[ref_field] = ""
+
+        if "custom_api_profiles" in clean:
+            profiles = clean.get("custom_api_profiles")
+            if not isinstance(profiles, list):
+                raise ValueError("Custom API profiles must be a list.")
+            else:
+                old_profiles = _cached_all().get("settings", {}).get("custom_api_profiles", [])
+                old_refs = {str(p.get("credential_ref")) for p in old_profiles
+                            if isinstance(p, dict) and p.get("credential_ref")}
+                new_refs: set[str] = set()
+                sanitized = []
+                for original in profiles:
+                    if not isinstance(original, dict):
+                        continue
+                    profile = deepcopy(original)
+                    profile_id = str(profile.get("id") or "legacy")
+                    ref_name = str(profile.get("credential_ref") or f"custom:{profile_id}")
+                    if "api_key" in profile:
+                        value = str(profile.pop("api_key") or "").strip()
+                        updates[ref_name] = value or None
+                        profile.pop("credential_ref", None)
+                        if value:
+                            profile["credential_ref"] = ref_name
+                    if profile.get("credential_ref"):
+                        new_refs.add(str(profile["credential_ref"]))
+                    sanitized.append(profile)
+                for old_ref in old_refs - new_refs:
+                    updates.setdefault(old_ref, None)
+                clean["custom_api_profiles"] = sanitized
+
+        settings = _cached_all().get("settings", {})
+        known_refs = {str(settings.get(ref_field)) for ref_field, _name, _env in _SECRET_FIELDS.values()
+                      if settings.get(ref_field)}
+        known_refs.update(str(profile.get("credential_ref"))
+                          for profile in settings.get("custom_api_profiles", [])
+                          if isinstance(profile, dict) and profile.get("credential_ref"))
+        for field, (_ref_field, name, _env) in _SECRET_FIELDS.items():
+            if settings.get(field):
+                known_refs.add(name)
+        # Avoid requiring an OS store merely to save ordinary settings when no
+        # credential is configured; deletions still require it when a ref exists.
+        updates = {name: value for name, value in updates.items()
+                   if value is not None or name in known_refs}
+        if not updates and all(key in settings and settings[key] == value
+                               for key, value in clean.items()):
             return
-        d = _load_all()
-        d.setdefault("settings", {}).update(values)
-        _save_all(d)
+
+        backend = _credential_backend() if updates else None
+        previous: dict[str, str] = {}
+        applied: list[str] = []
+        if backend is not None:
+            # Read all prior values before the first write so a locked store cannot
+            # leave a partially updated set of credentials.
+            previous = {name: backend.get(name) for name in updates}
+        if "openrouter_key" in secret_fields:
+            env_fallback = os.environ.get("OPENROUTER_API_KEY", "")
+            before = previous.get("openrouter") or settings.get("openrouter_key") or env_fallback
+            after = updates.get("openrouter") or env_fallback
+            if before != after:
+                # This is a credential revision, NOT an upstream account identifier
+                # or a digest derived from a secret. Preserve the revision on no-op saves.
+                clean[_OPENROUTER_QUOTA_REVISION] = uuid.uuid4().hex
+        try:
+            for name, value in updates.items():
+                if value:
+                    backend.set(name, value)
+                else:
+                    backend.delete(name)
+                applied.append(name)
+
+            d = _load_all()
+            target = d.setdefault("settings", {})
+            target.update(clean)
+            # An explicit update/delete supersedes its legacy plaintext value.
+            # Do this only after every required OS-store operation succeeded;
+            # otherwise the old value must remain recoverable and unchanged.
+            for field in secret_fields:
+                target.pop(field, None)
+            for ref_field, ref_value in refs_to_save.items():
+                if ref_value:
+                    target[ref_field] = ref_value
+                else:
+                    target.pop(ref_field, None)
+            _save_all(d)
+        except Exception:
+            if backend is not None:
+                for name in reversed(applied):
+                    try:
+                        if previous.get(name):
+                            backend.set(name, previous[name])
+                        else:
+                            backend.delete(name)
+                    except Exception:
+                        pass
+            raise
+
+
+def _credential_backend():
+    return _CREDENTIAL_BACKEND if _CREDENTIAL_BACKEND is not None else _credentials.system_store()
+
+
+def _read_credential_ref(ref: str) -> str:
+    backend = _credential_backend()
+    value = backend.get(ref)
+    if not value:
+        raise _credentials.CredentialStoreError(
+            "A saved credential is missing from the operating-system store; re-enter it in Settings."
+        )
+    return str(value)
+
+
+def _migrate_legacy_secret(field: str, ref_field: str, ref_name: str) -> str:
+    """Move one old JSON secret to the OS store, then remove its legacy field."""
+    with _LOCK:
+        data = _cached_all(strict=True)
+        settings = data.get("settings", {})
+        legacy = settings.get(field)
+        if legacy:
+            secret = str(legacy)
+            backend = _credential_backend()
+            backend.set(ref_name, secret)
+            updated = _load_all()
+            target = updated.setdefault("settings", {})
+            # Do not remove recoverable data until the OS store accepted it.
+            target.pop(field, None)
+            target[ref_field] = ref_name
+            _save_all(updated)
+            return secret
+        ref = settings.get(ref_field)
+        if ref:
+            return _read_credential_ref(str(ref))
+    return ""
+
+
+def _credential(field: str) -> str:
+    ref_field, ref_name, env_name = _SECRET_FIELDS[field]
+    value = _migrate_legacy_secret(field, ref_field, ref_name)
+    return value or os.environ.get(env_name, "")
 
 def get_api_provider() -> str:
     """Active text-generation backend. OpenRouter remains the default."""
@@ -111,25 +275,111 @@ def get_api_provider() -> str:
 
 
 def get_openrouter_api_key() -> str:
-    saved = get_setting("openrouter_key", "")
-    return saved or os.environ.get("OPENROUTER_API_KEY", "")
+    return _credential("openrouter_key")
+
+
+@dataclass(frozen=True)
+class OpenRouterQuotaCredential:
+    scope: str
+    key: str = field(repr=False)
+
+
+def openrouter_quota_scope() -> str | None:
+    """Opaque local credential revision, without reading the credential store."""
+    with _LOCK:
+        if get_api_provider() != "openrouter":
+            return None
+        value = get_setting(_OPENROUTER_QUOTA_REVISION, "legacy")
+        return value if isinstance(value, str) and value else "legacy"
+
+
+def openrouter_quota_credential() -> OpenRouterQuotaCredential:
+    """Atomically capture only the OpenRouter route's key for quota refresh."""
+    with _LOCK:
+        scope = openrouter_quota_scope()
+        if scope is None:
+            raise ValueError("Quota synchronization is available for OpenRouter only.")
+        key = get_openrouter_api_key()
+        if not key:
+            raise ValueError("Save an OpenRouter API key in Settings to synchronize quota.")
+        return OpenRouterQuotaCredential(scope, key)
 
 
 def get_custom_api_key() -> str:
     return str(get_custom_api_profile().get("api_key") or "")
 
 
-def get_custom_api_profiles() -> list[dict]:
+def _migrate_profile_secrets() -> None:
+    """Migrate legacy per-profile plaintext keys before returning profile data."""
+    with _LOCK:
+        data = _cached_all(strict=True)
+        profiles = data.get("settings", {}).get("custom_api_profiles", [])
+        legacy = [(p, str(p.get("api_key") or "")) for p in profiles
+                  if isinstance(p, dict) and "api_key" in p]
+        if not legacy:
+            return
+        updates = {str(p.get("credential_ref") or f"custom:{p.get('id') or 'legacy'}"):
+                   secret or None for p, secret in legacy}
+        backend = _credential_backend()
+        previous = {name: backend.get(name) for name in updates}
+        applied: list[str] = []
+        try:
+            for name, secret in updates.items():
+                if secret:
+                    backend.set(name, secret)
+                else:
+                    backend.delete(name)
+                applied.append(name)
+            updated = _load_all()
+            saved_profiles = updated.get("settings", {}).get("custom_api_profiles", [])
+            for profile in saved_profiles:
+                if not isinstance(profile, dict) or "api_key" not in profile:
+                    continue
+                secret = str(profile.pop("api_key") or "")
+                if secret:
+                    profile["credential_ref"] = str(
+                        profile.get("credential_ref") or f"custom:{profile.get('id') or 'legacy'}"
+                    )
+                else:
+                    profile.pop("credential_ref", None)
+            _save_all(updated)
+        except Exception:
+            for name in reversed(applied):
+                try:
+                    if previous.get(name):
+                        backend.set(name, previous[name])
+                    else:
+                        backend.delete(name)
+                except Exception:
+                    pass
+            raise
+
+
+def _custom_api_profiles(*, include_credentials: bool) -> list[dict]:
+    # Settings must still render nonsecret metadata while the OS store is locked.
+    if include_credentials:
+        _migrate_profile_secrets()
     profiles = get_setting("custom_api_profiles", [])
     if isinstance(profiles, list) and profiles:
-        return profiles
+        result = deepcopy(profiles)
+        for profile in result:
+            ref = profile.get("credential_ref")
+            if include_credentials:
+                profile["api_key"] = _read_credential_ref(str(ref)) if ref else ""
+            else:
+                profile.pop("api_key", None)
+        return result
     return [{"id": "legacy", "name": "Custom API",
              "base_url": get_setting("custom_api_base_url", "") or os.environ.get("AI_LABS_API_BASE_URL", ""),
-             "api_key": get_setting("custom_api_key", "") or os.environ.get("AI_LABS_API_KEY", ""),
+             **({"api_key": _credential("custom_api_key")} if include_credentials else {}),
              "model": get_setting("custom_api_model", "") or os.environ.get("AI_LABS_MODEL", ""),
              "context": get_setting("custom_api_context", os.environ.get("AI_LABS_MODEL_CONTEXT", 128000)),
              "max_output": get_setting("custom_api_max_output", os.environ.get("AI_LABS_MODEL_MAX_OUTPUT", 8192)),
              "models": [], "role_models": {}}]
+
+
+def get_custom_api_profiles() -> list[dict]:
+    return _custom_api_profiles(include_credentials=True)
 
 
 def get_custom_api_profile() -> dict:
@@ -138,9 +388,18 @@ def get_custom_api_profile() -> dict:
     return next((p for p in profiles if p.get("id") == selected), profiles[0])
 
 
+def _get_custom_api_profile_settings() -> dict:
+    profiles = _custom_api_profiles(include_credentials=False)
+    selected = get_setting("custom_api_profile", "")
+    return next((p for p in profiles if p.get("id") == selected), profiles[0])
+
+
 def set_custom_model(model: str) -> None:
-    profiles = get_custom_api_profiles()
-    selected = get_custom_api_profile()["id"]
+    # The metadata view strips keys; migrate first so writing it cannot discard
+    # a legacy secret that has not yet reached the OS store.
+    _migrate_profile_secrets()
+    profiles = _custom_api_profiles(include_credentials=False)
+    selected = _get_custom_api_profile_settings()["id"]
     for profile in profiles:
         if profile["id"] == selected:
             profile["model"] = model
@@ -154,7 +413,7 @@ def get_api_key() -> str:
 
 
 def get_custom_api_base_url() -> str:
-    return str(get_custom_api_profile().get("base_url") or "")
+    return str(_get_custom_api_profile_settings().get("base_url") or "")
 
 
 def get_aa_key() -> str:
@@ -164,15 +423,12 @@ def get_aa_key() -> str:
     different quota (1,000/day vs 500/day). Same precedence: Settings first,
     then the environment, so a packaged build can take the key from either.
     """
-    saved = get_setting("aa_key", "")
-    if saved:
-        return saved
-    return os.environ.get("AA_API_KEY", "")
+    return _credential("aa_key")
 
 def get_model() -> str:
     from .config import DEFAULT_MODEL
     if get_api_provider() == "custom":
-        return str(get_custom_api_profile().get("model") or "")
+        return str(_get_custom_api_profile_settings().get("model") or "")
     selected = (
         get_setting("openrouter_model", "")
         or os.environ.get("OPENROUTER_MODEL", "")
@@ -183,7 +439,7 @@ def get_model() -> str:
 
 
 def get_model_context() -> int:
-    raw = get_custom_api_profile().get("context", 128000)
+    raw = _get_custom_api_profile_settings().get("context", 128000)
     try:
         return max(4096, min(2_000_000, int(raw)))
     except (TypeError, ValueError):
@@ -191,14 +447,14 @@ def get_model_context() -> int:
 
 
 def get_model_max_output() -> int:
-    raw = get_custom_api_profile().get("max_output", 8192)
+    raw = _get_custom_api_profile_settings().get("max_output", 8192)
     try:
         return max(512, min(256_000, int(raw)))
     except (TypeError, ValueError):
         return 8192
 
 def get_github_token() -> str:
-    return get_setting("github_token", "") or os.environ.get("GITHUB_TOKEN", "")
+    return _credential("github_token")
 
 # ---- cache (with TTL) ----
 def get_cache(key: str, max_age_s: int) -> Any | None:
@@ -214,20 +470,121 @@ def set_cache(key: str, data: Any) -> None:
         d.setdefault("cache", {})[key] = {"ts": time.time(), "data": data}
         _save_all(d)
 
-    # ---- bookmarks ----
+# ---- bookmarks ----
 def get_bookmarks() -> list:
+    # Retain the legacy ID-only reader for callers outside the discovery UI.
     return _selected("bookmarks", [])
 
+
+def get_bookmark_library(live_groups=()) -> tuple[list[str], list[dict]]:
+    """Resolve saved IDs, but never substitute or fetch a different item."""
+    from . import bookmark_library as BL
+    with _LOCK:
+        data = _cached_all(strict=True)
+        ids = BL.saved_ids(data.get("bookmarks"))
+        raw = data.get("bookmark_entries", {})
+        entries = {}
+        if isinstance(raw, dict):
+            for bid in ids:
+                value = raw.get(bid)
+                if isinstance(value, dict) and value.get("id") == bid:
+                    record = BL.snapshot(value.get("kind"), value)
+                    if record is not None:
+                        entries[bid] = record
+        missing = set(ids) - set(entries)
+        recovered = {}
+
+        def remember(kind, value):
+            record = BL.snapshot(kind, value)
+            if record is not None and record["id"] in missing:
+                bid = record["id"]
+                recovered[bid] = record
+                missing.remove(bid)
+
+        if missing:
+            for kind, items in live_groups:
+                for item in items:
+                    if isinstance(item, dict) and BL.bookmark_id(item.get("id")) in missing:
+                        remember(kind, item)
+            for kind, item in BL.cached_rows(data.get("cache"), missing):
+                remember(kind, item)
+        if recovered:
+            entries.update(recovered)
+            # Backfill only known IDs. Raw historical IDs are never removed,
+            # and existing complete bookmark metadata stays authoritative.
+            if isinstance(raw, dict):
+                updated = deepcopy(data)
+                updated["bookmark_entries"] = {**raw, **recovered}
+                try:
+                    _save_all(updated)
+                except OSError:
+                    # Keep the recovered local card visible even if this copy
+                    # cannot be persisted right now; no bookmark is removed.
+                    pass
+        return ids, BL.library_rows(ids, entries)
+
+
+def save_bookmark(kind: str, item: dict) -> None:
+    from .bookmark_library import snapshot
+    record = snapshot(kind, item)
+    if record is None:
+        raise ValueError("This item has no safe bookmark details.")
+    with _LOCK:
+        data = _load_all()
+        ids = data.get("bookmarks", [])
+        entries = data.get("bookmark_entries", {})
+        if not isinstance(ids, list) or not isinstance(entries, dict):
+            raise ValueError("Saved bookmark data has an unexpected format and was preserved.")
+        bid = record["id"]
+        if bid not in ids:
+            ids = [*ids, bid]
+        data["bookmarks"] = ids
+        data["bookmark_entries"] = {**entries, bid: record}
+        _save_all(data)
+
+
+def remove_bookmarks(ids) -> None:
+    """Idempotent removal. Repeating a click never restores an old bookmark."""
+    from .bookmark_library import bookmark_id
+    wanted = {value for value in ids if bookmark_id(value)}
+    if not wanted:
+        return
+    with _LOCK:
+        data = _load_all()
+        existing = data.get("bookmarks", [])
+        if not isinstance(existing, list):
+            raise ValueError("Saved bookmark data has an unexpected format and was preserved.")
+        retained = [value for value in existing
+                    if not bookmark_id(value) or value not in wanted]
+        if retained == existing:
+            return
+        data["bookmarks"] = retained
+        entries = data.get("bookmark_entries")
+        if isinstance(entries, dict):
+            data["bookmark_entries"] = {bid: record for bid, record in entries.items()
+                                       if bid not in wanted}
+        _save_all(data)
+
+
 def toggle_bookmark(item_id: str) -> list:
+    """Compatibility for old internal tools that only provide an item ID."""
+    from .bookmark_library import bookmark_id
+    if not bookmark_id(item_id):
+        raise ValueError("Invalid bookmark ID.")
     with _LOCK:
         d = _load_all()
         b = d.get("bookmarks", [])
-        b = [x for x in b if x != item_id] if item_id in b else b + [item_id]
-        d["bookmarks"] = b
+        if not isinstance(b, list):
+            raise ValueError("Saved bookmark data has an unexpected format and was preserved.")
+        if item_id in b:
+            remove_bookmarks((item_id,))
+            return [value for value in b if value != item_id]
+        d["bookmarks"] = [*b, item_id]
         _save_all(d)
-        return b
+        return d["bookmarks"]
 
-    # ---- legacy AI history (single stream, previous version) — only used to migrate once ----
+
+# ---- legacy AI history (single stream, previous version) — only used to migrate once ----
 def get_history() -> list:
     return _selected("ai_history", [])
 
@@ -285,8 +642,13 @@ def _clean_conv(c: dict) -> dict:
         role = m.get("role")
         if role not in ("user", "assistant"):
             continue
-        msgs.append({"role": role, "text": str(m.get("text") or ""),
-                     "ts": float(m.get("ts") or 0), "kind": str(m.get("kind") or "")})
+        message = {"role": role, "text": str(m.get("text") or ""),
+                   "ts": float(m.get("ts") or 0), "kind": str(m.get("kind") or "")}
+        # Keep stable identities needed by non-destructive, latest-turn retry.
+        for identity in ("turn_id", "retry_of"):
+            if m.get(identity):
+                message[identity] = str(m[identity])
+        msgs.append(message)
     return {
         "id": str(c.get("id") or uuid.uuid4().hex[:8]),
         "title": str(c.get("title") or "Conversation"),
@@ -376,21 +738,41 @@ def chat_title_from(text: str) -> str:
 USAGE_KEEP_DAYS = 7
 
 
-def get_usage(utc_date: str) -> dict:
-    """Request usage stats for one UTC day."""
+def get_usage(utc_date: str, *, scope: str = "legacy") -> dict:
+    """Request usage stats for one UTC day and the same local credential revision."""
     with _LOCK:
-        v = _cached_all().get("usage", {}).get(utc_date)
+        store = _cached_all()
+        if scope == "legacy":
+            usage = store.get("usage")
+        else:
+            scopes = store.get("openrouter_usage_v2")
+            usage = scopes.get(scope) if isinstance(scopes, dict) else None
+        v = usage.get(utc_date) if isinstance(usage, dict) else None
         return deepcopy(v) if isinstance(v, dict) else {}
 
 
-def save_usage(utc_date: str, data: dict) -> None:
+def save_usage(utc_date: str, data: dict, *, scope: str = "legacy") -> None:
+    """Save scoped counters; keep at most seven UTC days."""
     with _LOCK:
-        """Save stats for one UTC day + prune old days (keep at most USAGE_KEEP_DAYS)."""
         d = _load_all()
-        usage = {k: v for k, v in (d.get("usage") or {}).items()
-                 if isinstance(v, dict) and k > _shift_date(utc_date, -(USAGE_KEEP_DAYS - 1))}
-        usage[utc_date] = data
-        d["usage"] = usage
+        earliest = _shift_date(utc_date, -(USAGE_KEEP_DAYS - 1))
+
+        def prune(days):
+            return {k: v for k, v in days.items()
+                    if isinstance(k, str) and k >= earliest and isinstance(v, dict)} if isinstance(days, dict) else {}
+
+        legacy = prune(d.get("usage"))
+        scopes = d.get("openrouter_usage_v2")
+        scopes = ({k: recent for k, days in scopes.items() if (recent := prune(days))}
+                  if isinstance(scopes, dict) else {})
+        if scope == "legacy":
+            legacy[utc_date] = data
+        else:
+            scopes.setdefault(scope, {})[utc_date] = data
+        if legacy or "usage" in d:
+            d["usage"] = legacy
+        if scopes or "openrouter_usage_v2" in d:
+            d["openrouter_usage_v2"] = scopes
         _save_all(d)
 
 

@@ -281,12 +281,50 @@ def test_resume_worker_restores_saved_reviews_when_setup_is_autonomous(tmp_path,
     worker = CrewWorker("Unused setup question", "new-key", {}, resume_from=crew.dir,
                         gates_enabled=False)
     reviews, results = [], []
-    worker.gate.connect(lambda payload: reviews.append(payload["stage"]) or worker.decide(True))
+    worker.gate.connect(lambda payload: reviews.append(payload["stage"]) or
+                        worker.decide(True, gate_id=payload["gate_id"]))
     worker.done.connect(results.append)
     worker.run()  # no background QThread or model transport
     assert results[0]["execution_status"] == "complete"
     assert reviews == ["research_plan", "literature", "plan", "quality"]
     assert events.count("node:manager") == 1
+
+
+def test_decision_is_single_use_bound_to_one_gate_and_rejects_late_clicks():
+    from core.workers import CrewWorker
+    worker = CrewWorker("Review this study", "test-key", {})
+    worker.GATE_TIMEOUT_S = 0.5
+    ids, attempts = [], []
+    def respond(payload):
+        token = payload["gate_id"]
+        attempts.extend([worker.decide(True), worker.decide("yes", gate_id=token),
+                         worker.decide(True, gate_id=ids[-1] if ids else "stale"),
+                         worker.decide(not ids, gate_id=token),
+                         worker.decide(True, gate_id=token)])
+        ids.append(token)
+    worker.gate.connect(respond)
+    assert worker._gate_cb("literature", {}) is True
+    assert worker._gate_cb("quality", {"gate_id": ids[0]}) is False
+    assert ids[0] != ids[1] and attempts == [False, False, False, True, False] * 2
+    assert not worker.decide(True, gate_id=ids[1])
+    worker.GATE_TIMEOUT_S = 0
+    with pytest.raises(CrewAwaitingApproval):
+        worker._gate_cb("quality", {})
+    assert attempts[-5:] == [False] * 5
+
+
+def test_stop_during_review_cannot_be_replaced_by_approval():
+    from core.workers import CrewWorker
+    flag = {}
+    worker = CrewWorker("Review this study", "test-key", flag)
+    accepted = []
+    def cancel(payload):
+        flag["stop"] = True
+        accepted.append(worker.decide(True, gate_id=payload["gate_id"]))
+    worker.gate.connect(cancel)
+    with pytest.raises(CrewStopped):
+        worker._gate_cb("quality", {})
+    assert accepted == [False]
 
 
 def test_unanswered_worker_review_retains_a_resumable_gate(tmp_path, monkeypatch):
@@ -327,7 +365,8 @@ def test_desktop_resume_keeps_saved_caps_instead_of_new_setup_values(tmp_path, m
                         resume_from=original.dir, max_requests=400, power_step_timeout=900,
                         preserve_resume_settings=True)
     gates, results = [], []
-    worker.gate.connect(lambda payload: gates.append(payload) or worker.decide(True))
+    worker.gate.connect(lambda payload: gates.append(payload) or
+                        worker.decide(True, gate_id=payload["gate_id"]))
     worker.done.connect(results.append)
     worker.run()
     assert results[0]["execution_status"] == "complete"

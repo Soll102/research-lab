@@ -2,14 +2,17 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from PySide6.QtCore import Signal,QObject,QUrl
+from PySide6.QtCore import Signal,QObject,QUrl,Qt
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QPushButton,QLabel,QCheckBox,QLineEdit,QFileDialog,QMessageBox
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QPushButton,QLabel,QCheckBox,QLineEdit,QFileDialog,QMessageBox,QScrollArea
 
-class OrchestraControls(QWidget):
+from .ui_design import configure_labs_tool_scroll
+
+class OrchestraControls(QScrollArea):
     engineSelected=Signal(str);setupRequested=Signal();cancelRequested=Signal();diagnosticRequested=Signal();artifactRequested=Signal()
     def __init__(self,parent=None):
-        super().__init__(parent);self.record={};v=QVBoxLayout(self)
+        super().__init__(parent);self.record={};body=QWidget();v=QVBoxLayout(body)
+        v.setAlignment(Qt.AlignTop);self.controls_layout=v
         self.engine=QComboBox();self.engine.setObjectName('labsEngine');self.engine.setAccessibleName('Research writing engine')
         self.engine.addItem('Labs (default)','labs');self.engine.addItem('PaperOrchestra — adapted, isolated','paper_orchestra_adapted');v.addWidget(self.engine)
         self.engine.currentIndexChanged.connect(lambda _:self.engineSelected.emit(self.engine.currentData()))
@@ -21,14 +24,20 @@ class OrchestraControls(QWidget):
             if model.vision:self.writer.addItem(name);self.reflection.addItem(name)
         preferred='nvidia/nemotron-3.5-super-vl:free'
         for combo in (self.writer,self.reflection):combo.setCurrentText(preferred);v.addWidget(combo)
-        self.execution=QCheckBox('Allow this adapted worker to execute TeX/refinement with the explicitly shared inputs.');self.execution.setAccessibleName('External engine execution consent');v.addWidget(self.execution)
-        row=QHBoxLayout();v.addLayout(row)
+        self.execution=QCheckBox('Allow TeX and refinement to run');self.execution.setToolTip('Allow the adapted worker to execute TeX/refinement with the explicitly shared inputs.');self.execution.setAccessibleName('External engine execution consent');v.addWidget(self.execution)
         self.setup=QPushButton('Prepare optional runtime…');self.setup.setObjectName('labsOrchestraSetup');self.setup.clicked.connect(self.setupRequested)
         self.check=QPushButton('Check selected runtime');self.check.clicked.connect(self.diagnosticRequested)
         self.stop=QPushButton('Stop engine');self.stop.setObjectName('labsOrchestraStop');self.stop.clicked.connect(self.cancelRequested);self.stop.setEnabled(False)
         self.open_artifact=QPushButton('Open engine artifact');self.open_artifact.setObjectName('labsOpenEngineArtifact');self.open_artifact.clicked.connect(self.artifactRequested);self.open_artifact.setEnabled(False)
-        for button in (self.setup,self.check,self.stop,self.open_artifact):row.addWidget(button)
+        for button in (self.setup,self.check,self.stop,self.open_artifact):v.addWidget(button)
         self.status=QLabel('Labs is the default. Optional worker not prepared; no setup or provider request has run.');self.status.setWordWrap(True);v.addWidget(self.status)
+        for control in (self.engine,self.manifest,self.writer,self.reflection,self.execution,
+                        self.setup,self.check,self.stop,self.open_artifact):
+            control.setMinimumHeight(34)
+        for combo in (self.engine, self.writer, self.reflection):
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(12)
+        configure_labs_tool_scroll(self, body, "Experimental engine controls")
     def set_diagnostic(self,record):self.status.setText(str(record.get('status','unknown'))+': '+str(record.get('error') or 'Prepared adapted runtime is available.'))
     def set_job(self,record):
         self.record=record;self.open_artifact.setEnabled(bool(record.get('document')))

@@ -8,22 +8,68 @@ from . import crew_metadata as META
 _NAMED = re.compile(r"\b([A-Z][A-Za-zÀ-ÿ'-]+)(?:\s+et\s+al\.?)?\s*\(\s*([12]\d{3})[a-z]?\s*\)")
 _ETAL = re.compile(r"\b([A-Z][A-Za-zÀ-ÿ'-]+)\s+et\s+al\.?(?:\s*,?\s*\(?([12]\d{3})[a-z]?\)?)?")
 _NON_AUTHORS = {"table", "figure", "section", "appendix", "python", "numpy", "wsl"}
+_UNREGISTERED_SOURCE_MARKER = re.compile(
+    r"\[(?:notes?|workspace(?:\s+input)?|workspace\s+notes?|local(?:\s+(?:note|file|input))?|W\d+)\]",
+    re.I,
+)
+
+
+# One grammar for bibliography, final audit and citation validation. Validation
+# of a locator's *content* is not a bibliography/numbering check.
+_MARKER = re.compile(r"\[(?P<content>\d[^\[\]\r\n]{0,499})\](?P<md_link>[ \t]*\()?")
+_PLAIN = re.compile(r"\d{1,6}(?:\s*(?:,|[-\u2010\u2011\u2013\u2014])\s*\d{1,6})*")
+_DASHES = r"[-\u2010\u2011\u2013\u2014]"
+_LOC_LABEL = (r"(?:supplementary\s+)?(?:tables?|fig(?:ures?)?\.?|sec(?:tions?)?\.?|"
+              r"appendi(?:x|ces)|eq(?:uations?)?\.?|pages?|pp?\.|paras?(?:graphs?)?\.?)\s+|\u00a7{1,2}\s*")
+_LOC_VALUE = r"(?:[A-Za-z]?\d+(?:\.\d+)*[A-Za-z]?(?:\([A-Za-z0-9]+\))?|[A-Z])"
+_LOC_ONE = rf"(?:{_LOC_LABEL}){_LOC_VALUE}(?:\s*{_DASHES}\s*{_LOC_VALUE})?"
+_LOCATOR = re.compile(rf"{_LOC_ONE}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)(?:{_LOC_ONE}|{_LOC_VALUE}))*", re.I)
+_LOC_ENTRY = re.compile(r"(?P<index>\d{1,6})(?:\s*,\s*|\s+)(?P<locator>.+)")
+_INLINE_CODE = re.compile(r"(`+)[^`\n]+\1")
+
+
+def citation_records(text):
+    """Return bounded source IDs, literal locators and offsets, not source truth.
+
+    Outside a code span, an apparent but invalid numeric citation gets an
+    explicit invalid record rather than quietly behaving like an uncited claim.
+    """
+    text = _INLINE_CODE.sub(lambda m: " " * len(m[0]), text or "")
+    for match in _MARKER.finditer(text):
+        value = match["content"].strip()
+        indices, locators = set(), {}
+        # Inline numeric links are not registry citations. Leave the draft
+        # unresolved rather than silently treating the linked citation as absent.
+        invalid = match["md_link"] is not None
+        for entry in value.split(";"):
+            entry = entry.strip()
+            if _PLAIN.fullmatch(entry):
+                for part in re.split(r"\s*,\s*", entry):
+                    bounds = re.split(rf"\s*{_DASHES}\s*", part)
+                    a, b = int(bounds[0]), int(bounds[-1])
+                    if len(bounds) == 2:
+                        if not 1 <= a <= b <= 1000:
+                            invalid = True
+                        else:
+                            indices.update(range(a, b + 1))
+                    else:
+                        indices.add(a)
+                continue
+            located = _LOC_ENTRY.fullmatch(entry)
+            if not located or not _LOCATOR.fullmatch(located["locator"]):
+                invalid = True
+                continue
+            index = int(located["index"])
+            indices.add(index)
+            locators.setdefault(index, []).append(located["locator"])
+        yield {"start": match.start(), "end": match.end(),
+               "indices": sorted(indices) if not invalid else [],
+               "locators": locators if not invalid else {}, "invalid": invalid}
 
 
 def citation_indices(text):
-    """Read numbered single, clustered and bounded range citations."""
-    found = set()
-    for match in re.finditer(r"\[(\d+(?:\s*(?:,|–|-)\s*\d+)*)\]", text):
-        for part in re.split(r"\s*,\s*", match.group(1)):
-            bounds = re.split(r"\s*[–-]\s*", part)
-            a, b = int(bounds[0]), int(bounds[-1])
-            if len(bounds) == 2:
-                if not 1 <= a <= b <= 1000:
-                    raise ValueError("Citation range is invalid or exceeds capacity")
-                found.update(range(a, b + 1))
-            else:
-                found.add(a)
-    return found
+    """Read numbered singles, groups, ranges and explicit source locators."""
+    return {i for record in citation_records(text) for i in record["indices"]}
 
 
 def _prose(document, kind, keep_inline=False):
@@ -39,7 +85,12 @@ def reference_issues(document, papers, kind="research"):
     text = _prose(document, kind)
     registry = [META.normalize(p) for p in papers]
     issues = generated_citation_issues(document, kind)
-    for cited in citation_indices(text):
+    for match in _UNREGISTERED_SOURCE_MARKER.finditer(text):
+        issues.append(f"Source marker {match.group(0)} is not a registered reference; cite only numbered registry entries.")
+    records = list(citation_records(text))
+    if any(row["invalid"] for row in records):
+        issues.append("Invalid numeric citation or locator; use registered [n] or [n, Table/Section ...] syntax.")
+    for cited in sorted({i for row in records for i in row["indices"]}):
         if not 1 <= cited <= len(registry):
             issues.append(f"Citation [{cited}] does not resolve to a registered reference.")
     if kind in {"research", "survey", "paper"}:

@@ -165,7 +165,14 @@ _ENTITY = re.compile(
 _DATASET = re.compile(r"\b(?:Natural Questions|NQ|TriviaQA|SQuAD|WebQuestions|CuratedTREC|TREC)\b", re.I)
 _YEAR = re.compile(r"(?<![\w])(?:19|20)\d{2}(?![\w])")
 _NONASSERTED = re.compile(r"\b(?:if|hypothetical|hypothetically|assum(?:e|ed|ing)|would|might|could)\b", re.I)
-_BINDING_FIELDS = ("entity", "metric", "population", "time")
+_BINDING_FIELDS = ("entity", "metric", "population", "time", "direction")
+_INCREASE = r"increas(?:e|ed|es)|ris(?:e|es)|rose|gain(?:ed|s)?"
+_DECREASE = r"decreas(?:e|ed|es)|reduc(?:tion|ed)|declin(?:e|ed|es)|drop(?:ped|s)?|fell"
+_DIRECTION_AFTER = re.compile(
+    rf"\s+(?P<direction>{_INCREASE}|{_DECREASE})\s+in\s+(?:the\s+)?$", re.I)
+_DIRECTION_BEFORE = re.compile(
+    rf"(?:the\s+)?(?P<direction>{_INCREASE}|{_DECREASE})\s+by\s+$", re.I)
+
 
 
 def _clauses(text):
@@ -207,6 +214,20 @@ def _bindings(clause, start, end):
             if _distance(start, end, match.start(), match.end()) == nearest:
                 fields["metric"].append(key)
                 anchors.append({"field": "metric", "value": key, "start": match.start(), "end": match.end()})
+    if len(fields["metric"]) == 1 and len(metrics) == 1:
+        _, metric_match = metrics[0]
+        if metric_match.start() >= end:
+            offset = end
+            change = _DIRECTION_AFTER.fullmatch(clause[end:metric_match.start()])
+        else:
+            offset = metric_match.end()
+            change = _DIRECTION_BEFORE.fullmatch(clause[offset:start].lstrip())
+            offset += len(clause[metric_match.end():start]) - len(clause[metric_match.end():start].lstrip())
+        if change:
+            name = "increase" if re.fullmatch(_INCREASE, change["direction"], re.I) else "decrease"
+            fields["direction"].append(name)
+            anchors.append({"field": "direction", "value": name, "start": offset + change.start("direction"),
+                            "end": offset + change.end("direction")})
     # Top-k is part of metric scope; 20 is not a measured accuracy value.
     for match in re.finditer(r"\btop[ -](\d+)\b", clause, re.I):
         key = "top_" + match[1]
@@ -252,7 +273,7 @@ def _quantity_records(text):
                 continue
             # "9%-19% absolute improvement" means percentage points, not a
             # relative percentage. Do not apply this to an absolute error rate.
-            absolute = re.match(r"\s+absolute\b", clause[match.end():], re.I)
+            absolute = re.match(r"\s+absolute\s+(?:improvement|gain|increase|decrease|reduction|in\s+terms\s+of)\b", clause[match.end():], re.I)
             if unit == "percent" and absolute:
                 unit = "percentage_point"
             fields, anchors = _bindings(clause, match.start(), match.end())

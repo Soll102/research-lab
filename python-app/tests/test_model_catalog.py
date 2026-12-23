@@ -38,7 +38,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(B, "_DEFAULT_ROLE_MODELS", copy.deepcopy(B.ROLE_MODELS))
     monkeypatch.setattr(requests, "get", Mock(side_effect=AssertionError("Live HTTP forbidden")))
     monkeypatch.setattr(requests, "post", Mock(side_effect=AssertionError("Inference forbidden")))
-    monkeypatch.setattr(H, "probe_model", lambda info, key: {"ok": True, "milliseconds": 5, "error": ""})
+    monkeypatch.setattr(storage, "get_openrouter_api_key", lambda: "offline-account-only")
+    monkeypatch.setattr(H, "probe_model", lambda info, key, **kw: {"ok": True, "milliseconds": 5, "error": ""})
 
 
 def sync(rows=None, now=1_000_000):
@@ -246,7 +247,9 @@ def test_auto_refresh_really_calls_sync_when_enabled(monkeypatch):
     monkeypatch.setattr(B, "discover_free_models", lambda *a, **kw: {
         NEW: B.ModelInfo(NEW, "New", 32000, 12000)})
     assert B.auto_refresh_models() == [NEW]
-    assert set(B.FREE_MODELS) == {NEW}
+    assert B.FREE_MODELS == {}
+    assert [row["id"] for row in C.catalog_rows()] == [NEW]
+    assert C.pool_rows() == []
 
 
 def test_saved_role_plan_can_resume_after_a_model_is_removed():
@@ -292,3 +295,65 @@ def test_checkpoint_resume_prunes_removed_models_and_keeps_available_order(tmp_p
     restored = crew_state.resume(crew.dir, "offline")
     assert restored.role_models == {"writer": [KNOWN], "coder": [KNOWN]}
     assert any("unavailable models" in step.title for step in restored.steps)
+
+
+def test_duplicate_scan_returns_without_waiting_for_first():
+    with C._SCAN_LOCK:
+        with pytest.raises(RuntimeError, match="already in progress"):
+            sync()
+
+
+def test_metadata_wait_cancels_promptly_without_waiting_for_transport(monkeypatch):
+    started, stopped, release, transport_done = (threading.Event() for _ in range(4))
+    result = []
+    response = Mock()
+    response.json.return_value = {"data": [row()]}
+
+    def blocking_get(*a, **kw):
+        started.set()
+        try:
+            assert release.wait(4.0)
+            return response
+        finally:
+            transport_done.set()
+
+    def run():
+        try:
+            C.sync_catalog(should_stop=stopped.is_set)
+        except B.OpenRouterOperationStopped:
+            result.append("stopped")
+
+    get = Mock(side_effect=blocking_get)
+    monkeypatch.setattr(requests, "get", get)
+    thread = threading.Thread(target=run)
+    thread.start()
+    try:
+        assert started.wait(2)
+        stopped.set()
+        thread.join(1.5)
+        assert not thread.is_alive() and not transport_done.is_set()
+        assert result == ["stopped"]
+    finally:
+        release.set()
+        assert transport_done.wait(2)
+        thread.join(2)
+    get.assert_called_once_with(B.MODELS_ENDPOINT, timeout=(5, 10), allow_redirects=False)
+
+
+def test_metadata_deadline_is_wall_clock_not_socket_inactivity(monkeypatch):
+    import time
+    release, ended = threading.Event(), threading.Event()
+    def blocking_get(*a, **kw):
+        try:
+            release.wait(4)
+            return Mock()
+        finally:
+            ended.set()
+    monkeypatch.setattr(requests, "get", blocking_get)
+    try:
+        with pytest.raises(TimeoutError, match="time limit"):
+            B.discover_free_models(deadline=time.monotonic() + 0.15)
+        assert not ended.is_set()
+    finally:
+        release.set()
+        assert ended.wait(2)

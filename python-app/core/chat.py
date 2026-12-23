@@ -53,6 +53,7 @@ class BlockStream:
         self._buf = ""       # everything after the last newline (the half-written line)
         self._open = _Open()
         self._last_new = time.monotonic()
+        self._tried_quiet_release = False
         self.count = 0       # number of finalized blocks (measured)
 
     # ---------- API ----------
@@ -67,12 +68,21 @@ class BlockStream:
                 self._seen = ""
             self._seen = text
             self._last_new = now
-        out = self._drain()
+            self._tried_quiet_release = False
+            out = self._drain()
+        else:
+            out = []  # No newly completed lines to classify on an idle tick.
         # The UI's render loop calls feed() again with the same text while the AI is silent — that
         # is exactly when the open segment should be finalized, so this part must sit OUTSIDE
         # the "text unchanged" branch (it previously returned early → never finalized).
-        if self._open.kind != "none" and now - self._last_new >= self.quiet_after:
-            out += self._release()
+        # An open fence is a structural boundary, not a quiet paragraph. A model
+        # may pause between lines (including a blank line) or split its delimiter
+        # over transport chunks; only a closing fence or flush() may release it.
+        if (self._open.kind != "none" and self._open.kind != "code"
+                and now - self._last_new >= self.quiet_after):
+            if not self._tried_quiet_release:
+                self._tried_quiet_release = True
+                out += self._release()
         if out:
             self.count += len(out)
         return out
@@ -80,7 +90,7 @@ class BlockStream:
     def flush(self) -> list[Block]:
         """Stream ended → finalize the remainder (stray marks are dropped when rendering)."""
         out: list[Block] = []
-        if self._buf.strip():
+        if self._buf:
             out += self._line(self._buf)
         self._buf = ""
         out += self._close()
@@ -111,7 +121,7 @@ class BlockStream:
         # --- trong code fence ---
         if o.kind == "code":
             o.lines.append(line)
-            if md.is_fence(line) and md.fence_char(line) == md.fence_char(o.lines[0]):
+            if self._is_closing_fence(line, o.lines[0]):
                 return self._close()
             return []
         if md.is_fence(line):
@@ -147,22 +157,28 @@ class BlockStream:
             if md.open_markup(joined):
                 return []                      # marks still open → wait more
             return self._close()
-        if o.kind == "code" and len(o.lines) >= CODE_MIN_LINES:
-            return self._close()               # code fence not closed yet, still showable
         return []
+
+    @staticmethod
+    def _is_closing_fence(line: str, opening: str) -> bool:
+        opened = md.FENCE_RE.match(opening or "")
+        closing = md.FENCE_RE.match(line or "")
+        return bool(opened and closing and not closing.group(2)
+                    and closing.group(1)[0] == opened.group(1)[0]
+                    and len(closing.group(1)) >= len(opened.group(1)))
 
     def _close(self) -> list[Block]:
         o = self._open
         lines, kind, lang = o.lines, o.kind, o.lang
+        opening = lines[0] if lines else ""
         o.kind, o.lines, o.lang = "none", [], ""
         if kind == "none" or not lines:
             return []
         if kind == "code":
             if lines and md.is_fence(lines[0]):
                 lines = lines[1:]                      # drop the opening fence line
-            if lines and md.is_fence(lines[-1]):
+            if lines and self._is_closing_fence(lines[-1], opening):
                 lines = lines[:-1]                    # drop the closing fence line
-            lines = [l for l in lines if l.strip()]
             return [Block("code", "\n".join(lines), lang=lang)] if lines else []
         text = "\n".join(lines).strip()
         return [Block(kind, text)] if text else []

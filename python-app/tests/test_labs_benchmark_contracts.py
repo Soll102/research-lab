@@ -127,6 +127,9 @@ def test_no_gold_sources_do_not_create_a_perfect_f1(tmp_path):
     BENCH.publish(tmp_path, {"track": "pipeline", "variant": "labs"},
                   [{"id": "gap", "calls": 0, "metrics": measured}])
     assert "| N/A | N/A | N/A |" in (tmp_path / "REPORT.md").read_text(encoding="utf8")
+    rendered = (tmp_path / "REPORT.md").read_text(encoding="utf8")
+    assert "Reference issues" in rendered and "not claim support" in rendered
+    assert any(line.endswith("| 0 |") for line in rendered.splitlines() if line.startswith("| "))
 
 
 def test_rescore_reads_only_the_verified_attempt_profile_and_preserves_history(tmp_path):

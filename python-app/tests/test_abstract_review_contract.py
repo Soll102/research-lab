@@ -72,6 +72,7 @@ def test_draft_structure_counts_actual_abstract_not_quoted_context():
 @pytest.mark.parametrize("issue,excerpt", [
     ("The abstract exceeds 220 words.", "evidence " * 30),
     ("The abstract has multiple paragraphs.", "evidence " * 30),
+    ("Length 180 words is outside the required 150-220 word range for a single-prose-paragraph abstract", "evidence " * 30),
     ("Remove Table 5/14 from the abstract.", "evidence " * 30),
     ("Correct the missing source.", "A passage found only in an older report.")])
 def test_actual_draft_anchors_reject_observed_false_review_findings(issue, excerpt):
@@ -94,6 +95,28 @@ def test_valid_anchored_adverse_finding_survives_json_repair():
         "total":80,"verdict":"Accept","must_fix":[],"section_fixes":[]}))
     assert repaired["verdict"] == "Revise" and repaired["must_fix"] == [issue]
     assert repaired["section_fixes"][0]["excerpt"] == passage
+
+
+def test_unanchored_numerical_attribution_requires_correction_without_losing_other_findings():
+    passage = "The baseline processed 115% of its target input volume on a separate task."
+    report = "# Study\n\n" + abstract(180) + "\n\n## 3. Methodology\n\n" + passage
+    validate = R.grounded_validator(report, "research")
+    issue = "Specify the measurement window."
+    false = "Lists FlashAttention BERT-large speedup as '15%' without clarifying the baseline."
+    with pytest.raises(ValueError, match="absent from the selected excerpt"):
+        validate({"verdict": "Revise", "must_fix": [], "section_fixes": [
+            {"section": "3. Methodology", "excerpt": passage, "issues": [false, issue]}]})
+    result = validate({"verdict": "Accept", "must_fix": [], "section_fixes": []})
+    assert result["verdict"] == "Revise" and result["must_fix"] == [issue]
+    assert result["section_fixes"][0]["excerpt"] == passage
+
+
+@pytest.mark.parametrize("issue", ["The draft lists the figure as '15%' without naming the baseline.",
+    "It reports “3×” but the test conditions are unclear.",
+    "The section should report '25%' with its source.",
+    "It does not report '25%' even though the abstract gives this value."])
+def test_value_guard_retains_real_quotes_and_requests_for_missing_values(issue):
+    assert not R._unanchored_result(issue, ["The speedup was 15 % over the baseline and 3x in a second test."])
 
 
 def test_review_excerpt_ids_bind_to_the_actual_section():

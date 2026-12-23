@@ -56,7 +56,7 @@ _WRITE = r"(?:write|draft|compose|produce|create|generate|prepare|deliver|provid
 _ARTIFACT = (r"(?:(?:technical|research|brief|concise|short|long|blog)\s+){0,3}"
              r"(?:explainer|article|essay|report|summary|answer|response|note|review|overview|analysis|post|paper)")
 _WORD_RANGES = (
-    re.compile(rf"\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_BOUNDS}[-\u2010\u2011 \t]+words?\s+{_ARTIFACT}\b", re.I),
+    re.compile(rf"\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_BOUNDS}[-\u2010\u2011 \t]+words?\s+(?:English\s+)?{_ARTIFACT}\b", re.I),
     re.compile(
         rf"(?:\b(?:write|answer|respond|reply)\s+in\s+"
         rf"|\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_ARTIFACT}\s+(?:of|in)\s+"
@@ -142,13 +142,37 @@ def _has_pipe_table(blocks) -> bool:
     return False
 
 
-def _explicit_format_checks(prompt: str, text: str, requirements: list, issues: list) -> None:
+def _visible_directives(prompt: str) -> str:
+    from .chat import blocks_of
+
+    # Don't treat fenced or quoted examples as output directives.
+    visible = "\n".join(block.text for block in blocks_of(prompt) if block.kind not in {"code", "quote"})
+    return re.sub(r"\x60+[^\x60\n]+\x60+", " ", visible)
+
+
+def _requested_maximums(visible: str) -> list[int]:
+    prefix = (rf"(?:^|[.!?;]\s*|\n\s*|"
+              rf"\b(?:keep|limit)\s+(?:it|(?:(?:the|your|this)\s+)?{_ARTIFACT})\s+(?:to\s+)?|"
+              rf"\b(?:write|answer|respond|reply)\s+in\s+|"
+              rf"\b{_WRITE}\s+(?:(?:a|an|the)\s+)?{_ARTIFACT}\s+(?:of|in)\s+)")
+    matches = re.finditer(
+        prefix + rf"(fewer\s+than|less\s+than|under|at\s+most|no\s+more\s+than)\s+({_COUNT})\s+words\b",
+        visible, re.I)
+    return list(dict.fromkeys(
+        int(match[2].replace(",", "")) - int(match[1].split()[0].lower() in {"fewer", "less", "under"})
+        for match in matches))
+
+
+def word_limits(question: str) -> list[tuple[int | None, int]]:
+    """Exactly the explicit word constraints the final task check recognizes."""
+    visible = _visible_directives(question or "")
+    return [*_requested_ranges(visible), *((None, n) for n in _requested_maximums(visible))]
+
+
+def _explicit_format_checks(visible: str, text: str, requirements: list, issues: list) -> None:
     from .chat import blocks_of
     from .crew_article import word_count
 
-    # Work on the output directive only; don't treat fenced or quoted examples as commands.
-    visible = "\n".join(block.text for block in blocks_of(prompt) if block.kind not in {"code", "quote"})
-    visible = re.sub(r"\x60+[^\x60\n]+\x60+", " ", visible)
     ranges = _requested_ranges(visible)
     for lower, upper in ranges:
         count = word_count(text)
@@ -186,16 +210,18 @@ def check(question: str, response: str) -> dict:
     from .crew_claims import generated_citation_issues
     issues.extend(generated_citation_issues(text, "paper"))
     requirements = []
-    _explicit_format_checks(prompt, text, requirements, issues)
-    maximum = re.search(r"(?:fewer\s+than|less\s+than|under|at\s+most|no\s+more\s+than)\s+(\d+)\s+words", prompt, re.I)
-    if maximum:
-        value = int(maximum[1])
-        exclusive = bool(re.match(r"fewer|less|under", maximum[0], re.I))
-        limit = value - int(exclusive)
-        requirements.append({"kind": "max_words", "limit": limit})
-        words = len(text.split())
-        if words > limit:
-            issues.append(f"Requested at most {limit} words; response contains {words}")
+    visible = _visible_directives(prompt)
+    _explicit_format_checks(visible, text, requirements, issues)
+    maximums = _requested_maximums(visible)
+    if maximums:
+        from .crew_article import word_count
+        words = word_count(text)
+        for limit in maximums:
+            row = {"kind": "max_words", "limit": limit, "observed": words}
+            requirements.append(row)
+            if words > limit:
+                row["issue"] = f"Requested at most {limit} words; response contains {words}"
+                issues.append(row["issue"])
     json_only = bool(re.search(
         r"(?:return|output|answer|respond|generate)[^.\n]{0,130}(?:as\s+(?:a\s+)?JSON|in\s+(?:the\s+)?JSON\s+format|JSON\s+(?:array|object|dictionary|string))",
         prompt, re.I))
@@ -249,3 +275,71 @@ def validate_implementation(question: str, response: str) -> None:
     if defects:
         raise ValueError("Implementation requirement: " + "; ".join(defects)
                          + ". Include the complete unexecuted code listing in the requested article.")
+
+
+
+def prepare_goal_contract(question: str, requirements, section_titles) -> dict:
+    """Check the experimental routing schema, not whether the goals are correct.
+
+    A human/runner supplies requirements already present in the original task.
+    The model is not allowed to generate or silently alter this routing contract.
+    """
+    import hashlib
+    if not isinstance(requirements, list) or not 1 <= len(requirements) <= 8:
+        raise ValueError("Goal contract needs 1-8 explicit required questions")
+    allowed = set(section_titles) - {"Abstract", "References", "Sources", "5. Results"}
+    rows, ids, questions = [], set(), set()
+    for item in requirements:
+        if not isinstance(item, dict):
+            raise ValueError("Each required question must be an object")
+        fields = ("id", "question", "owner_section", "deliverable")
+        if set(item) != set(fields) or any(not isinstance(item[k], str) or not item[k].strip() for k in fields):
+            raise ValueError("Each required question needs only id, question, owner_section and deliverable strings")
+        row = {key: item[key].strip() for key in fields}
+        if not re.fullmatch(r"Q[1-9][0-9]?", row["id"]):
+            raise ValueError("Goal question id must be Q1-Q99")
+        normalized_question = " ".join(row["question"].split()).casefold()
+        if row["id"] in ids or normalized_question in questions:
+            raise ValueError("Each required question must have exactly one owner")
+        if row["owner_section"] not in allowed:
+            raise ValueError("Goal owner must be an actual prose body section: " + row["owner_section"])
+        if max(len(row["question"]), len(row["deliverable"])) > 600:
+            raise ValueError("Goal questions and deliverables are limited to 600 characters each")
+        ids.add(row["id"])
+        questions.add(normalized_question)
+        rows.append(row)
+    result = {"schema": 1, "mode": "experimental_opt_in", "required_questions": rows,
+              "question_sha256": hashlib.sha256(question.encode("utf-8")).hexdigest(),
+              "scope": "Explicit routing only; alignment, source support and semantic completion need human review"}
+    result["contract_sha256"] = hashlib.sha256(json.dumps(result, sort_keys=True,
+                                                          ensure_ascii=False).encode("utf-8")).hexdigest()
+    return result
+
+
+def goal_coverage(report: str, contract: dict) -> dict:
+    """A review worksheet, never a lexical proxy for a successful answer.
+
+    Correct headings, echoed questions and valid citation IDs do not establish
+    semantic coverage. This receipt never sets task passed or publication ready.
+    """
+    import hashlib
+    # Code examples containing headings are not prose sections.
+    visible = re.sub(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$", "", report)
+    matches = list(re.finditer(r"(?m)^##[ \t]+([^\n]+)$", visible))
+    sections = {}
+    for i, match in enumerate(matches):
+        end = matches[i+1].start() if i+1 < len(matches) else len(visible)
+        sections.setdefault(match[1].strip(), []).append(visible[match.end():end].strip())
+    rows = []
+    for goal in contract["required_questions"]:
+        bodies = sections.get(goal["owner_section"], [])
+        row = dict(goal, owner_occurrences=len(bodies), owner_has_prose=bool(len(bodies) == 1 and bodies[0]),
+                   answer_status="unassessed", source_support_status="unassessed")
+        if len(bodies) == 1:
+            row["owner_body_sha256"] = hashlib.sha256(bodies[0].encode("utf-8")).hexdigest()
+        rows.append(row)
+    return {"schema": 1, "contract_sha256": contract["contract_sha256"],
+            "report_sha256": hashlib.sha256(report.encode("utf-8")).hexdigest(),
+            "assessment_status": "unassessed", "requires_human_review": True,
+            "required_questions": rows,
+            "scope": "Section presence only; inspect the assigned answer, evidence and remaining gap before approving"}

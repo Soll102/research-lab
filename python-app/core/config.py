@@ -4,12 +4,11 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "AILabs"
+APP_DISPLAY_NAME = "Research Lab"
+APP_NAME = "ResearchLab"
 DISTRIBUTION = "openrouter-free"
-# The product was renamed from NewsReports to AI Labs on 2026-10-17. The data
-# folder used to be %LOCALAPPDATA%/NewsReports, so that name is kept only to find
-# and migrate the old folder; everything the user sees says "AI Labs".
-LEGACY_APP_NAMES = ("NewsReports",)
+# Reuse existing data in place so a rename never resets quota/history or loses keys.
+LEGACY_APP_NAMES = ("AILabs", "NewsReports")
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 # Suggested model list for the AI page combo box (any other ID can be typed freely)
 # Suggested model list for the AI page combo box.
@@ -149,23 +148,15 @@ _load_dotenv()
 
 
 def data_dir() -> Path:
-    # Prefer %LOCALAPPDATA%/AILabs, fallback to ./data next to the source
+    # New installs use ResearchLab; populated legacy folders stay in place.
     base = os.environ.get("LOCALAPPDATA")
     if base:
         p = Path(base) / APP_NAME
-        if not p.exists():
-            # First launch after the rename: adopt the old folder instead of
-            # starting from an empty quota counter and an empty chat history.
+        if not p.is_dir() or not any(p.iterdir()):
             for old in LEGACY_APP_NAMES:
                 legacy = Path(base) / old
                 if legacy.is_dir() and any(legacy.iterdir()):
-                    try:
-                        legacy.rename(p)
-                        break
-                    except OSError:
-                        # rename() fails if something still holds the folder;
-                        # fall through and create a fresh one rather than crash.
-                        pass
+                    return legacy
     else:
         p = Path(__file__).resolve().parent.parent / "data"
     p.mkdir(parents=True, exist_ok=True)

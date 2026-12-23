@@ -10,6 +10,8 @@ import json
 import re
 from urllib.parse import urlsplit
 
+from .content_safety import SensitiveContentError, check_content
+
 from .crew_tools import PAPER_PROVIDERS
 
 TOOLS = {"search_web", "search_papers", "search_sources", "read_url", "find_in_page", "follow_links", "collect_data"}
@@ -107,6 +109,10 @@ def validate_action(item, *, strict=True) -> tuple[dict | None, dict | None]:
 
     if not isinstance(item, dict) or not isinstance(item.get("tool"), str) or item["tool"] not in TOOLS:
         return error("Choose a tool from the catalog.", available_tools=sorted(TOOLS))
+    try:
+        check_content(item)
+    except SensitiveContentError as exc:
+        return error(str(exc))
     tool = item["tool"]
     spec = next(row["function"]["parameters"] for row in tool_catalog() if row["function"]["name"] == tool)
     unknown = set(item) - set(spec["properties"]) - {"tool"}
@@ -224,10 +230,24 @@ def passages(text, *, focus="", offset=0, max_chars=READ_CHARS) -> list[dict]:
 
 
 def source_card(record, *, excerpt_chars=0, focus="") -> dict:
+    provenance = (record.get("extended_provenance") if record.get("extended")
+                  else record.get("abstract_provenance")) or {}
+    scope = (provenance.get("text_scope") or record.get("text_scope")
+             or ("provided_excerpt" if record.get("extended")
+                 else "abstract_only" if _text(record) else "metadata_only"))
     card = {"ref": record.get("ref") or record.get("id"), "id": record.get("id"),
             "title": str(record.get("title") or "")[:140], "source": record.get("source"),
             "published": str(record.get("published") or "")[:10], "chars": len(_text(record)),
-            "text_scope": record.get("text_scope") or ("abstract_only" if _text(record) else "metadata_only")}
+            "text_scope": scope}
+    card["evidence_scope"] = "retrieved_text_not_verified_claim" if _text(record) else "metadata_only_not_evidence"
+    # Never synthesize a retrieval time from publication dates or local load time.
+    for key in ("retrieved_at", "retrieval_scope", "text_retrieved_at", "text_source"):
+        if record.get(key):
+            card[key] = record[key]
+    if provenance:
+        card["text_provenance"] = {key: provenance[key] for key in
+            ("text_scope", "retrieved_at", "source_url", "requested_version", "resolved_version",
+             "response_sha256", "text_sha256", "binding") if provenance.get(key)}
     if excerpt_chars:
         excerpt = passages(_text(record), focus=focus, max_chars=excerpt_chars)
         if excerpt:
@@ -327,7 +347,7 @@ def result_view(result) -> dict:
         "source_id", "source", "ref", "error", "errors", "cache_hit", "evidence", "duplicate",
         "bounded", "next_offset", "focus_matched", "data_profile", "data_snapshot", "scope",
         "remaining_matches", "total", "source_ids", "excerpts", "matches", "sources",
-        "collected", "hint", "excluded_by_year", "unknown_year"}}
+        "collected", "hint", "excluded_by_year", "unknown_year", "excluded_by_identity", "retrieval_status"}}
     for key in ("results", "links"):
         if key in result:
             view[key] = [_navigation(r) for r in result[key][:8]]

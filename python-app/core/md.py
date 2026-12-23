@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from .content_safety import web_link
+
 # ---- block-recognition regexes ----
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*([A-Za-z0-9_+#.-]*)\s*$")
 HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(\S.*?)\s*#*\s*$")
@@ -37,7 +39,6 @@ _STAR_CLOSE = re.compile(r"(?<!\*)\*(?!\*)")
 _OPEN_BRACKET_TAIL = re.compile(r"\[[^\]\n]*$")
 
 _ESC = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}
-SAFE_SCHEMES = ("http://", "https://")
 
 
 def esc(s: str) -> str:
@@ -91,8 +92,7 @@ def classify(line: str) -> tuple[str, dict]:
 # ============================ inline ============================
 
 def _safe_url(url: str) -> bool:
-    u = (url or "").strip()
-    return u.lower().startswith(SAFE_SCHEMES)
+    return bool(web_link(url))
 
 
 def _literal(text: str, i: int, ch: str) -> bool:
@@ -225,7 +225,7 @@ def render_inline(text: str) -> str:
             url, tail = um.group(0), ""
             while url and url[-1] in ".,;:!?)]}'\"":
                 tail, url = url[-1] + tail, url[:-1]
-            if url.lower().startswith(SAFE_SCHEMES):
+            if _safe_url(url):
                 out.append(f'<a href="{esc(url)}">{esc(url)}</a>{esc(tail)}')
                 i = um.end()
                 continue

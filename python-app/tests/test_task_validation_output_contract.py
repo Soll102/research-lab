@@ -133,3 +133,26 @@ def test_empty_or_existing_format_failure_is_never_an_affirmative_pass():
     assert TASK.check("Find f(2).", "Result [KNOWLEDGE SYNTHESIS].")["assessment_status"] == "failed"
     assert TASK.check("Return the answer as a JSON array of integers.", "[2, 3]")["assessment_status"] == "passed"
     assert TASK.check("Return the answer as a JSON array of integers.", "[2, true]")["assessment_status"] == "failed"
+
+
+@pytest.mark.parametrize('prompt', [
+    "Write an 800-860 word English technical explainer.",
+    "Write an 800\u2013860-word English technical explainer.",
+    "Write an 800 \u2013 860  word  English  technical explainer.",
+])
+@pytest.mark.parametrize('count', [799, 800, 860, 861])
+def test_english_adjectival_word_range_is_checked_exactly(prompt, count):
+    result = TASK.check(prompt, " ".join(["evidence"] * count))
+    assert result['assessment_status'] == ('passed' if 800 <= count <= 860 else 'failed')
+    row, = result['requirements']
+    assert (row['kind'], row['min_words'], row['max_words'], row['observed']) == ('word_range', 800, 860, count)
+
+
+@pytest.mark.parametrize('prompt', [
+    "Explain a study of 800-860 word English technical reports [1].",
+    "Write about 800-860 words per English study document [1].",
+    "Read the prompt example: `Write an 800-860 word English technical explainer.`",
+    "Quoted request only:\n\n> Write an 800-860 word English technical explainer.",
+])
+def test_descriptive_adjectival_range_and_examples_are_not_tasks(prompt):
+    assert TASK.check(prompt, 'Enough to answer the topic.')['requirements'] == []

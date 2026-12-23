@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import re
 
-VERSION = 3
+VERSION = 6
 EDITORIAL_POLICY = (
     "Build a coherent scientific narrative: question, evidence, mechanisms, conditional "
     "answer and limitations. Group related work by competing approaches and compare "
@@ -135,3 +136,103 @@ def section_task(title):
     if "conclusion" in name:
         return "Answer the question within the evidence and identify the next discriminating test; introduce no new factual claims."
     return "Add the evidence or reasoning assigned to this section and connect it to the argument."
+
+
+def literature_note_context(crew) -> bool:
+    """User notes guide a synthesis but are not bibliographic sources."""
+    return bool(getattr(crew, "task_kind", "") in ("survey", "paper", "research")
+                and getattr(crew, "local_inputs", None)
+                and not getattr(crew, "project_file", None)
+                and not getattr(crew, "has_approved_results", False)
+                and (crew.task_kind == "survey" or not getattr(crew, "run_experiments", False))
+                and not (getattr(crew, "results", {}) or {}).get("ran"))
+
+
+def planning_text(crew, text: str) -> str:
+    """Remove copied note markers from generated planning prose only.
+
+    Source text, frozen manifests, registered artifacts and draft output must
+    remain exact. Avoid teaching the writer the invalid citation by example.
+    """
+    if not literature_note_context(crew):
+        return text
+    for i, entry in enumerate(crew.local_inputs, 1):
+        for name in (entry.get("path"), entry.get("snapshot"), f"W{i}"):
+            if name:
+                marker = f"[{name}]"
+                text = re.sub(r" +" + re.escape(marker) + r"(?=[.,;:])", "", text)
+                text = text.replace(marker, "")
+    return text
+
+
+def writing_sources(crew, sources):
+    """Unnumbered notes already travel separately from published evidence."""
+    if not literature_note_context(crew):
+        return sources
+    return [s for s in sources if s.get("kind") != "workspace" or s.get("paper_idx") is not None]
+
+
+_RESULT_VALUE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?\s*(?:[%×]|x\b|times\b)", re.I)
+
+
+def survey_focus(title: str, accepted: list[str]) -> str:
+    """Carry a bounded result inventory even when the prose window rolls off."""
+    focus = section_task(title)
+    if title.casefold() == "abstract":
+        return focus
+    seen = dict.fromkeys(m.group() for part in accepted for m in _RESULT_VALUE.finditer(part))
+    if seen:
+        focus += (" Measurements already used in the body: " + ", ".join(list(seen)[:24])
+                  + ". Interpret them without listing them again. These values are not evidence.")
+    if re.search(r"introduction|methodology|limitations?|conclusion", title, re.I):
+        focus += " Keep detailed numerical results in the evidence comparison."
+    return focus
+
+
+# Experimental only: opt in from a controlled runner; not enabled by the UI.
+# crew.writer_goal_contract = {"enabled": True, "required_questions": [
+#     {"id": "Q1", "question": "Which outcome is measured?",
+#      "owner_section": "3. Analysis and Comparison",
+#      "deliverable": "Distinguish the outcome from intermediate metrics."}]}
+# Requirements must be explicit in the original task, not answers or new facts.
+def goal_contract(crew, section_titles):
+    """Validate an explicit question/section matrix; never infer user requirements.
+
+    Absent or disabled leaves existing prompts/checkpoints unchanged. This is a
+    trial interface, not a claim of better writing or semantic task completion.
+    """
+    from .crew_task_validation import prepare_goal_contract
+    raw = getattr(crew, "writer_goal_contract", None)
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("writer_goal_contract must be an explicit configuration object")
+    if raw.get("enabled") is False:
+        return None
+    if raw.get("enabled") is not True:
+        raise ValueError("writer_goal_contract requires enabled=true or enabled=false")
+    return prepare_goal_contract(crew.question, raw.get("required_questions"), section_titles)
+
+
+def goal_brief(contract, section_title):
+    """Route each question to one owner, without precomputing an answer."""
+    if contract is None:
+        return ""
+    owned = [row for row in contract["required_questions"] if row["owner_section"] == section_title]
+    return json.dumps({
+        "section": section_title,
+        "owned_deliverables": owned,
+        "other_question_owners": [{"id": row["id"], "question": row["question"], "owner_section": row["owner_section"]}
+                                  for row in contract["required_questions"]
+                                  if row["owner_section"] != section_title],
+        "instructions": (
+            "This is a task-routing aid, not evidence or a verified answer. The original question controls. "
+            "Develop this section's owned deliverables once. Other sections may connect to them, "
+            "but should not repeat their full comparison or conclusion. Abstract/conclusion may "
+            "briefly synthesize the completed body. For a source-dependent answer absent from the "
+            "supplied text, state the specific unresolved question and missing evidence; do not invent "
+            "a winner, treat non-reporting as a negative result, or replace the entire answer with caveats. "
+            "For solvable calculations/extractions use the supplied task inputs. Label cross-source "
+            "inferences and future tests as analysis/proposals, not reported findings. "
+            "Do not print this routing matrix, its IDs, or self-assigned completion labels in the article.")},
+        ensure_ascii=False)

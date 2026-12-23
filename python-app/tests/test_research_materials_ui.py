@@ -55,7 +55,7 @@ def test_mapping_mode_edits_require_save_and_no_free_model_message(qapp,tmp_path
     monkeypatch.setattr(budget,'FREE_MODELS',{})
     project_fixture(tmp_path); panel=ResearchMaterialsPanel(tmp_path); panel.load_project('research_project.json')
     assert 'No validated free model' in panel.capability.text()
-    panel.mode.setCurrentText('literature_synthesis')
+    panel.mode.setCurrentIndex(panel.mode.findData('literature_synthesis'))
     with pytest.raises(ValueError,match='Save'):panel.validate_inputs()
     panel.save_project(); assert json.loads((tmp_path/'research_project.json').read_text())['mode']=='literature_synthesis'
     assert panel.project_state['sharing']['grants']==[]
@@ -87,3 +87,18 @@ def test_materials_layout_uses_clear_steps_and_keeps_mapping_editable(qapp,tmp_p
     panel._store_mapping_editor(mapping)
     assert panel._editor_project()['materials'][1]['mapping']=={'value':{'column':'Value'}}
     panel.deleteLater()
+
+def test_fixed_regression_packet_shows_full_csv_local_only(qapp,tmp_path):
+    from core.fixed_regression_handoff import KIND
+    from core.research_materials_ui import ResearchMaterialsPanel
+    project=project_fixture(tmp_path)
+    source=tmp_path/project['materials'][1]['path']
+    source.write_text(json.dumps({'kind':KIND,'snapshots':{'dataset':'INERT_QA_CSV_MARKER'}}),encoding='utf8')
+    panel=ResearchMaterialsPanel(tmp_path)
+    panel.load_project('research_project.json')
+    panel.validate_inputs()
+    raw=next(panel.artifacts.topLevelItem(i) for i in range(panel.artifacts.topLevelItemCount())
+             if 'full source CSV' in panel.artifacts.topLevelItem(i).text(0))
+    assert raw.data(0,Qt.UserRole+1) is True
+    assert not (raw.flags() & Qt.ItemIsSelectable)
+    assert 'INERT_QA_CSV_MARKER' not in raw.toolTip(0)

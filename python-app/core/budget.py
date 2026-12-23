@@ -62,6 +62,7 @@ class ModelInfo:
     chat_eligible: bool = True
     reasoning_required: bool = False
     reasoning_efforts: tuple[str, ...] = ()
+    canonical_id: str = ""
 
 
 # Catalog of :free models — specs taken from GET /api/v1/models and ACTUALLY TESTED.
@@ -422,10 +423,12 @@ def _price_is_free(pricing: dict) -> bool:
         return False
     if "prompt" not in pricing or "completion" not in pricing:
         return False
-    for key in ('prompt', 'completion', 'request', 'image'):
-        if key not in pricing:
-            continue
-        value = pricing[key]
+    # Optional price fields are provider-version-dependent. If a price is
+    # advertised at all, it must be an explicit finite zero, not missing data,
+    # a negative number or an unfamiliar fee quietly ignored by this edition.
+    for key, value in pricing.items():
+        if not isinstance(key, str) or not key or key != key.strip():
+            return False
         if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
             return False
         try:
@@ -437,7 +440,54 @@ def _price_is_free(pricing: dict) -> bool:
     return True
 
 
-def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dict[str, ModelInfo]:
+class OpenRouterOperationStopped(RuntimeError):
+    """The caller stopped waiting for a provider metadata request."""
+
+
+_METADATA_HTTP_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _bounded_openrouter_metadata(get_payload, *, deadline, should_stop=None):
+    """Bound caller time even if a metadata connection or DNS remains blocked."""
+    def remaining():
+        if should_stop is not None and should_stop():
+            raise OpenRouterOperationStopped("Stopped before the OpenRouter metadata request completed.")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("OpenRouter metadata request exceeded its time limit.")
+        return left
+
+    while not _METADATA_HTTP_SLOTS.acquire(timeout=min(0.05, remaining())):
+        pass
+    done = threading.Event()
+    result = {}
+
+    def fetch():
+        try:
+            remaining()
+            result["value"] = get_payload()
+        except Exception as exc:
+            result["error"] = exc
+        finally:
+            _METADATA_HTTP_SLOTS.release()
+            done.set()
+
+    try:
+        threading.Thread(target=fetch, daemon=True, name="ailabs-openrouter-metadata").start()
+    except BaseException:
+        _METADATA_HTTP_SLOTS.release()
+        raise
+    while not done.wait(min(0.05, remaining())):
+        pass
+    remaining()
+    if "error" in result:
+        raise result["error"]
+    return result["value"]
+
+
+def discover_free_models(fetcher=None, *, include_existing: bool = False,
+                         deadline: float | None = None, should_stop=None,
+                         require_valid_listing: bool = False) -> dict[str, ModelInfo]:
     """Read the complete live free-model catalog from GET /api/v1/models.
 
     Only accepts `:free` ids + prompt/completion pricing both 0 + context > 0, and skips
@@ -450,9 +500,20 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
     if fetcher:
         raw = fetcher()
     else:
-        response = requests.get(MODELS_ENDPOINT, timeout=15)
-        response.raise_for_status()
-        raw = response.json()
+        def fetch():
+            response = requests.get(MODELS_ENDPOINT, timeout=(5, 10), allow_redirects=False)
+            try:
+                response.raise_for_status()
+                if isinstance(response.status_code, int) and 300 <= response.status_code < 400:
+                    raise ValueError("OpenRouter model catalog unexpectedly redirected.")
+                return response.json()
+            except requests.RequestException:
+                raise requests.HTTPError("OpenRouter catalog metadata request failed.") from None
+            finally:
+                response.close()
+
+        raw = _bounded_openrouter_metadata(fetch, deadline=deadline or time.monotonic() + 15,
+                                           should_stop=should_stop)
     if isinstance(raw, dict):
         items = raw.get("data")
         if not isinstance(items, list):
@@ -461,16 +522,29 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
         items = raw
     else:
         raise ValueError("OpenRouter returned an invalid model catalog.")
+    if require_valid_listing and not any(
+            isinstance(item, dict) and isinstance(item.get("id"), str)
+            and bool(item["id"].strip()) and isinstance(item.get("pricing"), dict)
+            and {"prompt", "completion"}.issubset(item["pricing"])
+            for item in items):
+        raise ValueError("OpenRouter returned no valid catalog rows; the prior snapshot was kept.")
     found: dict[str, ModelInfo] = {}
+    seen = set()
     for m in items:
-        if not isinstance(m, dict):
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str):
             continue
-        mid = str(m.get("id") or "")
+        mid = m["id"]
+        if mid in seen:
+            # Conflicting rows for one exact ID are not evidence of a free route.
+            found.pop(mid, None)
+            continue
+        seen.add(mid)
         if not mid.endswith(":free"):
             continue
         if not include_existing and mid in FREE_MODELS:
             continue
-        if mid != mid.strip() or model_is_blocked(mid):
+        if (mid != mid.strip() or len(mid) > 256 or any(c.isspace() or ord(c) < 32 for c in mid)
+                or model_is_blocked(mid)):
             continue
         if not _price_is_free(m.get("pricing") or {}):
             continue
@@ -483,6 +557,8 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
         top_provider = m.get("top_provider") or {}
         if not isinstance(top_provider, dict):
             raise ValueError("OpenRouter returned invalid provider limits.")
+        if "pricing" in top_provider and not _price_is_free(top_provider["pricing"]):
+            continue
         try:
             mx = int(top_provider.get("max_completion_tokens") or 0)
         except (TypeError, ValueError):
@@ -501,7 +577,12 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
         if not isinstance(architecture, dict):
             raise ValueError("OpenRouter returned invalid model architecture.")
         modalities = architecture.get("input_modalities")
-        if architecture.get("output_modalities") and "text" not in architecture["output_modalities"]:
+        output_modalities = architecture.get("output_modalities")
+        if output_modalities is not None and (not isinstance(output_modalities, list)
+                or any(not isinstance(value, str) for value in output_modalities)
+                or "text" not in output_modalities):
+            chat_eligible = False
+        if isinstance(modalities, list) and "text" not in modalities:
             chat_eligible = False
         reasoning = m.get("reasoning") or {}
         if not isinstance(reasoning, dict):
@@ -509,7 +590,13 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
         efforts = reasoning.get("supported_efforts") or []
         if not isinstance(efforts, list) or any(not isinstance(value, str) for value in efforts):
             raise ValueError("OpenRouter returned invalid reasoning efforts.")
-        found[mid] = ModelInfo(mid, str(m.get("name") or mid), ctx, mx,
+        canonical = m.get("canonical_slug") or ""
+        if (not isinstance(canonical, str) or len(canonical) > 256
+                or any(c.isspace() or ord(c) < 32 for c in canonical)):
+            continue
+        name = m.get("name")
+        label = name if isinstance(name, str) and name.strip() else mid
+        found[mid] = ModelInfo(mid, " ".join(label.split())[:256], ctx, mx,
                                vision=("image" in modalities if isinstance(modalities, list)
                                        else bool(known and known.vision)),
                                note=(ranking.note if ranking else
@@ -520,7 +607,7 @@ def discover_free_models(fetcher=None, *, include_existing: bool = False) -> dic
                                verified_on=ranking.verified_on if ranking else "",
                                chat_eligible=chat_eligible,
                                reasoning_required=reasoning.get("mandatory") is True,
-                               reasoning_efforts=tuple(efforts))
+                               reasoning_efforts=tuple(efforts), canonical_id=canonical)
     return found
 
 
@@ -594,7 +681,7 @@ def auto_refresh_models() -> list[str]:
         return []
     try:
         from . import model_catalog
-        changes = model_catalog.sync_catalog()
+        changes = model_catalog.sync_catalog(automatic=True)
         return changes["added"]
     except Exception:
         return []
@@ -639,10 +726,14 @@ class Budget:
         self._lock = threading.Lock()
         self._recent: deque[float] = deque()      # timestamps of recent requests
         self._day: str = utc_date()
+        self._scope: str | None = None
+        self._quota_serial = 0
+        self._quota_applied = 0
         self._local = _new_usage()                # local count for today
         self._server_used: int | None = None      # real number from /api/v1/key
         self._server_limit: int | None = None
         self._server_local_calls = 0              # local count at the last server sync
+        self._server_floor = 0                    # lower bound from the same scope/day
         self._chat_reserve = int(storage.get_setting("crew_chat_reserve", DEFAULT_CHAT_RESERVE))
         self._day_cap = int(storage.get_setting("crew_day_cap", FREE_RPD))
         self._waited = 0.0                        # total number of seconds spent waiting
@@ -654,13 +745,15 @@ class Budget:
     # ---------- save/load ----------
     def _load_day(self):
         self._day = utc_date()
-        self._local = storage.get_usage(self._day) or _new_usage()
+        self._scope = storage.openrouter_quota_scope()
+        self._local = (storage.get_usage(self._day, scope=self._scope) if self._scope else {}) or _new_usage()
 
     def _save_day(self):
         """Save stats. Do NOT swallow errors silently: losing the count means the app
         thinks 1000 requests remain when they are actually gone → the user must be told."""
         try:
-            storage.save_usage(self._day, self._local)
+            if self._scope is not None:
+                storage.save_usage(self._day, self._local, scope=self._scope)
             self._save_failed = False
             self._save_err = ""
         except Exception as e:  # noqa: BLE001
@@ -674,12 +767,18 @@ class Budget:
         refetches the real server number (and we always take the max of both sources).
         """
         today = utc_date()
-        if today != self._day:
-            self._day = today
-            self._local = _new_usage()
-            self._server_used = None   # the previous UTC day's count must not block a new day
+        scope = storage.openrouter_quota_scope()
+        if (today, scope) != (self._day, self._scope):
+            self._day, self._scope = today, scope
+            self._local = (storage.get_usage(today, scope=scope) if scope else {}) or _new_usage()
+            self._server_used = self._server_limit = None
             self._server_local_calls = 0
+            self._server_floor = 0
             self._recent.clear()
+            self._cooldown.clear()
+            self._waited = 0.0
+            self._save_failed = False
+            self._save_err = ""
 
     # ---------- queries ----------
     @property
@@ -693,7 +792,7 @@ class Budget:
         local = int(self._local.get("calls", 0))
         if self._server_used is None:
             return local
-        return max(local, self._server_used + max(0, local - self._server_local_calls))
+        return max(local, self._server_floor + max(0, local - self._server_local_calls))
 
     @property
     def day_cap(self) -> int:
@@ -707,8 +806,10 @@ class Budget:
         return max(0, self.day_cap - self._chat_reserve)
 
     def remaining(self, kind: str = "crew") -> int:
-        cap = self.crew_cap if kind == "crew" else self.day_cap
-        return max(0, cap - self.day_used)
+        with self._lock:
+            self._roll_day()
+            cap = self.crew_cap if kind == "crew" else self.day_cap
+            return max(0, cap - self._effective_used())
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -719,6 +820,7 @@ class Budget:
             cap = self.day_cap
             crew_cap = self.crew_cap
             day = self._day
+            provider_active = self._scope is not None
             server_used, server_limit = self._server_used, self._server_limit
         calls = int(u.get("calls", 0))
         by_model = dict(u.get("by_model") or {})
@@ -726,6 +828,8 @@ class Budget:
         by_role = dict(u.get("by_role") or {})
         return {
             "date_utc": day,
+            "openrouter_active": provider_active,
+            "quota_source": "unavailable" if not provider_active else "server+local" if server_used is not None else "local-only",
             "calls": calls,
             "day_used": used,
             "day_remaining": max(0, cap - used),
@@ -753,25 +857,62 @@ class Budget:
         }
 
     # ---------- sync with real numbers ----------
-    def refresh_quota(self, api_key: str) -> dict:
-        """Call GET /api/v1/key (costs no reasoning request) to get the real number."""
+    def refresh_quota(self) -> dict:
+        """Refresh only the active OpenRouter revision; a Custom key is never accepted."""
         import requests
+
         with self._lock:
+            credential = storage.openrouter_quota_credential()
             self._roll_day()
+            if self._scope != credential.scope:
+                raise RuntimeError("OpenRouter credential changed before quota refresh.")
             request_day = self._day
             local_at_sync = int(self._local.get("calls", 0))
-        r = requests.get(QUOTA_ENDPOINT,
-                         headers={"Authorization": f"Bearer {api_key}"}, timeout=20)
-        r.raise_for_status()
-        fr = (r.json().get("data") or {}).get("free_model_daily_requests") or {}
+            usage_floor_at_sync = self._effective_used()
+            self._quota_serial += 1
+            serial = self._quota_serial
+
+        def stale_scope():
+            return storage.openrouter_quota_scope() != credential.scope
+
+        def fetch():
+            try:
+                r = requests.get(QUOTA_ENDPOINT, headers={"Authorization": f"Bearer {credential.key}"},
+                                 timeout=(5, 10), allow_redirects=False)
+                try:
+                    r.raise_for_status()
+                    if isinstance(r.status_code, int) and 300 <= r.status_code < 400:
+                        raise ValueError("OpenRouter quota unexpectedly redirected.")
+                    return r.json()
+                finally:
+                    r.close()
+            except requests.RequestException as exc:
+                code = getattr(getattr(exc, "response", None), "status_code", None)
+                suffix = f" (HTTP {code})" if type(code) is int else ""
+                raise RuntimeError(f"Could not reach the OpenRouter quota endpoint{suffix}.") from None
+
+        try:
+            payload = _bounded_openrouter_metadata(fetch, deadline=time.monotonic() + 15, should_stop=stale_scope)
+        except OpenRouterOperationStopped:
+            raise RuntimeError("OpenRouter credential changed during quota refresh.") from None
+        details = payload.get("data") if isinstance(payload, dict) else None
+        fr = details.get("free_model_daily_requests") if isinstance(details, dict) else None
         if (not isinstance(fr, dict) or type(fr.get("used")) is not int
                 or type(fr.get("limit")) is not int
                 or fr["used"] < 0 or fr["limit"] <= 0):
             raise ValueError("OpenRouter did not return a valid daily request count.")
         with self._lock:
             self._roll_day()
+            if self._scope != credential.scope:
+                raise RuntimeError("OpenRouter credential changed during quota refresh.")
             if self._day != request_day:
                 raise RuntimeError("Daily quota reset during refresh; refresh again.")
+            if serial < self._quota_applied:
+                raise RuntimeError("A newer OpenRouter quota reading is already applied.")
+            self._quota_applied = serial
+            subsequent_calls = max(0, int(self._local.get("calls", 0)) - local_at_sync)
+            self._server_floor = max(fr["used"], usage_floor_at_sync,
+                                     self._effective_used() - subsequent_calls)
             self._server_used = fr["used"]
             self._server_limit = fr["limit"]
             self._server_local_calls = local_at_sync
@@ -790,8 +931,9 @@ class Budget:
     def _usable_models(self, role: str, skip: set[str], models: list[str] | None = None) -> list[str]:
         out = []
         catalog = FREE_MODELS
+        from .model_catalog import pool_authorizes
         for m in (models if models is not None else ROLE_MODELS.get(role, list(catalog))):
-            if m in skip or m not in catalog or not catalog[m].chat_eligible:
+            if m in skip or m not in catalog or not catalog[m].chat_eligible or not pool_authorizes(catalog[m]):
                 continue
             if self._cooldown_left(m) > 0:
                 continue
@@ -799,7 +941,7 @@ class Budget:
         return out
 
     def wait_slot(self, kind: str, model: str, stage: str, role: str = "",
-                  should_stop=None) -> None:
+                  should_stop=None, *, scope: str | None = None) -> None:
         """Wait (if needed) before being allowed to send 1 request. The wait loop is
         structured around `should_stop` so the user can press Stop without waiting out the whole sleep."""
         while True:
@@ -808,6 +950,8 @@ class Budget:
                 raise CrewStopped("User pressed Stop while waiting for quota.")
             with self._lock:
                 self._roll_day()
+                if scope is not None and scope != self._scope:
+                    raise OpenRouterOperationStopped("OpenRouter credential changed before request admission.")
                 # 1) day limit
                 cap = self.crew_cap if kind == "crew" else self.day_cap
                 used = self._effective_used()
@@ -842,8 +986,11 @@ class Budget:
 
     # ---------- record results ----------
     def record(self, model: str, ok: bool, tokens_in: int = 0, tokens_out: int = 0,
-               stage: str = "", err: str = ""):
+               stage: str = "", err: str = "", *, scope: str | None = None):
         with self._lock:
+            self._roll_day()
+            if scope is not None and scope != self._scope:
+                return
             u = self._local
             if tokens_in:
                 u["tokens_in"] = int(u.get("tokens_in", 0)) + int(tokens_in)

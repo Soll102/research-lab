@@ -22,11 +22,13 @@ import re
 import socket
 import ssl
 import time
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, unquote_plus, urlencode, urljoin, urlsplit, urlunsplit
 from urllib import robotparser
 import xml.etree.ElementTree as ET
 
-USER_AGENT = "AILabsBot/1.0"
+from .content_safety import check_content
+
+USER_AGENT = "ResearchLabBot/1.0"
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_TEXT_CHARS = 28_000
 MAX_LINKS_PER_PAGE = 50
@@ -116,6 +118,7 @@ class WebClient:
             raise WebLimit("collection_time_limit")
 
     def _request(self, url: str, max_bytes: int) -> Response:
+        check_content(unquote_plus(url))
         self.check()
         if self.requests >= self.max_requests:
             raise WebLimit("http_request_limit")
@@ -196,6 +199,7 @@ class WebClient:
             self.check()
             if not current:
                 raise ValueError("invalid_url")
+            check_content(unquote_plus(current))
             # Public address validation also occurs inside _request, immediately
             # before the pinned connection. A redirect cannot bypass it.
             if robots and not self._allowed(current):
@@ -354,8 +358,34 @@ def _matches_sites(url: str, sites) -> bool:
                for domain, path in sites)
 
 
+def _search_relevance(row: dict, query: str) -> tuple[bool, float, str]:
+    """Conservative lexical gate for index hits, NOT a semantic evidence verdict.
+
+    Explicit site filters are checked separately. Do not treat URL/domain words
+    alone as topical support, or popular homepages as evidence for every topic.
+    Multilingual tokens are preserved; low recall is visible rather than padded.
+    """
+    query = re.sub(r"(?<!\S)-?(?:site|filetype):\S+", " ", query, flags=re.I)
+    stop = {"a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "how",
+            "in", "is", "it", "of", "on", "or", "the", "to", "with", "what", "which",
+            "paper", "papers", "research", "study", "studies", "review", "survey"}
+    tokenize = lambda value: set(re.findall(r"[^\W_]{2,}", str(value).casefold(), re.UNICODE))
+    terms = tokenize(query) - stop
+    if not terms:
+        return True, 0.0, "scope_only_query"
+    title = tokenize(row.get("title", ""))
+    snippet = tokenize(row.get("snippet", ""))
+    matched = terms & (title | snippet)
+    minimum = 1 if len(terms) < 3 else 2
+    if len(matched) < minimum:
+        return False, 0.0, "insufficient_query_overlap"
+    score = (2 * len(terms & title) + len(terms & snippet)) / (3 * len(terms))
+    return True, round(score, 4), "lexical_match_not_evidence"
+
+
 def search(query: str, *, max_results: int = 6, client: WebClient | None = None) -> tuple[list[dict], list[str]]:
     """Search indexes, with optional self-hosted SearXNG and keyless fallbacks."""
+    check_content(query)
     query = str(query or "").strip()[:500]
     if not query:
         return [], ["empty query"]
@@ -375,7 +405,8 @@ def search(query: str, *, max_results: int = 6, client: WebClient | None = None)
         try:
             response = client.get(url, robots=False, max_bytes=MAX_SEARCH_HTML)
             if response.status != 200:
-                raise ValueError(f"http_{response.status}")
+                suffix = "_challenge_or_deferred" if response.status == 202 else ""
+                raise ValueError(f"http_{response.status}{suffix}")
             if response.truncated:
                 raise ValueError("search_response_too_large")
             if engine == "searxng":
@@ -391,22 +422,36 @@ def search(query: str, *, max_results: int = 6, client: WebClient | None = None)
                 parser.feed(_decode(response))
                 rows = parser.results
             output, seen = [], set()
-            for row in rows:
+            site_rejected, relevance_rejected = 0, 0
+            for row in rows[:40]:
                 target = _canonical_url(row.get("url", ""))
                 if not target or target in seen:
                     continue
                 seen.add(target)
                 if ((include_sites and not _matches_sites(target, include_sites))
                         or (exclude_sites and _matches_sites(target, exclude_sites))):
+                    site_rejected += 1
+                    continue
+                keep, score, reason = _search_relevance(row, query)
+                if not keep:
+                    relevance_rejected += 1
                     continue
                 output.append({"url": target, "title": str(row.get("title") or target)[:300],
-                               "snippet": str(row.get("snippet") or "")[:600], "search_engine": engine})
-                if len(output) >= max(1, min(max_results, 20)):
-                    break
+                               "snippet": str(row.get("snippet") or "")[:600], "search_engine": engine,
+                               "relevance_score": score, "relevance_basis": reason,
+                               "text_scope": "search_snippet", "evidence": False})
+            output.sort(key=lambda item: -item["relevance_score"])
+            if relevance_rejected:
+                errors.append(f"{engine}: irrelevant_hits_filtered={relevance_rejected}")
             if output:
-                return output, errors
-            errors.append(f"{engine}: " + ("no_results_matching_site_filter" if rows and (include_sites or exclude_sites)
-                                          else "no_results_or_challenge"))
+                return output[:max(1, min(max_results, 20))], errors
+            if rows:
+                status = "no_results_matching_site_filter" if site_rejected and not relevance_rejected else "no_relevant_results"
+            else:
+                body = _decode(response).casefold()
+                status = "challenge_response" if any(marker in body for marker in (
+                    "anomaly.js", "captcha", "verify you are human", "unusual traffic")) else "empty_index_results"
+            errors.append(f"{engine}: {status}")
         except (ValueError, OSError, http.client.HTTPException, ET.ParseError) as exc:
             errors.append(f"{engine}: {type(exc).__name__}: {str(exc)[:100]}")
     return [], errors

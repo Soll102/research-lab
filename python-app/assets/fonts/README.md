@@ -1,6 +1,6 @@
 # Application typography
 
-AI Labs uses **IBM Plex Sans** for its interface and reading text, and
+Research Labs uses **IBM Plex Sans** for its interface and reading text, and
 **IBM Plex Mono** for code. Both are bundled locally, support Vietnamese and
 use the SIL Open Font License in `IBM-Plex-OFL.txt`. No font installation,
 remote font service or network access is required when the app runs.

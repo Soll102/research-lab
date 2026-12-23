@@ -25,7 +25,7 @@ def bindings(crew):
         "results_sha256": hashlib.sha256(WS._jail("05_results.json", base=crew.dir).read_bytes()).hexdigest(),
         "code_sha256": hashlib.sha256(WS._jail("04_experiment.py", base=crew.dir).read_bytes()).hexdigest(),
         "inputs_sha256": digest(getattr(crew, "local_inputs", []) or []),
-        "papers_sha256": digest([{k: p.get(k) for k in ("id", "title", "url", "authors", "published", "extended")}
+        "papers_sha256": digest([{k: p.get(k) for k in ("id", "title", "url", "authors", "published", "year", "venue", "doi", "arxiv_id", "abstract", "extended", "source_document_id", "citation_status", "citation_source_format")}
                                  for p in papers]),
     }
 

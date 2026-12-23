@@ -876,10 +876,11 @@ def publish(root, manifest, rows, *, scoring=None, citation_selected=None):
     lines = ["# LabsPaperBench results", "", f"Track: **{manifest['track']}** · Variant: **{manifest['variant']}**",
              "", "Failures and pending cases remain in the selected completion denominator. "
              "Citation F1 excludes cases with no must-cite sources; missing applicable cases still contribute zero. "
+             "F1 measures source-set overlap, not claim support. Reference issues count invalid markers separately. "
              "No internal self-score is calculated. "
              "Model assessments are fallible estimates, separate from measured diagnostics and blinded human review.", "",
-             "| Case | Status | Words | Citation F1 | Must-cite recall | Task checks | Model estimate | Calls |",
-             "|---|---|---:|---:|---:|---|---:|---:|"]
+             "| Case | Status | Words | Citation F1 | Must-cite recall | Task checks | Model estimate | Calls | Reference issues |",
+             "|---|---|---:|---:|---:|---|---:|---:|---:|"]
     def number(value):
         return "N/A" if value is None else f"{value:.2f}"
     for r in rows:
@@ -887,8 +888,9 @@ def publish(root, manifest, rows, *, scoring=None, citation_selected=None):
         score = m["independent_quality"]["total"] if m["independent_quality"] else "-"
         task = m.get("task_validation") or {}
         coverage = "N/A" if task.get("status") in (None, "not_applicable", "unassessed") else f"{task['status']} ({task['evaluated']})"
+        issues = len(m["reference_issues"]) if m.get("completed") and "reference_issues" in m else "N/A"
         lines.append(f"| {r['id']} | {m['status']} | {m['words']} | {number(m['citation']['f1'])} | "
-                     f"{number(m['citation']['must_cite_recall'])} | {coverage} | {score} | {r['calls']} |")
+                     f"{number(m['citation']['must_cite_recall'])} | {coverage} | {score} | {r['calls']} | {issues} |")
     lines += ["", "```json", json.dumps(result["summary"], indent=2), "```", "",
               "Frozen abstracts support a narrow development test. This result does not certify paper quality or publication readiness."]
     write(root / "REPORT.md", "\n".join(lines) + "\n")

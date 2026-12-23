@@ -48,6 +48,9 @@ PASS = []
 def ok(name: str):
     PASS.append(name)
     print(f"  PASS {name}")
+    # Each handwritten case is independent. Truncation/error fixtures may mark
+    # a model for retest; the next case starts with fresh synthetic approval.
+    _fixture_reset_health()
 
 
 # ---------- dữ liệu mẫu ----------
@@ -115,7 +118,38 @@ def _fixture_sandbox_run(code, workdir, **kwargs):
 
 
 _test_sb.run = _fixture_sandbox_run
-storage.set_setting("openrouter_key", "k")
+# The offline run must never replace a user's saved OS credential.
+os.environ["OPENROUTER_API_KEY"] = "k"
+
+# Chat now requires explicit membership and a matching compatibility receipt.
+# This isolated script replaces all inference with handwritten responses, so
+# seed the same synthetic approval state in its temporary settings store. The
+# production model policy remains active throughout these regression checks.
+from dataclasses import asdict as _fixture_asdict
+from core import budget as _fixture_budget, model_catalog as _fixture_catalog, model_health as _fixture_health
+_fixture_models = dict(_fixture_budget._BUNDLED_FREE_MODELS)
+_fixture_members = {mid: {"enabled": True, "label": info.name,
+                         "enrollment": "offline-" + mid, "revision": "offline-fixture"}
+                    for mid, info in _fixture_models.items()}
+_fixture_scope = storage.openrouter_quota_scope()
+
+
+def _fixture_reset_health():
+    storage.set_setting(_fixture_health.KEY, {"schema": 1, "models": {
+        mid: {"status": "passed", "fingerprint": _fixture_health.fingerprint(info),
+              "pool_enrollment": _fixture_members[mid]["enrollment"], "verified_scope": _fixture_scope}
+        for mid, info in _fixture_models.items()}})
+
+
+storage.set_settings({
+    _fixture_catalog.CATALOG_KEY: {"schema": 1, "price_policy": _fixture_catalog.PRICE_POLICY,
+                                  "known_models": [_fixture_asdict(info) for info in _fixture_models.values()]},
+    _fixture_catalog.POOL_KEY: {"schema": 1, "members": _fixture_members},
+    _fixture_health.KEY: {"schema": 1, "models": {
+        mid: {"status": "passed", "fingerprint": _fixture_health.fingerprint(info),
+              "pool_enrollment": _fixture_members[mid]["enrollment"], "verified_scope": _fixture_scope}
+        for mid, info in _fixture_models.items()}},
+})
 
 captured = {"messages": [], "max_tokens": None, "stop_calls": 0, "delay": 0.0}
 
@@ -631,11 +665,12 @@ assert "GitHub trending" in win.lbl_trend_hint.text()
 assert win.repos == REPOS
 ok("bấm ✕ → về lại trending, hint khôi phục")
 
-services.search_repos = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("mạng chết"))
+services.search_repos = lambda *a, **k: (_ for _ in ()).throw(
+    services.requests.ConnectionError("NameResolutionError: [Errno 11001] getaddrinfo failed"))
 win.txt_repo_search.setText("zzz")
 win.on_search_repos()
 spin()
-assert "mạng chết" in win.trend_state.text()
+assert "DNS" in win.trend_state.text() and "ConnectionPool" not in win.trend_state.text()
 assert win.repo_table.rowCount() == 0
 ok("lỗi tìm kiếm hiện inline, không bật dialog")
 services.search_repos = _real_search
@@ -656,16 +691,8 @@ btns2 = win.papers_layout.itemAt(1).widget().findChildren(QPushButton)
 assert not any("PDF" in b.text() for b in btns2)
 ok("nút PDF chỉ hiện khi có pdf_url")
 
-bookmarks = {"n1"}
-
-
-def toggle(i):
-    bookmarks.symmetric_difference_update({i})
-    return list(bookmarks)
-
-
-storage.toggle_bookmark = toggle
-win.bookmarks = set(storage.toggle_bookmark("arxiv-1"))
+storage.toggle_bookmark("n1")
+storage.toggle_bookmark("arxiv-1")
 win._update_count()
 win._render_papers()
 win._render_saved()
@@ -858,10 +885,11 @@ b4 = new_budget(day_cap=1000)
 b4._local["calls"] = 10
 b4._server_local_calls = 10     # these calls were already included at server sync
 b4._server_used = 300
+b4._server_floor = 300         # accepted reading also establishes the same-scope floor
 assert b4.day_used == 300, "phải lấy số lớn hơn (key có thể dùng ở chỗ khác)"
 b4._server_used = 3
-assert b4.day_used == 10, "không được tin số server nhỏ hơn số đếm cục bộ"
-ok("đối chiếu số thật: lấy max(đếm cục bộ, server báo)")
+assert b4.day_used == 300, "số server thấp hơn không được giảm mốc đã chấp nhận"
+ok("đối chiếu số thật: giữ mốc server đã chấp nhận và số đếm cục bộ")
 
 # 9d. đếm lưu xuống store.json → mở lại app không đếm lại từ 0
 b5 = new_budget(day_cap=1000)
@@ -1012,7 +1040,7 @@ _orig_post = services._post
 
 
 def post_empty_then_ok(messages, api_key, model, max_tokens, stream, effort="",
-                       exclude_reasoning=True, timeout=(20, 300)):
+                       exclude_reasoning=True, timeout=(20, 300), provider_config=None):
     calls_seen["n"] += 1
     if calls_seen["n"] == 1:
         return _FakeResp(200, {"choices": [{"message": {"content": None,
@@ -2967,29 +2995,28 @@ ok("không có ngữ cảnh thì chạy như cũ, không sinh artifact thừa")
 
 # ================= 10f. LAYOUT TRANG CREW =================
 print("[10f] layout trang crew")
-# tên mới của chế độ suy nghĩ tối đa
-assert win.chk_power.text() == "Max effort", win.chk_power.text()
-assert "max" in win.spin_pow_cap.toolTip().lower() and "timeout" in win.spin_pow_time.toolTip().lower()
-# tick max → 2 combo ngân sách/thời gian bật; bỏ tick → mờ đi (đỡ bấm nhầm)
-win.chk_power.setChecked(True)
-app.processEvents()
-assert win.spin_pow_cap.isEnabled() and win.spin_pow_time.isEnabled()
-win.chk_power.setChecked(False)
-app.processEvents()
-assert not win.spin_pow_cap.isEnabled() and not win.spin_pow_time.isEnabled()
-ok("checkbox max + 2 combo đi theo (bật/tắt cùng nhau)")
+# Setup v1 exposes only the word target and request cap under Limits.
+assert win.labs_setup.words.currentData() == 3000
+assert win.labs_setup.requests.value() == 80
+assert win.labs_setup.limits.isHidden()
+win.labs_setup.limits_toggle.click()
+assert not win.labs_setup.limits.isHidden()
+assert win.labs_setup.limits.layout().rowCount() == 2
+win.labs_setup.limits_toggle.click()
+assert win.labs_setup.limits.isHidden()
+ok("Giới hạn đóng mặc định, mở đúng hai trường độ dài và lượt gọi AI")
 
-# Setup is now a scrollable pane; execution and advanced settings remain separate.
+# Setup remains scrollable; ordinary writing never grants code execution.
+from core.labs_ui import run_options as _v1_run_options
 assert win.labs_setup_scroll.widget() is not None
-assert win.labs_advanced.isAncestorOf(win.chk_power)
-assert win.labs_advanced.isAncestorOf(win.chk_deep)
-assert not win.labs_advanced.isAncestorOf(win.chk_exp)
-assert "Experiments" in win.chk_exp.text()
-assert not win.chk_exp.isChecked(), "mặc định TẮT: bài báo không cần sandbox"
-assert "sandbox" in win.chk_exp.toolTip().lower()
-# vùng kết quả 3 tab: Progress / Report / Results
-assert win.crew_tabs.count() == 3, win.crew_tabs.count()
-assert [win.crew_tabs.tabText(i) for i in range(3)] == ["Progress", "Report", "Artifacts"]
+assert not any(hasattr(win, name) for name in ("labs_advanced", "chk_power", "chk_deep", "chk_exp"))
+for _workflow in win.labs_setup.radios:
+    _profile = _v1_run_options(_workflow, 3000, 80)
+    assert _profile['gates_enabled'] and _profile['deep_report'] and _profile['article_quality']
+    assert not _profile['allow_run'] and not _profile['run_experiments']
+# Result pages include the current draft-authoring tools alongside run output.
+assert win.crew_tabs.count() == 4, win.crew_tabs.count()
+assert [win.crew_tabs.tabText(i) for i in range(4)] == ["Progress", "Report", "Artifacts", "Draft tools"]
 assert hasattr(win, "lbl_sandbox")
 assert {win.cbo_latex_tpl.itemData(i) for i in range(win.cbo_latex_tpl.count())} == {"plain", "neurips", "iclr", "icml", "cvpr"}
 assert win.cbo_latex_tpl.currentData() == "plain"
@@ -2997,7 +3024,7 @@ assert [win.cbo_latex_tpl.itemData(i) for i in range(4)] == \
     ["plain", "neurips", "iclr", "icml"]
 assert not hasattr(win, "cbo_sandbox"), "đã bỏ cbo_sandbox"
 assert not hasattr(win, "chk_run"), "đã bỏ chk_run"
-ok("hàng tùy chọn tách 2 dòng khoa học, đã loại bỏ sandbox & chk_run")
+ok("Setup gọn, mặc định duyệt theo mốc, hai workflow không cấp quyền chạy code")
 # trang crew không được đòi chiều rộng quá lớn (trước đây 1 hàng 12 widget
 # đòi >1200px nên cửa sổ mặc định đã bị cắt chữ; ngưỡng 1100 chừa biên cho
 # khác biệt font giữa các máy)
@@ -3012,13 +3039,13 @@ tip = win.lbl_quota.toolTip()
 assert "request" in tip and "labs" in tip, tip
 ok("quota bar gọn trên header, chi tiết trong tooltip")
 
-# combo loại nhiệm vụ + checkbox reasoning (mặc định tắt) + thẻ chi tiết bước
-# 4 options: "Tổng quan" append cuối để index cũ không lệch
-assert win.cbo_kind.count() == 4 and win.cbo_kind.itemText(0) == "Scientific Paper"
-assert win.cbo_kind.itemText(1) == "Research"
-assert win.cbo_kind.itemText(2) == "Literature Survey"
-assert win.cbo_kind.itemText(3) == "Future Forecast"
-assert not win.chk_reason.isChecked(), "mặc định tắt để đỡ tốn token"
+# Two job choices replace task/reasoning switches; saved reasoning still renders.
+assert set(win.labs_setup.radios) == {"literature_synthesis", "paper_from_existing_results"}
+win.labs_setup.radios['paper_from_existing_results'].setChecked(True)
+assert win.btn_crew_run.text() == 'Start writing'
+win.labs_setup.radios['literature_synthesis'].setChecked(True)
+assert win.btn_crew_run.text() == 'Start research'
+assert not hasattr(win, 'cbo_kind') and not hasattr(win, 'chk_reason')
 _n0 = win.crew_layout.count()
 win._on_crew_step(CR.Step(stage="bao-cao", title="Report Writing", ok=True,
                           model="m/x", reasoning="nghĩ...", output="trả lời..."))
@@ -3029,7 +3056,7 @@ assert "thinking" in _txt and "answer" in _txt, _txt
 win._on_crew_step(CR.Step(stage="x", title="Bước thường", ok=True))
 assert win.crew_layout.count() == _n0 + 1, "step không reasoning thì không thêm thẻ"
 win._clear_layout(win.crew_layout)
-ok("combo loại nhiệm vụ + reasoning mặc định tắt + thẻ chi tiết bước")
+ok("hai lựa chọn công việc và thẻ reasoning của lượt cũ vẫn hoạt động")
 
 # PDF export: markdown (English) -> readable %PDF, no extra deps
 #
@@ -3079,16 +3106,22 @@ assert _ui_serif and _ui_serif != "serif", \
     f"khong tim thay font serif nao de ve dau tieng Viet (css={_ui_serif!r})"
 ok(f"font serif cho PDF da san sang ({_ui_serif.split(',')[0]})")
 
-# mục thử model ở Settings: có ô nhập + nút gọi thử
-assert win.txt_probe.text() == "respan/span-01-lite:free", win.txt_probe.text()
+# The explicit Custom-provider probe starts with an exact-ID input; it no
+# longer preselects an unrelated OpenRouter catalog entry.
+assert win.txt_probe.text() == "", win.txt_probe.text()
+assert "exact model ID" in win.txt_probe.placeholderText()
 assert win.btn_probe.isEnabled()
 assert "request" in win.btn_probe.text()
-ok("Settings có mục thử model nhanh (nhập id bất kỳ, gọi thử 1 request)")
+win._on_probe_model()
+assert "Save the Custom provider settings" in win.lbl_probe.text()
+ok("Settings có mục thử model của Custom provider đã lưu")
 
-# deep mode mặc định tắt (đỡ tốn request), bật thì nhớ
-assert win.chk_deep.isEnabled() and not win.chk_deep.isChecked()
-assert "pool" in win.chk_deep.text().lower() or "Deep" in win.chk_deep.text()
-ok("Crew có checkbox Deep (mặc định tắt)")
+# Optional model, benchmark and engine controls remain accessible under Tools.
+for _panel in (win.labs_model_roles_page, win.pipeline_benchmark_scroll, win.orchestra_panel):
+    assert win.labs_tools.indexOf(_panel) == -1
+    assert win.labs_utility_stack.indexOf(_panel) >= 0
+assert not hasattr(win, 'btn_theme')
+ok("model, benchmark, engine chuyển vào Công cụ; giao diện chỉ có chế độ sáng")
 
 # tiêu đề hội thoại dài có tooltip đầy đủ (không mất thông tin khi bị cắt)
 win._update_conv_title()
@@ -3691,12 +3724,12 @@ assert len(_cfg.stamp()) == 15 and _cfg.stamp()[8] == "-", _cfg.stamp()
 # ================= 12e. ĐỔI TÊN APP + CHỈ DÙNG MODEL FREE =================
 print("[12e] ten app + chi model free")
 
-# 2026-10-17: đổi tên NewsReports -> AI Labs. data_dir() phải tự nhận lại
-# thư mục cũ, nếu không quota counter + lịch sử chat của user biến mất.
-assert _cfg.APP_NAME == "AILabs", _cfg.APP_NAME
+# Research Lab reuses populated legacy folders without resetting quota/history.
+assert _cfg.APP_NAME == "ResearchLab", _cfg.APP_NAME
+assert "AILabs" in _cfg.LEGACY_APP_NAMES, _cfg.LEGACY_APP_NAMES
 assert "NewsReports" in _cfg.LEGACY_APP_NAMES, _cfg.LEGACY_APP_NAMES
 _dd = _cfg.data_dir()
-assert _dd.name == "AILabs", _dd
+assert _dd.name in (_cfg.APP_NAME, *_cfg.LEGACY_APP_NAMES), _dd
 
 # Combo model của trang AI KHÔNG được chứa model trả phí. Trước đây có
 # "meta-llama/llama-3.3-70b-instruct" (KHÔNG có hậu tố :free) → chat có thể
@@ -3709,9 +3742,8 @@ ok(f"COMMON_MODELS {len(_cfg.COMMON_MODELS)} model, tat ca deu la :free trong ca
 
 # Tên hiển thị của app
 import core.ui_main as _UIm  # noqa: E402
-_win_consts = " ".join(str(c) for c in _UIm.MainWindow.__init__.__code__.co_consts)
-assert "AI Labs" in _win_consts, f"thieu ten AI Labs trong cua so: {_win_consts[:120]!r}"
-assert "NewsReports" not in _win_consts, "ten cu con sot trong cua so"
+assert win.windowTitle().startswith(_cfg.APP_DISPLAY_NAME), win.windowTitle()
+assert "NewsReports" not in win.windowTitle(), "ten cu con sot trong cua so"
 
 
 # ================= 21. AI PAGE: khong gianh con tro, khong lo model id =================
@@ -4295,8 +4327,9 @@ _sg3 = _cg3.run()
 assert _sg3["status"] == "needs_review", _sg3.get("error")
 assert not [x for x in _cg3.steps if x.stage == "gate"], "no gate without callback"
 
-# UI: checkbox + panel + decide
-assert hasattr(win, "chk_gate") and win.chk_gate.isChecked(), "semi-autonomous review defaults ON"
+# UI: reviews are part of the profile, with a panel and an explicit decision.
+assert not hasattr(win, "chk_gate"), "new desktop jobs always require human review"
+assert len(win.agent_progress.rows) == 4
 assert not win.gate_panel.isVisible()
 win._on_gate({"stage": "literature", "title": "Literature screening",
               "summary": "8 papers kept", "items": ["[1] X"],
@@ -4306,7 +4339,7 @@ assert "Literature screening" in win.lbl_gate_title.text()
 assert "8 papers kept" in win.lbl_gate_body.text()
 win._gate_decide(True)
 assert not win.gate_panel.isVisible()
-ok("Labs UI: gate checkbox + approval panel (approve hides it)")
+ok("Labs UI: bốn mốc duyệt + approval panel (approve hides it)")
 
 
 # ================= 15. SELF-HEALING EXPERIMENTS =================

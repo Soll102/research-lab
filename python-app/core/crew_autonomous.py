@@ -44,6 +44,44 @@ You cannot authorize execution, logins, purchases or external writes. Only the l
 """ + WT.GUIDE
 
 
+def _retrieval_issue(message):
+    text = str(message or "").casefold()
+    if any(token in text for token in ("captcha", "challenge", "http_202", "http_403",
+                                       "403 client error", "robots_denied")):
+        return "blocked_or_challenged"
+    if any(token in text for token in ("429", "rate limit", "rate_limit")):
+        return "rate_limited"
+    if any(token in text for token in ("timeout", "timed out", "http_502", "http_503", "http_504",
+                                         "502 server error", "503 server error", "504 server error",
+                                         "connectionerror", "connectionreset", "gaierror")):
+        return "transient_error"
+    if any(token in text for token in ("malformed", "non_atom", "unexpected_response",
+                                         "parseerror", "jsondecodeerror", "arxiv_api_error")):
+        return "invalid_response"
+    return ""
+
+
+def _search_status(result):
+    rows = result.get("results") or result.get("sources") or result.get("source_ids")
+    issues = {_retrieval_issue(e) for e in result.get("errors", [])} - {""}
+    if rows:
+        return "partial" if issues else "results"
+    for status in ("blocked_or_challenged", "rate_limited", "transient_error", "invalid_response"):
+        if status in issues:
+            return status
+    if any("no_relevant_results" in e or "site_filter" in e or "irrelevant_hits_filtered" in e
+           for e in result.get("errors", [])):
+        return "filtered"
+    if result.get("excluded_by_year") or result.get("unknown_year") or result.get("excluded_by_identity"):
+        return "filtered"
+    return "provider_error" if result.get("errors") and result["errors"] != ["no results"] and not all(
+        "empty_index_results" in e for e in result["errors"]) else "empty"
+
+
+def _stable_search(result):
+    return _search_status(result) not in {"transient_error", "invalid_response"}
+
+
 def _hash(value) -> str:
     return hashlib.sha256((value if isinstance(value, bytes) else value.encode("utf8"))).hexdigest()
 
@@ -99,6 +137,13 @@ class Discovery:
         self.state.setdefault("search_cache", {})
         self.state.setdefault("fetch_cache", {})
         self.state.setdefault("page_links", {})
+        # Legacy checkpoints cached every provider failure. Preserve completed
+        # results/blocks, but do not mistake a transient miss for cached data.
+        self.state["search_cache"] = {key: value for key, value in self.state["search_cache"].items()
+                                      if _stable_search(value)}
+        self.state["fetch_cache"] = {key: value for key, value in self.state["fetch_cache"].items()
+                                     if _retrieval_issue(value.get("error")) not in
+                                     {"transient_error", "invalid_response"}}
         for index, row in enumerate(self.state["frontier"], 1):
             row.setdefault("ref", f"u{index}")
         for index, record in enumerate(self.state["sources"], 1):
@@ -109,10 +154,11 @@ class Discovery:
             if action["tool"] in {"search_web", "search_papers"} and not action.get("offset"):
                 # Old receipts contain the complete first search result. New
                 # paged receipts must not replace the saved complete inventory.
-                if not result.get("next_offset"):
+                if not result.get("next_offset") and _stable_search(result):
                     self.state["search_cache"].setdefault(_search_key(action), result)
             elif action["tool"] in {"read_url", "collect_data"} and action.get("url"):
-                if result.get("error") and result["error"] not in {"page_limit", "query_limit"}:
+                if (result.get("error") and result["error"] not in {"page_limit", "query_limit"}
+                        and _retrieval_issue(result["error"]) not in {"transient_error", "invalid_response"}):
                     self.state["fetch_cache"].setdefault(action["url"], {"error": result["error"]})
         for result in self.state["search_cache"].values():
             if result.get("results"):
@@ -149,19 +195,29 @@ class Discovery:
 
     def _source(self, record, *, fetched=None, requested_url=""):
         record = T.normalize_paper(record)
+        if record.get("identity_conflict"):
+            return None
         text = (record.get("extended") or record.get("abstract") or "").strip()
         if not text:
             return None
         digest = _hash(text)
         aliases = {url for url in (record.get("url"), requested_url) if url}
-        existing = next((s for s in self.state["sources"] if s.get("url") in aliases), None)
+        existing = next((s for s in self.state["sources"] if s.get("url") in aliases
+                         and not T.paper_identity_conflicts(s, record)), None)
+        if (existing and fetched and existing.get("arxiv_id") and not
+                T.paper_identity_matches(existing, record)):
+            # The redirect can be navigable without confirming an arXiv
+            # article/version. Keep separately retrieved page text separate.
+            existing = None
         if existing and fetched and len(text) > len(existing.get("extended") or existing.get("abstract") or ""):
             # Enrich an API abstract with retrieved page text without discarding
             # the paper's bibliographic identity or creating a second citation.
             record = dict(existing, **{k: v for k, v in record.items() if k not in {
                 "id", "source", "title", "authors", "published", "abstract", "identity_status", "ref"}})
             record["extended"] = text
-        elif existing or any(s["content_sha256"] == digest for s in self.state["sources"]):
+        elif existing or any(s["content_sha256"] == digest and
+                             ((s.get("source") == record.get("source") == "Web")
+                              or T.paper_identity_matches(s, record)) for s in self.state["sources"]):
             return None
         record["content_sha256"] = digest
         if record.get("source") == "Web":
@@ -227,7 +283,8 @@ class Discovery:
         if tool in {"search_web", "search_papers"}:
             cached = self.state["search_cache"].get(_search_key(action))
             if cached is not None:
-                return dict(WT.search_page(cached, offset=action.get("offset", 0), limit=action.get("limit", 8)), cache_hit=True)
+                return dict(WT.search_page(cached, offset=action.get("offset", 0), limit=action.get("limit", 8)),
+                            cache_hit=True, retrieval_status=_search_status(cached))
             if self.state["query_count"] >= self.limits["queries"]:
                 return {"error": "query_limit"}
             self.state["query_count"] += 1
@@ -235,7 +292,9 @@ class Discovery:
             rows, errors = WEB.search(action["query"], max_results=8, client=self.client)
             rows = self._links(rows, action["query"])
             result = {"results": rows, "errors": errors, "evidence": False}
-            self.state["search_cache"][_search_key(action)] = result
+            result["retrieval_status"] = _search_status(result)
+            if _stable_search(result):
+                self.state["search_cache"][_search_key(action)] = result
             return WT.search_page(result, offset=action.get("offset", 0), limit=action.get("limit", 8))
         if tool == "search_papers":
             papers, errors = T.tool_search_papers(action["query"], per_source=3,
@@ -254,6 +313,8 @@ class Discovery:
                     else:
                         excluded += 1
                 papers = filtered
+            unresolved = sum(bool(p.get("identity_conflict")) for p in papers)
+            papers = [p for p in papers if not p.get("identity_conflict")]
             self._frontier(papers, action["query"])
             cards = []
             for paper in papers[:30]:
@@ -266,8 +327,11 @@ class Discovery:
                     record = dict(paper, ref=row.get("ref"))
                 cards.append(WT.source_card(record, excerpt_chars=240, focus=action["query"]))
             result = {"sources": cards, "errors": errors, "excluded_by_year": excluded, "unknown_year": unknown,
+                      "excluded_by_identity": unresolved,
                       "scope": "Retrieved academic metadata; chars=0 means metadata only, not claim evidence."}
-            self.state["search_cache"][_search_key(action)] = result
+            result["retrieval_status"] = _search_status(result)
+            if _stable_search(result):
+                self.state["search_cache"][_search_key(action)] = result
             return WT.search_page(result, offset=action.get("offset", 0), limit=action.get("limit", 8))
         url = action.get("url")
         if not url:
@@ -299,6 +363,9 @@ class Discovery:
         rows = self._links(result.link_labels or [{"url": link} for link in result.links], url)
         self.state["page_links"][url] = rows
         if result.error:
+            issue = _retrieval_issue(result.error)
+            if issue in {"transient_error", "invalid_response"}:
+                return {"error": result.error, "retrieval_status": issue}
             self.state["fetch_cache"][url] = {"error": result.error}
             return {"error": result.error}
         self._frontier([result.record], url)

@@ -68,3 +68,27 @@ def test_projection_allows_explicit_derivative_only_and_never_private_raw(tmp_pa
     assert 'PRIVATE_CANARY' not in json.dumps(view) and not view['materials']
     stale=copy.deepcopy(a); stale['selected_ids']=[]
     with pytest.raises(ValueError): S.provider_projection(p,inv,r,stale,store,recipient='openrouter')
+
+def test_typed_embedded_csv_stays_local_despite_old_raw_grant(tmp_path):
+    from core.research_project import validate_project,freeze_materials
+    from core.research_results import validate_registry,approve_registry
+    from core.fixed_regression_handoff import KIND
+    p=validate_project(project_fixture(tmp_path))
+    inv=freeze_materials(p,tmp_path,tmp_path/'runs/r1')
+    r=validate_registry([observation()])
+    a=approve_registry(r,['latency-1'],reviewer='Researcher',approved_at=NOW,inventory_sha256=inv['sha256'])
+    material=inv['materials'][0]
+    content=json.dumps({'kind':KIND,'snapshots':{'dataset':'INERT_QA_CSV_MARKER'}})
+    inv['contents']={material['sha256']:content}
+    store=add(S.empty_store(),p,'project')
+    for row in r['observations']+a['trial_context']:
+        store=add(store,row)
+    projection=S.provider_projection(p,inv,r,a,store,recipient='openrouter')
+    assert projection['observations'] and not projection['materials']
+    assert 'INERT_QA_CSV_MARKER' not in json.dumps(projection)
+    raw={'kind':'raw','id':material['id'],'sha256':material['sha256']}
+    grant=S.grant(store,raw,'provider','openrouter',reviewer='Researcher',granted_at=NOW)
+    with pytest.raises(PermissionError,match='full source CSV'):
+        S.provider_projection(p,inv,r,a,grant,recipient='openrouter')
+    revoked=S.revoke(grant,grant['grants'][-1]['id'],revoked_at=NOW)
+    assert S.provider_projection(p,inv,r,a,revoked,recipient='openrouter')==projection

@@ -170,6 +170,16 @@ def clean_section(text: str, title: str, kind: str = "research") -> tuple[str, l
             if all(s["title"].casefold() in {"references", "sources"} for s in tail):
                 text = text[:cut].rstrip()
                 removed.append("Model-generated bibliography omitted; final references are code-owned.")
+        # A writer may emit a plain label instead of a Markdown heading.
+        # Only strip a terminal list of identifiable bibliographic entries.
+        # Preserve ambiguous prose, code examples and later body sections.
+        for label in re.finditer(r"(?im)^[ \t]*(?:\*\*)?(?:References|Bibliography):?(?:\*\*)?[ \t]*$", text):
+            entries = [line.strip() for line in text[label.end():].splitlines() if line.strip()]
+            if entries and all(re.match(r"^\[\d+\]\s+\S", row)
+                               and re.search(r"(?i)\b(?:https?://|doi:|arxiv:)", row) for row in entries):
+                text = text[:label.start()].rstrip()
+                removed.append("Model-generated bibliography omitted; final references are code-owned.")
+                break
     return text, removed
 
 

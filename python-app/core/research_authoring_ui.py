@@ -9,10 +9,12 @@ from uuid import uuid4
 
 from PySide6.QtCore import Signal,Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
-    QLineEdit,QTextEdit,QCheckBox,QInputDialog,QFileDialog,QTreeWidget,QTreeWidgetItem)
+    QLineEdit,QTextEdit,QCheckBox,QInputDialog,QFileDialog,QTreeWidget,QTreeWidgetItem,QScrollArea,QSizePolicy)
+
+from .ui_design import configure_labs_tool_scroll
 
 
-class ConferenceAuthoringPanel(QWidget):
+class ConferenceAuthoringPanel(QScrollArea):
     exportRequested=Signal()
     approvalRequested=Signal()
     runtimeRequested=Signal()
@@ -20,38 +22,117 @@ class ConferenceAuthoringPanel(QWidget):
     profileChanged=Signal(str)
     grantAssetsRequested=Signal()
 
-    def __init__(self,on_plot,on_compile,parent=None):
-        super().__init__(parent);self.record={};self.approval=None
-        v=QVBoxLayout(self)
-        title=QLabel('Conference authoring — evidence, rendering and human decisions stay distinct.')
-        title.setWordWrap(True);v.addWidget(title)
-        self.venue=QComboBox();self.venue.setObjectName('labsVenueProfile')
-        self.venue.addItems(['generic','cvpr-2027-review','iclr-2026-review']);v.addWidget(self.venue)
+    def __init__(self, on_plot, on_compile, parent=None):
+        super().__init__(parent)
+        self.record = {}
+        self.approval = None
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(10, 12, 10, 12)
+        layout.setSpacing(8)
+
+        def heading(text):
+            label = QLabel(text)
+            label.setObjectName("sectionhead")
+            layout.addWidget(label)
+
+        def note(text):
+            label = QLabel(text)
+            label.setTextFormat(Qt.PlainText)
+            label.setObjectName("hint")
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            return label
+
+        def field(text, widget):
+            label = QLabel(text)
+            label.setBuddy(widget)
+            layout.addWidget(label)
+            layout.addWidget(widget)
+
+        heading("Export and formatting")
+        note("Compile a local draft, manage consent or record a human decision. These are separate steps.")
+        self.venue = QComboBox()
+        self.venue.setObjectName("labsVenueProfile")
+        self.venue.addItems(["generic", "cvpr-2027-review", "iclr-2026-review"])
         self.venue.currentTextChanged.connect(self._profile_changed)
-        self.rules=QLabel('rules_unverified — no submission page limit is inferred from a style name.')
-        self.rules.setWordWrap(True);v.addWidget(self.rules)
-        row=QHBoxLayout();self.plot_kind=QComboBox();self.plot_kind.addItems(['bar','line'])
-        self.plot_btn=QPushButton('Render local plot');self.plot_btn.setObjectName('labsRenderPlot');self.plot_btn.clicked.connect(on_plot)
-        row.addWidget(self.plot_kind);row.addWidget(self.plot_btn);v.addLayout(row)
-        self.comparison=QCheckBox('Declare a matched-condition comparison (unknown/mismatched conditions will block it)')
-        self.comparison.setChecked(False);v.addWidget(self.comparison)
-        self.image=QLineEdit();self.image.setPlaceholderText('Prepared local image digest: sha256:…');v.addWidget(self.image)
-        row=QHBoxLayout();self.prepare_btn=QPushButton('Runtime setup instructions');self.prepare_btn.clicked.connect(self.runtimeRequested.emit)
-        self.compile_btn=QPushButton('Compile isolated draft');self.compile_btn.setObjectName('labsCompileDraft');self.compile_btn.clicked.connect(on_compile)
-        self.cancel_btn=QPushButton('Cancel compile');self.cancel_btn.clicked.connect(self.cancelRequested.emit);self.cancel_btn.setEnabled(False)
-        for b in (self.prepare_btn,self.compile_btn,self.cancel_btn):row.addWidget(b)
-        v.addLayout(row)
-        self.export_btn=QPushButton('Export manuscript / public package');self.export_btn.setObjectName('labsExportManuscript')
-        self.export_btn.clicked.connect(self.exportRequested.emit);v.addWidget(self.export_btn)
-        self.approve_btn=QPushButton('Record human submission approval');self.approve_btn.setObjectName('labsApproveSubmission')
-        self.approve_btn.clicked.connect(self.approvalRequested.emit);v.addWidget(self.approve_btn)
-        self.assets=QTreeWidget();self.assets.setHeaderLabels(['Explicit export/review consent','Hash']);self.assets.setMaximumHeight(130);v.addWidget(self.assets)
-        row=QHBoxLayout();self.grant_scope=QComboBox();self.grant_scope.addItems(['public_export','human_review'])
-        self.recipient=QLineEdit('public');self.reviewer=QLineEdit();self.reviewer.setPlaceholderText('Human reviewer name')
-        row.addWidget(self.grant_scope);row.addWidget(self.recipient);row.addWidget(self.reviewer);v.addLayout(row)
-        self.grant_btn=QPushButton('Grant checked generated assets');self.grant_btn.clicked.connect(self.grantAssetsRequested.emit);v.addWidget(self.grant_btn)
-        self.status=QTextEdit();self.status.setReadOnly(True);v.addWidget(self.status)
-        self.set_status({'status':'not_requested','rules_status':'rules_unverified'})
+        field("Conference profile", self.venue)
+        self.rules = note("Venue rules unverified.")
+
+        layout.addSpacing(6)
+        heading("Figures from approved results")
+        self.plot_kind = QComboBox()
+        self.plot_kind.addItems(["bar", "line"])
+        field("Plot type", self.plot_kind)
+        self.comparison = QCheckBox("Matched-condition comparison")
+        self.comparison.setToolTip("Unknown or mismatched conditions block a matched comparison.")
+        layout.addWidget(self.comparison)
+        self.plot_btn = QPushButton("Render local plot")
+        self.plot_btn.setObjectName("labsRenderPlot")
+        self.plot_btn.clicked.connect(on_plot)
+        layout.addWidget(self.plot_btn)
+
+        layout.addSpacing(6)
+        heading("Isolated draft compilation")
+        self.image = QLineEdit()
+        self.image.setPlaceholderText("sha256:...")
+        field("Prepared local image digest", self.image)
+        self.prepare_btn = QPushButton("Runtime setup instructions")
+        self.prepare_btn.clicked.connect(self.runtimeRequested.emit)
+        self.compile_btn = QPushButton("Compile isolated draft")
+        self.compile_btn.setObjectName("labsCompileDraft")
+        self.compile_btn.clicked.connect(on_compile)
+        self.cancel_btn = QPushButton("Cancel compile")
+        self.cancel_btn.clicked.connect(self.cancelRequested.emit)
+        self.cancel_btn.setEnabled(False)
+        for button in (self.prepare_btn, self.compile_btn, self.cancel_btn):
+            layout.addWidget(button)
+
+        layout.addSpacing(6)
+        heading("Export and human approval")
+        self.export_btn = QPushButton("Export manuscript / public package")
+        self.export_btn.setObjectName("labsExportManuscript")
+        self.export_btn.clicked.connect(self.exportRequested.emit)
+        layout.addWidget(self.export_btn)
+        self.approve_btn = QPushButton("Record human submission approval")
+        self.approve_btn.setObjectName("labsApproveSubmission")
+        self.approve_btn.clicked.connect(self.approvalRequested.emit)
+        layout.addWidget(self.approve_btn)
+        self.assets = QTreeWidget()
+        self.assets.setAccessibleName("Generated assets for explicit consent")
+        self.assets.setHeaderLabels(["Generated asset", "Hash"])
+        self.assets.setMinimumHeight(110)
+        self.assets.setMaximumHeight(166)
+        layout.addWidget(self.assets)
+        self.grant_scope = QComboBox()
+        self.grant_scope.addItems(["public_export", "human_review"])
+        field("Consent scope", self.grant_scope)
+        self.recipient = QLineEdit("public")
+        field("Recipient", self.recipient)
+        self.reviewer = QLineEdit()
+        self.reviewer.setPlaceholderText("Human reviewer name")
+        field("Reviewer", self.reviewer)
+        self.grant_btn = QPushButton("Grant checked generated assets")
+        self.grant_btn.clicked.connect(self.grantAssetsRequested.emit)
+        layout.addWidget(self.grant_btn)
+
+        layout.addSpacing(6)
+        heading("Authoring status")
+        self.status = QTextEdit()
+        self.status.setAccessibleName("Authoring status details")
+        self.status.setReadOnly(True)
+        self.status.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.status.setMinimumHeight(122)
+        layout.addWidget(self.status)
+        layout.addStretch(1)
+
+        for widget in (self.venue, self.plot_kind, self.comparison, self.plot_btn, self.image,
+                       self.prepare_btn, self.compile_btn, self.cancel_btn, self.export_btn,
+                       self.approve_btn, self.grant_scope, self.recipient, self.reviewer, self.grant_btn):
+            widget.setMinimumHeight(36)
+            widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        configure_labs_tool_scroll(self, body, "Export and formatting controls")
+        self.set_status({"status": "not_requested", "rules_status": "rules_unverified"})
 
     def _profile_changed(self,value):
         self.approval=None

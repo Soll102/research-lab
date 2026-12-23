@@ -105,6 +105,17 @@ def test_invalid_citation_index_cannot_use_a_valid_source_id(tmp_path, idx):
     assert not rows[0]["grounded"]
 
 
+@pytest.mark.parametrize("marker", ["[notes]", "[workspace]", "[W1]"])
+def test_unregistered_workspace_markers_are_rejected_as_pseudocitations(tmp_path, marker):
+    from core import crew_claims as CLAIMS
+
+    c = make(tmp_path)
+    issues = CLAIMS.reference_issues(
+        f"## 1. Introduction\n\nThe source text is incomplete {marker}.", c.papers, "survey")
+
+    assert any("is not a registered reference" in issue for issue in issues)
+
+
 def test_invalid_source_id_does_not_fall_back_to_matching_text(tmp_path):
     c = make(tmp_path)
     rows = E.normalize_checks([check(source_id="src-invented")], E.build_sources(c), c.literature)

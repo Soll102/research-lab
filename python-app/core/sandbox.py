@@ -1,23 +1,9 @@
-"""Sandbox for running AI-written code: 3 tiers, auto-detected per machine.
+"""Experiment preflight and execution routing.
 
-Why 3 tiers: dev machines differ. Windows Sandbox is Pro-only,
-not everyone has Docker installed — but crew code must run everywhere, so there is
-always a final tier (isolated subprocess) so it never dies completely.
-
-    Tier 1 "wsl"    — WSL2 + dedicated user + `unshare -n` (cuts the real network) +
-                       `setpriv` privilege drop. VERIFIED on the dev machine:
-                       ping outside → "Network is unreachable".
-    Tier 2 "docker" — container `--network none --read-only`, RAM/CPU limits.
-                       Automatically used when `docker info` is detected working.
-    Tier 3 "subprocess" — isolated child process (`-I`, own cwd, minimal env,
-                       timeout). Cannot block network/system files → only used
-                       when there is no other option, and ALWAYS with an AST scan.
-
-Whatever the tier, code passes through `scan_code()` FIRST: block network imports
-(socket/urllib/requests/http...), process spawning (subprocess/os.system/exec*),
-absolute-path file access or `..`, `__import__`/eval with non-constant names.
-This is defense in depth — the WSL tier already cuts the network; the scan also blocks
-reading host files via absolute paths (`/mnt/c/...`) that netns cannot block.
+AI-generated jobs (require_isolation=True) require an approved pinned OCI image
+and exact per-job user approval. There is no WSL/subprocess fallback in that path.
+The legacy tiers below remain ONLY for explicit trusted developer use; a WSL
+network namespace and an AST scan are not a host-filesystem security boundary.
 """
 from __future__ import annotations
 
@@ -86,8 +72,7 @@ def _is_dangerous_path(s: str) -> bool:
 def scan_code(code: str, third_party: set[str] | frozenset | None = None) -> list[str]:
     """Scan code, return a list of violations `line: description`. Empty = clean.
 
-    It is never a real sandbox (obfuscation can evade static scans), but it blocks
-    100% of the "accidentally dangerous" code models tend to write (urllib downloading
+    It is not a security boundary. It flags common unsafe patterns (urllib downloading
     datasets, os.system running shell commands, open('/mnt/c/...')), and forces every tier — even
     the strongest — through the same gate.
 
@@ -338,7 +323,8 @@ def _wsl_uid(run) -> tuple[int, int] | None:
 
 
 def run(code: str, workdir: str | Path, timeout_s: int = 120,
-        backend: str = "auto", run=None, third_party=None, require_isolation: bool = False) -> SandboxResult:
+        backend: str = "auto", run=None, third_party=None, require_isolation: bool = False,
+        isolated_job_root: str | Path | None = None, approval_sha256: str | None = None) -> SandboxResult:
     """Run code in the sandbox. `backend`: auto/wsl/docker/subprocess.
 
     Common flow for every tier: scan first (violation → blocked, do NOT run) → run →
@@ -356,6 +342,28 @@ def run(code: str, workdir: str | Path, timeout_s: int = 120,
     if bad:
         return SandboxResult(ok=False, backend="blocked", seconds=round(time.time() - t0, 2),
                              blocked=bad, note=f"blocked {len(bad)} dangerous patterns, not run")
+    if require_isolation:
+        # Approval is supplied by a trusted UI after showing this exact code/data.
+        # The existing workflow does not auto-approve generated repairs.
+        if isolated_job_root is None or not approval_sha256:
+            return SandboxResult(ok=False,backend="blocked",note=
+                "Isolated experiment not prepared/approved. Prepare a pinned container job and approve its exact fingerprint; WSL network-only isolation is insufficient.")
+        try:
+            from .sandbox_experiments import run_prepared
+            from .research_project import unlinked
+            root=Path(isolated_job_root).absolute()
+            if unlinked(root,'inputs/experiment.py').read_bytes()!=code.encode('utf8'):
+                raise ValueError('Approved code differs from the requested experiment')
+            result=run_prepared(root,approval_sha256=approval_sha256)
+            output=unlinked(root,'outputs/stdout.txt')
+            stdout=output.read_text(encoding='utf8',errors='replace')[-20000:] if output.is_file() else ''
+            return SandboxResult(ok=result['status']=='completed',backend='container',
+                exit=result.get('returncode') if type(result.get('returncode')) is int else -1,
+                seconds=round(time.time()-t0,2),stdout=stdout,timed_out=result['status']=='timeout',
+                note=(result.get('error') or result.get('runtime',{}).get('error') or '')+
+                     ' Verified artifacts: '+str(root/'outputs'))
+        except (OSError,ValueError,TypeError,PermissionError) as exc:
+            return SandboxResult(ok=False,backend='blocked',note='Isolated experiment refused: '+str(exc))
     run = run or (lambda cmd, timeout: _run_cmd(cmd, timeout))
     want = (backend or "auto").lower()
     avail = detect_backends(run)

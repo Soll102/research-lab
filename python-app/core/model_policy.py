@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 CHAT_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 DECISIONS_ENDPOINT = 'https://openrouter.ai/api/alpha/decisions'
+FREE_MODEL_PROBE_PROMPT = "Reply with one word: OK"
 
 
 def require_free_model(model: str, *, vision: bool = False, candidate=None) -> budget.ModelInfo:
@@ -21,6 +22,9 @@ def require_free_model(model: str, *, vision: bool = False, candidate=None) -> b
             or budget.model_is_blocked(model)):
         raise ValueError('Model must be an exact permitted OpenRouter free-catalog ID.')
     info = catalog[model]
+    from . import model_catalog
+    if not model_catalog.pool_authorizes(info, for_verification=candidate is not None):
+        raise ValueError('Model is not enabled and verified in Settings > Model pool.')
     if info.id != model or not info.chat_eligible or (vision and not info.vision):
         raise ValueError('Model lacks the required catalog identity, text output or vision capability.')
     return info
@@ -61,6 +65,8 @@ def authorize_chat_request(model: str, messages: list[dict], provider_config=Non
         selected.require_model(model, vision=has_images(messages))
         return {'provider': 'custom', 'endpoint': endpoint,
                 'token_parameter': selected.token_parameter}
+    if candidate is not None and messages != [{"role": "user", "content": FREE_MODEL_PROBE_PROMPT}]:
+        raise ValueError("The unverified route is reserved for the fixed compatibility probe.")
     require_free_model(model, vision=has_images(messages), candidate=candidate)
     require_endpoint(config.OPENROUTER_ENDPOINT)
     return {'provider': 'openrouter', 'endpoint': config.OPENROUTER_ENDPOINT}

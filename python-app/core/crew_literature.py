@@ -7,6 +7,7 @@ The frozen-corpus adapter used by the benchmark uses this same production path.
 from __future__ import annotations
 
 from datetime import date
+from calendar import monthrange
 import json
 from urllib.parse import urlsplit
 
@@ -97,11 +98,24 @@ def eligible(paper, cutoff=None):
         published = str(paper.get("published") or paper.get("year") or "")
         if not published:
             return False, "unknown_publication_date"
-        if len(published) == 4:
-            if int(published) >= limit.year:
-                return False, "year_only_at_or_after_cutoff"
-        elif date.fromisoformat(published[:10]) > limit:
-            return False, "after_cutoff"
+        if (not paper.get("published_precision") and paper.get("source") in
+                {"Crossref", "PubMed", "Europe PMC", "DOAJ"} and published.endswith("-01-01")):
+            published = published[:4]
+        try:
+            if len(published) == 4:
+                if int(published) >= limit.year:
+                    return False, "year_only_at_or_after_cutoff"
+            elif len(published) == 7:
+                start = date.fromisoformat(published + "-01")
+                end = start.replace(day=monthrange(start.year, start.month)[1])
+                if start > limit:
+                    return False, "after_cutoff"
+                if end > limit:
+                    return False, "month_only_overlaps_cutoff"
+            elif date.fromisoformat(published[:10]) > limit:
+                return False, "after_cutoff"
+        except ValueError:
+            return False, "invalid_publication_date"
     return True, "has_source_text"
 
 
@@ -113,7 +127,12 @@ def citation_map(papers, search_plan):
             "url": p.get("url"), "authors": p.get("authors", []), "published": p.get("published"),
             "identity_status": p.get("identity_status", "user_supplied"),
             "text_sha256": P.digest({k: p.get(k, "") for k in ("abstract", "extended")}),
-            "text_scope": p.get("text_scope") or ("provided_fulltext_or_excerpt" if p.get("extended") else "abstract_only"),
+            "text_scope": ((p.get("extended_provenance") or {}).get("text_scope")
+                           or p.get("text_scope") or ("provided_excerpt" if p.get("extended")
+                               else "abstract_only" if p.get("abstract") else "metadata_only")),
+            "published_precision": p.get("published_precision"),
+            "abstract_provenance": p.get("abstract_provenance"),
+            "extended_provenance": p.get("extended_provenance"),
             "source_type": p.get("kind", "academic_record"),
             "retrieved_at": p.get("retrieved_at"), "snapshot": p.get("snapshot"),
             "themes": p.get("discovery_themes", []), "role": p.get("role", "unassigned"),
@@ -225,13 +244,9 @@ def run(crew, roadmap):
     # Record every candidate, even when none qualify. No floor of off-topic papers.
     seeds = [dict(p, identity_status="user_supplied") for p in crew.seed_papers]
     candidates = T.merge_papers([seeds, *lists])
-    theme_keys = {}
-    for batch in lists:
-        for paper in batch:
-            for key in T.paper_keys(paper):
-                theme_keys.setdefault(key, set()).update(paper.get("discovery_themes", []))
     for paper in candidates:
-        paper["discovery_themes"] = sorted(set().union(*(theme_keys.get(k, set()) for k in T.paper_keys(paper))))
+        paper["discovery_themes"] = sorted(set().union(*(source.get("discovery_themes", [])
+            for batch in lists for source in batch if T.paper_identity_matches(paper, source))))
     screened, excluded = [], []
     for p in candidates:
         ok, reason = eligible(p, cutoff)
@@ -248,12 +263,21 @@ def run(crew, roadmap):
         discovery["gaps"] = list(dict.fromkeys(discovery["gaps"] + [
             "No collected sources passed relevance and publication-date screening."]))
     crew.papers = kept
-    fetch_fulltext = getattr(crew, "paper_fulltext", T.tool_fulltext)
+    fetch_fulltext = getattr(crew, "paper_fulltext", None)
     for i, p in enumerate(kept[:5], 1):
         crew._check_stop()
         if not p.get("extended") and p.get("arxiv_id"):
             try:
-                p["extended"] = fetch_fulltext(p["arxiv_id"]) or ""
+                if fetch_fulltext is None:
+                    found = T.tool_fulltext_record(p["arxiv_id"], stop=crew._check_stop)
+                    if found:
+                        p["extended"] = found["text"]
+                        p["extended_provenance"] = found["provenance"]
+                else:
+                    # Frozen/injected adapters are not fresh HTTP retrieval.
+                    supplied = fetch_fulltext(p["arxiv_id"])
+                    if isinstance(supplied, str) and supplied.strip():
+                        p.update(T.normalize_paper(dict(p, extended=supplied)))
             except (CrewStopped, BudgetExhausted):
                 raise
             except Exception as exc:

@@ -91,6 +91,7 @@ class PipelineBenchmarkPanel(QWidget):
         form = QFormLayout()
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(10)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.case = QComboBox()
         self.case.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.case.setMinimumContentsLength(18)
@@ -193,6 +194,9 @@ class PipelineBenchmarkPanel(QWidget):
         self.results.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.results.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         root.addWidget(self.results, 1)
+        for control in (self.case,self.track,self.variant,self.requests,self.minutes,self.tokens,self.confirm,
+                        self.start,self.stop_button,self.open_output,self.saved_path,self.load):
+            control.setMinimumHeight(34)
 
     def set_benchmark(self, record):
         self.results_model.removeRows(0, self.results_model.rowCount())

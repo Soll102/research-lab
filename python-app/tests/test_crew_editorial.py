@@ -422,8 +422,8 @@ def test_explicit_overlength_retains_safe_draft_but_fails_final_task_check(surve
     result = survey.run()
     assert len(seen) == 1 and result["has_report"]
     assert "Preserve this final sentence." in survey.report and result["status"] == "needs_review"
-    length = json.loads((survey.dir / "08c_length_check.json").read_text())
-    task = json.loads((survey.dir / "08h_task_validation.json").read_text())
+    length = json.loads((survey.dir / "08c_length_check.json").read_text(encoding="utf-8"))
+    task = json.loads((survey.dir / "08h_task_validation.json").read_text(encoding="utf-8"))
     assert length["status"] == "needs_review_length"
     assert task["issues"] == length["task_word_range_issues"] and task["issues"]
     assert not task["passed"] and not result["validation_passed"]

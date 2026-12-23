@@ -1,0 +1,427 @@
+"""Approved Labs v1: two intents, bounded defaults and real agent activity."""
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QButtonGroup, QComboBox, QFormLayout, QFrame, QHBoxLayout,
+    QLabel, QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from . import storage, workspace as WS
+from .content_safety import check_content
+
+WORKFLOWS = ("literature_synthesis", "paper_from_existing_results")
+DEFAULTS = dict(long_run=True, deep_report=True, article_quality=True,
+                gates_enabled=True, run_experiments=False, allow_run=False,
+                budget_mode="balanced", max_papers=8, section_words=800,
+                context_chars=180000, power=False, power_step_timeout=180,
+                max_run_seconds=1200, max_tokens=1000000)
+
+
+def run_options(workflow: str, words: int, requests: int) -> dict:
+    if workflow not in WORKFLOWS:
+        raise ValueError("Choose one of the two Labs workflows.")
+    if words not in (3000, 6000, 12000) or type(requests) is not int or not 20 <= requests <= 400:
+        raise ValueError("The word target or model request limit is invalid.")
+    return {**DEFAULTS, "task_kind": "survey" if workflow == WORKFLOWS[0] else "paper",
+            "autonomous_web": workflow == WORKFLOWS[0],
+            "article_words": words, "max_requests": requests}
+
+
+def attach_text_files(paths, base: Path, current: list[str]) -> list[str]:
+    """Stage only explicitly selected text, without overwriting workspace files."""
+    pending = []
+    for value in paths:
+        path = Path(value)
+        if path.suffix.lower() not in WS.TEXT_EXT:
+            raise ValueError(f"Choose a text, CSV, JSON, or log file: {path.name}")
+        with path.open("rb") as stream:
+            data = stream.read(WS.MAX_READ_BYTES + 1)
+        if len(data) > WS.MAX_READ_BYTES:
+            raise ValueError(f"File exceeds the 2 MB limit: {path.name}")
+        check_content((path.name, data.decode("utf-8-sig")))
+        digest = hashlib.sha256(data).hexdigest()
+        rel = f"notes/attached/{digest[:16]}-{path.name}"
+        target = WS._jail(rel, base=base)
+        if target.exists() and target.read_bytes() != data:
+            raise ValueError(f"Attachment has changed: {path.name}")
+        pending.append((rel, target, data))
+    selected = list(dict.fromkeys(current + [rel for rel, _, _ in pending]))
+    if len(selected) > 8:
+        raise ValueError("A run supports up to 8 attachments.")
+    for _, target, data in pending:
+        if not target.exists():
+            WS.atomic_write(target, data)
+    return selected
+
+
+class LabsSetup(QFrame):
+    workflowChanged = Signal(str)
+    attachRequested = Signal()
+    materialsRequested = Signal()
+    removeRequested = Signal(str)
+
+    def __init__(self, question, parent=None):
+        super().__init__(parent)
+        self.setObjectName("labsSetup")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
+        title = QLabel("Choose a workflow")
+        title.setObjectName("sectionhead")
+        layout.addWidget(title)
+        self.choices = QButtonGroup(self)
+        self.radios = {}
+        self.workflow_descriptions = {}
+        workflows = QHBoxLayout()
+        workflows.setSpacing(8)
+        for index, (key, title, description) in enumerate((
+            (WORKFLOWS[0], "Research a topic", "Find sources, check evidence, and draft a report."),
+            (WORKFLOWS[1], "Write from results", "Use your measurements, methods, and logs to draft a paper."),
+        )):
+            radio = QRadioButton(title)
+            radio.setMinimumHeight(38)
+            radio.setObjectName("labsWorkflow")
+            radio.setToolTip(description)
+            self.choices.addButton(radio, index)
+            self.radios[key] = radio
+            self.workflow_descriptions[key] = description
+            workflows.addWidget(radio, 1)
+        layout.addLayout(workflows)
+        self.workflow_description = QLabel()
+        self.workflow_description.setObjectName("hint")
+        self.workflow_description.setWordWrap(True)
+        layout.addWidget(self.workflow_description)
+        selected = storage.get_setting("labs_workflow_v1", WORKFLOWS[0])
+        selected = selected if isinstance(selected, str) and selected in WORKFLOWS else WORKFLOWS[0]
+        self.radios[selected].setChecked(True)
+        self.choices.idToggled.connect(lambda _, checked: self._changed() if checked else None)
+        self.question_label = QLabel("Research question or task")
+        self.question_label.setBuddy(question)
+        layout.addWidget(self.question_label)
+        self.question = question
+        question.setPlaceholderText("Example: Compare two attention methods.")
+        layout.addWidget(question)
+        help_text = self.question_note = QLabel("State what you want to find out and define the scope. Reports are written in English.")
+        help_text.setObjectName("hint")
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+        options = QHBoxLayout()
+        options.setSpacing(8)
+        self.attach = QPushButton("Attach files")
+        self.attach.setMinimumHeight(34)
+        self.attach.clicked.connect(self.attachRequested)
+        options.addWidget(self.attach)
+        self.materials = QPushButton("Review materials")
+        self.materials.setMinimumHeight(34)
+        self.materials.clicked.connect(self.materialsRequested)
+        options.addWidget(self.materials)
+        self.limits_toggle = QPushButton("Limits")
+        self.limits_toggle.setCheckable(True)
+        self.limits_toggle.setMinimumHeight(34)
+        self.limits_toggle.clicked.connect(self._toggle_limits)
+        options.addWidget(self.limits_toggle)
+        options.addStretch(1)
+        layout.addLayout(options)
+        self.attachment_note = QLabel()
+        self.attachment_note.setWordWrap(True)
+        self.attachment_note.setObjectName("hint")
+        layout.addWidget(self.attachment_note)
+        self.files_layout = QVBoxLayout()
+        self.files_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(self.files_layout)
+        self.limits = QWidget()
+        form = QFormLayout(self.limits)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
+        self.words = QComboBox()
+        for number in (3000, 6000, 12000):
+            self.words.addItem(f"{number:,} words", number)
+        saved_words = self.words.findData(storage.get_setting("labs_words_v1", 3000))
+        self.words.setCurrentIndex(max(0, saved_words))
+        self.requests = QSpinBox()
+        self.requests.setRange(20, 400)
+        saved_requests = storage.get_setting("labs_requests_v1", 80)
+        self.requests.setValue(saved_requests if type(saved_requests) is int and 20 <= saved_requests <= 400 else 80)
+        form.addRow("Target length", self.words)
+        form.addRow("Maximum model requests", self.requests)
+        self.limits.setVisible(False)
+        layout.addWidget(self.limits)
+        self.summary = QLabel()
+        self.summary.setObjectName("hint")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.error = QLabel()
+        self.error.setTextFormat(Qt.PlainText)
+        self.error.setObjectName("labsSetupError")
+        self.error.setWordWrap(True)
+        self.error.setVisible(False)
+        layout.addWidget(self.error)
+        layout.addStretch(1)
+        self.words.currentIndexChanged.connect(self._limits_changed)
+        self.requests.valueChanged.connect(self._limits_changed)
+        self._limits_changed()
+        self._update_workflow()
+
+    def workflow(self):
+        return WORKFLOWS[self.choices.checkedId()]
+
+    def _changed(self):
+        storage.set_setting("labs_workflow_v1", self.workflow())
+        self._update_workflow()
+        self.workflowChanged.emit(self.workflow())
+
+    def _update_workflow(self):
+        existing = self.workflow() == WORKFLOWS[1]
+        self.materials.setVisible(existing)
+        self.attach.setVisible(not existing)
+        self.workflow_description.setText(self.workflow_descriptions[self.workflow()])
+        self.question_label.setText("Writing question" if existing else "Research question or task")
+        self.question_note.setText("The saved project supplies the writing question. Edit it in Materials."
+                                   if existing else "State what you want to find out and define the scope. Reports are written in English.")
+        self.attachment_note.setText(
+            "Add results, approve the observations, then review sharing before you start."
+            if existing else "Optional. The selected files are sent to the model when you start.")
+
+    def _toggle_limits(self, opened):
+        self.limits.setVisible(opened)
+        self.limits_toggle.setText("Hide limits" if opened else "Limits")
+
+    def _limits_changed(self, *_):
+        storage.set_settings({"labs_words_v1": self.words.currentData(),
+                              "labs_requests_v1": self.requests.value()})
+        self.summary.setText(f"Up to {self.requests.value()} model requests · "
+                             f"Target: {self.words.currentData():,} words · "
+                             "You review the direction, sources, method, and draft.")
+
+    def show_error(self, message=""):
+        self.error.setText(message)
+        self.error.setVisible(bool(message))
+
+    def show_files(self, files):
+        while self.files_layout.count():
+            child = self.files_layout.takeAt(0).widget()
+            if child:
+                child.deleteLater()
+        for rel in files:
+            row = QWidget()
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            label = QLabel(Path(rel).name)
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.PlainText)
+            layout.addWidget(label, 1)
+            remove = QPushButton("Remove")
+            remove.setAccessibleName(f"Remove file {Path(rel).name}")
+            remove.clicked.connect(lambda _=False, path=rel: self.removeRequested.emit(path))
+            layout.addWidget(remove)
+            self.files_layout.addWidget(row)
+
+    def set_busy(self, busy):
+        for control in (*self.radios.values(), self.attach, self.materials, self.limits):
+            control.setEnabled(not busy)
+        for index in range(self.files_layout.count()):
+            self.files_layout.itemAt(index).widget().setEnabled(not busy)
+
+
+@lru_cache(maxsize=1)
+def _system_reduced_motion():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            enabled = ctypes.c_int(1)
+            if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(enabled), 0):
+                return not bool(enabled.value)
+        except (AttributeError, OSError):
+            pass
+    return False
+
+
+def reduced_motion():
+    return bool(storage.get_setting("reduce_motion", False)
+                or os.environ.get("AI_LABS_REDUCE_MOTION") == "1"
+                or _system_reduced_motion())
+
+
+class AgentIndicator(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.state = "idle"
+        self.angle = 0
+        self.setFixedSize(28, 28)
+        self.timer = QTimer(self)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self._tick)
+
+    def _tick(self):
+        self.angle = (self.angle + 360 * 33 / 1100) % 360
+        self.update()
+
+    def set_state(self, state):
+        self.state = state
+        self.timer.stop()
+        if state == "running" and self.isVisible() and not reduced_motion():
+            self.timer.start()
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.set_state(self.state)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        color = {"running": "#B48A20", "succeeded": "#2E704F", "error": "#A34444"}.get(self.state, "#657487")
+        painter.setPen(QPen(QColor(color), 2, Qt.SolidLine, Qt.RoundCap))
+        if self.state == "running":
+            painter.drawArc(QRectF(4, 4, 20, 20), int(-self.angle * 16), 250 * 16)
+        elif self.state == "succeeded":
+            painter.drawLine(6, 14, 11, 19)
+            painter.drawLine(11, 19, 22, 7)
+        elif self.state == "error":
+            painter.drawEllipse(QRectF(4, 4, 20, 20))
+            painter.drawLine(14, 8, 14, 14)
+            painter.drawPoint(14, 19)
+        elif self.state == "paused":
+            painter.drawLine(10, 7, 10, 21)
+            painter.drawLine(18, 7, 18, 21)
+        else:
+            painter.drawEllipse(QRectF(4, 4, 20, 20))
+            if self.state == "waiting":
+                painter.drawLine(14, 8, 14, 14)
+                painter.drawLine(14, 14, 18, 16)
+
+
+class AgentRow(QWidget):
+    def __init__(self, title, parent=None):
+        super().__init__(parent)
+        self.setObjectName("labsAgentRow")
+        self.state = "idle"
+        self._fill = QColor("#FFFFFF")
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(180)
+        self.animation.setEasingCurve(QEasingCurve.OutCubic)
+        self.animation.valueChanged.connect(self._set_fill)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(12)
+        self.indicator = AgentIndicator()
+        layout.addWidget(self.indicator, 0, Qt.AlignTop)
+        body = QVBoxLayout()
+        body.setSpacing(2)
+        self.title = QLabel(title)
+        self.title.setWordWrap(True)
+        self.title.setObjectName("labsAgentTitle")
+        self.description = QLabel("Not started")
+        self.description.setWordWrap(True)
+        self.description.setTextFormat(Qt.PlainText)
+        body.addWidget(self.title)
+        body.addWidget(self.description)
+        layout.addLayout(body, 1)
+
+    def _set_fill(self, value):
+        self._fill = QColor(value)
+        self.update()
+
+    def set_state(self, state, detail=""):
+        self.state = state
+        self.indicator.set_state(state)
+        labels = {"idle": "Not started", "running": "In progress", "succeeded": "Complete",
+                  "error": "Failed", "waiting": "Awaiting your review", "paused": "Stopped"}
+        self.description.setText(labels[state] + (f" · {detail}" if detail else ""))
+        self.setAccessibleName(self.title.text() + ": " + self.description.text())
+        target = QColor({"succeeded": "#CAF1D8", "error": "#F6ECEC"}.get(state, "#FFFFFF"))
+        self.animation.stop()
+        if self.isVisible() and not reduced_motion():
+            self.animation.setStartValue(self._fill)
+            self.animation.setEndValue(target)
+            self.animation.start()
+        else:
+            self._set_fill(target)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(self._fill)
+        painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+
+
+class AgentProgress(QWidget):
+    NODE_PHASE = {"manager": 0, "literature": 1, "data": 1, "evidence": 2,
+                  "verify": 2, "synthesizer": 2, "design": 2, "critic": 2,
+                  "experiment": 2, "analysis": 2, "imported_analysis": 2,
+                  "idea": 2, "writer": 3, "reviewer": 3}
+    GATE_PHASE = {"research_plan": 0, "literature": 1, "plan": 2, "quality": 3}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.rows = [AgentRow(title) for title in ("Direction", "Sources", "Method", "Draft")]
+        for row in self.rows:
+            layout.addWidget(row)
+        self.active = {}
+        self.last_phase = None
+        self.failed_phases = set()
+
+    def reset(self):
+        self.active.clear()
+        self.failed_phases.clear()
+        self.last_phase = None
+        for row in self.rows:
+            row.set_state("idle")
+
+    def restore(self, progress):
+        completed = progress.get("completed_nodes") or []
+        for node in ("manager", "literature", "critic", "reviewer"):
+            if node in completed:
+                self.rows[self.NODE_PHASE[node]].set_state("succeeded", "Saved progress")
+        pending = progress.get("pending_gates") or []
+        if pending:
+            self.gate(pending[0])
+
+    def activity(self, node, state, title=""):
+        if node not in self.NODE_PHASE:
+            return
+        phase = self.NODE_PHASE[node]
+        self.last_phase = phase
+        if state == "running":
+            self.failed_phases.discard(phase)
+            self.active[node] = title
+        else:
+            self.active.pop(node, None)
+            if state == "error":
+                self.failed_phases.add(phase)
+        peers = [name for key, name in self.active.items() if self.NODE_PHASE[key] == phase]
+        next_state = "error" if phase in self.failed_phases else "running" if peers else state
+        self.rows[phase].set_state(next_state,
+                                   ", ".join(peers) if peers else title)
+
+    def gate(self, stage, state="waiting"):
+        self.active.clear()
+        for row in self.rows:
+            if row.state == "running":
+                row.set_state("paused")
+        if stage in self.GATE_PHASE:
+            self.rows[self.GATE_PHASE[stage]].set_state(state)
+
+    def finish(self, state):
+        self.active.clear()
+        for row in self.rows:
+            if row.state == "running" or (row.state == "waiting" and state in ("paused", "error")):
+                row.set_state(state)
+        if state == "error" and not self.failed_phases and self.last_phase is not None:
+            self.rows[self.last_phase].set_state("error")

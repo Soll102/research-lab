@@ -435,26 +435,45 @@ def _english_findings(text: str) -> list[dict]:
     return findings
 
 
+def check_local_report(text: str, run_dir: Path) -> list[dict]:
+    """Read-only lint of the selected text. No HTTP, model, or artifact writes."""
+    from . import crew_qc as QC, workspace as WS
+    path = WS._jail("01_papers.json", base=Path(run_dir))
+    papers = []
+    if path.is_file():
+        with path.open("rb") as stream:
+            data = stream.read(4 * 1024 * 1024 + 1)
+        if len(data) > 4 * 1024 * 1024:
+            raise ValueError("Saved references exceed the local check limit")
+        papers = json.loads(data)
+        if not isinstance(papers, list) or any(not isinstance(p, dict) for p in papers):
+            raise ValueError("Saved references are not a valid list")
+    return QC.scan(text, papers) + _english_findings(text)
+
+
 def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
                lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
-               crew=None, template: str = "plain") -> dict:
+               crew=None, template: str = "plain", expected_report_sha256: str | None = None) -> dict:
     """Run the whole QC -> polish -> export chain on an existing run folder."""
     from . import crew_qc as QC
     lang = "en"  # Labs polishing cannot switch the paper to Vietnamese/bilingual.
 
     run_dir = Path(run_dir)
     report_path = run_dir / "08_report.md"
-    if not report_path.exists() or not report_path.read_text(encoding="utf-8",
-                                                             errors="replace").strip():
+    report = report_path.read_text(encoding="utf-8", errors="replace") if report_path.is_file() else ""
+    if not report.strip():
         return {"status": "error", "stop_reason": "missing_08_report",
                 "clean": False, "rounds": 0, "findings_left": 0,
                 "report": "", "warnings": []}
+    if expected_report_sha256 is not None:
+        from .crew_protocol import digest
+        if digest(report) != expected_report_sha256:
+            return {"status": "error", "error": "Original draft changed. Reopen the run and review it before polishing."}
 
     if crew is None:
         from .crew import Crew
         crew = Crew(question, api_key, out_dir=run_dir, log=log)
 
-    report = report_path.read_text(encoding="utf-8", errors="replace")
     papers_path = run_dir / "01_papers.json"
     papers: list[dict] = []
     if papers_path.exists():
@@ -485,6 +504,9 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
         findings = findings + ref_f
         if ref_f:
             crew._write("08_qc.json", json.dumps(findings, ensure_ascii=False, indent=2))
+
+    if stop is not None and stop():
+        return {"status": "cancelled", "report": "", "rounds": 0, "findings_left": len(findings)}
 
     # ---- 4-layer citation audit (arXiv -> DOI -> title -> source) ----
     audit_res: dict = {}
@@ -527,6 +549,8 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
             rounds += 1
             prev_report = report
             new_text = polish(crew, report, text_findings, lang=lang)
+            if stop is not None and stop():
+                break
             if new_text is None:
                 crew._log("cham-sua", "Polish reply malformed — keeping previous version", ok=False)
                 break
@@ -546,7 +570,13 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
                                  "fix_hint": "keep only existing [n]"})
                 crew._log("cham-sua", "Out-of-range citation — reverted this round", ok=False)
                 break
+            if stop is not None and stop():
+                report = prev_report
+                break
             rv = review(crew, report, findings)
+            if stop is not None and stop():
+                report = prev_report
+                break
             crew._write("08_review_polish.json", json.dumps(rv, ensure_ascii=False, indent=2))
             findings = QC.scan(report, papers) + _english_findings(report)
             weight = QC.severity_weight(findings)
@@ -584,7 +614,7 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
                 latex_project = str(folder)
         except Exception as exc:
             warnings.append("LaTeX export failed: " + str(exc))
-    return {"status": "ok", "clean": clean, "rounds": rounds,
+    return {"status": "cancelled" if stop is not None and stop() else "ok", "clean": clean, "rounds": rounds,
             "stop_reason": "clean" if clean else "max_rounds",
             "findings_left": len(findings), "report": report,
             "qc_path": str(run_dir / "08_qc.json"),

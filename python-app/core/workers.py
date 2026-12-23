@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
@@ -93,14 +94,19 @@ class CrewWorker(QThread):
                  section_words: int = 1800, resume_from=None, article_quality: bool = False,
                  project_file: str | None = None, research_mode: str | None = None,
                  role_models: dict[str, list[str]] | None = None,
-                 autonomous_web: bool = True, preserve_resume_settings: bool = False):
+                  autonomous_web: bool = True, max_run_seconds: int = 0,
+                  max_tokens: int = 0, preserve_resume_settings: bool = False):
         super().__init__()
         self.resume_from = resume_from
         self.project_file=project_file
         self.research_mode=research_mode
+        self.max_tokens = max_tokens
         self.preserve_resume_settings = preserve_resume_settings
         self._gate_event = threading.Event()
-        self._gate_ok = True
+        self._gate_lock = threading.Lock()
+        self._gate_id = None
+        self._gate_deadline = 0.0
+        self._gate_ok = False
         self.args = dict(question=question, api_key=api_key,
                          should_stop=lambda: bool(stop_flag.get("stop", False)),
                          allow_run=allow_run, timeout_s=timeout_s,
@@ -122,32 +128,48 @@ class CrewWorker(QThread):
                          project_file=project_file,research_mode=research_mode,
                          gate=self._gate_cb if gates_enabled else None,
                          role_models={key: list(models) for key, models in (role_models or {}).items()},
-                         budget_mode=budget_mode
+                          budget_mode=budget_mode
                          if budget_mode in ("eco", "balanced", "premium")
-                         else "balanced")
+                          else "balanced")
+        self.args["max_run_seconds"] = max_run_seconds
 
     def _gate_cb(self, stage: str, payload: dict) -> bool:
         """Called from the worker thread; emits a signal and blocks until the UI
         answers. Timeout pauses the run; silence cannot grant approval."""
-        self._gate_ok = False
-        self._gate_event.clear()
-        data = dict(payload or {})
-        data["stage"] = stage
-        self.gate.emit(data)
+        from .crew import CrewAwaitingApproval, CrewStopped
+        gate_id = uuid.uuid4().hex
         deadline = time.monotonic() + self.GATE_TIMEOUT_S
-        while time.monotonic() < deadline:
-            if self.args["should_stop"]():
-                from .crew import CrewStopped
-                raise CrewStopped("User pressed Stop at an approval gate.")
-            if self._gate_event.wait(timeout=0.25):
-                return self._gate_ok
-        from .crew import CrewAwaitingApproval
-        raise CrewAwaitingApproval("Approval gate timed out; approval is still required. Resume to review the gate.")
+        with self._gate_lock:
+            self._gate_ok = False
+            self._gate_event.clear()
+            self._gate_id = gate_id
+            self._gate_deadline = deadline
+        try:
+            self.gate.emit({**(payload or {}), "stage": stage, "gate_id": gate_id})
+            while True:
+                if self.args["should_stop"]():
+                    raise CrewStopped("User pressed Stop at an approval gate.")
+                if self._gate_event.is_set():
+                    return self._gate_ok
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise CrewAwaitingApproval(
+                        "Approval gate timed out; approval is still required. Resume to review the gate.")
+                self._gate_event.wait(timeout=min(left, 0.25))
+        finally:
+            with self._gate_lock:
+                self._gate_id = None
 
-    def decide(self, ok: bool) -> None:
-        """UI thread: approve (True) or reject (False) the pending gate."""
-        self._gate_ok = bool(ok)
-        self._gate_event.set()
+    def decide(self, ok: bool, *, gate_id: str | None = None) -> bool:
+        """Accept one explicit decision for the current, unexpired prompt."""
+        with self._gate_lock:
+            if (type(ok) is not bool or self._gate_id is None or self._gate_event.is_set()
+                    or gate_id != self._gate_id
+                    or self.args["should_stop"]() or time.monotonic() >= self._gate_deadline):
+                return False
+            self._gate_ok = ok
+            self._gate_event.set()
+            return True
 
     def run(self):
         from .crew import Crew
@@ -173,7 +195,11 @@ class CrewWorker(QThread):
                 if crew.gates_required:
                     crew.gate = self._gate_cb
             else:
-                crew = Crew(log=lambda s: self.step.emit(s), **self.args)
+                options = dict(self.args)
+                if self.max_tokens:
+                    from .run_budget import RunBudget
+                    options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
+                crew = Crew(log=lambda s: self.step.emit(s), **options)
             self.done.emit(crew.run())
         except Exception as e:  # noqa: BLE001
             self.done.emit({"status": "error", "error": str(e), "steps": [],
@@ -220,27 +246,33 @@ class PolishWorker(QThread):
     def __init__(self, question: str, api_key: str, run_dir: str, stop_flag: dict,
                  task_kind: str = "research", lang: str = "keep",
                  max_rounds: int = 5, template: str = "plain",
-                 role_models: dict[str, list[str]] | None = None):
+                 role_models: dict[str, list[str]] | None = None, expected_report_sha256: str | None = None):
         super().__init__()
         self.args = dict(question=question, api_key=api_key, run_dir=run_dir,
                          stop_flag=stop_flag, task_kind=task_kind, lang=lang,
-                         max_rounds=max_rounds, template=template,
+                         max_rounds=max_rounds, template=template, expected_report_sha256=expected_report_sha256,
                          role_models={role: list(pool) for role, pool in (role_models or {}).items()})
 
     def run(self):
         from . import crew_polish as CP
-        from .crew import Crew
+        from .crew import Crew, CrewStopped
         try:
             a = self.args
+            stop = lambda: bool(a["stop_flag"].get("stop", False))
             crew = Crew(a["question"], a["api_key"], out_dir=a["run_dir"],
+                        should_stop=stop, max_requests=max(1, 2 * a["max_rounds"]),
+                        allow_run=False, run_experiments=False,
                         role_models=a["role_models"],
                         log=lambda s: self.step.emit(s))
             res = CP.run_polish(a["question"], a["api_key"], a["run_dir"],
                                 task_kind=a["task_kind"], lang=a["lang"],
                                 max_rounds=a["max_rounds"],
                                 template=a.get("template", "plain"),
-                                stop=lambda: bool(a["stop_flag"].get("stop", False)),
-                                crew=crew)
-            self.done.emit(res)
+                                stop=stop, crew=crew, expected_report_sha256=a["expected_report_sha256"])
+            self.done.emit({**res, "requests": crew.requests, "tokens": crew.tokens})
+        except CrewStopped as e:
+            self.done.emit({"status": "cancelled" if self.args["stop_flag"].get("stop") else "stopped",
+                            "error": str(e), "requests": getattr(locals().get("crew"), "requests", 0),
+                            "tokens": getattr(locals().get("crew"), "tokens", 0)})
         except Exception as e:  # noqa: BLE001
             self.done.emit({"status": "error", "error": str(e), "steps": []})

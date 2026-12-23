@@ -91,10 +91,17 @@ def prepare_experiment(code: str, inputs: dict[str,Path], jobs_root: Path, *,
                        memory_mb=512, cpus=1) -> dict:
     """Copy only caller-selected data. Return a review request, never approval."""
     from .sandbox import scan_code
+    from .experiment_profiles import profile_for_image
     if not isinstance(code,str) or not code.strip() or len(code.encode())>128*1024:
         raise ValueError('Experiment source must be nonempty and at most 128 KiB')
-    findings=scan_code(code)
-    if findings:raise ValueError('Source review blocked: '+'; '.join(findings[:5]))
+    profile=profile_for_image(image_digest)
+    # An unknown local image cannot claim the vetted third-party package set.
+    # Legacy WSL imports remain unchanged; container review is profile-specific.
+    imports=profile.import_roots if profile is not None else frozenset()
+    findings=scan_code(code,third_party=imports)
+    if findings:
+        label=profile.label if profile is not None else 'unrecognized image (stdlib-only preflight)'
+        raise ValueError('Source review blocked for '+label+': '+'; '.join(findings[:5]))
     if not isinstance(inputs,dict) or len(inputs)>8:raise ValueError('Select at most 8 data files')
     payload={};total=0
     for relative,source in inputs.items():

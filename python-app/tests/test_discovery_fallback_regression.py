@@ -1,0 +1,74 @@
+"""Offline regressions from the 2026-12-20 live discovery audit."""
+import json
+from pathlib import Path
+import sys
+import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from core import crew_autonomous as A, crew_web as W
+from core.crew import CrewError
+
+class StubCrew:
+    budget_mode = "eco"
+    research_cutoff = None
+    question = "Dense Passage Retrieval for Open-Domain Question Answering"
+    def __init__(self, path):
+        self.dir = path
+        self.dir.mkdir()
+        self.reply = '{"actions":[],"complete":false}'
+    def _check_stop(self): pass
+    def _log(self, *args, **kwargs): pass
+    def _write(self, name, text):
+        p = self.dir / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf8")
+    def ask(self, *args, **kwargs): return self.reply
+
+@pytest.fixture
+def discovery(tmp_path, monkeypatch):
+    def no_http(*args, **kwargs):
+        pytest.fail("Offline regression must not contact a network endpoint")
+    monkeypatch.setattr(W.WebClient, "_request", no_http)
+    d = A.Discovery(StubCrew(tmp_path / "run"), {}, {"queries":["dense passage retrieval"]})
+    d._frontier([{"url":"https://www.youtube.com/", "title":"YouTube"}], "search")
+    return d
+
+def test_fallback_never_auto_reads_unrelated_frontier(discovery):
+    actions = discovery._fallback()
+    assert actions and all(a["tool"] == "search_web" for a in actions)
+    assert actions[0]["query"] == "dense passage retrieval"
+
+def test_fallback_abstains_when_queries_used(discovery):
+    discovery.state["query_count"] = discovery.limits["queries"]
+    assert discovery._fallback() == []
+
+@pytest.mark.parametrize("raw", [
+    '{"actions":[{"tool":"read_url","ref":"u1"}, BROKEN]}',
+    '[{"tool":"read_url","ref":"u1"}]',
+    '{"actions":"read_url","complete":false}',
+    '{"tool":"read_url","ref":"u1"}',
+])
+def test_invalid_planner_envelope_is_fail_closed(discovery, raw):
+    discovery.crew.reply = raw
+    assert discovery._decide() == []
+    assert discovery.state["stop_reason"] == "invalid_planner_response"
+    assert discovery.state["tool_feedback"]
+    assert discovery.state["gaps"]
+    assert discovery.state["steps"] == []
+
+def test_fenced_valid_model_choice_is_preserved(discovery):
+    discovery.crew.reply = '```json\n{"actions":[{"tool":"read_url","ref":"u1"}],"complete":false}\n```'
+    actions = discovery._decide()
+    assert len(actions) == 1 and actions[0]["tool"] == "read_url"
+    assert actions[0]["url"] == "https://www.youtube.com/"
+    assert discovery.state["stop_reason"] == ""
+
+def test_transport_fallback_remains_search_only(discovery):
+    def unavailable(*args, **kwargs): raise CrewError("Planner unavailable")
+    discovery.crew.ask = unavailable
+    actions = discovery._decide()
+    assert actions and all(a["tool"] == "search_web" for a in actions)
+    assert any("Planner unavailable" in g for g in discovery.state["gaps"])
+
+def test_valid_empty_plan_does_not_authorize_frontier_read(discovery):
+    actions = discovery._decide()
+    assert all(a["tool"] == "search_web" for a in actions)

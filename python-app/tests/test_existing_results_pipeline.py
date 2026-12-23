@@ -58,6 +58,19 @@ def test_preparation_keeps_imports_without_execution(tmp_path):
     assert 'imported_analysis' in next(n.deps for n in nodes if n.name=='writer')
 
 
+def test_existing_results_do_not_expand_sources_or_read_unshared_notes(tmp_path, monkeypatch):
+    from core import crew_graph as G, crew_tools as T
+
+    crew = approved_crew(tmp_path)
+    monkeypatch.setattr(T, "tool_search_papers", lambda *_a, **_kw: pytest.fail("Unexpected source discovery"))
+    monkeypatch.setattr(T, "tool_fulltext", lambda *_a, **_kw: pytest.fail("Unexpected full-text fetch"))
+    crew.ask = lambda *_a, **_kw: pytest.fail("Supplied references require no discovery model call")
+    result = G.node_literature(crew, {})
+    assert result["source_policy"] == "approved_existing_materials"
+    assert "PRIVATE_CANARY" not in crew.literature
+    assert crew.papers == []
+
+
 def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path,offline_transport):
     from core import crew_graph as G,crew_evidence as E,crew_context as CC,crew_results as M
     crew=approved_crew(tmp_path)

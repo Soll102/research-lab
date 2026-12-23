@@ -33,6 +33,7 @@ class ResearchMaterialsPanel(QWidget):
         intro.setObjectName('researchDescription'); intro.setWordWrap(True); root.addWidget(intro)
 
         self.feedback=QLabel(); self.feedback.setObjectName('researchFeedback')
+        self.feedback.setTextFormat(Qt.PlainText)
         self.feedback.setWordWrap(True); self.feedback.setVisible(False); root.addWidget(self.feedback)
         self.steps=QTabWidget(); self.steps.setObjectName('researchSteps')
         self.steps.setDocumentMode(True); self.steps.tabBar().setDrawBase(False)
@@ -75,7 +76,11 @@ class ResearchMaterialsPanel(QWidget):
         project_fields.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         project_fields.setRowWrapPolicy(QFormLayout.WrapLongRows)
         self.project_id=QLineEdit(); self.project_id.setPlaceholderText('project-id'); self.project_id.setMinimumHeight(38)
-        self.mode=QComboBox(); self.mode.addItems(P.MODES); self.mode.setMinimumHeight(38)
+        self.mode=QComboBox(); self.mode.setMinimumHeight(38)
+        names = {"literature_synthesis": "Research a topic", "paper_from_existing_results": "Write from results",
+                 "new_experiment": "Experiment notes"}
+        for mode in P.MODES:
+            self.mode.addItem(names[mode], mode)
         project_fields.addRow('Project ID',self.project_id); project_fields.addRow('Research mode',self.mode)
         self.question=QLineEdit(); self.question.setPlaceholderText('Saved project research question'); self.question.setMinimumHeight(40)
         project_fields.addRow('Research question',self.question); project_form.addLayout(project_fields)
@@ -249,7 +254,7 @@ class ResearchMaterialsPanel(QWidget):
         p=P.load_project(self._base(),relative)
         if p is None:raise ValueError('Project file is missing; enter project fields and save a new project')
         self.relative=relative; self.project_path.setText(relative); self.project=p
-        self.project_id.setText(p['project_id']); self.question.setText(p['question']); self.mode.setCurrentText(p['mode'])
+        self.project_id.setText(p['project_id']); self.question.setText(p['question']); self.mode.setCurrentIndex(self.mode.findData(p['mode']))
         self.materials.setRowCount(len(p['materials']))
         for row,m in enumerate(p['materials']):
             for col,key in enumerate(('id','role','path','format','mapping')):
@@ -275,7 +280,7 @@ class ResearchMaterialsPanel(QWidget):
             if cells[4]:entry['mapping']=json.loads(cells[4])
             materials.append(entry)
         p={k:v for k,v in (self.project or {}).items() if k in ('cutoff','venue_profile')}
-        p.update(schema=1,project_id=self.project_id.text(),question=self.question.text(),mode=self.mode.currentText(),materials=materials)
+        p.update(schema=1,project_id=self.project_id.text(),question=self.question.text(),mode=self.mode.currentData(),materials=materials)
         return P.validate_project(p)
 
     def save_project(self):
@@ -320,7 +325,16 @@ class ResearchMaterialsPanel(QWidget):
         self.artifacts.clear()
         if not self.project or not self.inventory:return
         bank=[('Project question / mode',S.artifact('project',self.project['project_id'],self.project))]
-        bank += [('Raw '+m['id']+' ('+m['role']+')',{'kind':'raw','id':m['id'],'sha256':m['sha256']}) for m in self.inventory['materials']]
+        local_only=set()
+        for material in self.inventory['materials']:
+            label='Raw '+material['id']+' ('+material['role']+')'
+            if self.preview is not None and material.get('format') in {'json','jsonl'}:
+                frozen=P.unlinked(self.preview,material['snapshot'])
+                content=P.read_bytes(frozen).decode('utf-8-sig',errors='replace')
+                if S.contains_local_fixed_csv(content):
+                    local_only.add(material['sha256'])
+                    label='Local only: '+material['id']+' (includes the full source CSV)'
+            bank.append((label,{'kind':'raw','id':material['id'],'sha256':material['sha256']}))
         a=self.project_state['approval']
         if a:
             try:R.verify_approval(self.registry,a,self.inventory['sha256'])
@@ -331,11 +345,19 @@ class ResearchMaterialsPanel(QWidget):
             bank += [('Required trial context '+str(i+1),S.artifact('trial_context',f'trial-{i+1}',ctx))
                      for i,ctx in enumerate(a['trial_context'])]
         for label,artifact in bank:
-            item=QTreeWidgetItem([label,artifact['sha256'][:16]+'…']); item.setData(0,Qt.UserRole,artifact); self.artifacts.addTopLevelItem(item)
+            item=QTreeWidgetItem([label,artifact['sha256'][:16]+'…'])
+            item.setData(0,Qt.UserRole,artifact)
+            if artifact['kind']=='raw' and artifact['sha256'] in local_only:
+                item.setData(0,Qt.UserRole+1,True)
+                item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+                item.setToolTip(0,'This bundle includes the entire CSV. Share the approved Observation rows and required trial context instead.')
+            self.artifacts.addTopLevelItem(item)
 
     def grant_selected(self):
         items=self.artifacts.selectedItems()
         if not items:raise ValueError('Select the exact artifacts to share')
+        if any(item.data(0,Qt.UserRole+1) is True for item in items):
+            raise PermissionError('Fixed-regression bundles include the full CSV and stay local. Select approved observations and required trial context instead.')
         store=self.project_state['sharing']
         for item in items:
             store=S.grant(store,item.data(0,Qt.UserRole),self.scope.currentText(),self.recipient.text(),

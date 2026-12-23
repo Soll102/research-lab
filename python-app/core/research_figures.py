@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from . import research_results as R, workspace as WS
+from .config import APP_DISPLAY_NAME
 from .research_project import sha,unlinked,read_bytes
 
 VERSION=1
@@ -87,7 +88,7 @@ def render_plot(registry:dict,approval:dict,recipe:dict,output:Path)->dict:
     ax.tick_params(labelsize=10)
     figure.suptitle('Descriptive supplied observations',fontsize=12)
     figure.text(0.02,0.025,'User reported; collection validity and repetition independence unverified.',fontsize=8,color='#555555')
-    stream=io.BytesIO(); figure.savefig(stream,format='png',metadata={'Software':'AI Labs fixed plot recipe 1'})
+    stream=io.BytesIO(); figure.savefig(stream,format='png',metadata={'Software':f'{APP_DISPLAY_NAME} fixed plot recipe 1'})
     data=stream.getvalue(); figure.clear()
     record={'schema':1,'recipe_version':VERSION,'renderer':{'name':'matplotlib','version':matplotlib.__version__},
         'path':output.name,'sha256':sha(data),'bytes':len(data),'registry_sha256':registry['sha256'],

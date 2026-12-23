@@ -158,7 +158,9 @@ def test_source_retrieval_retains_methods_results_and_limits(monkeypatch):
     monkeypatch.setattr(T.requests, "get", lambda *a, **kw: Response())
     monkeypatch.setattr(T, "_AR5IV_GAP", 0)
     text = T.tool_fulltext("2601.00001", max_chars=6000)
-    assert all(f"[{title}; retrieved excerpt]" in text for title in ("Methods", "Results", "Limitations"))
+    # The receipt-aware collector returns source text rather than injecting
+    # synthetic section labels into the excerpt. Keep each substantive section.
+    assert all(f"{title} content." in text for title in ("Methods", "Results", "Limitations"))
     assert len(text) <= 6000
 
 

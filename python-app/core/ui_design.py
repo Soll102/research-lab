@@ -9,6 +9,28 @@ FONT_MONO = "IBM Plex Mono"
 _FONT_IDS = None
 
 
+def configure_labs_tool_scroll(scroll, body, name):
+    """Keep a short Tools viewport from squeezing form controls to zero height."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFrame, QLayout, QSizePolicy
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    scroll.setMinimumSize(0, 0)
+    scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+    scroll.setAccessibleName(name)
+    body.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    layout = body.layout()
+    if layout is not None:
+        if hasattr(layout, "setSizeConstraints"):
+            # Qt 6.10+: protect vertical content while allowing wraps at the pane width.
+            layout.setSizeConstraints(QLayout.SetNoConstraint, QLayout.SetMinimumSize)
+        else:
+            layout.setSizeConstraint(QLayout.SetMinimumSize)
+    scroll.setWidget(body)
+
+
 def configure_font_rendering():
     """Select Qt's smooth outline rasterizer before creating QApplication."""
     if sys.platform == "win32":
@@ -52,14 +74,17 @@ SLATE = {
 
 _DARK = dict(SLATE)
 _LIGHT = {
-    "canvas": "#FFFFFF", "surface": "#FFFFFF", "raised": "#F1F4F7",
-    "rule": "#DCE2E8", "ink": "#344255", "strong": "#202D3B",
-    "muted": "#657487", "disabled": "#96A1AD", "accent": "#315F7A",
-    "accent_hover": "#264B63", "accent_ink": "#FFFFFF", "error": "#A34444",
-    "success": "#247248", "working": "#315F7A", "warning": "#8A6130",
-    "sidebar": "#F8FAFC", "well": "#F5F7FA", "selected": "#EAF0F5",
-    "hover_rule": "#98A6B4", "secondary": "#48586A", "primary": "#284E68",
-    "primary_hover": "#1F4058", "chart_input": "#8496A8", "chart_output": "#385570",
+    # Neutral paper and subtle blue-gray chrome. Accent is for action or state.
+    "canvas": "#F5F7F9", "surface": "#FFFFFF", "raised": "#E4EBF0",
+    "rule": "#CDD6DD", "ink": "#253440", "strong": "#17242E",
+    "muted": "#4B5B68", "disabled": "#515F6B", "accent": "#2E627E",
+    "accent_hover": "#244D66", "accent_ink": "#FFFFFF", "error": "#983B3B",
+    "success": "#206644", "working": "#2E627E", "warning": "#80531D",
+    "sidebar": "#EBF0F3", "well": "#EDF1F4", "selected": "#DDE9F1",
+    "hover_fill": "#ECF2F6", "disabled_bg": "#E4EAF0", "control_rule": "#7C8B98",
+    "hover_rule": "#607687", "focus": "#245E80", "primary_focus": "#B9DBEC",
+    "secondary": "#364A59", "primary": "#23485E", "primary_hover": "#1B3B50",
+    "primary_pressed": "#142D3E", "chart_input": "#708698", "chart_output": "#385570",
 }
 # Canonical QSS literals are mapped once to semantic roles for either theme.
 # A single substitution avoids replacing a light value a second time when it
@@ -76,9 +101,9 @@ _QSS_COLOR_ROLES = {
 }
 
 
-def set_theme(dark: bool) -> None:
+def set_theme(dark: bool = False) -> None:
     SLATE.clear()
-    SLATE.update(_DARK if dark else _LIGHT)
+    SLATE.update(_LIGHT)
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
@@ -92,11 +117,17 @@ def set_theme(dark: bool) -> None:
                             (QPalette.PlaceholderText, "muted"),
                             (QPalette.ToolTipBase, "surface"), (QPalette.ToolTipText, "ink")):
             palette.setColor(role, QColor(SLATE[token]))
+        for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText,
+                     QPalette.PlaceholderText):
+            palette.setColor(QPalette.Disabled, role, QColor(SLATE["disabled"]))
+        palette.setColor(QPalette.Disabled, QPalette.Button, QColor(SLATE["disabled_bg"]))
         app.setPalette(palette)
 
 
 def _compile_stylesheet(text: str) -> str:
-    tokens = {**SLATE, "font_body": FONT_BODY, "font_mono": FONT_MONO}
+    # Reuse the existing Lucide check asset, bundled with the other app icons.
+    check_asset = (Path(__file__).resolve().parents[1] / "assets" / "icons" / "check.svg").as_posix()
+    tokens = {**SLATE, "font_body": FONT_BODY, "font_mono": FONT_MONO, "check_asset": check_asset}
     def replace(match):
         value = match.group(0)
         return tokens[value[1:-1]] if value.startswith("@") else SLATE[_QSS_COLOR_ROLES[value.upper()]]
@@ -105,10 +136,9 @@ def _compile_stylesheet(text: str) -> str:
 
 
 def theme_stylesheet(dark: bool | None = None) -> str:
-    if dark is None:
-        from . import storage
-        dark = storage.get_setting("theme", "light") == "dark"
-    set_theme(dark)
+    # The approved interface is light only. Older stored preferences and callers
+    # passing True cannot restore the retired dark appearance.
+    set_theme(False)
     qss = (Path(__file__).with_name("theme.qss")).read_text(encoding="utf-8")
     return _compile_stylesheet(qss)
 
@@ -122,12 +152,13 @@ def question_stylesheet() -> str:
     return f"""
 QTextEdit#labsQuestion {{
     background: {SLATE['surface']}; color: {SLATE['ink']};
-    border: 1px solid {SLATE['rule']}; border-radius: 8px;
+    border: 1px solid {SLATE['control_rule']}; border-radius: 8px;
     padding: 12px; font-size: 15px; font-weight: 400;
     selection-background-color: {SLATE['accent']}; selection-color: {SLATE['accent_ink']};
+    placeholder-text-color: {SLATE['muted']};
 }}
-QTextEdit#labsQuestion:focus {{ border-color: {SLATE['accent']}; }}
-QTextEdit#labsQuestion:disabled {{ color: {SLATE['disabled']}; }}
+QTextEdit#labsQuestion:focus {{ border-color: {SLATE['focus']}; }}
+QTextEdit#labsQuestion:disabled {{ color: {SLATE['disabled']}; background: {SLATE['disabled_bg']}; }}
 """
 
 def benchmark_stylesheet() -> str:

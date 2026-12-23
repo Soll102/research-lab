@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 import uuid
 
@@ -104,6 +105,18 @@ def register_generated(store: dict, artifact: dict, ancestor_hashes: list[str], 
     return result
 
 
+def contains_local_fixed_csv(content) -> bool:
+    """Recognize the typed bundle, without decoding its embedded source CSV."""
+    if not isinstance(content,str) or not content.lstrip().startswith('{'):
+        return False
+    from .fixed_regression_handoff import KIND
+    try:
+        value=json.loads(content)
+    except (ValueError,RecursionError):
+        return False  # Ordinary material/schema handling remains separate.
+    return isinstance(value,dict) and value.get('kind')==KIND
+
+
 def provider_projection(project: dict, inventory: dict, registry: dict, approval: dict, grants: dict,
                         *, recipient: str) -> dict:
     validate_store(grants)
@@ -116,6 +129,10 @@ def provider_projection(project: dict, inventory: dict, registry: dict, approval
         try: require_grant(grants,material['sha256'],'provider',recipient)
         except PermissionError: continue
         content = inventory.get('contents',{}).get(material['sha256'])
+        if contains_local_fixed_csv(content):
+            raise PermissionError(
+                'A fixed-regression bundle contains the full source CSV and is local-only. '
+                'Revoke its raw provider grant and share selected observations and required trial context instead.')
         if content is not None:
             view['materials'].append({'id':material['id'],'role':material['role'],
                                       'sha256':material['sha256'],'content':content})

@@ -47,6 +47,10 @@ def import_observations(material: dict, snapshot: Path, mapping: dict | None = N
         raise ValueError('Material integrity mismatch')
     fmt = material.get('format')
     if mapping is not None: validate_mapping(mapping)
+    # Reference bytes retain their inventory identity, but their JSON/CSV syntax
+    # belongs to citation ingestion, including when rebuilding a saved registry.
+    if material.get('role') == 'reference':
+        return {'schema':1,'observations':[],'issues':[]}
     if fmt in ('png','jpeg','pdf'):
         return {'schema':1,'observations':[],'issues':[]}
     try: text = data.decode('utf-8-sig', errors='strict')
