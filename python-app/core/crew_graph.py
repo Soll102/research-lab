@@ -2174,7 +2174,7 @@ def _gate_payload(crew, stage: str, ctx: dict) -> dict:
                   f"draft readiness: {(ctx.get('readiness') or {}).get('state', 'needs_review')}"]
                  + list((ctx.get("readiness") or {}).get("reasons", []))[:4]
                  + [f"warnings: {w}" for w in (getattr(crew, "warnings", []) or [])[:5]],
-        "artifacts": ["08_report.md", "readiness.json", "08g_article_review.json", "08d_article_audit.json",
+        "artifacts": ["08_report.md", "08g_article_review.json", "08d_article_audit.json",
                       "08h_task_validation.json"],
     }
 
@@ -2570,7 +2570,8 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         checks = {"passed": False, "claim_review_completed": False}
         ctx["validation_passed"] = False
     ctx["readiness"] = PROTOCOL.readiness(crew, ctx, checks)
-    crew._write("readiness.json", json.dumps(ctx["readiness"], ensure_ascii=False, indent=2))
+    # The gate shows readiness from this context and checkpoints it below.
+    # Only the finalizer publishes a copy bound to a committed run.json.
     if (ctx.get("quality_gate_report_sha256") != PROTOCOL.digest(crew.report or "")
             or (getattr(crew, "gates_required", False) and not _gate_approved(crew, "quality", ctx))):
         CS.checkpoint(crew, ctx, phase="final_gate", pending_gates=["quality"])

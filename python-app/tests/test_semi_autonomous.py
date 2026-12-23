@@ -63,6 +63,28 @@ def workflow(monkeypatch, events):
     monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **k: nodes)
 
 
+def test_optional_readiness_copy_cannot_abort_the_final_gate(tmp_path, monkeypatch):
+    events = []
+    workflow(monkeypatch, events)
+    crew = make(tmp_path, gate=lambda stage, payload: events.append("gate:" + stage) or True)
+    write = crew._write
+
+    def fail_projection(name, data):
+        if name == "readiness.json":
+            events.append(name)
+            raise OSError("readiness copy unavailable")
+        if name == "run.json":
+            events.append(name)
+        return write(name, data)
+
+    monkeypatch.setattr(crew, "_write", fail_projection)
+    result = crew.run(max_revise=0)
+    assert result["execution_status"] == "complete"
+    assert result["readiness_pending"] and result["persistence_status"] == "committed"
+    assert events[-3:] == ["gate:quality", "run.json", "readiness.json"]
+    assert CS.read_json(crew.dir, "run.json")["readiness"] == result["readiness"]
+
+
 def test_four_reviews_precede_discovery_execution_and_completion(tmp_path, monkeypatch):
     events = []
     workflow(monkeypatch, events)
