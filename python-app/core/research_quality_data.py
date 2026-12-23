@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from .research_project import read_bytes,unlinked,sha
+from .run_record import validate_manifest
 from .run_summary import SUMMARY_VERSION, read_run_summary
 
 MAX_JSON=2*1024*1024
@@ -13,7 +14,9 @@ def read_json(root,name):
     if not path.is_file() or path.stat().st_size>MAX_JSON:raise ValueError('Manifest size/type limit: '+name)
     value=json.loads(read_bytes(path).decode('utf-8-sig'),parse_constant=lambda _:(_ for _ in ()).throw(ValueError('Nonfinite JSON')))
     if not isinstance(value,dict) or type(value.get('schema',1)) is not int or value.get('schema',1)!=1:raise ValueError('Unknown manifest schema: '+name)
-    if name in ('run.json', 'engine_result.json', 'readiness.json', '10_usage.json'):
+    if name == 'run.json':
+        validate_manifest(value)
+    elif name in ('engine_result.json', 'readiness.json', '10_usage.json'):
         version = value.get('summary_version', SUMMARY_VERSION)
         if type(version) is not int or version != SUMMARY_VERSION:raise ValueError('Unknown summary version: '+name)
     if 'sha256' in value and value['sha256']!=sha({k:v for k,v in value.items() if k!='sha256'}):raise ValueError('Changed manifest hash: '+name)
@@ -29,16 +32,28 @@ def read_quality(run,*,should_stop=None):
     out={'schema':1,'mode':None,'quality':{'materials':'unknown','measurements':'unknown','venue':'rules_unverified','human':'not_reviewed'},
          'coverage':{'independent_quality':None,'judged':0,'findings_detected':None,'findings_checked':None,'findings_unresolved':None},
          'document':None,'findings':[],'errors':[]}
-    records={}
+    records = {}
+    invalid_primary = False
     for name in ('run.json','engine_result.json','readiness.json','research/project.json','research/inventory.json','research/registry.json','research/approval.json','research/venue.json','research/numeric_findings.json','research/collection_findings.json','08g_article_review.json','10_usage.json'):
         if should_stop and should_stop():raise InterruptedError('Review inspection stopped')
         try:records[name]=read_json(run,name)
-        except (ValueError,OSError,TypeError,RecursionError) as exc:out['errors'].append(str(exc));records[name]=None
+        except (ValueError, OSError, TypeError, RecursionError) as exc:
+            out['errors'].append(str(exc))
+            records[name] = None
+            if name == 'run.json':
+                invalid_primary = True
     engine = records.get('engine_result.json') or {}
+    native = records.get('run.json') or {}
+    if invalid_primary and not engine:
+        # A rejected primary record cannot be reconstructed from stale projections.
+        records['readiness.json'] = records['10_usage.json'] = None
     ready = records.get('readiness.json') or engine.get('readiness') or (records.get('run.json') or {}).get('readiness')
-    report_hash = ready.get('report_sha256') if isinstance(ready, dict) else None
+    report_hash = native.get('report_sha256') or (ready.get('report_sha256') if isinstance(ready, dict) else None)
     project=records.get('research/project.json') or {};out['mode']=project.get('mode')
-    stale_document = False
+    stale_document = bool(not engine and native.get('has_report') and report_hash
+                          and not (run / '08_report.md').is_file())
+    if stale_document:
+        out['errors'].append('Missing committed manuscript: 08_report.md')
     document=engine.get('document') or ({'format':'markdown','path':'08_report.md','sha256':report_hash} if (run/'08_report.md').exists() else None)
     if document:
         try:

@@ -8,7 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import storage, workspace
-from .research_project import json_bytes, read_record, sha, unlinked
+from .research_project import unlinked
+from .run_record import commit_id_for, read_manifest, verify_report
 from .run_summary import SUMMARY_VERSION
 
 # Serialize local commit/recovery, not execution. A run may be resumed with the
@@ -22,22 +23,6 @@ _INDEX_FIELDS = (
 )
 
 
-def commit_id_for(manifest: dict) -> str:
-    """Bind every persisted field except the digest itself, including execution errors."""
-    return sha({key: value for key, value in manifest.items() if key != "commit_id"})
-
-
-def _read_manifest(path: Path) -> dict:
-    value = json_bytes(read_record(path))
-    if not isinstance(value, dict):
-        raise ValueError("Invalid run.json")
-    for key in ("schema", "summary_version"):
-        version = value.get(key, 1)
-        if type(version) is not int or version != 1:
-            raise ValueError(f"Unsupported run.json {key}")
-    return value
-
-
 def _next_sequence(base: Path, run_id: str, retry_archive: str | None) -> int:
     # No wall-clock ordering, profile access, or dependency on a successful
     # index write. Explicit retry archives the previous manifest before running.
@@ -46,7 +31,7 @@ def _next_sequence(base: Path, run_id: str, retry_archive: str | None) -> int:
         path = unlinked(base, f"{retry_archive}/run.json")
     if not path.exists():
         return 1
-    prior = _read_manifest(path)
+    prior = read_manifest(path)
     if prior.get("id") != run_id or "commit_id" not in prior:
         return 1  # a legacy result or an explicitly reused output directory
     _validate(prior, base, run_id, prior["commit_id"])
@@ -58,12 +43,7 @@ def _validate(manifest: dict, base: Path, run_id: str, commit_id: str) -> None:
         raise ValueError("Both expected_run_id and expected_commit_id are required")
     if manifest.get("id") != run_id or manifest.get("run_id") != run_id or manifest.get("dir") != str(base):
         raise ValueError("Run ID or directory does not match the selected run")
-    sequence = manifest.get("commit_sequence")
-    if (manifest.get("summary_version") != SUMMARY_VERSION or type(sequence) is not int or sequence < 1
-            or not isinstance(manifest.get("attempt_id"), str) or not manifest["attempt_id"].strip()
-            or manifest.get("save_failed") or manifest.get("status") == "save_failed"):
-        raise ValueError("Not a committed Labs result")
-    if manifest.get("commit_id") != commit_id or commit_id_for(manifest) != commit_id:
+    if "commit_sequence" not in manifest or manifest.get("commit_id") != commit_id:
         raise ValueError("run.json does not match the expected commit_id")
 
 
@@ -76,8 +56,9 @@ def repair_index(run_dir: str | Path, *, expected_run_id: str, expected_commit_i
     """Refresh only the compact history row. Never regenerate or rewrite run artifacts."""
     with _COMMIT_LOCK:
         path = unlinked(Path(run_dir), "run.json")
-        manifest = _read_manifest(path)
+        manifest = read_manifest(path)
         _validate(manifest, path.parent, expected_run_id, expected_commit_id)
+        verify_report(path.parent, manifest)
         _index(manifest)
         return dict(manifest, persistence_status="committed", save_failed=False, index_pending=False)
 
@@ -111,6 +92,7 @@ def finalize_run(
             manifest = dict(summary, summary_version=SUMMARY_VERSION, run_id=run_id,
                             dir=str(base), attempt_id=uuid4().hex,
                             commit_sequence=_next_sequence(base, run_id, retry_archive))
+            verify_report(base, manifest)
             manifest["commit_id"] = commit_id_for(manifest)
             text = json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False)
             if write is None:

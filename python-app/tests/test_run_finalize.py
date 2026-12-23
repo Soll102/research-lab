@@ -267,3 +267,58 @@ def test_worker_setup_failure_has_unknown_counts_and_one_completion(tmp_path):
     assert result["dir"] == str(tmp_path)
     assert "checkpoint.json" in result["error"]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("replacement", [None, "# Changed by an editor"])
+def test_finalization_refuses_a_missing_or_changed_report(run, monkeypatch, replacement):
+    start, folder, events = run
+    write = Crew._write
+
+    def interrupt(crew, name, text):
+        if name == "08_report.md":
+            if replacement is None:
+                return folder / name
+            text = replacement
+        return write(crew, name, text)
+
+    monkeypatch.setattr(Crew, "_write", interrupt)
+    result = start()
+    assert result["save_failed"] and result["execution_status"] == "complete"
+    assert "08_report.md" in result["save_error"]
+    assert result["production_usage"]["actual_tokens"] == 123
+    assert "run.json" not in events and not storage.get_crew_run(result["id"])
+    if replacement is not None:
+        assert (folder / "08_report.md").read_text() == replacement
+
+
+def test_changed_report_blocks_repair_and_marks_quality_stale(run, monkeypatch):
+    from core.research_quality_data import read_quality
+
+    start, folder, _ = run
+    with monkeypatch.context() as issue:
+        issue.setattr(storage, "save_crew_run", fail)
+        result = start()
+    original = (folder / "run.json").read_bytes()
+    assert read_quality(folder)["document"]["binding"] == "verified"
+    (folder / "08_report.md").write_text("# Local changes")
+    with pytest.raises(ValueError, match="08_report.md"):
+        repair(folder, result)
+    assert read_quality(folder)["quality"]["manuscript"] == "stale"
+    assert storage.get_crew_run(result["id"]) is None
+    assert (folder / "run.json").read_bytes() == original
+
+
+def test_changed_committed_metadata_cannot_certify_review_or_usage(run):
+    from core.research_quality_data import read_quality
+
+    start, folder, _ = run
+    start()
+    path = folder / "run.json"
+    record = json.loads(path.read_bytes())
+    record["question"] = "A completely different study"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    result = read_quality(folder)
+    assert result["execution_status"] == "unknown"
+    assert result["quality"]["manuscript"] != "reviewed_draft"
+    assert result["usage"]["actual_tokens"] is None
+    assert any("commit" in message for message in result["errors"])

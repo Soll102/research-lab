@@ -3158,7 +3158,11 @@ class Crew:
         if self.production_budget is not None:
             summary["production_usage"] = self.production_budget.snapshot()
 
+        from .crew_protocol import digest
         from .run_finalize import finalize_run
+
+        if self.report:
+            summary["report_sha256"] = digest(self.report)
         return finalize_run(
             self.dir, summary, write=self._write,
             retry_archive=(getattr(self, "_progress", {}) or {}).get("retry_archive"),
