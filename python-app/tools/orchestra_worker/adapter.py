@@ -268,9 +268,14 @@ def install_adapters(client,job,upstream_root):
     # Vendored bytes and upstream hashes remain independently verifiable.
     prompts=importlib.import_module('methods.prompts.content_refinement_agent')
     prompts.content_refinement_agent_system_prompt=adapted_refinement_prompt(prompts.content_refinement_agent_system_prompt)
-    agents=[('outline_agent','OutlineAgent','orchestra_outline','outline'),('literature_review_agent','HybridLiteratureAgent','orchestra_literature','literature'),('section_writing_agent','SectionWritingAgent','orchestra_writer','sections'),('content_refinement_agent','ContentRefinementAgent','orchestra_reflection','reflection')]
+    agents = [
+        (importlib.import_module('methods.agents.outline_agent'), 'OutlineAgent', 'orchestra_outline', 'outline'),
+        (importlib.import_module('methods.agents.literature_review_agent'), 'HybridLiteratureAgent', 'orchestra_literature', 'literature'),
+        (importlib.import_module('methods.agents.section_writing_agent'), 'SectionWritingAgent', 'orchestra_writer', 'sections'),
+        (importlib.import_module('methods.agents.content_refinement_agent'), 'ContentRefinementAgent', 'orchestra_reflection', 'reflection'),
+    ]
     for mod,cls_name,role,stage in agents:
-        mod=importlib.import_module('methods.agents.'+mod);cls=getattr(mod,cls_name);original=cls.run
+        cls=getattr(mod,cls_name);original=cls.run
         def wrap(self,*args,_fn=original,_role=role,_stage=stage,**kwargs):
             shims['local'].role=_role
             value=_fn(self,*args,**kwargs)
