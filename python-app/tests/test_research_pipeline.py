@@ -276,7 +276,12 @@ def test_complete_literature_pipeline_produces_a_reviewed_draft(tmp_path, monkey
     # Rebind the node callable while keeping the actual DAG dependencies.
     monkeypatch.setattr(G, "NODES", [G.Node(n.name, n.stage, n.title, n.deps,
         (lambda *a: {"papers": 1}) if n.name == "literature" else n.fn) for n in G.NODES])
-    c.stage8_report = lambda: setattr(c, "report", report) or report
+    def write_draft():
+        c.report = report
+        c._write("08_report.md", report)
+        return report
+
+    c.stage8_report = write_draft
     def reply(role, stage, messages, **kw):
         if role == "manager":
             return json.dumps(G.default_roadmap(c.question))
@@ -292,6 +297,8 @@ def test_complete_literature_pipeline_produces_a_reviewed_draft(tmp_path, monkey
     c.ask = reply
     summary = c.run()
     assert summary["status"] == "ok", summary
+    assert (c.dir / "08_report.md").read_bytes() == report.encode("utf-8")
+    assert summary["report_sha256"] == P.digest(report)
     assert summary["validation_passed"] is True
     assert summary["readiness"]["state"] == "reviewed_draft"
     assert summary["readiness"]["publication_ready"] is False
