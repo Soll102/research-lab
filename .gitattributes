@@ -10,6 +10,8 @@
 *.lock.txt text eol=lf
 
 # These files are verified against byte hashes; preserve their original bytes.
+/python-app/benchmarks/research/data/sources/*.txt -text
+/python-app/benchmarks/research/data/production/accuracy-*/results.csv -text whitespace=cr-at-eol
 /python-app/assets/icons/** -text -whitespace
 /python-app/assets/fonts/*.ttf -text
 /python-app/assets/fonts/*OFL*.txt -text -whitespace
