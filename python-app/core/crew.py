@@ -3119,6 +3119,8 @@ class Crew:
             "power": self.power, "power_cap": self.power_cap if self.power else 0,
             "budget_mode": getattr(self, "budget_mode", "balanced"),
             "task_kind": self.task_kind, "want_reasoning": self.want_reasoning,
+            "workflow": self.research_mode or ("literature_synthesis" if self.task_kind == "survey" else None),
+            "project_id": (getattr(self, "research_project", None) or {}).get("project_id"),
             "warnings": list(self.warnings),
             "verdict": ctx.get("verdict", ""),
             "revise_rounds": ctx.get("revise_rounds", 0),

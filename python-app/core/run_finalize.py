@@ -1,7 +1,6 @@
 """Commit a Labs result once. History repair only reads its immutable manifest."""
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -9,6 +8,7 @@ from uuid import uuid4
 
 from . import storage, workspace
 from .research_project import unlinked
+from .run_history import build_header, serialize_manifest
 from .run_record import commit_id_for, read_manifest, verify_report
 from .run_summary import SUMMARY_VERSION
 
@@ -86,6 +86,15 @@ def finalize_run(
     summary, not each other's failures. A failed save has no usable commit ID.
     """
     with _COMMIT_LOCK:
+        def write_record(name: str, text: str) -> None:
+            if write is None:
+                workspace.atomic_write(unlinked(base, name), text.encode("utf-8"))
+            else:
+                write(name, text)
+
+        def write_header(record: dict) -> None:
+            write_record("run_header.json", build_header(base, record))
+
         try:
             base = Path(run_dir).resolve()
             run_id = summary["id"]
@@ -94,11 +103,7 @@ def finalize_run(
                             commit_sequence=_next_sequence(base, run_id, retry_archive))
             verify_report(base, manifest)
             manifest["commit_id"] = commit_id_for(manifest)
-            text = json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False)
-            if write is None:
-                workspace.atomic_write(unlinked(base, "run.json"), text.encode("utf-8"))
-            else:
-                write("run.json", text)
+            write_record("run.json", serialize_manifest(manifest))
         except Exception as exc:  # serialization and atomic replacement share the failure contract
             result = dict(summary, status="save_failed", persistence_status="save_failed", index_pending=False)
             result.pop("commit_id", None)
@@ -106,7 +111,7 @@ def finalize_run(
             return result
 
         result = dict(manifest, persistence_status="committed", save_failed=False, index_pending=False)
-        for kind, callback in {**(post_commit or {}), "index": _index}.items():
+        for kind, callback in {"header": write_header, **(post_commit or {}), "index": _index}.items():
             try:
                 callback(manifest)
             except Exception as exc:  # a failed projection must not suppress any other one

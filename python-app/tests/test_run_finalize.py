@@ -108,6 +108,7 @@ def test_primary_replace_failure_keeps_previous_commit_and_observations(run, mon
 
 
 @pytest.mark.parametrize('fault, pending', [
+    ('run_header.json', 'header'),
     ('readiness.json', 'readiness'), ('measure', 'diagnostics'), ('run_diagnostics.json', 'diagnostics'),
     ('10_usage.json', 'usage_report'), ('REPRODUCE.md', 'reproduce'), ('index', 'index'),
 ])

@@ -1,0 +1,167 @@
+"""Small read-only projections for browsing Labs runs.
+
+The header is an optional cache. It cannot authorize a resume, approve a
+report, change the budget, or serve as the source for a repaired index.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .research_project import canonical, json_bytes, sha, unlinked
+from .run_record import IDENTITY_FIELDS, read_manifest, validate_manifest
+from .run_summary import SUMMARY_VERSION, read_run_summary
+
+HEADER_LIMIT = 16 * 1024
+INLINE_LIMIT = 128 * 1024
+RESUME_LIMIT = 64 * 1024
+STATE_LIMIT = 32 * 1024 * 1024
+LABEL_LIMIT = 256
+READ_ERRORS = (OSError, ValueError, TypeError, RecursionError, OverflowError)
+
+
+def _small_record(path: Path, limit: int) -> dict:
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path.name} exceeds its size limit")
+    record = json_bytes(data)
+    if not isinstance(record, dict):
+        raise ValueError(f"Invalid {path.name}")
+    return record
+
+
+def read_resume_metadata(run_dir, *, allow_large=True) -> dict | None:
+    """Use the small marker first. Older runs may only have a full checkpoint."""
+    if not run_dir:
+        return None
+    for name, limit in (("resume.json", RESUME_LIMIT), ("checkpoint.json", STATE_LIMIT)):
+        try:
+            path = unlinked(Path(run_dir), "context/" + name)
+            size = path.stat().st_size
+            if size > limit or (not allow_large and size > INLINE_LIMIT):
+                continue
+            value = _small_record(path, limit if allow_large else min(limit, INLINE_LIMIT))
+            if type(value.get("schema")) is int and value["schema"] == 1:
+                return value
+        except READ_ERRORS:
+            continue
+    return None
+
+
+def _label(question: str) -> tuple[str, bool]:
+    text = " ".join(question.split())
+    if len(text) <= LABEL_LIMIT:
+        return text, False
+    return text[:LABEL_LIMIT - 1] + "…", True
+
+
+def _project(manifest: dict, *, detail=False) -> dict:
+    summary = read_run_summary({"run.json": manifest}, document_sha256=manifest.get("report_sha256"))
+    usage = summary.usage
+    question = summary.question or ""
+    label, shortened = _label(question)
+    result = {
+        "schema": 1, "summary_version": SUMMARY_VERSION,
+        "run_id": summary.run_id, "attempt_id": summary.attempt_id, "commit_id": summary.commit_id,
+        "question": question if detail else label, "question_truncated": shortened and not detail,
+        "task_kind": summary.task_kind, "workflow": summary.workflow, "ts": summary.ts,
+        "project_id": manifest.get("project_id"), "status": summary.status,
+        "execution_status": summary.execution_status, "has_report": manifest.get("has_report") is True,
+        "readiness": {"state": summary.readiness.state},
+        "pending_gates": list(summary.pending_gates),
+        "usage": {
+            "confirmed_http_attempts": usage.confirmed_http_attempts,
+            "reserved_requests": usage.reserved_requests,
+            "actual_tokens": usage.actual_tokens,
+            "usage_complete": usage.usage_complete,
+        },
+    }
+    if detail:
+        result["dir"] = manifest.get("dir")
+        result["report_sha256"] = manifest.get("report_sha256")
+    return result
+
+
+def serialize_manifest(manifest: dict) -> str:
+    # A bounded prefix lets the list reject a different attempt without loading
+    # any steps. The content digest is independent of JSON key order.
+    identity = {key: manifest[key] for key in IDENTITY_FIELDS}
+    return json.dumps({**identity, **manifest}, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+def build_header(base: Path, manifest: dict) -> str:
+    header = _project(manifest)
+    stat = (base / "run.json").stat()
+    header.update(manifest_bytes=stat.st_size, manifest_mtime_ns=stat.st_mtime_ns)
+    data = canonical({**header, "sha256": sha(header)})
+    if len(data) > HEADER_LIMIT:
+        raise ValueError("run_header.json exceeds 16 KiB")
+    return data.decode("utf-8")
+
+
+def _current_header(base: Path, marker: Path) -> dict | None:
+    try:
+        header = _small_record(unlinked(base, "run_header.json"), HEADER_LIMIT)
+        digest = header.pop("sha256", None)
+        if (digest != sha(header) or type(header.get("schema")) is not int or header["schema"] != 1
+                or type(header.get("summary_version")) is not int or header["summary_version"] != SUMMARY_VERSION
+                or any(not isinstance(header.get(k), str) or not header[k] for k in IDENTITY_FIELDS)):
+            return None
+        stat = marker.stat()
+        if stat.st_size != header.get("manifest_bytes") or stat.st_mtime_ns != header.get("manifest_mtime_ns"):
+            return None
+        identity = serialize_manifest({k: header[k] for k in IDENTITY_FIELDS})
+        prefix = (identity.removesuffix("\n}") + ",").encode("utf-8")
+        if len(prefix) > 1024:
+            return None
+        with marker.open("rb") as source:
+            if source.read(len(prefix)) != prefix:
+                return None
+        return header
+    except READ_ERRORS:
+        return None
+
+
+def _checkpoint_header(base: Path, allow_large: bool, detail: bool) -> dict:
+    record = read_resume_metadata(base, allow_large=allow_large)
+    if record is None:
+        if not allow_large and (base / "context/checkpoint.json").is_file():
+            return {"deferred": True}
+        return {"problem": "No readable run or checkpoint metadata."}
+    options = record.get("options") or {}
+    progress = record.get("progress") or {}
+    if not isinstance(options, dict) or not isinstance(progress, dict):
+        return {"problem": "Invalid checkpoint metadata."}
+    return _project({"question": record.get("question") or options.get("question"),
+                     "task_kind": record.get("task_kind") or options.get("task_kind"),
+                     "status": record.get("status"), "pending_gates": progress.get("pending_gates")}, detail=detail)
+
+
+def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
+    """Return only display fields. Use allow_large or detail on a background worker."""
+    base = Path(run_dir).absolute()
+    try:
+        marker = unlinked(base, "run.json")
+        if not marker.exists():
+            return _checkpoint_header(base, allow_large or detail, detail)
+        if not detail:
+            header = _current_header(base, marker)
+            if header is not None:
+                return header
+        size = marker.stat().st_size
+        if size > STATE_LIMIT:
+            return {"problem": "run.json exceeds 32 MiB. Open the results folder to inspect it."}
+        if size > INLINE_LIMIT and not (allow_large or detail):
+            return {"deferred": True}
+        if size > INLINE_LIMIT:
+            manifest = read_manifest(marker)
+        else:
+            manifest = _small_record(marker, INLINE_LIMIT)
+            validate_manifest(manifest)
+        projection = _project(manifest, detail=detail)
+        if "commit_sequence" in manifest and not detail:
+            projection["header_pending"] = True
+        return projection
+    except READ_ERRORS as exc:
+        return {"problem": f"Cannot read saved run: {exc}"}
