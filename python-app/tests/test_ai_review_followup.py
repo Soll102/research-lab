@@ -51,9 +51,20 @@ def test_required_ci_and_packaging_gates_are_unconditional():
     script = (APP / "build_exe.ps1").read_text(encoding="utf-8")
     assert "if:" not in workflow
     assert "continue-on-error" not in workflow
-    assert workflow.index("-I -B tools/check_release_inputs.py --root .") < workflow.index("pip install")
-    assert "python -I -B tests/run_ai_review_followup_offline.py" in workflow
-    assert "python -I -B tests/run_ai_build_inventory_offline.py -k inventory" in workflow
+    jobs = workflow.split("\njobs:\n", 1)[1]
+    offline, build = jobs.split("\n  windows-package:\n", 1)
+    assert offline.startswith("  windows-offline:\n")
+    assert "needs:" not in jobs
+    assert build.index("-I -B tools/check_release_inputs.py --root .") < build.index("pip install")
+    assert "python -I -B tests/run_ai_review_followup_offline.py" in build
+    assert "python -I -B tests/run_ai_build_inventory_offline.py -k inventory" in build
+    assert "--require-hashes -r requirements-win-test.lock.txt" in offline
+    for mode in ("collect", "test", "validate-labs", "validate-research"):
+        assert f"python -I -B -X utf8 tests/run_offline.py {mode}" in offline
+    for mode in ("onedir", "onefile"):
+        assert f"tests/smoke_packaged.py {mode}" in build
+        assert f"manifest-{mode}.json" in build
+    assert "run: .\\build_exe.ps1\n" in build
     assert "run_arch_review_chat_offline.py tests/" not in workflow
     assert "run: .\\build_exe.ps1 -FastStart" in workflow
     assert script.index("$releaseInputCheck --root") < script.index("-m venv")

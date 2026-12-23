@@ -1,0 +1,101 @@
+name: Research Lab Windows build checks
+
+on:
+  push:
+    paths:
+      - "python-app/**"
+      - ".gitattributes"
+      - ".github/workflows/ai-labs-windows-build.yml"
+  pull_request:
+    paths:
+      - "python-app/**"
+      - ".gitattributes"
+      - ".github/workflows/ai-labs-windows-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+    working-directory: python-app
+
+jobs:
+  windows-offline:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Install locked test environment
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r requirements-win-test.lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+      - name: Collect offline regressions
+        run: python -I -B -X utf8 tests/run_offline.py collect
+      - name: Run offline suite including the isolated legacy script
+        run: python -I -B -X utf8 tests/run_offline.py test
+      - name: Validate frozen writing inputs
+        run: python -I -B -X utf8 tests/run_offline.py validate-labs
+      - name: Validate frozen research inputs
+        run: python -I -B -X utf8 tests/run_offline.py validate-research
+
+  windows-package:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Required clean-checkout release inputs (fail closed)
+        run: |
+          python -I -B tools/check_release_inputs.py --root .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Synthetic Windows build command checks
+        run: .\tests\test_ai_windows_build.ps1
+      - name: Offline-safe build and manifest checks
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes -r requirements-win-test.lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:LOCALAPPDATA "Temp\opencode") | Out-Null
+          python -I -B tests/run_ai_review_followup_offline.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tests/run_ai_build_inventory_offline.py -k inventory
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tests/run_ai_build_inventory_offline.py -k boundaries
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -B tests/run_ai_build_boundaries_cli_offline.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build onedir
+        timeout-minutes: 35
+        run: .\build_exe.ps1 -FastStart
+      - name: Verify onedir startup and shutdown
+        run: |
+          Copy-Item dist/reproducible/build-manifest.json dist/manifest-onedir.json
+          python -I -B tests/smoke_packaged.py onedir
+      - name: Build onefile
+        timeout-minutes: 35
+        run: .\build_exe.ps1
+      - name: Verify onefile startup and shutdown
+        run: |
+          Copy-Item dist/reproducible/build-manifest.json dist/manifest-onefile.json
+          python -I -B tests/smoke_packaged.py onefile
+      - name: Save both source and artifact identities
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-manifests-${{ github.sha }}
+          path: |
+            python-app/dist/manifest-onedir.json
+            python-app/dist/manifest-onefile.json
+          if-no-files-found: error

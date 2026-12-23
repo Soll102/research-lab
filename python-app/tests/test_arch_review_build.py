@@ -47,6 +47,9 @@ def test_reproducible_windows_lock_pins_runtime_and_build_tools():
     test_pins = _lock_pins(ROOT / "requirements-win-test.lock.txt")
     assert test_pins["pytest"] == "9.1.1"
     assert test_pins["pyinstaller"] == "6.22.3"
+    for name in ("pydantic", "tqdm"):
+        assert test_pins[name] == _direct_pins(ROOT / "requirements-win-test.in")[name]
+        assert name not in build_input
 
 
 def test_windows_packaging_declares_dynamic_untracked_modules_and_manifest():
