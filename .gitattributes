@@ -1,9 +1,13 @@
 * text=auto
 *.py text eol=lf
 *.json text eol=lf
+*.jsonl text eol=lf
 *.qss text eol=lf
 *.toml text eol=lf
 *.md text eol=lf
+*.yml text eol=lf
+*.in text eol=lf
+*.lock.txt text eol=lf
 
 # These files are verified against byte hashes; preserve their original bytes.
 /python-app/assets/icons/** -text -whitespace
