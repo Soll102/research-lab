@@ -5,21 +5,23 @@ import json
 from pathlib import Path
 from PySide6.QtCore import Qt,Signal,Slot,QObject
 from PySide6.QtGui import QStandardItemModel,QStandardItem,QShortcut,QKeySequence
-from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,
-    QPlainTextEdit,QFileDialog,QInputDialog,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter)
+from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,
+    QPlainTextEdit,QFileDialog,QInputDialog,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter,QScrollArea)
 
-class ResearchQualityPanel(QWidget):
+from .ui_design import configure_labs_tool_scroll
+
+class ResearchQualityPanel(QScrollArea):
     runSelected=Signal(str);findingSelected=Signal(object);compareRequested=Signal();reviewRequested=Signal();cancelRequested=Signal();exportRequested=Signal();shareRequested=Signal();packetRequested=Signal();noteRequested=Signal()
     def __init__(self,parent=None):
         super().__init__(parent);self.setObjectName('labsResearchQuality');self.record={}
-        v=QVBoxLayout(self);title=QLabel('Research run quality');title.setObjectName('sectiontitle');v.addWidget(title)
+        body=QWidget();v=QVBoxLayout(body);title=QLabel('Research run quality');title.setObjectName('sectiontitle');v.addWidget(title)
         row=QHBoxLayout();self.path=QLineEdit();self.path.setPlaceholderText('Saved research run directory');self.path.setAccessibleName('Research run folder')
         self.load=QPushButton('Load / refresh');self.load.clicked.connect(lambda:self.runSelected.emit(self.path.text().strip()));row.addWidget(self.path,1);row.addWidget(self.load);v.addLayout(row)
         self.states=QLabel('Materials: unknown · Measurements: unknown · Manuscript: needs_review · Venue: rules_unverified · Human: not_reviewed');self.states.setWordWrap(True);v.addWidget(self.states)
-        self.judge_label=QLabel('Not independently assessed');self.judge_label.setAccessibleName('Independent manuscript assessment');v.addWidget(self.judge_label)
+        self.judge_label=QLabel('Not independently assessed');self.judge_label.setAccessibleName('Independent manuscript assessment');self.judge_label.setWordWrap(True);v.addWidget(self.judge_label)
         self.coverage=QLabel('Coverage and actual usage unknown; money unreported.');self.coverage.setWordWrap(True);v.addWidget(self.coverage)
         self.comparison_label=QLabel('No paired comparison selected.');self.comparison_label.setWordWrap(True);v.addWidget(self.comparison_label)
-        controls=QGridLayout();v.addLayout(controls)
+        controls=QVBoxLayout();v.addLayout(controls)
         self.compare=QPushButton('Compare saved runs…');self.compare.setObjectName('labsQualityCompare');self.compare.clicked.connect(self.compareRequested)
         self.review=QPushButton('Record human A/tie/B…');self.review.setObjectName('labsHumanReview');self.review.clicked.connect(self.reviewRequested)
         self.share=QPushButton('Grant checked review assets…');self.share.clicked.connect(self.shareRequested)
@@ -27,8 +29,8 @@ class ResearchQualityPanel(QWidget):
         self.open_packet=QPushButton('Open paired review folder…');self.open_packet.clicked.connect(self.packetRequested)
         self.note=QPushButton('Unscored draft note…');self.note.clicked.connect(self.noteRequested)
         self.stop=QPushButton('Stop');self.stop.setObjectName('labsQualityStop');self.stop.clicked.connect(self.cancelRequested);self.stop.setEnabled(False)
-        for i,w in enumerate((self.compare,self.review,self.share,self.export,self.open_packet,self.note,self.stop)):controls.addWidget(w,i//2,i%2)
-        split=QSplitter(Qt.Vertical);v.addWidget(split,1)
+        for w in (self.compare,self.review,self.share,self.export,self.open_packet,self.note,self.stop):controls.addWidget(w)
+        split=QSplitter(Qt.Vertical);split.setMinimumHeight(185);v.addWidget(split,1)
         self.findings=QTableView();self.findings.setObjectName('labsQualityFindings');self.findings.setAccessibleName('Research quality findings')
         self.model=QStandardItemModel(0,4,self);self.model.setHorizontalHeaderLabels(['Severity','Finding','Message / scope','Anchor'])
         self.findings.setModel(self.model);self.findings.setSelectionBehavior(QTableView.SelectRows);self.findings.setEditTriggers(QTableView.NoEditTriggers)
@@ -39,44 +41,92 @@ class ResearchQualityPanel(QWidget):
         self.viewer=QPlainTextEdit();self.viewer.setReadOnly(True);self.viewer.setAccessibleName('Bound finding source excerpt');split.addWidget(self.viewer)
         split.setStretchFactor(0,2);split.setStretchFactor(1,1)
         self.status=QLabel('Empty / unjudged. Internal checks do not establish scientific validity.');self.status.setWordWrap(True);v.addWidget(self.status)
+        for control in (self.path,self.load,self.compare,self.review,self.share,self.export,self.open_packet,self.note,self.stop):
+            control.setMinimumHeight(34)
+        configure_labs_tool_scroll(self, body, "Writing evaluation controls")
     def activate(self,index):
         if index.isValid():
             finding=self.model.item(index.row(),0).data(Qt.UserRole)
             if isinstance(finding,dict):self.findingSelected.emit(finding)
+    def clear_run(self, message='No saved run loaded.'):
+        """Discard every view bound to the previously loaded run."""
+        self.record={}
+        self.model.removeRows(0,self.model.rowCount())
+        self.states.setText('Execution: unknown · Manuscript: unknown · Materials: unknown · Measurements: unknown · Venue: unknown · Human: unknown')
+        self.judge_label.setText('Not independently assessed')
+        self.coverage.setText('Coverage and actual usage unknown; money unreported.')
+        self.comparison_label.setText('No paired comparison selected.')
+        self.location.setText('Select a finding for an exact current source/observation location.')
+        self.viewer.clear()
+        self.status.setText(message)
     def set_run(self,record):
         self.record=record;quality=record.get('quality',{})
-        self.states.setText(' · '.join(f'{label}: {quality.get(key,"unknown")}' for key,label in [('materials','Materials'),('measurements','Measurements'),('manuscript','Manuscript'),('venue','Venue'),('human','Human')]))
+        execution = record.get('execution_status', 'unknown')
+        manuscript = quality.get('manuscript', 'unknown')
+        execution_label = {'complete': 'Đã chạy xong', 'interrupted': 'Đã bị ngắt', 'stopped': 'Đã dừng',
+                           'failed': 'Chạy thất bại', 'error': 'Chạy lỗi', 'unknown': 'Chưa biết'}.get(execution, execution)
+        draft_label = {'needs_review': 'Bản thảo cần duyệt', 'reviewed_draft': 'Bản thảo đã rà soát nội bộ',
+                       'stale': 'Bản thảo đã thay đổi'}.get(manuscript, manuscript)
+        states = [f'Execution: {execution}', f'Manuscript: {manuscript}']
+        states.extend(f'{key.title()}: {quality.get(key, "unknown")}'
+                      for key in ('materials', 'measurements', 'venue', 'human'))
+        self.states.setText(f'{execution_label} · {draft_label}\n' + ' · '.join(states))
         coverage=record.get('coverage',{});judgment=coverage.get('independent_quality')
         self.judge_label.setText('Not independently assessed' if judgment is None else 'Model assessment (estimate): '+str(judgment.get('total','unknown'))+' / 100; blinded human review remains separate')
         def known(v):return 'unknown' if v is None else str(v)
         usage=record.get('usage',{})
-        self.coverage.setText('Findings detected / checked / unresolved: '+' / '.join(known(coverage.get(k)) for k in ('findings_detected','findings_checked','findings_unresolved'))+
-            '. Independently judged drafts: '+known(coverage.get('judged'))+'. Actual production tokens: '+known(usage.get('actual_tokens'))+'; requests: '+known(usage.get('requests'))+'; money: '+known(usage.get('cost'))+'.')
+        confirmed = usage.get('confirmed_http_attempts', usage.get('requests'))
+        tokens = usage.get('actual_tokens') if usage.get('usage_complete') is True else None
+        counts = ' / '.join(known(coverage.get(k)) for k in ('findings_detected','findings_checked','findings_unresolved'))
+        self.coverage.setText(
+            f'Logical calls: {known(usage.get("logical_calls"))} · Confirmed HTTP attempts: {known(confirmed)} · '
+            f'Reserved requests: {known(usage.get("reserved_requests"))} · Actual production tokens: {known(tokens)} · '
+            f'Money: {known(usage.get("cost"))}\nFindings detected / checked / unresolved: {counts}. '
+            f'Independently judged drafts: {known(coverage.get("judged"))}.')
         self.model.removeRows(0,self.model.rowCount())
         for finding in record.get('findings',[])[:2000]:
             if not isinstance(finding,dict):continue
             row=[QStandardItem(str(finding.get(k,''))) for k in ('severity','code','message')]+[QStandardItem(str(finding.get('observation_id') or finding.get('source_id') or 'unresolved'))]
             row[0].setData(finding,Qt.UserRole);self.model.appendRow(row)
-        self.status.setText(' · '.join(record.get('errors',[])) or 'Scoped checks only. Human/venue/scientific review remains separate; publication readiness is not inferred.')
+        messages = [*record.get('errors', []), *record.get('warnings', [])]
+        messages.append('Scoped checks only. Human/venue/scientific review remains separate; publication readiness is not inferred.')
+        self.status.setText(' · '.join(messages))
     def set_comparison(self,record):
         verified=not record.get('mismatch_codes')
         label='Matched engine study' if verified and record.get('matched_engine_study_verified') else 'Controlled Labs ablation' if verified and record.get('controlled_ablation_verified') else 'Descriptive comparison'
-        self.comparison_label.setText(label+'. Actual-token matched: '+str(record.get('actual_token_matched',False))+'. Mismatches: '+(', '.join(record.get('mismatch_codes',[])) or 'none declared')+'. Visual/scientific coverage remains limited.')
+        token_match=record.get('actual_token_matched')
+        token_label='unknown' if token_match is None else str(token_match)
+        self.comparison_label.setText(label+'. Actual-token matched: '+token_label+'. Mismatches: '+(', '.join(record.get('mismatch_codes',[])) or 'none declared')+'. Visual/scientific coverage remains limited.')
     def set_busy(self,busy):
         for w in (self.path,self.load,self.compare,self.review,self.share,self.export,self.open_packet,self.note):w.setEnabled(not busy)
         self.stop.setEnabled(busy)
 
 class ResearchQualityController(QObject):
-    def __init__(self,window,panel):
+    def __init__(self, window, panel, *, benchmark_tools=None):
         super().__init__(window);self.window=window;self.panel=panel;self.worker=None;self.run=None;self.packet=None;self.cancelled=False;self.close_when_done=False;self.result=None;self.error=None;self.callback=None
+        from . import research_quality_data
+        self.quality_reader = research_quality_data
+        self.comparisons = {'Descriptive saved source review': self._compare_source_runs}
+        if benchmark_tools is not None:
+            self.quality_reader = benchmark_tools.quality_reader
+            self.comparisons['Controlled Labs benchmark ablation'] = benchmark_tools.compare
+        self.comparisons['Matched engine PDF study'] = self._compare_engine_runs
         panel.runSelected.connect(self.load_run);panel.findingSelected.connect(self.navigate);panel.compareRequested.connect(lambda:self.action(self.compare))
         panel.reviewRequested.connect(lambda:self.action(self.review));panel.shareRequested.connect(lambda:self.action(self.share));panel.exportRequested.connect(lambda:self.action(self.export));panel.cancelRequested.connect(self.cancel)
         panel.packetRequested.connect(lambda:self.action(self.open_packet));panel.noteRequested.connect(lambda:self.action(self.note))
     def action(self,fn):
         try:return fn()
-        except (ValueError,PermissionError,OSError,KeyError,TypeError) as exc:self.panel.status.setText('Needs attention: '+str(exc))
+        except (ValueError,PermissionError,OSError,KeyError,TypeError) as exc:
+            self.panel.status.setText('Needs attention: '+str(exc))
+            if self.run is None:
+                self.panel.clear_run('No saved run loaded. '+str(exc))
     def offer_run(self,path):
-        if path:self.panel.path.setText(str(path));self.panel.status.setText('Saved run selected. Load / refresh to inspect current bounded records.')
+        if path:
+            selected=Path(path).absolute()
+            if self.run != selected:
+                self.run=None
+                self.panel.clear_run('Saved run selected. Load / refresh to inspect current bounded records.')
+            self.panel.path.setText(str(selected))
     def begin(self,fn,args,callback):
         from .workers import Worker
         if self.worker is not None or self.window._workspace_busy():raise ValueError('Wait for the active workspace operation')
@@ -97,19 +147,38 @@ class ResearchQualityController(QObject):
     @Slot(str)
     def load_run(self,path):
         def execute():
-            from .research_quality_data import read_quality
             selected=path or QFileDialog.getExistingDirectory(self.panel,'Choose saved research run')
             if not selected:return
-            self.run=Path(selected).absolute();self.panel.path.setText(str(self.run));self.begin(lambda:read_quality(self.run,should_stop=lambda:self.cancelled),[],self.panel.set_run)
+            selected_path=Path(selected).absolute()
+            self.run=None
+            self.panel.clear_run('Loading bounded records for '+str(selected_path))
+            self.panel.path.setText(str(selected_path))
+            def read():
+                return self.quality_reader.read_quality(selected_path,should_stop=lambda:self.cancelled)
+            def bind(record):
+                self.run=selected_path
+                self.panel.path.setText(str(selected_path))
+                self.panel.set_run(record)
+            self.begin(read,[],bind)
         self.action(execute)
+    def _native_run(self, path):
+        resolver=getattr(self.quality_reader,'resolve_run',None)
+        return Path(resolver(path) if resolver else path).absolute()
+
+    def _compare_source_runs(self, left, right, output, *, should_stop=None):
+        from .research_documents import compare_source_runs
+        return compare_source_runs(self._native_run(left),self._native_run(right),output,should_stop=should_stop)
+
+    def _compare_engine_runs(self, left, right, output, *, should_stop=None):
+        from .research_documents import compare_engine_runs
+        return compare_engine_runs(self._native_run(left),self._native_run(right),output,should_stop=should_stop)
     @Slot(object)
     def navigate(self,finding):
         def execute():
             if self.run is None:raise ValueError('Load a saved run first')
-            from .research_quality_data import finding_target
             def read():
                 from .research_project import read_bytes,unlinked
-                target=finding_target(self.run,finding)
+                target=self.quality_reader.finding_target(self.run,finding)
                 if target['status']=='resolved':target['text']=read_bytes(unlinked(self.run,Path(target['path']).relative_to(self.run).as_posix())).decode('utf-8-sig')
                 return target
             def show(target):
@@ -122,20 +191,20 @@ class ResearchQualityController(QObject):
             self.begin(read,[],show)
         self.action(execute)
     def compare(self):
-        from .research_documents import compare_engine_runs,compare_source_runs
-        from benchmarks.labs.comparison import compare_runs
         left=self.panel.path.text().strip()
         if not left:raise ValueError('Select the left saved run first')
         right=QFileDialog.getExistingDirectory(self.panel,'Choose right saved run')
         if not right:return
-        profile,ok=QInputDialog.getItem(self.panel,'Comparison profile','Required evidence:', ['Descriptive saved source review','Controlled Labs benchmark ablation','Matched engine PDF study'],0,False)
+        profile,ok=QInputDialog.getItem(self.panel,'Comparison profile','Required evidence:', list(self.comparisons),0,False)
         if not ok:return
         parent=QFileDialog.getExistingDirectory(self.panel,'Choose parent for a fresh comparison folder')
         if not parent:return
         from uuid import uuid4
         output=Path(parent)/('comparison-'+uuid4().hex)
         stop=lambda:self.cancelled
-        fn=(lambda:compare_engine_runs(Path(left),Path(right),output,should_stop=stop)) if profile.startswith('Matched') else (lambda:compare_runs(Path(left),Path(right),output,should_stop=stop)) if profile.startswith('Controlled') else (lambda:compare_source_runs(Path(left),Path(right),output,should_stop=stop))
+        compare = self.comparisons[profile]
+        def fn():
+            return compare(Path(left), Path(right), output, should_stop=stop)
         def done(record):self.packet=output;self.panel.set_comparison(record);self.panel.status.setText('Saved paired review: '+str(output))
         self.begin(fn,[],done)
     def choose_packet(self):
@@ -167,7 +236,8 @@ class ResearchQualityController(QObject):
         if not ok:return
         from .workspace import active_base
         store=active_base()/'review-journal'
-        self.begin(lambda:append_partial_note(store,self.run,case,reviewer=reviewer,notes=notes,decided_at=datetime.now(timezone.utc).isoformat()),[],
+        run=self._native_run(self.run)
+        self.begin(lambda:append_partial_note(store,run,case,reviewer=reviewer,notes=notes,decided_at=datetime.now(timezone.utc).isoformat()),[],
                    lambda event:self.panel.status.setText('Saved unscored note bound to draft '+event['document_sha256'][:16]+'.'))
     def ask_decision(self,record):
         from .research_reviews import append_decision
