@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import sysconfig
 import tempfile
 
 
@@ -55,6 +56,11 @@ class OfflineBoundary:
         self.libraries = [_absolute(Path(sys.base_prefix) / name)
                           for name in ("Lib", "DLLs")]
         self.libraries.append(_absolute(Path(sys.base_prefix) / "python311.zip"))
+        if sys.prefix != sys.base_prefix:
+            # A locked venv keeps dependencies outside the base interpreter.
+            # Only add its package directories, never the entire environment.
+            self.libraries.extend({_absolute(sysconfig.get_path(name))
+                                   for name in ("purelib", "platlib")})
         self.sources = [_absolute(APP / name) for name in ("core", "tests")]
 
     def deny(self, category: str, *, missing: bool = False):
