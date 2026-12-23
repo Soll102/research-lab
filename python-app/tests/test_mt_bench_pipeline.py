@@ -1,5 +1,4 @@
-"""Regression tests for failures observed in the live MT-Bench article audit."""
-import importlib.util
+"""Regression tests for the offline MT-Bench article contract."""
 import json
 from pathlib import Path
 import sys
@@ -10,6 +9,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 from core import budget as B, crew_graph as G, crew_task_validation as TASK, crew_tools as T, services, storage
 from core.crew import Crew
+from benchmarks.replication import mt_bench as MT
 
 
 @pytest.fixture
@@ -100,15 +100,46 @@ def test_reviewer_sees_original_question_and_cannot_accept_format_conflict(crew,
     assert saved["passed"] is False
 
 
-def test_mt_bench_dataset_is_canonical_and_preserves_followups():
-    path = APP / "experiments/mt_bench/run_mt_bench.py"
-    spec = importlib.util.spec_from_file_location("mt_bench_runner", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    questions = module.load_questions()
-    assert len(questions) == 80
-    assert {q["question_id"] for q in questions} == set(range(81, 161))
+def test_mt_bench_fixture_is_bound_and_preserves_followups():
+    raw = MT.FIXTURE.read_bytes()
+    assert b"\r" not in raw and raw.endswith(b"\n")
+    questions = MT.load_fixture_questions()
+    assert len(questions) == 3
+    assert {q["question_id"] for q in questions} == {9001, 9002, 9003}
     assert all(len(q["turns"]) == 2 for q in questions)
+    assert questions[0]["turns"] == ["What is 2 + 2?", "Explain the arithmetic in one sentence."]
+    assert all(q["source"] == {
+        "id": "qa01-mt-synthetic-v1", "license": "CC0-1.0",
+        "usage_rights": "Repository-authored synthetic content for offline tests.",
+    } for q in questions)
+    questions[0]["source"].pop("license")
+    with pytest.raises(ValueError, match="usage rights"):
+        MT.validate_questions(questions, canonical=False)
+
+
+@pytest.mark.parametrize("before,after", [(b"2 + 2", b"2 + 3"), (b"one sentence", b"two sentences")])
+def test_mt_bench_fixture_rejects_edited_turns_with_same_ids(tmp_path, before, after):
+    raw = MT.FIXTURE.read_bytes()
+    assert raw.count(before) == 1
+    changed = tmp_path / "edited.jsonl"
+    changed.write_bytes(raw.replace(before, after))
+    with pytest.raises(ValueError, match="SHA-256"):
+        MT.load_fixture_questions(changed)
+
+
+def test_canonical_mt_bench_is_explicit_and_missing_data_is_an_error(tmp_path, capsys):
+    assert MT.CANONICAL_SOURCE_SHA256 == "119565adbab82227089cefdb44c8d7e2cf04dc0a0ec233634c82e7d4e2a944f7"
+    assert MT.CANONICAL_SOURCE_REVISION == "587d5cfa1609a43d192cedb8441cac3c17db105d"
+    missing = tmp_path / "missing-questions.jsonl"
+    with pytest.raises(FileNotFoundError, match="required for integration checks"):
+        MT.load_canonical_questions(missing)
+    for argv, message in [([], "--canonical"), (["--canonical", str(missing)], "blocked"),
+                          (["--canonical", str(MT.FIXTURE)], "SHA-256")]:
+        with pytest.raises(SystemExit) as caught:
+            MT.main(argv)
+        assert caught.value.code == 2
+        captured = capsys.readouterr()
+        assert not captured.out and message in captured.err
 
 
 def test_unperformed_qc_stays_unknown_without_a_quality_score():
@@ -135,17 +166,17 @@ def test_task_failure_is_visible_in_readiness_and_artifacts(crew):
 
 
 def test_independent_review_rejects_fabricated_quotes_and_nonfinite_scores():
-    sys.path.insert(0, str(APP / "experiments/mt_bench"))
-    from review_mt_bench import validate_review
     data = {"score": 7, "answers_question": True, "findings": [
         {"kind": "factual_error", "quote": "Invented sentence", "reason": "Wrong", "expected": "Correct"}]}
     with pytest.raises(ValueError, match="quotation"):
-        validate_review(json.dumps(data), "Actual article")
+        MT.validate_review(json.dumps(data), "Actual article")
+    data["findings"][0]["quote"] = "Actual article"
+    assert MT.validate_review(f"```json\n{json.dumps(data)}\n```", "Actual article") == data
     data["findings"] = []
     for score in (True, float("nan"), float("inf"), 0, 11):
         data["score"] = score
         with pytest.raises(ValueError, match="finite score"):
-            validate_review(json.dumps(data), "Actual article")
+            MT.validate_review(json.dumps(data), "Actual article")
 
 
 def test_implementation_gate_requires_code_without_executing_it():
@@ -169,12 +200,23 @@ def test_ordinary_code_writer_installs_implementation_validator(crew, monkeypatc
 
 
 def test_question_content_cannot_change_while_retaining_canonical_ids(tmp_path):
-    sys.path.insert(0, str(APP / "experiments/mt_bench"))
-    from run_mt_bench import SOURCE, load_questions
-    changed = tmp_path / "questions.jsonl"
-    changed.write_bytes(SOURCE.read_bytes().replace(b"Hawaii", b"Mars", 1))
+    # All IDs and turns are structurally valid. Only the canonical byte pin can reject this.
+    questions = [{"question_id": i, "category": "synthetic", "turns": [f"Marker {i}", "Repeat it."]}
+                 for i in range(81, 161)]
+    MT.validate_questions(questions, canonical=True)
+    changed = tmp_path / "canonical-questions.jsonl"
+    changed.write_bytes(b"".join(json.dumps(q).encode() + b"\n" for q in questions))
     with pytest.raises(ValueError, match="SHA-256"):
-        load_questions(changed)
+        MT.load_canonical_questions(changed)
+
+    for invalid in (questions[:-1], questions + [questions[0]], [questions[1]] + questions[1:],
+                    [{**questions[0], "question_id": 80}] + questions[1:]):
+        with pytest.raises(ValueError, match="80 MT-Bench question IDs"):
+            MT.validate_questions(invalid, canonical=True)
+    for turns in (["Only one"], ["First", ""], ["First", None], "ab"):
+        questions[0]["turns"] = turns
+        with pytest.raises(ValueError, match="both original turns"):
+            MT.validate_questions(questions, canonical=True)
 
 
 def test_generated_summary_labels_cannot_be_used_as_evidence():
@@ -193,12 +235,17 @@ def test_csv_and_per_book_lines_do_not_accept_article_prose():
 
 
 def test_malformed_judge_serialization_preserves_individual_adverse_findings():
-    sys.path.insert(0, str(APP / "experiments/mt_bench"))
-    from recover_ref_reviews import recover
     raw = '{"reviews":[{"question_id":81,"verdict":"fails","answer_ref":null,"findings":[]},, {"question_id":82,"verdict":"fails",\\t"answer_ref":null,"findings":[{"kind":"error","excerpt_ref":null,"reason":"Missing email","expected":"Email"}]}]}'
-    rows = recover(raw)
+    rows = MT.recover(raw)
     assert [r["question_id"] for r in rows] == [81, 82]
     assert rows[1]["verdict"] == "fails" and rows[1]["findings"][0]["reason"] == "Missing email"
+
+
+def test_truncated_review_preserves_complete_finding_and_marks_recovery():
+    raw = ('{"question_id":83,"verdict":"fails","findings":['
+           '{"kind":"error","reason":"Missing comma, and a tab\\t"},{"kind":"unfinished"')
+    assert MT.recover(raw) == [{"question_id": 83, "verdict": "fails", "serialization_recovered": True,
+                                 "findings": [{"kind": "error", "reason": "Missing comma, and a tab\t"}]}]
 
 
 def test_quoted_actual_question_survives_long_role_preface():

@@ -1,7 +1,6 @@
 """Explicit retries preserve discovery and archive superseded execution evidence."""
 import copy
 import hashlib
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -12,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import budget as B, crew_graph as G, crew_protocol as P, crew_state as CS
 from core import services, storage, workspace as WS
 from core.crew import Crew
+from benchmarks.replication import retry_contract
 
 
 @pytest.fixture(autouse=True)
@@ -186,24 +186,39 @@ def test_writer_retry_preserves_measurements_code_and_independent_evidence(tmp_p
 
 def test_report_only_resume_requires_completed_valid_predecessors(tmp_path):
     from types import SimpleNamespace
-    harness = Path(__file__).resolve().parents[1] / "experiments/replication_study/run_lab.py"
-    spec = importlib.util.spec_from_file_location("report_only_harness", harness)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     old, _, _ = saved_attempt(tmp_path)
     args = SimpleNamespace(resume_run=old.dir, retry_from=None)
-    assert module.report_only_resume(args)
-    args.retry_from = "experiment"
-    assert not module.report_only_resume(args)
+    assert retry_contract.report_only_resume(args)
+    for node in ("design", "experiment"):
+        args.retry_from = node
+        assert not retry_contract.report_only_resume(args)
     args.retry_from = "writer"
-    assert module.report_only_resume(args)
+    assert retry_contract.report_only_resume(args)
     args.retry_from = "reviewer"
-    assert module.report_only_resume(args)
+    assert retry_contract.report_only_resume(args)
     args.retry_from = None
     saved = CS.read_json(old.dir, "context/checkpoint.json")
     saved["context"]["node_receipts"]["experiment"]["output_sha256"] = "tampered"
     old._write("context/checkpoint.json", json.dumps(saved))
-    assert not module.report_only_resume(args)
+    assert not retry_contract.report_only_resume(args)
+    for node in ("writer", "reviewer"):
+        args.retry_from = node
+        assert not retry_contract.report_only_resume(args)
+
+
+def test_incomplete_or_stale_graph_does_not_qualify_for_report_budget(tmp_path):
+    from types import SimpleNamespace
+    old, _, _ = saved_attempt(tmp_path)
+    args = SimpleNamespace(resume_run=old.dir, retry_from=None)
+    saved = CS.read_json(old.dir, "context/checkpoint.json")
+    completed = saved["progress"]["completed_nodes"]
+    completed.remove("manager")
+    old._write("context/checkpoint.json", json.dumps(saved))
+    assert not retry_contract.report_only_resume(args)
+    completed.append("manager")
+    saved["progress"]["graph_signature"] = "different-workflow"
+    old._write("context/checkpoint.json", json.dumps(saved))
+    assert not retry_contract.report_only_resume(args)
 
 
 def test_invalid_retained_receipt_is_rejected_before_archiving(tmp_path):
@@ -218,14 +233,10 @@ def test_invalid_retained_receipt_is_rejected_before_archiving(tmp_path):
 
 
 def test_harness_requires_resume_for_retry(tmp_path, monkeypatch, capsys):
-    harness = Path(__file__).resolve().parents[1] / "experiments/replication_study/run_lab.py"
-    spec = importlib.util.spec_from_file_location("retry_harness_test", harness)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(sys, "argv", [str(harness), "--workspace", str(tmp_path),
+    monkeypatch.setattr(sys, "argv", [retry_contract.__file__, "--workspace", str(tmp_path),
                         "--question-file", "notes/question.md", "--seed-paper", "seed.json", "--retry-from", "design"])
     with pytest.raises(SystemExit) as caught:
-        module.main()
+        retry_contract.main()
     assert caught.value.code == 2
     assert "--retry-from requires --resume-run" in capsys.readouterr().err
 
@@ -285,28 +296,45 @@ def test_review_retry_rejects_article_changed_since_checkpoint(tmp_path):
     assert not list((old.dir/"context/retries").glob("*/manifest.json"))
 
 
-def test_small_allowance_is_only_valid_for_verified_report_resume(tmp_path,monkeypatch,capsys):
-    old,_,_ = saved_attempt(tmp_path)
-    WS.write_text("notes/question.md",old.question,base=tmp_path)
-    WS.write_text("seed.json",json.dumps({"id":"p","title":"Seed paper","url":"https://example.org"}),base=tmp_path)
-    harness = Path(__file__).resolve().parents[1]/"experiments/replication_study/run_lab.py"
-    spec = importlib.util.spec_from_file_location("small_report_resume",harness)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(storage,"get_api_key",lambda:"")
-    args = [str(harness),"--workspace",str(tmp_path),"--question-file","notes/question.md",
-            "--seed-paper","seed.json","--input","data/input.csv","--requests","8","--preflight"]
-    monkeypatch.setattr(sys,"argv",args+["--resume-run",str(old.dir)])
-    assert module.main() == 2  # Missing key; no model or backend probe was attempted.
-    assert "report-only resume" in capsys.readouterr().out
-    monkeypatch.setattr(sys,"argv",args)
-    with pytest.raises(SystemExit):
-        module.main()
-    assert "Use 20..100" in capsys.readouterr().err
-    record = CS.read_json(old.dir,"context/checkpoint.json")
+def test_small_allowance_is_only_valid_for_verified_report_resume(tmp_path, monkeypatch, capsys):
+    old, _, _ = saved_attempt(tmp_path)
+    WS.write_text("notes/question.md", old.question, base=tmp_path)
+    WS.write_text("seed.json", json.dumps({"id": "p", "title": "Seed paper", "url": "https://example.org"}),
+                  base=tmp_path)
+    monkeypatch.setattr(storage, "get_api_key", lambda: pytest.fail("Offline preflight must not read credentials"))
+    base = ["--workspace", str(tmp_path), "--question-file", "notes/question.md",
+            "--seed-paper", "seed.json", "--input", "data/input.csv", "--preflight"]
+    resume = ["--resume-run", str(old.dir)]
+    small = ["--requests", "8"]
+    assert retry_contract.main(base + small + resume) == 2  # No key; not a CLI parse error.
+    preflight = json.loads(capsys.readouterr().out)
+    assert preflight["event"] == "PREFLIGHT" and preflight["key_configured"] is False
+    assert preflight["backend_probe"]["not_required"] == "report-only resume"
+    assert preflight["inputs"][0]["sha256"] == hashlib.sha256((tmp_path / "data/input.csv").read_bytes()).hexdigest()
+
+    def rejected(options, minimum):
+        with pytest.raises(SystemExit) as caught:
+            retry_contract.main(base + options)
+        assert caught.value.code == 2
+        assert f"Use {minimum}..100 requests and 1..60 minutes" in capsys.readouterr().err
+
+    rejected(small, 20)
+    rejected(["--requests", "19"], 20)
+    assert retry_contract.main(base + ["--requests", "20"]) == 2
+    assert "not_required" not in json.loads(capsys.readouterr().out)["backend_probe"]
+    for node in ("design", "experiment"):
+        rejected(small + resume + ["--retry-from", node], 20)
+    for limit in ("0", "101"):
+        rejected(resume + ["--requests", limit], 1)
+    monkeypatch.setattr(B, "ROLE_MODELS", {"writer": ["synthetic:free"]})
+    for limit in ("1", "100"):
+        assert retry_contract.main(base + resume + ["--requests", limit], key_configured=True) == 0
+        assert json.loads(capsys.readouterr().out)["backend_probe"]["not_required"] == "report-only resume"
+
+    record = CS.read_json(old.dir, "context/checkpoint.json")
     record["context"]["node_receipts"]["manager"]["output_sha256"] = "stale"
-    old._write("context/checkpoint.json",json.dumps(record))
-    monkeypatch.setattr(sys,"argv",args+["--resume-run",str(old.dir)])
-    with pytest.raises(SystemExit):
-        module.main()
-    assert "Use 20..100" in capsys.readouterr().err
+    old._write("context/checkpoint.json", json.dumps(record))
+    rejected(small + resume, 20)
+    for node in ("writer", "reviewer"):
+        rejected(small + resume + ["--retry-from", node], 20)
+    assert not (old.dir / "context/retries").exists()
