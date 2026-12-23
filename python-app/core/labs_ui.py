@@ -189,6 +189,8 @@ class LabsSetup(QFrame):
         self.question_label.setBuddy(question)
         layout.addWidget(self.question_label)
         self.question = question
+        self._project_name = ""
+        self._busy = False
         question.setPlaceholderText("Example: Compare two attention methods.")
         layout.addWidget(question)
         help_text = self.question_note = QLabel("State what you want to find out and define the scope. Reports are written in English.")
@@ -213,6 +215,7 @@ class LabsSetup(QFrame):
         options.addStretch(1)
         layout.addLayout(options)
         self.attachment_note = QLabel()
+        self.attachment_note.setTextFormat(Qt.PlainText)
         self.attachment_note.setWordWrap(True)
         self.attachment_note.setObjectName("hint")
         layout.addWidget(self.attachment_note)
@@ -260,12 +263,23 @@ class LabsSetup(QFrame):
         self._update_workflow()
         self.workflowChanged.emit(self.workflow())
 
+    def show_project(self, name=""):
+        self._project_name = name
+        self._update_workflow()
+
     def _update_workflow(self):
         existing = self.workflow() == WORKFLOWS[1]
-        self.materials.setVisible(existing)
-        self.attach.setVisible(not existing)
+        linked = bool(self._project_name)
+        self.question.setReadOnly(self._busy or linked)
+        self.materials.setVisible(existing or linked)
+        self.materials.setText("Edit in Materials" if linked else "Review materials")
+        self.attach.setVisible(not existing and not linked)
         self.workflow_description.setText(self.workflow_descriptions[self.workflow()])
         self.question_label.setText("Writing question" if existing else "Research question or task")
+        if linked:
+            self.question_note.setText("This saved project supplies the question. Uncheck “Use this project” in Materials to return to your draft.")
+            self.attachment_note.setText(f"Project: {self._project_name} · Review inputs and sharing in Materials.")
+            return
         self.question_note.setText("The saved project supplies the writing question. Edit it in Materials."
                                    if existing else "State what you want to find out and define the scope. Reports are written in English.")
         self.attachment_note.setText(
@@ -307,6 +321,8 @@ class LabsSetup(QFrame):
             self.files_layout.addWidget(row)
 
     def set_busy(self, busy):
+        self._busy = busy
+        self.question.setReadOnly(busy or bool(self._project_name))
         for control in (*self.radios.values(), self.attach, self.materials, self.limits):
             control.setEnabled(not busy)
         for index in range(self.files_layout.count()):

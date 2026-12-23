@@ -13,18 +13,22 @@ from . import workspace as WS
 
 class WorkspacePanel(QWidget):
     inputsChanged = Signal(list)
+    baseChanging = Signal()
+    baseChanged = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.base = None
         self.current_path = ""
         self.original = ""
         self.inputs = []
+        self.allow_inputs = True
         self.busy = False
         from .research_materials_ui import ResearchMaterialsPanel
-        try: research_base=WS.active_base()
-        except (OSError,ValueError): research_base=None
-        self.research_panel=ResearchMaterialsPanel(research_base)
+        try:
+            self.base = WS.active_base()
+        except (OSError, ValueError):
+            self.base = None
+        self.research_panel = ResearchMaterialsPanel(self.base)
         v = QVBoxLayout(self)
         v.setContentsMargins(6, 8, 6, 6)
         self.filter = QLineEdit()
@@ -91,13 +95,25 @@ class WorkspacePanel(QWidget):
                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         return answer == QMessageBox.Yes
 
+    def _switch_base(self, base):
+        if self.base == base:
+            return
+        self.baseChanging.emit()
+        self.current_path = ""
+        self.base = base
+        self.clear_inputs()
+        self.research_panel.set_base(base)
+        self.baseChanged.emit(base)
+
     def reload(self, *, discard=False):
         if not discard and not self.discard_changes():
             return
+        base = None
         try:
             base = WS.active_base()
             files = WS.list_files(base=base)
         except Exception as e:
+            self._switch_base(base)
             self.path_label.setText(str(e))
             self.tree.clear()
             self.editor.clear()
@@ -107,10 +123,7 @@ class WorkspacePanel(QWidget):
             self.new_btn.setEnabled(False)
             self.current_path = ""
             return
-        if self.base != base:
-            self.clear_inputs()
-        self.base = base
-        self.research_panel.set_base(base)
+        self._switch_base(base)
         selected = self.current_path
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -181,7 +194,7 @@ class WorkspacePanel(QWidget):
             self.editor.setPlainText(self.original)
             self.editor.setReadOnly(self.busy)
             self.save_btn.setEnabled(not self.busy)
-            self.use_btn.setEnabled(not self.busy)
+            self.use_btn.setEnabled(self.allow_inputs and not self.busy)
         except Exception as e:
             self.editor.setPlainText(str(e))
 
@@ -212,7 +225,7 @@ class WorkspacePanel(QWidget):
             QMessageBox.warning(self, "New file", str(e))
 
     def attach(self):
-        if not self.current_path or self.busy:
+        if not self.allow_inputs or not self.current_path or self.busy:
             return
         if self.editor.toPlainText() != self.original and not self.save():
             return
@@ -224,12 +237,25 @@ class WorkspacePanel(QWidget):
             self._inputs_changed()
 
     def clear_inputs(self):
-        self.inputs = []
+        self.set_inputs([])
+
+    def set_inputs(self, files):
+        self.inputs = list(files) if self.allow_inputs else []
         self._inputs_changed()
 
+    def set_inputs_allowed(self, allowed):
+        self.allow_inputs = allowed
+        self.clear_btn.setEnabled(allowed and not self.busy)
+        self.use_btn.setEnabled(allowed and not self.busy and bool(self.current_path)
+                                and not self.editor.isReadOnly())
+
     def _inputs_changed(self):
-        self.input_label.setText("Sent to model on next run: " + ", ".join(self.inputs) if self.inputs else
-                                 "No local inputs. Use in run sends the selected file text to the model.")
+        if not self.allow_inputs:
+            self.input_label.setText("Manage project inputs and sharing in Materials.")
+        elif self.inputs:
+            self.input_label.setText("Sent to model on next run: " + ", ".join(self.inputs))
+        else:
+            self.input_label.setText("No local inputs. Use in run sends the selected file text to the model.")
         self.inputsChanged.emit(list(self.inputs))
 
     def open_external(self):
@@ -244,10 +270,11 @@ class WorkspacePanel(QWidget):
         self.research_panel.set_busy(busy)
         self.busy = busy
         self.new_btn.setEnabled(not busy)
-        self.clear_btn.setEnabled(not busy)
+        self.clear_btn.setEnabled(self.allow_inputs and not busy)
         self.reload_btn.setEnabled(not busy)
         self.save_btn.setEnabled(not busy and bool(self.current_path) and not self.editor.isReadOnly())
-        self.use_btn.setEnabled(not busy and bool(self.current_path) and not self.editor.isReadOnly())
+        self.use_btn.setEnabled(self.allow_inputs and not busy and bool(self.current_path)
+                                and not self.editor.isReadOnly())
         if busy:
             self.editor.setReadOnly(True)
         elif self.current_path:

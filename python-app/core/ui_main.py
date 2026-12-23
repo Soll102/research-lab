@@ -2264,7 +2264,6 @@ class MainWindow(QMainWindow):
         self.txt_question.sendRequested.connect(self._on_crew_start)
         setup = self.labs_setup = LabsSetup(self.txt_question)
         sv = setup.layout()
-        setup.workflowChanged.connect(self._labs_workflow_changed)
         setup.attachRequested.connect(self._labs_attach_files)
         setup.materialsRequested.connect(self._labs_open_materials)
         setup.removeRequested.connect(self._labs_remove_input)
@@ -2305,8 +2304,6 @@ class MainWindow(QMainWindow):
         from .workspace_ui import WorkspacePanel
         self.workspace_panel = WorkspacePanel()
         self.workspace_panel.layout().insertWidget(0, ws_bar)
-        self.workspace_panel.inputsChanged.connect(self.labs_setup.show_files)
-        self.workspace_panel.research_panel.projectChanged.connect(self._labs_project_changed)
         self.labs_tools.addTab(self.workspace_panel, "Workspace files")
         self.labs_tools.addTab(self.workspace_panel.research_panel, "Research materials")
         from .research_authoring_ui import ConferenceAuthoringPanel,AuthoringController
@@ -2716,7 +2713,8 @@ class MainWindow(QMainWindow):
         file_splitter.splitterMoved.connect(
             lambda *_: self._save_labs_splitter(file_splitter, "labs_file_sizes"))
         self._labs_run_selected()
-        self._labs_workflow_changed(self.labs_setup.workflow())
+        from .labs_presenter import LabsPresenter
+        self.labs_presenter = LabsPresenter(self)
         self._show_labs_tool(self.labs_setup_scroll)
         self._refresh_labs_sandbox()
         self._render_crew_report()
@@ -3068,24 +3066,6 @@ class MainWindow(QMainWindow):
         self.btn_labs_step_details.setChecked(False)
         self.btn_labs_step_details.setEnabled(False)
 
-    def _labs_workflow_changed(self, workflow):
-        self.btn_crew_run.setText("Start writing" if workflow == "paper_from_existing_results"
-                                  else "Start research")
-        self.labs_setup.show_error()
-        if hasattr(self, "workspace_panel"):
-            panel = self.workspace_panel.research_panel
-            if panel.project and panel.project.get("mode") != workflow:
-                panel.use_project.setChecked(False)
-            self.labs_setup.show_files(self.workspace_panel.inputs
-                                       if workflow == "literature_synthesis" else [])
-
-    def _labs_project_changed(self, record):
-        mode = record.get("mode")
-        if mode in self.labs_setup.radios:
-            self.labs_setup.radios[mode].setChecked(True)
-        if not self.txt_question.toPlainText().strip():
-            self.txt_question.setPlainText(record.get("question", ""))
-
     def _labs_show_experiments(self):
         self._show_labs_utility("experiments")
 
@@ -3120,7 +3100,10 @@ class MainWindow(QMainWindow):
         from uuid import uuid4
         panel = self.workspace_panel.research_panel
         try:
-            panel.set_base(WS.ensure_layout())
+            base = WS.ensure_layout()
+            if base != self.workspace_panel.base:
+                self.workspace_panel.reload()
+            self.labs_presenter.check_workspace(base)
             if not panel.project and not panel.project_id.text():
                 identifier = "project-" + uuid4().hex[:12]
                 panel.project_id.setText(identifier)
@@ -3156,6 +3139,8 @@ class MainWindow(QMainWindow):
     def _labs_attach_files(self):
         from .labs_ui import attach_text_files
         from . import workspace as WS
+        if self._workspace_busy() or self.workspace_panel.research_panel.use_project.isChecked():
+            return
         paths, _ = QFileDialog.getOpenFileNames(self, "Choose attachments", "",
                                                "Text and data (*.md *.txt *.csv *.tsv *.json *.jsonl *.log *.bib *.ris)")
         if not paths:
@@ -3190,8 +3175,7 @@ class MainWindow(QMainWindow):
                 panel._set_feedback("Files added. Save the project, review the measurements, then approve their use.")
             else:
                 selected = attach_text_files(paths, base, list(self.workspace_panel.inputs))
-                self.workspace_panel.inputs = selected
-                self.workspace_panel._inputs_changed()
+                self.workspace_panel.set_inputs(selected)
             self.labs_setup.show_error()
         except (ValueError, OSError, UnicodeError) as exc:
             self.labs_setup.show_error(str(exc))
@@ -3199,9 +3183,8 @@ class MainWindow(QMainWindow):
                 self._labs_materials_blocker(exc)
 
     def _labs_remove_input(self, rel):
-        if not self._workspace_busy():
-            self.workspace_panel.inputs = [p for p in self.workspace_panel.inputs if p != rel]
-            self.workspace_panel._inputs_changed()
+        if self.workspace_panel.allow_inputs and not self._workspace_busy():
+            self.workspace_panel.set_inputs(p for p in self.workspace_panel.inputs if p != rel)
 
     def _labs_new_experiment(self):
         if self._workspace_busy():
@@ -3613,24 +3596,12 @@ class MainWindow(QMainWindow):
         options = run_options(self.labs_setup.workflow(), self.labs_setup.words.currentData(),
                               self.labs_setup.requests.value())
         self.labs_setup.show_error()
-        project_options={}
+        project_options = {}
         if not resume_from:
             try:
-                panel = self.workspace_panel.research_panel
-                if self.labs_setup.workflow() == "paper_from_existing_results":
-                    if not panel.relative:
-                        raise ValueError("No results project is saved")
-                    panel.use_project.setChecked(True)
-                project_options = panel.start_options()
-                expected = self.labs_setup.workflow()
-                if project_options and project_options['research_mode'] != expected:
-                    raise ValueError("The project's purpose does not match this workflow. Check the project in Materials.")
-                if project_options:
-                    if expected != "paper_from_existing_results" and q and q != project_options['question']:
-                        raise ValueError("The topic differs from the approved project. Save the topic in Materials before starting.")
-                    q = project_options['question']
-                    options['autonomous_web'] = expected == "literature_synthesis"
-            except (ValueError,PermissionError,OSError) as exc:
+                self.labs_presenter.check_workspace(workspace_base)
+                project_options = self.labs_presenter.project_options(q)
+            except (ValueError, OSError) as exc:
                 self.labs_setup.show_error(str(exc))
                 if self.labs_setup.workflow() == "paper_from_existing_results":
                     self._labs_materials_blocker(exc)
@@ -3690,7 +3661,6 @@ class MainWindow(QMainWindow):
         self.btn_crew_run.setEnabled(False)
         self.btn_crew_stop.setEnabled(True)
         self.btn_crew_stop.show()
-        self.txt_question.setReadOnly(True)
         self._set_workspace_busy(True)
         self.btn_polish.setEnabled(False)
         self.btn_check_draft.setEnabled(False)
@@ -3717,7 +3687,7 @@ class MainWindow(QMainWindow):
                 f"Chat Context ({len(chat_ctx)} characters"
                 + (f", {len(seeds)} items selected" if seeds else "") + ")"]
             self.crew_timeline.setText("<br>".join(self._crew_timeline_lines))
-        if not resume_from:
+        if use_context:
             self._clear_crew_context()
         w.step.connect(self._on_crew_step)
         w.gate.connect(self._on_gate)
@@ -3778,6 +3748,9 @@ class MainWindow(QMainWindow):
         """The → Labs button on an answer: take the question + conversation + selected
         items to the Labs page as research context (does not overwrite an existing
         question if the user already typed one)."""
+        if self._workspace_busy():
+            self.statusBar().showMessage("Wait for the current Labs task before attaching chat.", 4000)
+            return
         if self._ai_busy:
             self.statusBar().showMessage("AI is answering — wait for it to finish, then send to Labs.", 4000)
             return
@@ -3812,6 +3785,7 @@ class MainWindow(QMainWindow):
             lines += [f"- [paper] {x['title']} — {(x.get('abstract') or '')[:300]} "
                       f"({x.get('url') or ''})" for x in p]
             turns.append("\n".join(lines))
+        self.labs_presenter.select_topic()
         self._crew_pending_ctx = "\n\n".join(turns)[:12000]
         self._crew_pending_seeds = seeds
         if not self.txt_question.toPlainText().strip():
@@ -4207,7 +4181,6 @@ class MainWindow(QMainWindow):
         self.btn_polish.setEnabled(True)
         self.btn_crew_stop.setEnabled(False)
         self.btn_crew_stop.hide()
-        self.txt_question.setReadOnly(False)
         self._set_workspace_busy(False)
         self.workspace_panel.reload(discard=True)
         self.hud.set_active(False)

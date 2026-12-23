@@ -225,6 +225,194 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn("Resume", win.lbl_crew_run_status.text())
         self.assertEqual(win.crew_artifacts_layout.count(), count)
 
+    def load_results(self, win, *, approve=False):
+        from research_fixtures import project_fixture
+        panel = win.workspace_panel.research_panel
+        project = project_fixture(workspace.ensure_layout())
+        panel.load_project("research_project.json")
+        if approve:
+            panel.validate_inputs()
+            panel.reviewer.setText("Researcher")
+            panel.observations.topLevelItem(0).setCheckState(0, Qt.Checked)
+            panel.approve_selected()
+            for i in range(panel.artifacts.topLevelItemCount()):
+                item = panel.artifacts.topLevelItem(i)
+                if item.data(0, Qt.UserRole)["kind"] != "raw":
+                    item.setSelected(True)
+            panel.derivations.setChecked(True)
+            panel.grant_selected()
+        return project
+
+    def fill_topic(self, win):
+        base = workspace.ensure_layout()
+        (base / "notes.md").write_text("Only for the topic", encoding="utf8")
+        win.txt_question.setPlainText("How does heat affect city blocks?")
+        win.labs_setup.requests.setValue(43)
+        win.workspace_panel.inputs = ["notes.md"]
+        win.workspace_panel._inputs_changed()
+        win._crew_pending_ctx = "Private topic history"
+        win._crew_pending_seeds = [{"title": "Urban heat"}]
+        win.lbl_crew_ctx.setText("Saved topic context")
+        win.crew_ctx_row.show()
+        return base
+
+    def assert_topic(self, win):
+        self.assertEqual(win.txt_question.toPlainText(), "How does heat affect city blocks?")
+        self.assertFalse(win.txt_question.isReadOnly())
+        self.assertEqual(win.workspace_panel.inputs, ["notes.md"])
+        self.assertEqual(win.labs_setup.files_layout.count(), 1)
+        self.assertEqual(win._crew_pending_ctx, "Private topic history")
+        self.assertEqual(win._crew_pending_seeds, [{"title": "Urban heat"}])
+        self.assertFalse(win.crew_ctx_row.isHidden())
+        self.assertEqual(win.labs_setup.requests.value(), 43)
+
+    def test_project_question_is_pinned_for_start_completion_and_return_to_topic(self):
+        from PySide6.QtTest import QTest
+        for key, status in ((False, "ok"), (True, "error")):
+            with self.subTest(enter=key, status=status):
+                win = self.window()
+                self.fill_topic(win)
+                panel = win.workspace_panel.research_panel
+                observed = []
+                panel.projectChanged.connect(lambda _: observed.append(panel.use_project.isChecked()))
+                project = self.load_results(win, approve=True)
+                self.assertEqual(observed, [True])
+                self.assertEqual(win.txt_question.toPlainText(), project["question"])
+                self.assertTrue(win.txt_question.isReadOnly())
+                self.assertEqual(win.labs_setup.materials.text(), "Edit in Materials")
+                self.assertTrue(win.crew_ctx_row.isHidden())
+                self.assertEqual(win.labs_setup.files_layout.count(), 0)
+                self.assertEqual(win.workspace_panel.inputs, [])
+                self.assertFalse(win.workspace_panel.use_btn.isEnabled())
+                win.labs_setup.requests.setValue(62)
+                started = len(FakeCrewWorker.instances)
+                if key:
+                    QTest.keyClick(win.txt_question, Qt.Key_Return)
+                else:
+                    win.btn_crew_run.click()
+                self.assertEqual(len(FakeCrewWorker.instances), started + 1)
+                worker = FakeCrewWorker.instances[-1]
+                self.assertEqual(worker.question, project["question"])
+                self.assertEqual(worker.options["chat_context"], "")
+                self.assertEqual(worker.options["seed_papers"], [])
+                self.assertEqual(worker.options["workspace_files"], [])
+                self.assertEqual(worker.options["max_requests"], 62)
+                worker.running = False
+                worker.done.emit({"status": status, "question": worker.question})
+                worker.finished.emit()
+                self.assertTrue(win.txt_question.isReadOnly())
+                win.labs_setup.radios["literature_synthesis"].click()
+                self.assert_topic(win)
+
+    def test_reloading_a_project_in_the_same_workflow_does_not_replace_a_draft(self):
+        win = self.window()
+        self.fill_topic(win)
+        panel = win.workspace_panel.research_panel
+        win.labs_setup.radios["paper_from_existing_results"].click()
+        win.txt_question.setPlainText("My unsaved writing question")
+        project = self.load_results(win)
+        other = dict(project, project_id="second", question="What changes for the second trial?")
+        (panel.base / "second.json").write_text(json.dumps(other), encoding="utf8")
+        panel.load_project("second.json")
+        self.assertEqual(win.txt_question.toPlainText(), other["question"])
+        self.assertTrue(win.txt_question.isReadOnly())
+        panel.use_project.setChecked(False)
+        self.assertEqual(win.txt_question.toPlainText(), "My unsaved writing question")
+        self.assertFalse(win.txt_question.isReadOnly())
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("Not ready")):
+            win._on_crew_start()
+        self.assertFalse(panel.use_project.isChecked())
+        self.assertFalse(FakeCrewWorker.instances)
+        win.labs_setup.radios["literature_synthesis"].click()
+        self.assert_topic(win)
+
+    def test_literature_project_blocks_loose_inputs_and_unlinks_for_chat(self):
+        from types import SimpleNamespace
+        win = self.window()
+        base = self.fill_topic(win)
+        panel = win.workspace_panel.research_panel
+        project = dict(schema=1, project_id="survey", mode="literature_synthesis",
+                       question="Review the selected literature.", materials=[])
+        (base / "survey.json").write_text(json.dumps(project), encoding="utf8")
+        panel.load_project("survey.json")
+        self.assertEqual(win.txt_question.toPlainText(), project["question"])
+        self.assertTrue(win.txt_question.isReadOnly())
+        self.assertTrue(win.labs_setup.attach.isHidden())
+        win.workspace_panel.inputsChanged.emit(["other.md"])
+        self.assertEqual(win.labs_setup.files_layout.count(), 0)
+        win.labs_setup.materials.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        panel.use_project.click()
+        self.assert_topic(win)
+        panel.use_project.click()
+        self.assertTrue(win.txt_question.isReadOnly())
+        win.conv = {"messages": []}
+        win._chosen = lambda: ([], [], [])
+        win._ai_busy = False
+        win._send_to_crew(SimpleNamespace(text="A new excerpt", user_text="A chat question"))
+        self.assertFalse(panel.use_project.isChecked())
+        self.assertFalse(win.txt_question.isReadOnly())
+        self.assertEqual(win.txt_question.toPlainText(), "How does heat affect city blocks?")
+        self.assertEqual(win.workspace_panel.inputs, ["notes.md"])
+        self.assertIn("A new excerpt", win._crew_pending_ctx)
+
+    def test_workspace_switch_restores_only_the_draft_owned_by_that_workspace(self):
+        win = self.window()
+        first = self.fill_topic(win)
+        other = self.base / "other"
+        other.mkdir()
+        workspace.set_root(other)
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("Stale workspace")):
+            win._on_crew_start()
+        self.assertFalse(FakeCrewWorker.instances)
+        win._workspace_changed()
+        self.assertEqual(win.txt_question.toPlainText(), "")
+        self.assertEqual(win._crew_pending_ctx, "")
+        self.assertEqual(win._crew_pending_seeds, [])
+        self.assertEqual(win.workspace_panel.inputs, [])
+        win.txt_question.setPlainText("Unrelated workspace topic")
+        workspace.set_root(first)
+        win._workspace_changed()
+        self.assert_topic(win)
+        workspace.set_root(other)
+        win._workspace_changed()
+        self.assertEqual(win.txt_question.toPlainText(), "Unrelated workspace topic")
+
+    def test_leaving_linked_results_drops_the_workspace_binding_and_keeps_topic(self):
+        win = self.window()
+        first = self.fill_topic(win)
+        self.load_results(win, approve=True)
+        other = self.base / "other"
+        other.mkdir()
+        workspace.set_root(other)
+        win._workspace_changed()
+        self.assertFalse(win.txt_question.isReadOnly())
+        self.assertFalse(win.workspace_panel.research_panel.use_project.isChecked())
+        self.assertEqual(win.txt_question.toPlainText(), "")
+        win.labs_setup.radios["literature_synthesis"].click()
+        self.assertFalse(win._crew_pending_ctx)
+        workspace.set_root(first)
+        win._workspace_changed()
+        self.assert_topic(win)
+
+    def test_unsaved_project_and_changed_display_block_before_worker_or_key(self):
+        win = self.window()
+        self.load_results(win, approve=True)
+        panel = win.workspace_panel.research_panel
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("Project not ready")):
+            panel.project_path.setText("different.json")
+            win._on_crew_start()
+            self.assertIn("save", win.labs_setup.error.text().lower())
+            panel.project_path.setText(panel.relative)
+            panel.question.setText("Uncommitted changes")
+            win._on_crew_start()
+            self.assertIn("save", win.labs_setup.error.text().lower())
+            panel.question.setText(panel.project["question"])
+            win.txt_question.setPlainText("A question that was never reviewed.")
+            win._on_crew_start()
+            self.assertIn("question", win.labs_setup.error.text().lower())
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_existing_results_require_validated_project_and_use_frozen_inputs(self):
         win = self.window()
         win.labs_setup.radios["paper_from_existing_results"].setChecked(True)
@@ -232,12 +420,9 @@ class LabsUiTests(unittest.TestCase):
         win._on_crew_start()
         self.assertEqual(FakeCrewWorker.instances, [])
         self.assertTrue(win.labs_setup.error.text())
-        panel = win.workspace_panel.research_panel
-        panel.relative = "research/approved.json"
-        with patch.object(panel, "start_options", return_value={
-                "project_file": panel.relative, "research_mode": "paper_from_existing_results",
-                "question": win.txt_question.toPlainText()}):
-            win._on_crew_start()
+        project = self.load_results(win, approve=True)
+        win._on_crew_start()
+        self.assertEqual(FakeCrewWorker.instances[-1].question, project["question"])
         options = FakeCrewWorker.instances[-1].options
         self.assertEqual(options["task_kind"], "paper")
         self.assertEqual(options["research_mode"], "paper_from_existing_results")
