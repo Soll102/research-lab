@@ -85,7 +85,7 @@ def run_engine(request,*,api_key,should_stop,on_progress=None,workspace_base=Non
         from .orchestra_jobs import run_orchestra
         return run_orchestra(request,crew=crew,should_stop=should_stop,on_progress=on_progress)
     if request.get('variant','labs') not in ('labs','single-pass') or request.get('track','pipeline') not in ('writing','pipeline','recovery','conference-export'):raise ValueError('Unsupported native engine track/variant')
-    from benchmarks.labs.benchmark import frozen_search
+    from .research_resources import frozen_search
     source_bank={s['id']:s for s in request['sources']}
     crew.paper_search=frozen_search(source_bank)
     crew.paper_fulltext=lambda aid:next((s.get('extended','') for s in request['sources'] if aid in (s.get('id'),s.get('arxiv_id'))),'')

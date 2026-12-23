@@ -43,7 +43,7 @@ def summarize(rows,selected,*,human_pairs=()):
     Only current hash-verified journal events count; absent events remain missing.
     The rate is blinded A preference among non-ties, never an engine win rate.
     """
-    from benchmarks.labs.comparison import resource_match
+    from core.research_resources import resource_match
     from benchmarks.labs.benchmark import RUBRIC_VERSION
     chosen={c['id']:c for c in selected};rows=[r for r in rows if r.get('case_id') in chosen]
     expected=set()

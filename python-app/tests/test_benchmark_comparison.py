@@ -13,6 +13,7 @@ def test_packets_include_numbered_registries_and_counterbalance(tmp_path):
     out = tmp_path / 'comparison'
     result = compare_runs(a, b, out)
     assert result['controlled_ablation_verified'] and not result['matched_engine_study_verified']
+    assert result['actual_token_matched'] is True
     for sid in ['attention-sparse', 'attention-dense']:
         for label in ['A', 'B']:
             assert (out / f'review/{sid}/{label}.md').is_file()
@@ -26,6 +27,21 @@ def test_packets_include_numbered_registries_and_counterbalance(tmp_path):
             assert str(a) not in text and str(b) not in text and 'particle-ai/' not in text
     with pytest.raises(ValueError, match='human decisions'):
         compare_runs(a, b, out)
+
+
+@pytest.mark.parametrize('variant', ['labs', 'single-pass'])
+def test_controlled_comparison_requires_different_variants(tmp_path, variant):
+    from benchmarks.labs.comparison import compare_runs
+
+    left = saved_run(tmp_path / 'a', variant=variant)
+    right = saved_run(tmp_path / 'b', variant=variant)
+    for other in (left, right):
+        with pytest.raises(ValueError, match='same_variant'):
+            compare_runs(left, other, tmp_path / 'strict')
+        assert not (tmp_path / 'strict').exists()
+    result = compare_runs(left, right, tmp_path / 'descriptive', profile='descriptive')
+    assert 'same_variant' in result['mismatch_codes']
+    assert not result['controlled_ablation_verified']
 
 
 def test_generation_mismatch_requires_explicit_descriptive(tmp_path):
@@ -62,10 +78,13 @@ def test_even_descriptive_refuses_changed_artifact(tmp_path):
 
 @pytest.mark.parametrize('right,matched', [(94000, False), (95000, True), (100000, True), (0, False), (None, False)])
 def test_resource_match_uses_actual_positive_complete_usage(right, matched):
-    from benchmarks.labs.comparison import resource_match
+    from benchmarks.labs.comparison import resource_match, _paired_token_match
     def usage(n):
         return {'max_tokens': 100000, 'usage_complete': n is not None, 'over_budget': False, 'actual_tokens': n}
     assert resource_match(usage(100000), usage(right))['actual_token_matched'] is matched
+    pairs = [{'resources': resource_match(usage(100000), usage(n))} for n in (100000, right)]
+    assert _paired_token_match(pairs) is (matched if right else None)
+    assert _paired_token_match([*pairs, {'status': 'pending_pair'}]) is None
     bad = {**usage(99000), 'over_budget': True}
     assert not resource_match(usage(100000), bad)['equal_production_token_budget']
 

@@ -42,7 +42,7 @@ def extract_tex_review(path):
     record['sha256']=sha(record);return record
 
 def verify_engine_match(left,right):
-    from benchmarks.labs.comparison import resource_match
+    from .research_resources import resource_match
     fields=('materials','sources','venue','models','settings','review','resources','host','representation','extractor','compilation')
     mismatch=[]
     def known(v):

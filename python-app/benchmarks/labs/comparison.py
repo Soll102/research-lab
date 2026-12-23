@@ -3,23 +3,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from core.research_resources import resource_match
 from .provenance import preflight_run, read_json
 
 
-def resource_match(left_usage: dict, right_usage: dict) -> dict:
-    def valid(u):
-        return (isinstance(u, dict) and u.get('usage_complete') is True and u.get('over_budget') is False
-                and type(u.get('max_tokens')) is int and u['max_tokens'] > 0
-                and type(u.get('actual_tokens')) is int and 0 <= u['actual_tokens'] <= u['max_tokens'])
-    known = valid(left_usage) and valid(right_usage)
-    caps = known and left_usage['max_tokens'] == right_usage['max_tokens']
-    positive = known and min(left_usage['actual_tokens'], right_usage['actual_tokens']) > 0
-    difference = (abs(left_usage['actual_tokens'] - right_usage['actual_tokens']) /
-                  max(left_usage['actual_tokens'], right_usage['actual_tokens'])) if positive else None
-    return {'equal_production_token_budget': bool(caps),
-            'actual_token_matched': bool(positive and difference <= .05),
-            'actual_relative_difference': difference,
-            'usage_complete': bool(known), 'actual_match_tolerance': .05}
+def _paired_token_match(pairs):
+    """A pending or unmeasured case is not evidence of a match or a mismatch."""
+    resources = [pair.get('resources', {}) for pair in pairs]
+    if not resources or any(r.get('actual_relative_difference') is None for r in resources):
+        return None
+    return all(r['actual_token_matched'] for r in resources)
 
 
 def compare_runs(left: Path, right: Path, output: Path, *, profile='controlled_ablation',
@@ -52,6 +45,8 @@ def compare_runs(left: Path, right: Path, output: Path, *, profile='controlled_a
         mismatch.append('production_config')
     if ma.get('variant') not in ('labs', 'single-pass') or mb.get('variant') not in ('labs', 'single-pass'):
         mismatch.append('external_engine')
+    elif ma['variant'] == mb['variant']:
+        mismatch.append('same_variant')
     by_a, by_b = {r['id']: r for r in a['cases']}, {r['id']: r for r in b['cases']}
     selected = list(dict.fromkeys(ma['case_ids'] + mb['case_ids']))
     for sid in selected:
@@ -109,6 +104,9 @@ def compare_runs(left: Path, right: Path, output: Path, *, profile='controlled_a
               'mismatch_codes': mismatch, 'pairs': pairs,
               'missing_judgments': sum(r['metrics'].get('independent_quality') is None for r in a['cases'] + b['cases']),
               'scope': 'Blinding is imperfect: prose and length may reveal strategy. No acceptance probability or win rate is inferred.'}
+    token_match = _paired_token_match(pairs)
+    if token_match is not None:
+        result['actual_token_matched'] = token_match
     B.write(output / 'private/generation.json', {'left': ma, 'right': mb})
     from core.research_project import sha
     stop()

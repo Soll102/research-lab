@@ -227,7 +227,7 @@ def resume_case(attempt,*,data=DATA,live=False,should_stop=None):
     crew.api_key=key;crew.max_run_seconds=remaining
     if crew.production_budget is None:raise ValueError('Saved production budget missing')
     crew.production_budget.deadline=time.monotonic()+remaining
-    from benchmarks.labs.benchmark import frozen_search
+    from core.research_resources import frozen_search
     source_bank={sid:sources[sid] for sid in view['source_ids']};crew.paper_search=frozen_search(source_bank);crew.frozen_corpus=True
     crew.paper_fulltext=lambda aid:next((s.get('extended','') for s in source_bank.values() if aid in (s['id'],s.get('arxiv_id'))),'')
     stamp='resume-'+uuid4().hex;_write(root/'history'/stamp/'prior_row.json',prior)
