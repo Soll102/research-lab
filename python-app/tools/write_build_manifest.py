@@ -271,7 +271,9 @@ def build_manifest(artifact: Path, lock: Path, source_root: Path, build_mode: st
 def verify_packaged_sandbox(artifact: Path, build_mode: str, manifest: dict) -> None:
     """Verify exact data bytes and Python module presence without executing the EXE."""
     from PyInstaller import __version__
-    from PyInstaller.archive.readers import CArchiveReader, PKG_ITEM_DATA, PKG_ITEM_PYZ
+    from PyInstaller.archive.readers import (
+        CArchiveReader, PKG_ITEM_BINARY, PKG_ITEM_DATA, PKG_ITEM_PYZ,
+    )
     from PyInstaller.loader.pyimod01_archive import PYZ_ITEM_MODULE
 
     if __version__ != "6.22.3":
@@ -302,20 +304,30 @@ def verify_packaged_sandbox(artifact: Path, build_mode: str, manifest: dict) -> 
     if build_mode == "onedir":
         names = {row["path"].removeprefix("_internal/"):row for row in manifest["artifact"]["files"]
                  if row["path"].startswith("_internal/")}
-        unmatched = {name for name in names if name.startswith(worker_prefixes)} - expected.keys()
+        unmatched = {name for name in names if name.casefold().startswith(worker_prefixes)} - expected.keys()
         for name,row in expected.items():
             packaged = names.get(name)
             if packaged is None or (packaged["bytes"],packaged["sha256"]) != (row["bytes"],row["sha256"]):
                 raise RuntimeError("Packaged data identity mismatch: " + name)
     else:
-        names = {name.replace(chr(92),"/"):name for name,row in package.toc.items() if row[-1]==PKG_ITEM_DATA}
-        unmatched = {name for name in names if name.startswith(worker_prefixes)} - expected.keys()
-        for name,row in expected.items():
-            key=names.get(name)
+        # PyInstaller 6.22.3 emits DATA as BINARY when os.access(X_OK)
+        # succeeds, including ordinary files on Windows. Check only the
+        # declared names and exact bytes, never extract a module or link.
+        names = {}
+        for key, entry in package.toc.items():
+            name = key.replace("\\", "/")
+            if name not in expected and not name.casefold().startswith(worker_prefixes):
+                continue
+            if name in names or entry[-1] not in (PKG_ITEM_DATA, PKG_ITEM_BINARY):
+                raise RuntimeError("Unexpected packaged entry: " + name)
+            names[name] = key
+        unmatched = names.keys() - expected.keys()
+        for name, row in expected.items():
+            key = names.get(name)
             if key is None or package.toc[key][2] != row["bytes"]:
                 raise RuntimeError("Packaged data identity mismatch: " + name)
-            data=package.extract(key)  # Data bytes only; never unmarshal or execute Python modules.
-            if len(data)!=row["bytes"] or _sha256(data)!=row["sha256"]:
+            data = package.extract(key)
+            if len(data) != row["bytes"] or _sha256(data) != row["sha256"]:
                 raise RuntimeError("Packaged data identity mismatch: " + name)
     if unmatched:
         raise RuntimeError("Unexpected first-party data in archive: " + ", ".join(sorted(unmatched)))

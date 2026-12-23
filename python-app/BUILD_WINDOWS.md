@@ -36,6 +36,10 @@ characters, packages/namespaces and lookalike names cannot satisfy this check.
 Brief viewer text omits entry types and cannot establish that membership.
 Inspection reads archive metadata without extracting, importing or executing
 packaged modules; it does not validate their bytecode or runtime behavior.
+In onefile packages PyInstaller can mark data entries as binary when the
+source passes its executable-access check on Windows. The manifest verifier
+accepts either record type for the declared resources, checks the exact
+uncompressed length and SHA-256, and rejects duplicate normalized paths.
 
 ## Windows job map
 

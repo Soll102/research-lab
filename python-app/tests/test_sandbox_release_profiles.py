@@ -78,8 +78,12 @@ def test_unknown_worker_data_is_blocked_before_read(tmp_path,monkeypatch):
         tool._source_state(root)
 
 
-@pytest.mark.parametrize("tamper",[None,"missing data","wrong data","extra data","missing module"])
-def test_onedir_sandbox_package_receipt_matches_exact_data_inputs(tmp_path,monkeypatch,tamper):
+@pytest.mark.parametrize("mode,kind,tamper", [
+    (mode, kind, tamper)
+    for mode, kind in (("onedir", None), ("onefile", "x"), ("onefile", "b"))
+    for tamper in (None, "missing data", "wrong data", "extra data", "missing module")
+] + [("onefile", "b", "duplicate"), ("onefile", "m", "module instead of data")])
+def test_sandbox_package_receipt_matches_exact_data_inputs(tmp_path, monkeypatch, mode, kind, tamper):
     tool,root,_,artifact,_=_source_fixture(tmp_path,monkeypatch)
     source=tool._source_state(root)
     included=[dict(row,path="_internal/"+row["path"].removeprefix("python-app/"))
@@ -93,18 +97,38 @@ def test_onedir_sandbox_package_receipt_matches_exact_data_inputs(tmp_path,monke
             "experiment_batch","sandbox_experiments","experiment_profiles","_reviewed_experiment_inputs",
             "_sealed_experiment_inputs","fixed_regression_handoff")}
     if tamper=="missing module":del entries["core.experiment_ui"]
+    executable = artifact / "Research Lab.exe"
     class FakeArchive:
-        toc={"PYZ.pyz":(1,2,3,4,"z")}
-        def __init__(self,path):assert Path(path)==artifact/"Research Lab.exe"
-        def open_embedded_archive(self,name):return SimpleNamespace(toc=entries)
+        def __init__(self, path):
+            assert Path(path) == executable
+            self.toc = {"PYZ.pyz": (1, 2, 3, 4, "z")}
+            for row in included:
+                key = row["path"].removeprefix("_internal/").replace("/", "\\")
+                self.toc[key] = (0, 0, row["bytes"], 1, kind)
+                if tamper == "duplicate":
+                    self.toc[key.replace("\\", "/")] = self.toc[key]
+
+        def open_embedded_archive(self, name):
+            return SimpleNamespace(toc=entries)
+
+        def extract(self, key):
+            assert kind in ("x", "b")
+            path = key.replace("\\", "/")
+            assert path in source["bundle_data"]
+            data = (root / path).read_bytes()
+            if tamper == "wrong data" and path == recipe.removeprefix("_internal/"):
+                return b"!" * len(data)
+            return data
     monkeypatch.setitem(sys.modules,"PyInstaller",SimpleNamespace(__version__="6.22.3"))
     monkeypatch.setitem(sys.modules,"PyInstaller.archive.readers",
-                         SimpleNamespace(CArchiveReader=FakeArchive,PKG_ITEM_DATA="x",PKG_ITEM_PYZ="z"))
+                         SimpleNamespace(CArchiveReader=FakeArchive, PKG_ITEM_DATA="x",
+                                         PKG_ITEM_BINARY="b", PKG_ITEM_PYZ="z"))
     monkeypatch.setitem(sys.modules,"PyInstaller.loader.pyimod01_archive",SimpleNamespace(PYZ_ITEM_MODULE=0))
     manifest={"source":source,"artifact":{"files":included}}
+    target = artifact if mode == "onedir" else executable
     if tamper:
         with pytest.raises(RuntimeError,match="Packaged|Unexpected"):
-            tool.verify_packaged_sandbox(artifact,"onedir",manifest)
+            tool.verify_packaged_sandbox(target, mode, manifest)
     else:
-        tool.verify_packaged_sandbox(artifact,"onedir",manifest)
+        tool.verify_packaged_sandbox(target, mode, manifest)
         assert manifest["sandbox_bundle_verified"]["files"]==len(source["bundle_data"])
