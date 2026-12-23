@@ -54,3 +54,79 @@ def test_linked_review_documents_fail_closed(tmp_path):
 def test_cancel_quality_inspection(tmp_path):
     from core.research_quality_data import read_quality
     with pytest.raises(InterruptedError):read_quality(tmp_path,should_stop=lambda:True)
+
+@pytest.mark.parametrize('engine', ['labs', 'paper_orchestra_adapted'])
+def test_engine_execution_is_distinct_from_an_interrupted_run_draft(tmp_path, engine):
+    from core.research_project import sha
+    from core.research_quality_data import read_quality
+    from core.run_budget import RunBudget
+
+    budget = RunBudget()
+    budget.reserve('sent', 60, 25)
+    budget.settle('sent', {'prompt': 45, 'total': 10, 'reasoning': 4, 'usage_complete': True})
+    draft = b'Partial draft'
+    (tmp_path / 'main.tex').write_bytes(draft)
+    (tmp_path / 'run.json').write_text(json.dumps({'id': 'draft', 'execution_status': 'complete', 'status': 'needs_review'}))
+    (tmp_path / 'engine_result.json').write_text(json.dumps({
+        'engine': engine, 'schema': 1, 'execution_status': 'interrupted',
+        'document': {'path': 'main.tex', 'format': 'latex', 'sha256': sha(draft)},
+        'production_usage': budget.snapshot(), 'quality': {'manuscript': 'needs_review'},
+    }))
+    result = read_quality(tmp_path)
+    assert result['engine'] == engine and not result['errors']
+    assert result['execution_status'] == 'interrupted'
+    assert result['execution_source'] == 'engine_result.json.execution_status'
+    assert result['quality']['manuscript'] == 'needs_review' and not result['publication_ready']
+    assert result['document']['binding'] == 'verified'
+    assert (result['usage']['requests'], result['usage']['actual_tokens']) == (1, 55)
+    assert result['usage']['sources']['actual_tokens'] == 'engine_result.json.production_usage.receipts'
+
+
+def test_bound_native_review_survives_index_warning_but_not_changed_content(tmp_path):
+    from core.research_project import sha
+    from core.research_quality_data import read_quality
+
+    draft = b'Current internal draft'
+    (tmp_path / '08_report.md').write_bytes(draft)
+    readiness = {'state': 'reviewed_draft', 'report_sha256': sha(draft), 'reasons': [],
+                 'evidence_state': 'selected_claims_assessed', 'publication_ready': False}
+    run = {'id': 'r', 'attempt_id': 'a', 'commit_id': 'c', 'execution_status': 'complete',
+           'warnings': ['index_pending'], 'pending_gates': ['quality'], 'readiness': readiness}
+    (tmp_path / 'run.json').write_text(json.dumps(run))
+    result = read_quality(tmp_path)
+    assert result['quality']['manuscript'] == result['readiness']['state'] == 'reviewed_draft'
+    assert result['document']['binding'] == 'verified'
+    assert result['readiness']['evidence_state'] == 'selected_claims_assessed'
+    assert 'index_pending' in result['warnings'] and not result['errors']
+    assert result['pending_gates'] == ['quality'] and not result['publication_ready']
+    (tmp_path / '08_report.md').write_bytes(b'New draft')
+    result = read_quality(tmp_path)
+    assert result['quality']['manuscript'] == result['readiness']['state'] == 'stale'
+    assert result['execution_status'] == 'complete' and not result['publication_ready']
+    assert result['readiness']['evidence_state'] is None
+
+
+def test_conflicting_review_cannot_upgrade_interrupted_draft(tmp_path):
+    from core.research_project import sha
+    from core.research_quality_data import read_quality
+
+    draft = b'Internal draft'
+    (tmp_path / '08_report.md').write_bytes(draft)
+    (tmp_path / 'run.json').write_text(json.dumps({'execution_status': 'stopped', 'status': 'needs_review',
+                                                   'readiness': {'state': 'needs_review'}}))
+    (tmp_path / 'readiness.json').write_text(json.dumps({'state': 'reviewed_draft', 'report_sha256': sha(draft),
+                                                         'publication_ready': True}))
+    result = read_quality(tmp_path)
+    assert result['execution_status'] == 'stopped' and result['quality']['manuscript'] == 'needs_review'
+    assert not result['publication_ready'] and any('conflict' in warning for warning in result['warnings'])
+
+
+@pytest.mark.parametrize('raw', ['[]', '{"schema":true}', '{"schema":2}', '{"summary_version":2}',
+                                 '{"sha256":"invalid"}', '{"tokens":NaN}'])
+def test_invalid_manifest_is_not_reopened_by_summary(tmp_path, raw):
+    from core.research_quality_data import read_quality
+
+    (tmp_path / 'run.json').write_text(raw)
+    result = read_quality(tmp_path)
+    assert result['errors'] and result['execution_status'] == 'unknown'
+    assert result['usage']['requests'] is None and not result['publication_ready']
