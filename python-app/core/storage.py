@@ -793,13 +793,32 @@ def get_crew_run(run_id: str) -> dict | None:
     return None
 
 
-def save_crew_run(run: dict) -> None:
+def save_crew_run(run: dict, *, expected_commit_id: str | None = None) -> None:
+    """Upsert a compact row without rolling back a later attempt or reordering retries."""
+    run_id = run.get("id")
+    if not isinstance(run_id, str) or not run_id.strip() or run.get("run_id", run_id) != run_id:
+        raise ValueError("Invalid history run ID")
+    if expected_commit_id is not None:
+        if (not isinstance(expected_commit_id, str) or not expected_commit_id.strip()
+                or run.get("commit_id") != expected_commit_id or run.get("run_id") != run_id
+                or type(run.get("commit_sequence")) is not int or run["commit_sequence"] < 1):
+            raise ValueError("History row does not match the expected commit")
     with _LOCK:
-        """Save/lock one crew run. Keep at most the 20 most recent in store.json
-        (the real content lives in the run/ directory; here it is just an index
-        so the app can reopen it)."""
         d = _load_all()
-        runs = [x for x in (d.get("crew_runs") or [])
-                if isinstance(x, dict) and x.get("id") != run.get("id")]
-        d["crew_runs"] = [run] + runs[:19]
+        runs = [row for row in (d.get("crew_runs") or []) if isinstance(row, dict)]
+        matches = [row for row in runs if row.get("id") == run_id]
+        for row in matches:
+            if row.get("dir") and row["dir"] != run.get("dir"):
+                raise ValueError("History run ID belongs to another directory")
+            if not row.get("commit_id"):
+                continue  # an unversioned history row can be upgraded
+            if expected_commit_id is None:
+                raise ValueError("An unverified row cannot replace a committed run")
+            if row["commit_id"] != expected_commit_id:
+                sequence = row.get("commit_sequence")
+                if type(sequence) is not int or sequence >= run["commit_sequence"]:
+                    raise ValueError("History contains a newer or conflicting commit")
+        if matches == [run]:
+            return
+        d["crew_runs"] = [run] + [row for row in runs if row.get("id") != run_id][:19]
         _save_all(d)

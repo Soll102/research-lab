@@ -1480,21 +1480,12 @@ class Crew:
         crew_research.prepare(self)
 
     def _write_usage(self, summary: dict) -> None:
-        """Token/request report for this run: 10_usage.json + 10_usage.md.
-
-        Written right after run.json, so the figures are final — writing the
-        report itself spends tokens, so anything measured earlier is short.
-        A separate file on purpose: the paper and its PDF stay untouched.
-        Never fatal: a usage report must not fail a completed run.
-        """
-        try:
-            from . import crew_usage as USG
-            usage = USG.build_usage(summary, run_dir=self.dir)
-            self._write("10_usage.json",
-                        json.dumps(usage, ensure_ascii=False, indent=2))
-            self._write("10_usage.md", USG.render_md(usage))
-        except Exception as e:  # noqa: BLE001
-            self._log("ket", "Usage report skipped", ok=False, note=str(e)[:160])
+        """Write the final usage projection; the finalizer handles either file failing."""
+        from . import crew_usage as USG
+        usage = USG.build_usage(summary, run_dir=self.dir)
+        usage["run"].update(self._result_identity(summary))
+        self._write("10_usage.json", json.dumps(usage, ensure_ascii=False, indent=2))
+        self._write("10_usage.md", USG.render_md(usage))
 
     def _charge(self) -> None:
         """Subtract 1 request from the per-run cap. Split out from `ask` so tests can
@@ -3118,7 +3109,6 @@ class Crew:
             status = "needs_review"
         if status == "error" and self.report:
             status = "needs_review"
-        self._write("readiness.json", json.dumps(readiness, ensure_ascii=False, indent=2))
         summary = {
             "id": self.run_id, "question": self.question, "ts": self.ts,
             "status": status, "error": self.error,
@@ -3165,9 +3155,32 @@ class Crew:
             "workspace_inputs": list(self.local_inputs),
             "experiment_dir": self.experiment_workdir,
         }
-        from . import crew_bench as BENCH, crew_report_contract as CONTRACT, crew_protocol as PROTOCOL
         if self.production_budget is not None:
             summary["production_usage"] = self.production_budget.snapshot()
+
+        from .run_finalize import finalize_run
+        return finalize_run(
+            self.dir, summary, write=self._write,
+            retry_archive=(getattr(self, "_progress", {}) or {}).get("retry_archive"),
+            post_commit={
+                "readiness": self._write_readiness,
+                "diagnostics": self._write_diagnostics,
+                "usage_report": self._write_usage,
+                "reproduce": self._write_reproduce,
+                "lessons": self._record_lessons,
+            },
+        )
+
+    @staticmethod
+    def _result_identity(summary: dict) -> dict:
+        return {key: summary[key] for key in ("run_id", "attempt_id", "commit_id") if key in summary}
+
+    def _write_readiness(self, summary: dict) -> None:
+        readiness = {**summary["readiness"], **self._result_identity(summary)}
+        self._write("readiness.json", json.dumps(readiness, ensure_ascii=False, indent=2))
+
+    def _write_diagnostics(self, summary: dict) -> None:
+        from . import crew_bench as BENCH, crew_report_contract as CONTRACT, crew_protocol as PROTOCOL
         diagnostic_errors = []
         try:
             references = CONTRACT.registry(self)
@@ -3177,24 +3190,13 @@ class Crew:
         diagnostics = BENCH.measure_run(summary, report=self.report, papers=references)
         diagnostics.update(schema=1, report_sha256=PROTOCOL.digest(self.report or ""),
                            papers_sha256=PROTOCOL.digest(references) if references is not None else None,
-                           claim_audit=summary["article_audit"], errors=diagnostic_errors)
+                           claim_audit=summary["article_audit"], errors=diagnostic_errors,
+                           **self._result_identity(summary))
         self._write("run_diagnostics.json", json.dumps(diagnostics, ensure_ascii=False, indent=2))
-        summary["evaluation"] = {"kind": "measured_diagnostics", "artifact": "run_diagnostics.json",
-                                 "independent_quality": None}
-        self._write("run.json", json.dumps(summary, ensure_ascii=False, indent=2))
-        self._write_usage(summary)
-        storage.save_crew_run({k: summary[k] for k in
-                               ("id", "question", "ts", "status", "error", "seconds",
-                                "calls", "tokens", "reasoning_tokens", "power", "models",
-                                "papers", "dir", "has_report", "task_kind", "verdict",
-                                "revise_rounds", "warnings", "validation_passed", "readiness")})
-        self._write_reproduce(summary)
-        try:
-            from . import crew_lessons as LES
-            LES.record_run(self, summary)
-        except Exception:
-            pass
-        return summary
+
+    def _record_lessons(self, summary: dict) -> None:
+        from . import crew_lessons
+        crew_lessons.record_run(self, summary)
 
     def _write_reproduce(self, summary: dict) -> None:
         """Reproduction package: anyone holding this run folder + the same question can
@@ -3244,7 +3246,4 @@ class Crew:
                   "- Artifact: 00_question.md, 01_papers.json, 04_experiment.py, "
                   "05_results.json, 08_report.md, run.json",
                   ""]
-        try:
-            self._write("REPRODUCE.md", "\n".join(lines))
-        except Exception:
-            pass
+        self._write("REPRODUCE.md", "\n".join(lines))

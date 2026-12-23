@@ -107,6 +107,8 @@ class CrewWorker(QThread):
         self._gate_id = None
         self._gate_deadline = 0.0
         self._gate_ok = False
+        self._start_lock = threading.Lock()
+        self._started_run = False
         self.args = dict(question=question, api_key=api_key,
                          should_stop=lambda: bool(stop_flag.get("stop", False)),
                          allow_run=allow_run, timeout_s=timeout_s,
@@ -132,6 +134,23 @@ class CrewWorker(QThread):
                          if budget_mode in ("eco", "balanced", "premium")
                           else "balanced")
         self.args["max_run_seconds"] = max_run_seconds
+
+    def _failure_result(self, exc: Exception, crew) -> dict:
+        """Keep known observations on setup/checkpoint errors. Missing counts are unknown."""
+        folder = getattr(crew, "dir", None) or self.resume_from or self.args.get("out_dir")
+        result = {"status": "error", "execution_status": "error", "error": f"{type(exc).__name__}: {exc}",
+                  "id": getattr(crew, "run_id", None), "dir": str(folder) if folder else None,
+                  "has_report": bool(getattr(crew, "report", None)), "steps": [],
+                  "calls": getattr(crew, "calls", None), "tokens": getattr(crew, "tokens", None),
+                  "models": getattr(crew, "models_used", None)}
+        budget = getattr(crew, "production_budget", None)
+        if budget is not None:
+            try:
+                result["production_usage"] = budget.snapshot()
+            except Exception:
+                # A failed budget snapshot must not mask the original exception or lose done.
+                result["production_usage"] = None
+        return result
 
     def _gate_cb(self, stage: str, payload: dict) -> bool:
         """Called from the worker thread; emits a signal and blocks until the UI
@@ -172,8 +191,14 @@ class CrewWorker(QThread):
             return True
 
     def run(self):
-        from .crew import Crew
+        # A CrewWorker represents one attempt. Re-entry must not execute the DAG twice.
+        with self._start_lock:
+            if self._started_run:
+                return
+            self._started_run = True
+        crew = None
         try:
+            from .crew import Crew
             if self.resume_from:
                 from . import crew_state
                 restore_options = {k: self.args[k] for k in ("allow_run", "should_stop", "gate",
@@ -200,10 +225,12 @@ class CrewWorker(QThread):
                     from .run_budget import RunBudget
                     options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
                 crew = Crew(log=lambda s: self.step.emit(s), **options)
-            self.done.emit(crew.run())
-        except Exception as e:  # noqa: BLE001
-            self.done.emit({"status": "error", "error": str(e), "steps": [],
-                            "calls": 0, "tokens": 0, "models": {}})
+            result = crew.run()
+            if not isinstance(result, dict):
+                raise ValueError("Crew returned no result")
+        except Exception as exc:  # noqa: BLE001
+            result = self._failure_result(exc, crew)
+        self.done.emit(result)
 
 class ResearchExportWorker(QThread):
     progress=Signal(object)
