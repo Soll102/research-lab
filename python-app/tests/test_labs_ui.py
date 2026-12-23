@@ -1618,6 +1618,71 @@ class LabsUiTests(unittest.TestCase):
             (run / "context" / "resume.json").write_text(json.dumps(marker), encoding="utf-8")
             self.assertEqual(ui_main.MainWindow._labs_checkpoint_resumable(run), enabled)
 
+    def test_early_failure_shows_unknown_usage_without_claiming_a_save(self):
+        win = self.window()
+        win._on_crew_done({"status": "error", "execution_status": "error", "calls": None,
+                           "tokens": None, "dir": None, "error": "Invalid checkpoint"})
+        self.assertIn("HTTP unknown", win.crew_timeline.text())
+        self.assertIn("tokens unknown", win.statusBar().currentMessage())
+        self.assertNotIn("were saved", win.lbl_crew_run_status.text())
+        self.assertIn("Invalid checkpoint", win.crew_timeline.text())
+
+    def test_save_failure_is_distinct_from_a_stopped_run(self):
+        win = self.window()
+        win._on_crew_done({"status": "save_failed", "save_failed": True, "execution_status": "complete",
+                           "save_error": "disk full", "calls": 1, "tokens": 0})
+        self.assertEqual(win.lbl_crew_run_status.property("state"), "error")
+        self.assertIn("could not be saved", win.lbl_crew_run_status.text())
+        self.assertIn("disk full", win.crew_timeline.text())
+        self.assertIn("tokens unknown", win.crew_timeline.text())
+        self.assertFalse(win.save_notice.repair.isVisible())
+
+    def test_history_repair_uses_selected_commit_after_restart_and_no_model(self):
+        from core.run_budget import RunBudget
+        from core.run_finalize import finalize_run
+        from PySide6.QtTest import QTest
+
+        folder = self.base / "workspace" / "runs" / "run-history"
+        folder.mkdir(parents=True)
+        budget = RunBudget(max_requests=3)
+        budget.reserve("settled", 200, 80)
+        budget.settle("settled", {"usage_complete": True, "prompt": 83, "total": 40, "reasoning": 5})
+        budget.reserve("unknown", 200, 80)
+        draft = "# Study\n"
+        (folder / "08_report.md").write_bytes(draft.encode())
+        with patch.object(storage, "save_crew_run", side_effect=OSError("store unavailable")):
+            result = finalize_run(folder, {
+                "id": folder.name, "question": "A saved study", "task_kind": "survey",
+                "execution_status": "complete", "status": "needs_review",
+                "has_report": True, "report_sha256": PROTOCOL.digest(draft),
+                "calls": 12, "tokens": 0, "production_usage": budget.snapshot()})
+        original = (folder / "run.json").read_bytes()
+        win = self.window()
+        win._on_crew_done(result)
+        self.assertIn("Run complete. Draft needs review", win.lbl_crew_run_status.text())
+        self.assertIn("1 confirmed HTTP", win.crew_timeline.text())
+        self.assertIn("tokens unknown", win.crew_timeline.text())
+        self.assertTrue(win.save_notice.repair.isVisible())
+        self.assertIn("history", win.save_notice.message.text().lower())
+        win.close()
+
+        reopened = self.window()
+        reopened._refresh_labs_runs()
+        reopened.btn_labs_open_run.click()
+        self.assertEqual(reopened._crew_report, draft)
+        self.assertIn("1 confirmed HTTP", reopened.crew_timeline.text())
+        self.assertTrue(reopened.save_notice.repair.isVisible())
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("No key required")):
+            reopened.save_notice.repair.click()
+            for _ in range(150):
+                QTest.qWait(10)
+                if not reopened.save_notice.repair.isVisible():
+                    break
+        self.assertFalse(reopened.save_notice.repair.isVisible())
+        self.assertEqual(storage.get_crew_run(folder.name)["commit_id"], result["commit_id"])
+        self.assertEqual((folder / "run.json").read_bytes(), original)
+        self.assertEqual(FakeCrewWorker.instances, [])
+
     def test_run_success_does_not_label_unvalidated_content_as_complete(self):
         win = self.window()
         win._on_crew_done({"status": "needs_review", "execution_status": "complete",

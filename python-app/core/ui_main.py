@@ -2509,6 +2509,11 @@ class MainWindow(QMainWindow):
         self._crew_activity_timer.setInterval(130)
         self._crew_activity_timer.timeout.connect(self._tick_crew_run_status)
         v.addWidget(self.lbl_crew_run_status)
+        from .labs_ui import SaveNotice
+
+        self.save_notice = SaveNotice(self._run)
+        self.save_notice.open_folder.clicked.connect(self._open_crew_dir)
+        v.addWidget(self.save_notice)
         v.addWidget(self.labs_work_area, 1)
         progress_area = QScrollArea()
         progress_body = QWidget()
@@ -3349,41 +3354,13 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _labs_run_header(run_dir):
-        from . import workspace as WS
-        try:
-            path = WS._jail("run.json", base=Path(run_dir))
-            with path.open("rb") as source:
-                raw = source.read(128 * 1024 + 1)
-            record = json.loads(raw) if len(raw) <= 128 * 1024 else {}
-            return record if isinstance(record, dict) else {}
-        except (OSError, TypeError, ValueError):
-            return {}
+        from .run_history import read_run_header
+        return read_run_header(run_dir)
 
     @staticmethod
     def _labs_resume_metadata(run_dir):
-        """Prefer small resume metadata; support older schema-1 checkpoints."""
-        if not run_dir:
-            return None
-        import json
-        context = Path(run_dir) / "context"
-        for name, cap in (("resume.json", 64 * 1024),
-                          ("checkpoint.json", 32 * 1024 * 1024)):
-            try:
-                path = context / name
-                if path.stat().st_size > cap:
-                    continue
-                # Bound the actual read too, in case a checkpoint grows between
-                # stat and open. The small metadata avoids parsing long contexts.
-                with path.open("rb") as source:
-                    raw = source.read(cap + 1)
-                if len(raw) > cap:
-                    continue
-                record = json.loads(raw)
-                if isinstance(record, dict) and record.get("schema") == 1:
-                    return record
-            except (OSError, ValueError, TypeError):
-                continue
-        return None
+        from .run_history import read_resume_metadata
+        return read_resume_metadata(run_dir)
 
     _RUN_LIMIT_NOTICE = "Run request limit reached; start a new run. Saved results are still available."
     _LEGACY_EXPERIMENT_NOTICE = ("Open only: this saved experiment used the old generate-and-run workflow. "
@@ -3474,9 +3451,10 @@ class MainWindow(QMainWindow):
         if not run_dir:
             return
         try:
-            import json
+            from .run_presentation import usage_text
             info = self._labs_run_header(run_dir)
-            self._crew_kind = info.get("task_kind", "research")
+            self.save_notice.show_result(run_dir, info, reopened=True)
+            self._crew_kind = info.get("task_kind") or "research"
             self._crew_question = str(info.get("question") or "")
             self._crew_run_dir = run_dir
             self._crew_report = ""
@@ -3498,7 +3476,7 @@ class MainWindow(QMainWindow):
                 self._set_crew_run_status("warning", "Saved run: draft needs review.")
             self._crew_timeline_lines = []
             self.crew_timeline.setText(
-                f"Opened {html.escape(Path(run_dir).name)}. "
+                f"Opened {html.escape(Path(run_dir).name)}. {usage_text(info)}<br>"
                 "Saved outputs are under Review → Report options → Run artifacts.")
             for button in (self.btn_bib, self.btn_ris, self.btn_tex):
                 button.setEnabled(False)
@@ -3586,6 +3564,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Workspace", f"Could not use that folder: {e}")
 
     def _workspace_changed(self):
+        self.save_notice.clear()
         self._render_workspace_label()
         self.workspace_panel.reload(discard=True)
         self._refresh_labs_runs()
@@ -3697,6 +3676,7 @@ class MainWindow(QMainWindow):
                 f"Quota resets at {budget.reset_countdown()} — 00:00 UTC is 7:00 AM Vietnam time.")
             return
         self._crew_stop_flag = {"stop": False}
+        self.save_notice.clear()
         self.agent_progress.reset()
         if resume_from:
             self.agent_progress.restore(record.get("progress") or {})
@@ -4236,73 +4216,22 @@ class MainWindow(QMainWindow):
             self, "_crew_kind", "research")
         self.lbl_crew_dir.setText(f"Results: {self._crew_run_dir}" if self._crew_run_dir else "")
         self._render_quota_bar()
-        st = summary.get("status")
-        execution = summary.get("execution_status")
-        at_limit = self._run_request_limit_reached(summary.get("production_usage"))
-        blocked_gate = (st == "awaiting_approval" and at_limit
-                        and summary.get("pending_gates") != ["quality"])
-        if st == "awaiting_approval" and not blocked_gate:
-            self.agent_progress.gate((summary.get("pending_gates") or [getattr(self, "_labs_pending_gate", "")])[0])
-        elif execution in ("error", "timeout") or st == "error":
-            self.agent_progress.finish("error")
-        elif execution == "complete":
-            self.agent_progress.finish("succeeded")
+        from .run_presentation import completion
+
+        st, execution = summary.get("status"), summary.get("execution_status")
+        result = completion(
+            summary, at_limit=self._run_request_limit_reached(summary.get("production_usage")),
+            limit_notice=self._RUN_LIMIT_NOTICE,
+        )
+        if result.waiting:
+            gate = (summary.get("pending_gates") or [getattr(self, "_labs_pending_gate", "")])[0]
+            self.agent_progress.gate(gate)
         else:
-            self.agent_progress.finish("paused")
-        if execution in ("error", "timeout"):
-            message = self._RUN_LIMIT_NOTICE if at_limit else "The run failed. Your draft and progress were saved."
-            self._set_crew_run_status("error", message)
-        elif blocked_gate:
-            self._set_crew_run_status("warning", self._RUN_LIMIT_NOTICE)
-        elif st == "awaiting_approval":
-            self._set_crew_run_status("warning", "Awaiting your approval — open More → Saved runs → Resume.")
-        elif st == "ok" and summary.get("validation_passed") is True:
-            self._set_crew_run_status("success", "Reviewed draft (original). Independently verify claims before publication.")
-        elif execution == "complete" and st in ("ok", "needs_review"):
-            self._set_crew_run_status("warning", "Run complete. Draft needs review.")
-        elif st in ("ok", "needs_review", "rejected"):
-            self._set_crew_run_status("warning", "Research task finished — review required.")
-        elif st == "error":
-            self._set_crew_run_status("error", "Research task failed — check the run log.")
-        else:
-            self._set_crew_run_status("warning", "Research task stopped — completed work is preserved.")
-        c, t = summary.get("calls", 0), summary.get("tokens", 0)
-        verdict = summary.get("verdict", "")
-        rounds = summary.get("revise_rounds", 0)
-        tail = f" · reviewer: {verdict}" + (f" after {rounds} revise rounds" if rounds else "") \
-            if verdict else ""
-        audit = summary.get("article_audit") or {}
-        if audit:
-            tail += (f" · claim audit: {audit.get('assessed', 0)} selected claims, "
-                     f"{audit.get('issues', 0)} issues ({audit.get('status', 'not_assessed')})")
-        if summary.get("revision_blocked"):
-            tail += " · narrower revision scope needed"
-        if blocked_gate:
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br><b>{self._RUN_LIMIT_NOTICE} {c} requests, {t:,} tokens</b>")
-        elif st == "awaiting_approval":
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br>"
-                f"<b>Human approval required — use More → Saved runs → Resume. {c} requests · {t:,} tokens</b>")
-        elif st == "rejected":
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br>"
-                f"<b>Rejected at a gate — artifacts kept in "
-                f"{html.escape(str(self._crew_run_dir))}</b>")
-        elif st == "needs_review" or (st == "ok" and summary.get("validation_passed") is not True):
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br>"
-                f"<b>Draft needs review · {c} requests · {t:,} tokens{tail}</b>")
-        elif st == "ok":
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br>"
-                f"<b>Reviewed draft in {summary.get('seconds')}s · "
-                f"{c} requests · {t:,} tokens{tail}</b>")
-        else:
-            self.crew_timeline.setText(
-                f"{self.crew_timeline.text()}<br>"
-                f"<b>Stopped/error: {html.escape(str(summary.get('error'))[:200])}"
-                f" · {c} requests</b>")
+            self.agent_progress.finish(result.progress)
+        self._set_crew_run_status(result.state, result.message)
+        self.save_notice.show_result(self._crew_run_dir, summary)
+        self.crew_timeline.setText(
+            f"{self.crew_timeline.text()}<br><b>{html.escape(result.timeline)}</b>")
         self._clear_layout(self.crew_artifacts_layout)
         self._read_crew_artifacts(self._crew_run_dir)
         self._load_labs_report_versions()
@@ -4311,8 +4240,7 @@ class MainWindow(QMainWindow):
                 and self.crew_tabs.currentIndex() == 0 and self._crew_report.strip()
                 and (st == "ok" or (st == "needs_review" and execution == "complete"))):
             self._show_labs_result(1)
-        self.statusBar().showMessage(
-            f"Crew {st}{tail} — {c} requests, {t:,} tokens.", 10000)
+        self.statusBar().showMessage(result.timeline, 10000)
 
     def _load_labs_report_versions(self, preferred="original", *, revised=None):
         from . import workspace as WS
@@ -4450,12 +4378,14 @@ class MainWindow(QMainWindow):
         # Results now live in the Workspace (or storage/); only fall back to the
         # old hidden AppData location when it holds runs and the new base is empty.
         from . import workspace as WS
+        if self._crew_run_dir:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._crew_run_dir)))
+            return
         base = WS.results_base()
         legacy = WS.legacy_runs_dir()
-        if not self._crew_run_dir and not any(base.glob("run-*")) and legacy.is_dir():
+        if not any(base.glob("run-*")) and legacy.is_dir():
             base = legacy
-        d = self._crew_run_dir or str(base)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(d))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(base)))
 
     def _crew_pdf_review_state(self, text: str) -> str:
         """Use only readiness for the exact Markdown being handed to the PDF writer."""

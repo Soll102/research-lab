@@ -11,7 +11,7 @@ from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, 
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QFormLayout, QFrame, QHBoxLayout,
-    QLabel, QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget,
+    QLabel, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from . import storage, workspace as WS
@@ -60,6 +60,88 @@ def attach_text_files(paths, base: Path, current: list[str]) -> list[str]:
         if not target.exists():
             WS.atomic_write(target, data)
     return selected
+
+
+class SaveNotice(QFrame):
+    """Keep a secondary save failure actionable without restarting a study."""
+
+    def __init__(self, run_task, parent=None):
+        super().__init__(parent)
+        self._run_task = run_task
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.message = QLabel()
+        self.message.setTextFormat(Qt.PlainText)
+        self.message.setWordWrap(True)
+        self.message.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(self.message, 1)
+        self.open_folder = QPushButton("Open folder")
+        self.repair = QPushButton("Update history")
+        self.repair.setToolTip("Verify this saved result and update recent history without calling a model.")
+        self.repair.clicked.connect(self._repair)
+        layout.addWidget(self.open_folder)
+        layout.addWidget(self.repair)
+        self.clear()
+
+    def clear(self):
+        self._target = None
+        self.hide()
+
+    def show_result(self, folder, record, *, reopened=False):
+        self.clear()
+        if not folder:
+            return
+        run_id, commit = record.get("run_id"), record.get("commit_id")
+        pending = record.get("index_pending", False)
+        if reopened and run_id and commit:
+            try:
+                row = storage.get_crew_run(run_id)
+                pending = not row or row.get("commit_id") != commit
+            except (OSError, ValueError, RuntimeError):
+                pending = True
+        if record.get("save_failed"):
+            notice = str(record.get("save_error") or "Check available disk space and folder permissions.")
+        elif pending and run_id and commit:
+            self._target = (str(folder), run_id, commit)
+            saved = "Report saved." if record.get("has_report") else "Run saved."
+            notice = saved + " This result is missing from recent history."
+        else:
+            missing = [label for key, label in (
+                ("header", "run list"), ("usage_report", "usage report"),
+                ("readiness", "review summary"), ("diagnostics", "diagnostics"),
+                ("reproduce", "reproduction guide"), ("lessons", "lessons"),
+            ) if record.get(key + "_pending")]
+            if not missing:
+                return
+            notice = "Result saved. Could not update " + ", ".join(missing) + "."
+        self.message.setText(notice)
+        self.repair.setVisible(self._target is not None)
+        self.repair.setEnabled(True)
+        self.show()
+
+    def _repair(self):
+        from .run_finalize import repair_index
+
+        target = self._target
+        if not target or not self.repair.isEnabled():
+            return
+        folder, run_id, commit_id = target
+        self.repair.setEnabled(False)
+        self.message.setText("Checking this saved report…")
+
+        def success(_result):
+            if self._target is target:
+                self._target = None
+                self.repair.hide()
+                self.message.setText("Recent history updated. No model requests were sent.")
+
+        def failed(reason):
+            if self._target is target:
+                self.repair.setEnabled(True)
+                self.message.setText(f"Could not update recent history. {reason[:200]}")
+
+        self._run_task(repair_index, success, folder, expected_run_id=run_id,
+                       expected_commit_id=commit_id, modal=False, on_error=failed)
 
 
 class LabsSetup(QFrame):
