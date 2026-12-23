@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QHeaderView,
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
@@ -237,13 +237,28 @@ class ResearchMaterialsPanel(QWidget):
             self.findings.setPlainText(str(exc))
             self._set_feedback(str(exc),'error')
 
+    def _reset_review(self):
+        self.inventory = self.registry = self.preview = None
+        self.observations.clear()
+        self.artifacts.clear()
+        self.reviewer.clear()
+        self.derivations.setChecked(False)
+        self.scope.setCurrentIndex(0)
+        self.findings.clear()
+
     def set_base(self,base):
         base=Path(base) if base else None
         if self.base==base:return
-        self.base=base; self.use_project.setChecked(False); self.relative=''; self.project=None; self.inventory=None; self.registry=None
+        self.base = base
+        with QSignalBlocker(self.use_project):
+            self.use_project.setChecked(False)
+        self.relative = ''
+        self.project = None
+        self.project_path.setText('research_project.json')
+        self._reset_review()
         self.project_state={'sharing':S.empty_store(),'approval':None}
-        self.observations.clear(); self.artifacts.clear(); self.grants.clear(); self.materials.setRowCount(0)
-        self.project_id.clear(); self.question.clear(); self.findings.clear()
+        self.grants.clear(); self.materials.setRowCount(0)
+        self.project_id.clear(); self.question.clear()
         self._load_mapping_editor(-1); self.steps.setCurrentIndex(0); self._set_feedback('')
 
     def _base(self):
@@ -253,6 +268,10 @@ class ResearchMaterialsPanel(QWidget):
     def load_project(self,relative:str)->None:
         p=P.load_project(self._base(),relative)
         if p is None:raise ValueError('Project file is missing; enter project fields and save a new project')
+        state = {'sharing': CR._optional(self.base, 'research_sharing.json', S.empty_store()),
+                 'approval': CR._optional(self.base, 'research_approval.json')}
+        S.validate_store(state['sharing'])
+        self._reset_review()
         self.relative=relative; self.project_path.setText(relative); self.project=p
         self.project_id.setText(p['project_id']); self.question.setText(p['question']); self.mode.setCurrentIndex(self.mode.findData(p['mode']))
         self.materials.setRowCount(len(p['materials']))
@@ -261,13 +280,12 @@ class ResearchMaterialsPanel(QWidget):
                 self.materials.setItem(row,col,QTableWidgetItem(json.dumps(m[key]) if key=='mapping' and key in m else str(m.get(key,''))))
         if self.materials.rowCount():self.materials.setCurrentCell(0,0)
         else:self._load_mapping_editor(-1)
-        self.project_state={'sharing':CR._optional(self.base,'research_sharing.json',S.empty_store()),
-                            'approval':CR._optional(self.base,'research_approval.json')}
-        S.validate_store(self.project_state['sharing']); self._show_grants()
-        self.inventory=None; self.registry=None; self.observations.clear(); self.artifacts.clear()
+        self.project_state = state
+        self._show_grants()
+        with QSignalBlocker(self.use_project):
+            self.use_project.setChecked(True)
         self.projectChanged.emit({'project_file':relative,'mode':p['mode'],'question':p['question'],
                                   'venue_profile':p.get('venue_profile','generic')})
-        self.use_project.setChecked(True)
         self.steps.setCurrentIndex(1)
         self._set_feedback(f'Loaded {relative}. Review the materials before validation.','success')
 
@@ -384,9 +402,15 @@ class ResearchMaterialsPanel(QWidget):
     def start_options(self):
         if not self.use_project.isChecked():return {}
         if not self.relative:raise ValueError('Load or save a project before using project mode')
-        if self._editor_project()!=P.load_project(self._base(),self.relative):raise ValueError('Save project edits first')
-        if self.registry is None:raise ValueError('Validate research materials before starting')
+        if (self.project_path.text() != self.relative or self._editor_project() != self.project
+                or P.load_project(self._base(), self.relative) != self.project):
+            raise ValueError('Save project edits or reload the saved project first')
+        if (self.registry is None or self.preview is None
+                or not P.unlinked(self.preview, 'research/inventory.json').is_file()):
+            raise ValueError('Validate research materials before starting')
         inventory,registry=CR.prepare_bundle(self.project,self.base,self.preview)
+        if self.inventory != inventory or self.registry != registry:
+            raise ValueError('Validate changed research materials before starting')
         approval=CR._optional(self.base,'research_approval.json')
         sharing=CR._optional(self.base,'research_sharing.json',S.empty_store())
         from .providers import current_config

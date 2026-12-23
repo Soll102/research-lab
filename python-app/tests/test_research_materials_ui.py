@@ -25,6 +25,44 @@ def test_empty_workspace_has_no_implicit_sharing(qapp,tmp_path):
     assert not panel.validate_btn.isEnabled() and not panel.mode.isEnabled() and not panel.grant_btn.isEnabled()
 
 
+def test_project_change_signal_observes_saved_selection_and_discarded_prior_review(qapp, tmp_path):
+    from core.research_materials_ui import ResearchMaterialsPanel
+
+    project_fixture(tmp_path)
+    panel = ResearchMaterialsPanel(tmp_path)
+    seen = []
+    panel.projectChanged.connect(
+        lambda record: seen.append((record["project_file"], panel.use_project.isChecked(), panel.preview)))
+    panel.load_project("research_project.json")
+    panel.validate_inputs()
+    panel.reviewer.setText("Previous reviewer")
+    panel.derivations.setChecked(True)
+    panel.project_path.setText("another.json")
+    with pytest.raises(ValueError, match="Save"):
+        panel.start_options()
+    panel.load_project("research_project.json")
+    assert seen == [("research_project.json", True, None)] * 2
+    assert not panel.derivations.isChecked()
+    assert not panel.reviewer.text()
+    panel.set_base(tmp_path / "other")
+    assert panel.project is None and panel.preview is None
+    assert not panel.use_project.isChecked() and not panel.relative
+
+
+def test_missing_preview_is_never_recreated_by_start(qapp, tmp_path):
+    from core.research_materials_ui import ResearchMaterialsPanel
+
+    project_fixture(tmp_path)
+    panel = ResearchMaterialsPanel(tmp_path)
+    panel.load_project("research_project.json")
+    panel.validate_inputs()
+    preview = panel.preview
+    preview.rename(tmp_path / "archived")
+    with pytest.raises(ValueError, match="Validate"):
+        panel.start_options()
+    assert not preview.exists()
+
+
 def test_import_approval_derived_consent_and_revoke_flow(qapp,tmp_path,monkeypatch):
     from core.research_materials_ui import ResearchMaterialsPanel
     from core import services
