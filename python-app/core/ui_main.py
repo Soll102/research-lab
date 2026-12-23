@@ -866,8 +866,13 @@ class AiAnswer:
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    benchmark_tools = None
+    _offline_check = False
+
+    def __init__(self, *, benchmark_tools=None, offline_check=False):
         super().__init__()
+        self.benchmark_tools = benchmark_tools
+        self._offline_check = offline_check
         configure_typography(QApplication.instance())
         self.setWindowTitle(f"{config.APP_DISPLAY_NAME} — OpenRouter Free")
         # Default (restore-down) size is 1920x1080; app.py shows the window
@@ -961,7 +966,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_model)
 
         self._set_page("news")
-        self._startup_work.start(50)
+        if not self._offline_check:
+            self._startup_work.start(50)
         decorate_buttons(self)
         self._update_count()
 
@@ -2313,8 +2319,12 @@ class MainWindow(QMainWindow):
         self.btn_run_optional_engine.clicked.connect(self._labs_run_optional_engine)
         self.btn_run_optional_engine.setMinimumHeight(34)
         self.orchestra_panel.controls_layout.addWidget(self.btn_run_optional_engine)
-        from .research_quality_ui import ResearchQualityPanel,ResearchQualityController
-        self.quality_panel=ResearchQualityPanel();self._quality=ResearchQualityController(self,self.quality_panel)
+        from .research_quality_ui import ResearchQualityController, ResearchQualityPanel
+
+        self.quality_panel = ResearchQualityPanel()
+        self._quality = ResearchQualityController(
+            self, self.quality_panel, benchmark_tools=self.benchmark_tools
+        )
 
         runs = QWidget()
         runs_layout = QVBoxLayout(runs)
@@ -2350,10 +2360,6 @@ class MainWindow(QMainWindow):
         runs_layout.addWidget(resume_note)
         self.labs_tools.addTab(runs, "Runs")
         self.labs_runs_page = runs
-        from .pipeline_bench_ui import PipelineBenchmarkPanel
-        self.pipeline_benchmark_panel = PipelineBenchmarkPanel(self)
-        self.pipeline_benchmark_scroll = QScrollArea()
-        configure_labs_tool_scroll(self.pipeline_benchmark_scroll, self.pipeline_benchmark_panel, "Benchmark controls")
         self.labs_model_roles_page = self._build_labs_model_roles_page()
         self.labs_utility_stack = QStackedWidget()
         self.labs_utility_stack.setMinimumSize(0, 0)
@@ -2385,9 +2391,13 @@ class MainWindow(QMainWindow):
             "authoring": (self.authoring_panel, "Export and formatting"),
             "roles": (self.labs_model_roles_page, "Models and roles"),
             "quality": (self.quality_panel, "Writing evaluation"),
-            "benchmark": (self.pipeline_benchmark_scroll, "Benchmark"),
-            "engine": (self.orchestra_panel, "Experimental engine"),
         }
+        if self.benchmark_tools is not None:
+            self.pipeline_benchmark_panel = self.benchmark_tools.create_panel(self)
+            self.pipeline_benchmark_scroll = QScrollArea()
+            configure_labs_tool_scroll(self.pipeline_benchmark_scroll, self.pipeline_benchmark_panel, "Benchmark controls")
+            self.labs_utility_pages["benchmark"] = (self.pipeline_benchmark_scroll, "Benchmark")
+        self.labs_utility_pages["engine"] = (self.orchestra_panel, "Experimental engine")
         for panel, _ in self.labs_utility_pages.values():
             self.labs_utility_stack.addWidget(panel)
         self.labs_tools.addTab(self.labs_utility_stack, "Tools")
@@ -2929,6 +2939,8 @@ class MainWindow(QMainWindow):
         if not self.pages["crew"].isVisible():
             return
         self._render_quota_bar()
+        if self._offline_check:
+            return
         scope = storage.openrouter_quota_scope()
         if scope is None:
             return

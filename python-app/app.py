@@ -64,13 +64,14 @@ _SELFTEST_APP = None
 def _chk_window():
     _mk_app()
     from core.ui_main import MainWindow
-    w = MainWindow()
+    w = MainWindow(offline_check=True)
     w._set_page("crew")
     w.show()
     _mk_app().processEvents()
     w.hud.refresh()
     title = w.windowTitle()
-    w.close()
+    if not w.close():
+        raise RuntimeError("Window did not close cleanly")
     if not title.startswith(APP_DISPLAY_NAME):
         raise RuntimeError(f"unexpected window title: {title!r}")
     return f"{title!r}, HUD ok"
@@ -89,9 +90,10 @@ def _chk_pdf():
     import tempfile
     from pathlib import Path
     from core.ui_main import report_to_pdf
-    out = str(Path(tempfile.mkdtemp()) / "selftest.pdf")
-    report_to_pdf("# T\n\n## Abstract\n\nA short abstract body.\n", out)
-    size = Path(out).stat().st_size
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "selftest.pdf"
+        report_to_pdf("# T\n\n## Abstract\n\nA short abstract body.\n", str(out))
+        size = out.stat().st_size
     if size < 1000:
         raise RuntimeError(f"PDF is too small: {size} bytes")
     return f"{size} bytes"
@@ -103,8 +105,9 @@ def _apply_qt_identity(app):
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
 
 
-def main():
+def main(*, benchmark_tools=None):
     selftest = "--selftest" in sys.argv
+    smoke = sys.argv[1:] == ["--smoke-test"]
     # Windows groups taskbar buttons + shows the correct icon per AppUserModelID.
     # Without this line, the taskbar may show the default icon instead of app.ico
     # even though the exe has the icon embedded.
@@ -133,25 +136,35 @@ def main():
             "QMainWindow, QWidget { background: #FFFFFF; color: #344255; "
             "font-family: 'Segoe UI'; font-size: 13px; }"
         )
-    win = MainWindow()
+    if selftest:
+        # A windowed PyInstaller build has no stdout. The process status remains
+        # authoritative; the regular event-loop smoke check below is separate.
+        results = _run_selftest_checks()
+        bad = sum(1 for _, okv, _ in results if not okv)
+        if sys.stdout is not None:
+            for name, okv, detail in results:
+                print(f"{'PASS' if okv else 'FAIL'}  {name}" + (f"  — {detail}" if detail else ""))
+            print("SELFTEST " + ("OK" if not bad else f"FAILED ({bad})"), flush=True)
+        # The chart check loads Agg; avoid its known Qt teardown conflict.
+        import os
+        os._exit(1 if bad else 0)
+    win = MainWindow(benchmark_tools=benchmark_tools, offline_check=smoke)
+    if smoke:
+        # Only suppress automatic network work, not Qt startup or teardown.
+        win._set_page("crew")
     # Full window from the first frame: the default size is 1920x1080 and the
     # window starts maximized so it fills the screen (restore-down still
     # returns to 1920x1080).
     win.showMaximized()
-    if selftest:
-        # --selftest đã tự dựng/thử cửa sổ; in kết quả ra stdout rồi thoát,
-        # không vào vòng lặp sự kiện (chạy headless/CI không cần GUI lâu).
-        results = _run_selftest_checks()
-        for name, okv, detail in results:
-            print(f"{'PASS' if okv else 'FAIL'}  {name}" + (f"  — {detail}" if detail else ""))
-        bad = sum(1 for _, okv, _ in results if not okv)
-        print("SELFTEST " + ("OK" if not bad else f"FAILED ({bad})"))
-        sys.stdout.flush()
-        # os._exit bỏ qua teardown của Qt/matplotlib: nếu không, PySide6 + Agg
-        # hay sập lúc thoát (STATUS_STACK_BUFFER_OVERRUN) và trả về mã lỗi dù
-        # mọi kiểm tra đã PASS.
-        import os as _os
-        _os._exit(1 if bad else 0)
+    if smoke:
+        from PySide6.QtCore import QTimer
+
+        def verify_window():
+            if not win.isVisible() or not win.pages["crew"].isVisible() or not win.close():
+                app.exit(1)
+
+        QTimer.singleShot(200, verify_window)
+        QTimer.singleShot(15000, lambda: app.exit(2))
     sys.exit(app.exec())
 
 

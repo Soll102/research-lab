@@ -18,21 +18,24 @@ from pathlib import Path
 # Includes the entry import closure, every startup page and their first-party
 # dependencies. New core source is inventoried too; removals need contract review.
 REQUIRED_CORE_MODULES = tuple("""
-__init__ _reviewed_experiment_inputs _sealed_experiment_inputs atomic_io bench_data bench_ui budget chat config content_safety credentials crew
+__init__ _reviewed_experiment_inputs _sealed_experiment_inputs atomic_io bench_data bench_ui bookmark_library budget chat config content_safety credentials crew
 crew_analysis crew_article crew_article_review crew_autonomous crew_bench
-crew_citation_validation crew_citations crew_claims crew_code_review crew_context
-crew_deep crew_ensemble crew_evidence crew_gap crew_graph crew_imported_citations
+crew_citation_validation crew_citations crew_claim_batch crew_claims crew_code_review crew_context
+crew_deep crew_editorial crew_ensemble crew_entailment crew_evidence crew_gap crew_graph crew_imported_citations
 crew_inventory crew_latex crew_lessons crew_literature crew_manuscript crew_metadata
 crew_polish crew_protocol crew_qc crew_reasoning crew_refinement crew_repair
 crew_report_contract crew_research crew_rerank crew_results crew_revision crew_search
 crew_state crew_stats crew_task_validation crew_taxonomy crew_tools crew_usage
 crew_verifier crew_web crew_web_tools discovery_ui experiment_batch experiment_batch_ui
-experiment_profiles experiment_settings experiment_ui feed_http fixed_regression_handoff isolated_jobs labs_ui
-manuscript_contract md model_catalog model_health model_policy orchestra_broker
-orchestra_jobs orchestra_ui pipeline_bench_ui providers research_authoring_ui
+experiment_profiles experiment_settings experiment_ui feed_http fixed_regression_handoff free_model_pool_ui
+isolated_jobs labs_ui loading_skeleton
+manuscript_contract md model_catalog model_health model_policy
+news_feeds news_social news_social_ui orchestra_broker
+orchestra_jobs orchestra_ui providers research_authoring_ui
 research_documents research_engines research_export research_figures research_import
 research_materials_ui research_project research_quality_data research_quality_ui
-research_results research_reviews research_sharing run_budget sandbox sandbox_experiments sandbox_files
+research_resources research_results research_reviews research_sharing run_budget run_summary
+sandbox sandbox_experiments sandbox_files
 services skills storage token_hud ui_design ui_icons ui_main venue_profiles workers
 workspace workspace_ui
 """.split())
@@ -57,6 +60,7 @@ REQUIRED_RELEASE_INPUTS = (
     "core/theme.qss",
     "assets/sources.json",
     "tools/orchestra_worker/runner.py",
+    "tools/orchestra_worker/adapter.py",
     "tools/research_worker/runner.py",
     *EXACT_EXPERIMENT_DATA,
     "requirements.txt",

@@ -178,7 +178,7 @@ def test_native_inspector_uses_exact_attempt_and_preserves_no_gold(tmp_path):
     """Exercise the Qt inspector entry point without a provider or writes to the run."""
     from copy import deepcopy
     pytest.importorskip("PySide6")
-    from core.pipeline_bench_ui import BenchmarkInspectionWorker
+    from benchmarks.labs.pipeline_bench_ui import BenchmarkInspectionWorker
 
     root = saved_run(tmp_path / "inspect", track="pipeline")
     fixture = BENCH.read(root / "results.json")

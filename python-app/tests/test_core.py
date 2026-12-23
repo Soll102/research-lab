@@ -3116,12 +3116,13 @@ win._on_probe_model()
 assert "Save the Custom provider settings" in win.lbl_probe.text()
 ok("Settings có mục thử model của Custom provider đã lưu")
 
-# Optional model, benchmark and engine controls remain accessible under Tools.
-for _panel in (win.labs_model_roles_page, win.pipeline_benchmark_scroll, win.orchestra_panel):
+# Development-only suites must not be loaded by the normal entrypoint.
+assert "benchmark" not in win.labs_utility_pages and not hasattr(win, "pipeline_benchmark_scroll")
+for _panel in (win.labs_model_roles_page, win.orchestra_panel):
     assert win.labs_tools.indexOf(_panel) == -1
     assert win.labs_utility_stack.indexOf(_panel) >= 0
 assert not hasattr(win, 'btn_theme')
-ok("model, benchmark, engine chuyển vào Công cụ; giao diện chỉ có chế độ sáng")
+ok("model, engine chuyển vào Công cụ; giao diện chỉ có chế độ sáng")
 
 # tiêu đề hội thoại dài có tooltip đầy đủ (không mất thông tin khi bị cắt)
 win._update_conv_title()
@@ -4730,7 +4731,7 @@ assert BENCH.aggregate([])["completion_rate"] is None
 _md = BENCH.to_markdown([{"topic": "T", **_full}], _agg)
 assert "No weighted total" in _md and "mean" not in _md
 
-_topics = BENCH.load_topics(Path(__file__).resolve().parents[1] / "experiments/bench/topics.json")
+_topics = BENCH.load_topics(Path(__file__).resolve().parent / "fixtures/diagnostic_topics.json")
 assert len(_topics) == 10 and all(t["question"] for t in _topics), len(_topics)
 assert _topics[0]["kind"] == "paper" and _topics[-1]["kind"] == "survey"
 ok("diagnostics: measured observations, unknown checks, failure/pending coverage, no self-score")

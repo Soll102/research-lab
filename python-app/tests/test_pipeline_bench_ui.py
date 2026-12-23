@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 @pytest.fixture
 def panel():
     from PySide6.QtWidgets import QApplication, QWidget
-    from core.pipeline_bench_ui import PipelineBenchmarkPanel
+    from benchmarks.labs.pipeline_bench_ui import PipelineBenchmarkPanel
     app = QApplication.instance() or QApplication([])
     class Window(QWidget):
         def _workspace_busy(self):
@@ -35,7 +35,7 @@ def test_suite_and_ablation_controls_use_current_cli_budgets(panel):
 
 def test_verified_results_display_pending_and_unassessed_quality(panel, tmp_path):
     from benchmark_fixtures import saved_run
-    from core.crew_bench import inspect_benchmark
+    from benchmarks.labs.inspection import inspect_benchmark
     record = inspect_benchmark(saved_run(tmp_path / "suite"))
     record["cases"].append({"id": "not-yet-run", "status": "pending", "completed": None})
     record["summary"].update(selected=3, pending=1)

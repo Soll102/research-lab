@@ -28,7 +28,7 @@ class PipelineBenchmarkWorker(QThread):
 
     def run(self):
         from benchmarks.labs import benchmark
-        from .crew_bench import inspect_benchmark
+        from .inspection import inspect_benchmark
         try:
             code = benchmark.run(
                 self.args,
@@ -56,7 +56,7 @@ class BenchmarkInspectionWorker(QThread):
         self.stop_requested = True
 
     def run(self):
-        from .crew_bench import inspect_benchmark
+        from .inspection import inspect_benchmark
         try:
             record = inspect_benchmark(self.path, should_stop=lambda: self.stop_requested)
             self.done.emit({"output": str(self.path), "benchmark": record, "stopped": self.stop_requested})
@@ -133,7 +133,7 @@ class PipelineBenchmarkPanel(QWidget):
         provider.setWordWrap(True)
         provider.setObjectName("meta")
         provider.setTextFormat(Qt.PlainText)
-        from . import storage
+        from core import storage
         provider.setText(f"{storage.get_api_provider()} · {storage.get_model()}")
         form.addRow("Selected model", provider)
         self.provider_label = provider
@@ -249,8 +249,8 @@ class PipelineBenchmarkPanel(QWidget):
             self._launch(BenchmarkInspectionWorker(path))
 
     def _start(self):
-        from . import storage
-        from .workspace import active_base
+        from core import storage
+        from core.workspace import active_base
         from benchmarks.labs import benchmark
 
         if self.window._workspace_busy():
@@ -263,7 +263,7 @@ class PipelineBenchmarkPanel(QWidget):
             self.status.setText("The selected provider has no API key. Check Settings first.")
             return
         if storage.get_api_provider() != "custom":
-            from .model_policy import require_free_model
+            from core.model_policy import require_free_model
             try:
                 require_free_model(storage.get_model())
             except ValueError as exc:

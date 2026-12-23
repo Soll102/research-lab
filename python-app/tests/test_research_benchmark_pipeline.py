@@ -20,7 +20,7 @@ def test_offline_real_import_validation_all_fixtures(tmp_path):
         row=run_case(case,DATA,tmp_path,track='results-validation',engine='labs',variant='labs',repeat_id=1,limits=LIMITS,model=MODEL,judge_model=None)
         assert row['software_fidelity']['passed'],(case['id'],row)
         assert row['production_usage']['requests']==0 and row['completed'] is False
-        from core.research_quality_data import read_quality
+        from benchmarks.research.quality import read_quality
         quality=read_quality(tmp_path/row['attempt_path'])
         assert quality['benchmark']['software_fidelity']['passed'] and quality['coverage']['independent_quality'] is None
         assert quality['usage']['actual_tokens']==0 and quality['document'] is None
@@ -60,7 +60,7 @@ def test_judge_routes_exact_model_and_dashboard_verifies_anchors(tmp_path,monkey
     from benchmarks.research.benchmark import run_case,load_dataset,DATA
     from benchmarks.labs.benchmark import AXES
     from core import services,storage,budget as B
-    from core.research_quality_data import read_quality
+    from benchmarks.research.quality import read_quality
     monkeypatch.setattr(storage,'_db_path',lambda:tmp_path/'store.json');monkeypatch.setattr(storage,'get_api_key',lambda:'synthetic-key');monkeypatch.setattr(B,'BUDGET',B.Budget())
     judge_model=next(m for m in B.FREE_MODELS if m!=MODEL);judge_calls=[]
     def response(*a,**kw):

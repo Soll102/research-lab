@@ -83,7 +83,8 @@ class FakeCrewWorker(QObject):
 
 
 class LabsWindow(ui_main.MainWindow):
-    def __init__(self):
+    def __init__(self, benchmark_tools=None):
+        self.benchmark_tools = benchmark_tools
         # Deliberately bypass MainWindow startup (feeds, model refresh, settings).
         QMainWindow.__init__(self)
         self._workers = []
@@ -152,8 +153,12 @@ class LabsUiTests(unittest.TestCase):
             p.stop()
         self.temp.cleanup()
 
-    def window(self):
-        window = LabsWindow()
+    def window(self, *, development=False):
+        tools = None
+        if development:
+            from benchmarks.desktop import BenchmarkTools
+            tools = BenchmarkTools()
+        window = LabsWindow(tools)
         self.windows.append(window)
         return window
 
@@ -442,6 +447,19 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn("left for labs 836", win.lbl_quota.toolTip())
         self.assertIn("07:00 Vietnam", win.lbl_quota.toolTip())
 
+    def test_packaging_checks_never_start_automatic_quota_workers(self):
+        win = ui_main.MainWindow(offline_check=True)
+        self.windows.append(win)
+        win.show()
+        APP.processEvents()
+        self.assertFalse(win._startup_work.isActive())
+        win._refresh_quota.reset_mock()
+        win._set_page("crew")
+        win._quota_timer.timeout.emit()
+        win._refresh_quota.assert_not_called()
+        self.assertTrue(win.pages["crew"].isVisible())
+        self.assertTrue(win.close())
+
     def test_quota_sync_is_due_on_new_day_and_stops_on_navigation(self):
         win = self.window()
         win._quota_last_attempt = ui_main.time.monotonic()
@@ -483,8 +501,19 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(str(len(source_text)), preview)
         self.assertNotIn(source_text, preview)
 
-    def test_benchmark_results_remain_scrollable_in_compact_layout(self):
+    def test_standard_labs_omits_dev_tools_and_preserves_comparisons(self):
         win = self.window()
+        self.assertNotIn("benchmark", win.labs_more_actions)
+        self.assertFalse(hasattr(win, "pipeline_benchmark_panel"))
+        self.assertEqual(list(win._quality.comparisons),
+                         ["Descriptive saved source review", "Matched engine PDF study"])
+        win._set_workspace_busy(True)
+        win._set_workspace_busy(False)
+        self.assertFalse(win._workspace_busy())
+
+    def test_benchmark_results_remain_scrollable_in_compact_layout(self):
+        win = self.window(development=True)
+        self.assertIn("Controlled Labs benchmark ablation", win._quality.comparisons)
         panel = win.pipeline_benchmark_panel
         scroll = win.pipeline_benchmark_scroll
         win.labs_more_actions["benchmark"].trigger()
@@ -1024,7 +1053,7 @@ class LabsUiTests(unittest.TestCase):
     def test_tool_pages_scroll_and_full_controls_remain_reachable_in_short_viewports(self):
         from PySide6.QtCore import QPoint
         from PySide6.QtTest import QTest
-        win = self.window()
+        win = self.window(development=True)
         controls = {
             "Export and formatting": (win.authoring_panel.venue, win.authoring_panel.plot_btn,
                                       win.authoring_panel.compile_btn, win.authoring_panel.grant_btn),

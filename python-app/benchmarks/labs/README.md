@@ -11,8 +11,12 @@ article/method reviewers for numerical quality scores. Those reviewers retain
 concrete findings for bounded revisions and execution checks. Run completion,
 reference identities, source support and writing quality remain separate outcomes.
 
-**Labs → Benchmark** runs the full suite or one selected case with either writing
-variant and any track. It also inspects a saved schema-2 benchmark offline,
+The development launcher (`python benchmarks/desktop.py`) exposes the suite at
+**Labs → More → Advanced tools → Benchmark**. The normal `app.py` launcher does not
+register that benchmark panel; use the CLI below or the development launcher.
+Both launchers retain **Leaderboard** and the native **Writing evaluation** view.
+The panel runs the full suite or one selected case with either writing variant and
+any track. It also inspects a saved schema-2 benchmark offline,
 revalidating frozen dataset/manuscript/registry hashes and execution receipts before
 recomputing metrics. Saved grades and summary fields cannot override those metrics.
 Actual token counts come from complete usage receipts; absent denominators and
@@ -62,8 +66,8 @@ The `single-pass` baseline changes only the drafting strategy: one production wr
 Run commands from the repository root:
 
 ```powershell
-python python-app/benchmarks/labs/benchmark.py validate
-python -m pytest python-app/tests/test_labs_paper_benchmark.py python-app/tests/test_orchestra_writing.py -q
+python -I -B -X utf8 python-app/tests/run_offline.py validate-labs
+python -I -B -X utf8 python-app/tests/run_offline.py test
 ```
 
 Validation checks identities, source metadata, case IDs, gold-reference membership and probe syntax, then prints dataset SHA-256 hashes. It sends no provider requests.

@@ -17,7 +17,11 @@ ENTRY_INPUTS = (
     "core/credentials.py", "core/md.py", "core/storage.py", "core/atomic_io.py", "core/services.py",
     "core/feed_http.py", "core/token_hud.py", "core/model_catalog.py", "core/model_health.py",
     "core/labs_ui.py", "core/bench_ui.py", "core/workspace_ui.py", "core/research_authoring_ui.py",
-    "core/orchestra_ui.py", "core/research_quality_ui.py", "core/pipeline_bench_ui.py",
+    "core/orchestra_ui.py", "core/research_quality_ui.py", "core/research_resources.py",
+    "core/bookmark_library.py", "core/crew_claim_batch.py", "core/crew_editorial.py",
+    "core/crew_entailment.py", "core/free_model_pool_ui.py", "core/loading_skeleton.py",
+    "core/news_feeds.py", "core/news_social.py", "core/news_social_ui.py", "core/run_summary.py",
+    "tools/orchestra_worker/adapter.py",
 )
 
 
