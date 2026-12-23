@@ -441,12 +441,13 @@ def _force_serif_font(doc, family: str) -> None:
         if not it.atEnd():
             frag = it.fragment()
             if frag.isValid():
-                fam = str(frag.charFormat().fontFamily() or "")
+                families = frag.charFormat().fontFamilies()
+                fam = families[0] if families else ""
         if fam.lower() not in mono:
             cur = QTextCursor(block)
             cur.select(QTextCursor.BlockUnderCursor)
             fmt = QTextCharFormat()
-            fmt.setFontFamily(family)
+            fmt.setFontFamilies([family])
             cur.mergeCharFormat(fmt)
         block = block.next()
 

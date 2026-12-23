@@ -94,6 +94,19 @@ def test_branding_updates_desktop_identity_and_reuses_existing_settings(desktop)
                    for note in news_social.PLATFORM_NOTICES.values())
 
 
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_pdf_font_override_preserves_code_and_inline_emphasis(desktop):
+    from PySide6.QtGui import QTextDocument
+
+    document = QTextDocument()
+    document.setHtml('<p><i>Formatted prose</i></p><p style="font-family: Consolas">code</p>')
+    ui_main._force_serif_font(document, "Times New Roman")
+    prose = document.firstBlock().begin().fragment().charFormat()
+    code = document.lastBlock().begin().fragment().charFormat()
+    assert prose.fontFamilies() == ["Times New Roman"] and prose.fontItalic()
+    assert code.fontFamilies() == ["Consolas"]
+
+
 def test_pdf_creator_changes_without_branding_user_content(desktop, tmp_path):
     pytest.importorskip("PySide6.QtPdf")
     from PySide6.QtPdf import QPdfDocument
