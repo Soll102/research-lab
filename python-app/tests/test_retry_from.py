@@ -260,6 +260,30 @@ def reviewed_attempt(tmp_path):
     return old,nodes
 
 
+@pytest.mark.parametrize("node", ["writer", "reviewer"])
+def test_retry_archives_attempt_metadata_but_preserves_budget_receipts(tmp_path, node):
+    from core.run_budget import RunBudget
+
+    old, _ = reviewed_attempt(tmp_path)
+    old.production_budget = RunBudget(max_requests=5)
+    old.production_budget.reserve("settled", 200, 80)
+    old.production_budget.settle("settled", {"usage_complete": True, "prompt": 83, "total": 40})
+    old.production_budget.reserve("pending", 200, 80)
+    CS.save_usage(old)
+    receipt = (old.dir / "context/usage_checkpoint.json").read_bytes()
+    metadata = ("run.json", "run_header.json", "run_diagnostics.json", "10_usage.json",
+                "10_usage.md", "readiness.json", "REPRODUCE.md")
+    for name in metadata:
+        old._write(name, "old " + name)
+    retried = CS.retry_from(old.dir, node, "offline")
+    archive = Path(retried.retry_archive)
+    assert {name for name in metadata if (old.dir / name).exists()} == set()
+    for name in metadata:
+        assert (archive / name).read_text() == "old " + name
+    assert (old.dir / "context/usage_checkpoint.json").read_bytes() == receipt
+    assert retried.production_budget.snapshot() == old.production_budget.snapshot()
+
+
 def test_review_retry_preserves_current_article_experiment_and_prior_adverse_cycle(tmp_path,monkeypatch):
     old,nodes = reviewed_attempt(tmp_path)
     originals = {name:(old.dir/name).read_bytes() for name in

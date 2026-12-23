@@ -19,6 +19,13 @@ from . import workspace as WS, crew_protocol as PROTOCOL
 
 SCHEMA = 1
 MAX_STATE_BYTES = 32 * 1024 * 1024
+# All projections belong to one finished attempt. The live usage checkpoint
+# remains cumulative, including reservations that have not settled.
+ATTEMPT_FILES = frozenset({
+    "context/checkpoint.json", "context/resume.json", "run.json", "run_header.json",
+    "run_diagnostics.json", "readiness.json", "10_usage.json", "10_usage.md",
+    "REPRODUCE.md", "peer_review.json", "source_use.json", "lab_observational_assessment.json",
+})
 OPTIONS = ("question", "task_kind", "timeout_s", "max_papers", "power", "power_cap",
            "power_step_timeout", "chat_context", "seed_papers", "want_reasoning",
            "deep", "deep_report", "budget_mode", "run_experiments", "long_run",
@@ -367,13 +374,12 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
     def invalidated_artifact(relative):
         if node_name!='reviewer' and relative in {'research/contributions.json','research/manuscript_contract.json'}:
             return True
-        if relative in {"context/checkpoint.json", "context/resume.json"}:
+        if relative in ATTEMPT_FILES:
             return True
         if node_name == "reviewer":
             return (relative == "context/revision_checkpoint.json" or relative.startswith("context/revisions/")
                     or relative in {"08g_article_review.json", "08d_article_audit.json", "08d_claim_assignment.json",
-                        "08f_validation.json", "08e_revision_summary.json", "08_revision_draft.md", "peer_review.json",
-                        "source_use.json", "readiness.json", "run.json", "lab_observational_assessment.json"})
+                        "08f_validation.json", "08e_revision_summary.json", "08_revision_draft.md"})
         if relative.startswith("context/"):
             return relative in {"context/writing_checkpoint.json", "context/revision_checkpoint.json",
                                 "context/research.json", "context/coverage.json", "context/article_ledger.md",
@@ -384,14 +390,10 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
         if "/" in relative:
             return False
         if node_name == "writer":
-            return relative.startswith("08") or relative in {
-                "07_review.md", "peer_review.json", "source_use.json", "readiness.json", "run.json",
-                "REPRODUCE.md", "10_usage.json", "10_usage.md", "lab_observational_assessment.json"}
+            return relative.startswith("08") or relative == "07_review.md"
         if relative.startswith(("04", "05", "06", "08", "figure.", "stats.")):
             return True
-        if relative in {"07_review.md", "execution_manifest.json", "peer_review.json", "source_use.json",
-                        "readiness.json", "run.json", "REPRODUCE.md", "10_usage.json", "10_usage.md",
-                        "lab_observational_assessment.json"}:
+        if relative in {"07_review.md", "execution_manifest.json"}:
             return True
         if "design" in affected and (relative.startswith(("03a", "03b")) or relative in {
                 "research_protocol.json", "roadmap.json", "03_proposal.md"}):
