@@ -37,6 +37,15 @@ def test_unknown_citations_and_file_commands_fail_closed():
         L.document("# T\n\n$\\input{secret}$", [])
 
 
+def test_bibliography_fields_cannot_split_entries_or_inject_tex():
+    papers = [{"title": "Study\nER  - \nTY  - JOUR", "authors": ["A\nAU  - B"],
+               "doi": "10.1/x}", "url": r"https://example.org/}\input{private}", "year": 2023}]
+    bib, ris = P.to_bibtex(papers, [1]), P.to_ris(papers, [1])
+    assert "year = {2023}" in bib and r"\input{" not in bib
+    assert ris.count("\nER  - ") == 1 and ris.count("\nAU  - ") == 1
+    assert "PY  - 2023" in ris
+
+
 def test_compile_does_not_accept_a_pdf_when_the_process_failed(tmp_path, monkeypatch):
     import subprocess
     from core import research_export

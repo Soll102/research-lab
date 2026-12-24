@@ -99,16 +99,36 @@ def ref_verify(papers: list[dict], cited: list[int], stop=None) -> tuple[list[di
 # ---------------------------------------------------------------------------
 
 _BIB_ESC = {"\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "&": r"\&",
-            "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "~": r"\textasciitilde{}"}
+            "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "~": r"\textasciitilde{}",
+            "^": r"\textasciicircum{}"}
 
 
 def _bib_escape(s: str) -> str:
     return "".join(_BIB_ESC.get(ch, ch) for ch in str(s or ""))
 
 
+def _publication_year(p):
+    year = str(p.get("published") or p.get("year") or "")[:4]
+    return year if re.fullmatch(r"[12][0-9]{3}", year) else ""
+
+
+def _bibliographic_fields(paper):
+    """Only one physical line per field, including untrusted imported metadata."""
+    def line(value):
+        return " ".join(str(value or "").split())
+
+    fields = {key: line(paper.get(key)) for key in ("title", "venue", "url", "doi")}
+    authors = paper.get("authors") or []
+    if isinstance(authors, str):
+        authors = [authors]
+    fields["authors"] = [line(author) for author in authors]
+    fields["published"] = _publication_year(paper)
+    return fields
+
+
 def _bib_key(p: dict, idx: int) -> str:
     fa = _first_author(p).split()[-1] if _first_author(p) else "anon"
-    yr = str(p.get("published") or "")[:4] or "n.d."
+    yr = _publication_year(p) or "n.d."
     key = f"{fa}-{yr}-{idx}".lower()
     return re.sub(r"[^a-z0-9\-]+", "-", key).strip("-")
 
@@ -120,19 +140,14 @@ def to_bibtex(papers: list[dict], cited: list[int]) -> str:
     for i in cited:
         if not (1 <= int(i) <= len(papers)):
             continue
-        p = papers[int(i) - 1] or {}
+        paper = papers[int(i) - 1] or {}
+        p = _bibliographic_fields(paper)
         title = _bib_escape(p.get("title") or "Untitled")
-        authors = p.get("authors") or []
-        if isinstance(authors, str):
-            authors = [authors]
-        au = " and ".join(_bib_escape(a) for a in authors) or "Unknown"
-        yr = str(p.get("published") or "")[:4]
-        venue = _bib_escape(p.get("venue") or "")
-        url = (p.get("url") or "").strip()
-        doi = (p.get("doi") or "").strip()
+        au = " and ".join(_bib_escape(a) for a in p["authors"]) or "Unknown"
+        venue, doi, url = (_bib_escape(p[key]) for key in ("venue", "doi", "url"))
         out.append("@article{%s,\n  title = {%s},\n  author = {%s},\n  year = {%s},\n"
                    "  journal = {%s},\n  doi = {%s},\n  url = {%s}\n}"
-                   % (_bib_key(p, i), title, au, yr, venue, doi, url))
+                   % (_bib_key(paper, i), title, au, p["published"], venue, doi, url))
     return "\n\n".join(out) + ("\n" if out else "")
 
 
@@ -143,14 +158,11 @@ def to_ris(papers: list[dict], cited: list[int]) -> str:
     for i in cited:
         if not (1 <= int(i) <= len(papers)):
             continue
-        p = papers[int(i) - 1] or {}
-        authors = p.get("authors") or []
-        if isinstance(authors, str):
-            authors = [authors]
+        p = _bibliographic_fields(papers[int(i) - 1] or {})
         lines = ["TY  - JOUR"]
-        lines += [f"AU  - {a}" for a in authors]
+        lines += [f"AU  - {a}" for a in p["authors"]]
         lines.append(f"TI  - {p.get('title') or 'Untitled'}")
-        yr = str(p.get("published") or "")[:4]
+        yr = p["published"]
         if yr:
             lines.append(f"PY  - {yr}")
         if p.get("venue"):
