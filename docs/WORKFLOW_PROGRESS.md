@@ -6,14 +6,16 @@
 
 ## Đang làm và bước tiếp theo
 
+Ưu tiên hiện tại là xác nhận cả hai workflow trên dữ liệu thử, đối chiếu ngân sách khi khôi phục và chạy lại bộ kiểm tra phát hành. Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng.
+
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
-| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` đã qua kiểm tra khởi động và thoát. Cần dựng lại sau khi đổi cache. |
+| M1 • Đóng gói và kiểm tra Windows | Đang xác minh | Hai kiểu gói ở `3cdc31e` đã qua kiểm tra khởi động và thoát. Đang dựng lại tại `56ce885`. |
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần kiểm tra lại sau DATA-03. |
 | DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
-| PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Đã kiểm tra quyền ghi prompt và chặn Resume với run chưa xác minh. Định danh workspace vẫn phụ thuộc đường dẫn. Cần kiểm tra toàn bộ. |
+| M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Cần dựng lại gói. |
-| Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Kiểm tra tiếp từ mốc duyệt, kiểm soát chi phí sửa bài và đối chiếu trích dẫn. Bản thảo cần người đọc kiểm tra. |
+| Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Đã tiếp tục survey4. Tính thêm số lượt thực tế của vòng sửa trước tại `6602b8a`. Cần kiểm tra tiếp paper4 và đối chiếu trích dẫn. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
 ## Lượt dùng API thật
@@ -34,6 +36,15 @@ Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemot
 Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
 
 Lượt tiếp tục survey4 dùng đúng phiên bản tạo checkpoint để kiểm tra phục hồi qua CrewWorker. Các thay đổi mới về quyền riêng tư, giao diện và cache được kiểm tra riêng. Dữ liệu QA cục bộ nằm tại `tmp/live24-state/survey4/runs/run-survey4/`, ngoài Git.
+
+## Biên nhận QA từ run đã lưu
+
+Chạy `python -I -B -X utf8 python-app/tests/record_workflow_progress.py <thư-mục-run> <mã-QA> <commit> --append` từ thư mục gốc để thêm biên nhận. Bỏ `--append` để xem trước. Mỗi lần lưu có một biên nhận. Nếu tiếp tục cùng một run thì lấy hàng mới nhất. Công cụ chỉ đọc dữ liệu cục bộ, không gọi API. Lượt chưa có biên nhận vẫn được ghi thủ công ở bảng trên.
+
+| Mã QA | Commit | Trạng thái chạy | Bản thảo | Yêu cầu HTTP | Token đầy đủ | Số vấn đề |
+|---|---|---|---|---:|---:|---:|
+| survey4 | `a1506a9` | complete | needs_review | 71 | 428.939 | 34 | <!-- receipt-e256d32e782212656f5816a962176732d58406bb757e8ea219a0ff4ff477af05 -->
+<!-- end-qa-receipts -->
 
 ## Nhật ký xác minh
 
@@ -60,3 +71,6 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | progress06 • collect / validate-labs / validate-research | Thu thập 2.657 ca, đã xác thực dữ liệu benchmark | Labs 10 ca, 8 nguồn. Research 12 ca thuộc 6 nhóm, 10 nguồn. Đây là kiểm tra dữ liệu đầu vào, không tính là điểm chất lượng của model. |
 | progress07 | 27 đạt | DATA-03 chặn tệp dự án khác nội dung tại B. Giả lập lỗi khi tạo bản sao, ghi dự án và công bố thư mục run. Không để lại nhánh dở hoặc thay byte của tệp ban đầu. |
 | progress08 | 122 đạt | Xem trước và Resume dùng chung cách đối chiếu ngân sách. Nhận đủ 3 yêu cầu gồm 2 đang chờ, dùng 275 giây thay vì mốc 420 cũ. Chặn biên nhận hỏng hoặc mất lượt. |
+| progress09 | Chưa chạy ca nào | Chọn sai tên tệp test RunSummary. Chạy lại với test_run_summary_contract.py. |
+| progress09b | 26 đạt | Không lộ trường tự do của dữ liệu thử. Chặn bản thảo bị thay đổi, ghi lặp không tạo dòng trùng. Đã đọc lại biên nhận survey4. |
+| progress06b • onedir | Đạt tại `56ce885` | Đầu vào, 13 kiểm tra Windows, 29 kiểm tra review, inventory, boundaries, CLI, bản thư mục và kiểm tra khởi động/thoát đã qua. Gói một tệp đang dựng. |
