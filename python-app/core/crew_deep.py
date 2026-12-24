@@ -318,7 +318,9 @@ def _outline(crew) -> dict:
         raw = crew.ask("writer", "bao-cao",
                        [{"role": "system", "content": sys},
                         {"role": "user", "content": user}], want_tokens=4000 if quality or approved else 2200,
-                       **({"effort_override": "low"} if observations_only else {}),
+                       # Schema assembly has a bounded output window. Reserve it for
+                       # the JSON answer on providers with optional reasoning.
+                       **({"effort_override": "none"} if observations_only else {}),
                        **({'response_validator':validate,'validation_feedback':
                            'Return the complete original outline JSON object, not a Markdown section or abstract. '
                            'Preserve its title, thesis, section array and contribution schema. Correct support IDs using '

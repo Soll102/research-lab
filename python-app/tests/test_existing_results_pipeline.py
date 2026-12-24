@@ -159,7 +159,7 @@ def test_observation_only_outline_constrains_support_and_retains_validation(tmp_
 
     def ask(role, stage, messages, **options):
         system = messages[0]["content"]
-        assert options["effort_override"] == "low" and "published_synthesis" not in system
+        assert options["effort_override"] == "none" and "published_synthesis" not in system
         assert "latency-1" in system and '"limitations": [' in system
         assert "PRIVATE_CANARY" not in json.dumps(messages)
         validate = options["response_validator"]
