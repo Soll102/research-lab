@@ -97,6 +97,28 @@ def test_restore_into_empty_target_twice_never_duplicates_or_touches_source(tmp_
     assert (base / "runs" / "run-1" / "08_report.md").is_file()
 
 
+def test_restoring_to_another_workspace_never_reactivates_source_permissions(tmp_path):
+    from core import run_spec as RS, research_sharing as S, sharing_store as SS
+
+    profile, source, legacy = tmp_path / "profile", tmp_path / "source", tmp_path / "legacy"
+    _make_state(profile, source, legacy)
+    source_id = RS.initialize_workspace_identity(source)
+    grant = S.grant(S.empty_store(), {"id": "main.pdf", "kind": "manuscript_asset", "sha256": "a" * 64},
+                    "public_export", "public", reviewer="Test", granted_at="2026-01-01T00:00:00Z")
+    (source / SS.SHARING_FILE).write_text(json.dumps(grant), encoding="utf8")
+    package, target, out_profile = tmp_path / "package", tmp_path / "target", tmp_path / "out_profile"
+    backup.create_backup(package, profile_dir=profile, workspace_dir=source, legacy_runs_dir=legacy)
+    for _ in range(2):
+        backup.restore_backup(package, profile_dir=out_profile, workspace_dir=target,
+                              legacy_runs_dir=tmp_path / "out_legacy")
+        assert RS.workspace_identity(target) != source_id
+        assert SS.read_store(target)[0]["grants"] == []
+        restored = json.loads((out_profile / "store.json").read_bytes())
+        assert Path(restored["settings"]["workspace_root"]) == target
+    assert SS.read_store(source)[0] == grant
+    assert SS.read_store(package / "workspace")[0] == grant
+
+
 def test_verify_rejects_tampering_secrets_and_unknown_fields_before_writing(tmp_path):
     profile, base, legacy = tmp_path / "profile", tmp_path / "base", tmp_path / "legacy"
     _make_state(profile, base, legacy)

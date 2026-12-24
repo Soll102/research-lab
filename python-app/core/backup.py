@@ -178,6 +178,8 @@ def verify_backup(package: Path) -> tuple[dict, dict[str, bytes]]:
 
 def _target_entries(entries: dict[str, bytes], *, profile_dir: Path, workspace_dir: Path,
                     legacy_runs_dir: Path) -> dict[Path, bytes]:
+    from . import research_sharing, run_spec, sharing_store
+
     out: dict[Path, bytes] = {}
     for rel, data in entries.items():
         category, sub = rel.split("/", 1)
@@ -186,6 +188,19 @@ def _target_entries(entries: dict[str, bytes], *, profile_dir: Path, workspace_d
         target = (root / Path(sub)).resolve()
         if not target.is_relative_to(root.resolve()):
             raise BackupError("Backup entry escapes its target root")
+        # Keep the archived receipts in the private package. Activating them
+        # here would make a copy writable as the original workspace.
+        if target == workspace_dir / run_spec.IDENTITY_FILE:
+            continue
+        if target == workspace_dir / sharing_store.SHARING_FILE:
+            data = canonical(research_sharing.empty_store())
+        if target == profile_dir / "store.json":
+            store = json.loads(data)
+            settings = store.setdefault("settings", {})
+            if not isinstance(settings, dict):
+                raise BackupError("Invalid settings in the saved profile")
+            settings["workspace_root"] = str(workspace_dir)
+            data = canonical(store)
         out[target] = data
     return out
 
