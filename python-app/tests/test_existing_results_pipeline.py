@@ -9,14 +9,14 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from research_fixtures import project_fixture
 
 
-def approved_crew(base, *, continuation=True):
+def approved_crew(base, *, continuation=True, task_kind="research", **options):
     from core.crew import Crew
     from core import research_results as R, research_sharing as S, crew_research as CR
     project=project_fixture(base)
     (base/'idea.md').write_text('PRIVATE_CANARY_WITH_UNSHARED_FILENAME',encoding='utf8')
     crew=Crew(project['question'],'offline',workspace_base=base,out_dir=base/'run',
               project_file='research_project.json',research_mode='paper_from_existing_results',
-              run_experiments=False,allow_run=False,task_kind='research',long_run=True)
+              run_experiments=False,allow_run=False,task_kind=task_kind,long_run=True, **options)
     crew._prepare_research_project()
     approval=R.approve_registry(crew.results_registry,['latency-1'],reviewer='Researcher',
                  approved_at='2026-11-21T00:00:00Z',inventory_sha256=crew.material_inventory['sha256'])
@@ -143,6 +143,45 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     assert '0.125' in json.dumps(M.packet(crew))
     assert 'PRIVATE_CANARY' not in json.dumps(E.build_sources(crew))
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
+
+
+def test_writing_resume_reuses_approved_outline_only_for_its_own_contract(tmp_path, monkeypatch):
+    from core import crew_deep as deep, crew_state
+    from core.crew import CrewStopped
+    crew = approved_crew(tmp_path, task_kind="paper", article_quality=True, section_words=800,
+                         article_words=3000, deep_report=True)
+    outline = deep._normalize({"title": "A test", "sections": []}, crew)
+    calls = []
+
+    def section(crew, outline, piece, *args):
+        calls.append(piece["id"])
+        if piece["id"] != "gioi_thieu":
+            raise CrewStopped("pause")
+        return "## 1. Introduction\n\nSaved introduction."
+
+    monkeypatch.setattr(deep, "_section", section)
+    monkeypatch.setattr(deep, "_outline", lambda crew: outline)
+    with pytest.raises(CrewStopped):
+        deep.write(crew)
+    prior = crew_state.read_json(crew.dir, "context/writing_checkpoint.json")
+    assert prior["parts"]["08b_03_part_01.md"]["scope_only"]
+    assert calls == ["gioi_thieu", "phuong_phap"]
+    crew_state.checkpoint(crew, {}, phase="layers", pending_gates=[])
+    crew = crew_state.resume(crew.dir, "offline")
+    calls.clear()
+    monkeypatch.setattr(deep, "_outline", lambda crew: pytest.fail("outline was already approved"))
+    with pytest.raises(CrewStopped):
+        deep.write(crew)
+    assert calls == ["phuong_phap"]
+    assert prior["fingerprint"] == crew_state.read_json(crew.dir, "context/writing_checkpoint.json")["fingerprint"]
+    crew.manuscript_contract = {**crew.manuscript_contract, "figures": {"new": {}}}
+
+    def new_outline(crew):
+        raise CrewStopped("new outline")
+
+    monkeypatch.setattr(deep, "_outline", new_outline)
+    with pytest.raises(CrewStopped, match="new outline"):
+        deep.write(crew)
 
 
 def test_empty_literature_scope_only_applies_to_approved_paper_without_publications(tmp_path):

@@ -955,9 +955,46 @@ def _write_explainer(crew) -> str:
     return best
 
 
+def _writing_fingerprint(identity):
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _writing_checkpoint(crew, identity):
+    """A restored outline's own contract must not invalidate its original input identity."""
+    from . import crew_state as CS, workspace as WS
+    from .crew import CrewError
+
+    fingerprint = _writing_fingerprint(identity)
+    if not getattr(crew, "long_run", False) or not getattr(crew, "dir", None):
+        return fingerprint, {}
+
+    def load(key):
+        path = f"context/drafts/{key}/checkpoint.json"
+        if not WS._jail(path, base=crew.dir).is_file():
+            return {}
+        saved = CS.read_json(crew.dir, path)
+        if saved.get("fingerprint") != key or saved.get("schema") != 1:
+            raise CrewError("Writing checkpoint is invalid; saved draft was left untouched.")
+        return saved
+
+    saved = load(fingerprint)
+    evidence = identity["writing_evidence"]
+    if saved or not evidence.get("manuscript_contract") or not getattr(crew, "has_approved_results", False):
+        return fingerprint, saved
+    # The first call collects evidence before the outline exists. Match every
+    # other input and prove the saved outline generates this exact contract.
+    initial = _writing_fingerprint({**identity, "writing_evidence": {**evidence, "manuscript_contract": None}})
+    prior = load(initial)
+    if prior.get("outline"):
+        rebuilt = MANUSCRIPT.bind_project_outline(crew, prior["outline"], persist=False)
+        if rebuilt == evidence["manuscript_contract"]:
+            return initial, prior
+    return fingerprint, {}
+
+
 def write(crew, rules: str = "") -> str:
     """Outline -> checkpointed parts -> assembly. Never reuse a different revision."""
-    from . import crew_state as CS, workspace as WS
+    from . import workspace as WS
     from .crew import CrewError
 
     goal_plan = MANUSCRIPT.goal_contract(crew, [title for title, _ in _sections(crew)])
@@ -1019,16 +1056,9 @@ def write(crew, rules: str = "") -> str:
                 "language": crew.output_lang}
     if goal_plan is not None:
         identity["goal_contract"] = goal_plan
-    fingerprint = hashlib.sha256(json.dumps(identity, ensure_ascii=False,
-                                            sort_keys=True).encode("utf-8")).hexdigest()
+    fingerprint, saved = _writing_checkpoint(crew, identity)
     draft_dir = f"context/drafts/{fingerprint}"
     checkpoint_name = f"{draft_dir}/checkpoint.json"
-    saved = {}
-    if long and getattr(crew, "dir", None) is not None:
-        if WS._jail(checkpoint_name, base=crew.dir).exists():
-            saved = CS.read_json(crew.dir, checkpoint_name)
-            if saved.get("fingerprint") != fingerprint or saved.get("schema") != 1:
-                raise CrewError("Writing checkpoint is invalid; saved draft was left untouched.")
     outline = saved.get("outline") or _outline(crew)
     MANUSCRIPT.bind_project_outline(crew,outline)
     manifest = {"schema": 1, "fingerprint": fingerprint, "outline": outline,
