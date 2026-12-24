@@ -3583,6 +3583,21 @@ class MainWindow(QMainWindow):
     @classmethod
     def _labs_resume_blocker(cls, run_dir, record):
         """Preflight only. The worker still validates all receipts before use."""
+        from . import workspace as WS, workspace_branch as WB
+        reasons = [cls._labs_checkpoint_blocker(run_dir, record)]
+        if record:
+            identity = WB.checkpoint_workspace_id(record)
+            try:
+                if not identity:
+                    reasons.append("Legacy run has no workspace_id; view only until reconciled")
+                elif identity != RS.workspace_identity(WS.active_base()):
+                    reasons.append("Run belongs to another workspace; open read-only or restore as a new run")
+            except (OSError, ValueError):
+                reasons.append("Workspace identity could not be verified")
+        return " · ".join(filter(None, reasons))
+
+    @classmethod
+    def _labs_checkpoint_blocker(cls, run_dir, record):
         from .crew_protocol import WORKFLOW_VERSION
         from . import workspace as WS
         if (not record or record.get("status") == "complete"
@@ -3641,14 +3656,7 @@ class MainWindow(QMainWindow):
         if run_dir:
             header = self._labs_run_headers.get(run_dir)
             status = status_label(header) if isinstance(header, dict) else "Status unavailable"
-            from . import workspace as WS, workspace_branch as WB
-            try:
-                inspection = WB.inspect_run(run_dir, active_workspace=WS.active_base())
-            except (OSError, ValueError):
-                inspection = {"read_only": False, "reasons": []}
             note = blocker or "Checkpoint available."
-            if inspection["read_only"]:
-                note += " · " + "; ".join(inspection["reasons"])
             self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{note}")
         else:
             self.lbl_labs_run.setText("No saved runs in this workspace yet.")
@@ -3888,7 +3896,7 @@ class MainWindow(QMainWindow):
             gates = RS.APPROVAL_GATES if bool(record.get("semi_autonomous")
                                               or record.get("gates_required")) else ()
             return RS.build_run_spec(
-                workspace_base=str(Path(resume_from).resolve()),
+                workspace_base=WS.active_base(),
                 workflow=self.labs_setup.workflow(),
                 question=str(saved.get("question") or ""),
                 words=self.labs_setup.words.currentData(),
@@ -4104,12 +4112,7 @@ class MainWindow(QMainWindow):
         self._crew_kind = task_kind  # to read the right artifact when done
         self._crew_question = q
         options['task_kind'] = task_kind
-        expected_workspace_id = ""
-        if resume_from:
-            try:
-                expected_workspace_id = RS.workspace_identity(WS.active_base())
-            except (OSError, ValueError):
-                expected_workspace_id = ""
+        expected_workspace_id = spec.workspace_id if resume_from else ""
         w = CrewWorker(q, key, self._crew_stop_flag, **options,
                        chat_context=chat_ctx, seed_papers=seeds,
                         workspace_base=workspace_base, workspace_files=list(self.workspace_panel.inputs) if use_context else [],

@@ -675,6 +675,7 @@ class LabsUiTests(unittest.TestCase):
             checkpoint = dict(checkpoint)
             if checkpoint.get("schema") == 1:
                 checkpoint.setdefault("workflow_version", PROTOCOL.WORKFLOW_VERSION)
+                checkpoint.setdefault("workspace_id", ui_main.RS.workspace_identity(path.parent.parent))
             (path / "context" / "checkpoint.json").write_text(json.dumps(checkpoint), encoding="utf-8")
         (path / "run.json").write_text(json.dumps({"task_kind": "survey"}), encoding="utf-8")
         (path / "08_report.md").write_text("# Saved report\n\nExisting evidence only.", encoding="utf-8")
@@ -1759,6 +1760,27 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(before, (ready.read_bytes(), report_file.read_bytes()))
         self.assertIn("Draft PDF exported", win.statusBar().currentMessage())
 
+    def test_unverified_resume_is_blocked_even_before_opening_the_report(self):
+        run = self.saved_run("run-read-only", {
+            "schema": 1, "status": "paused", "workspace_id": "",
+            "options": {"task_kind": "survey", "question": "Compare two research methods."}})
+        win = self.window()
+        for identity, reason in [("", "no workspace_id"), ("ws-other", "another workspace")]:
+            marker = {"schema": 1, "status": "paused", "workspace_id": identity,
+                      "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+                      "production_budget": {"requests": 1, "max_requests": 1}}
+            path = run / "context/resume.json"
+            path.write_text(json.dumps(marker), encoding="utf-8")
+            win._refresh_labs_runs()
+            self.assertIn("Run request limit reached", win.lbl_labs_run.text())
+            del marker["production_budget"]
+            path.write_text(json.dumps(marker), encoding="utf-8")
+            win._on_crew_start(resume_from=str(run))
+            self.assertFalse(win.btn_labs_resume.isEnabled())
+            self.assertIn(reason, win.lbl_labs_run.text())
+            self.assertTrue(win.btn_labs_open_run.isEnabled())
+            self.assertFalse(FakeCrewWorker.instances)
+
     def test_run_request_limit_rechecked_on_click_and_saved_report_still_opens(self):
         from core.run_budget import RunBudget
         budget = RunBudget(max_requests=13)
@@ -1767,11 +1789,12 @@ class LabsUiTests(unittest.TestCase):
         run = self.saved_run("run-20261029-140000", {
             "schema": 1, "status": "needs_review", "production_budget": budget.snapshot(),
             "options": {"task_kind": "survey", "question": "Compare two research methods."}})
-        # A pre-upgrade small marker has no production cap. Its session
+        # This small marker has no production cap. Its session
         # allowance and calls alone must never be treated as a run cap.
         (run / "context" / "resume.json").write_text(json.dumps({
             "schema": 1, "status": "needs_review", "workflow_version": PROTOCOL.WORKFLOW_VERSION,
             "question": "Compare two research methods.", "task_kind": "survey",
+            "workspace_id": ui_main.RS.workspace_identity(run.parent.parent),
             "calls": 11, "max_requests": 11}), encoding="utf-8")
         usage = run / "context" / "usage_checkpoint.json"
         usage.write_text(json.dumps({"production_budget": budget.snapshot()}), encoding="utf-8")
@@ -1802,6 +1825,7 @@ class LabsUiTests(unittest.TestCase):
             "schema": 1, "status": "paused", "production_budget": budget.snapshot()})
         self.assertFalse(ui_main.MainWindow._labs_checkpoint_resumable(run))
         marker = {"schema": 1, "workflow_version": PROTOCOL.WORKFLOW_VERSION,
+                  "workspace_id": ui_main.RS.workspace_identity(run.parent.parent),
                   "status": "awaiting_approval", "gates_required": True,
                   "production_budget": {"requests": 1, "max_requests": 1}}
         for phase, gate, enabled in (("layers", "literature", False), ("final_gate", "quality", True)):
@@ -1943,6 +1967,7 @@ class LabsUiTests(unittest.TestCase):
         metadata_path.write_text(json.dumps({
             "schema": 1, "status": "paused", "workflow_version": PROTOCOL.WORKFLOW_VERSION,
             "question": "Saved long-run survey question.", "task_kind": "survey",
+            "workspace_id": ui_main.RS.workspace_identity(run.parent.parent),
             "progress": {"phase": "layers", "next_layer": 2}, "calls": 123}), encoding="utf-8")
         self.assertGreater((run / "context" / "checkpoint.json").stat().st_size, 2 * 1024 * 1024)
         real_open = Path.open
@@ -2141,6 +2166,8 @@ class LabsUiTests(unittest.TestCase):
         spec = worker.options["run_spec"]
         self.assertEqual(spec.question, "Continue the saved research question.")
         self.assertEqual(spec.resume_from, str(run))
+        self.assertEqual(spec.workspace_id, RS.workspace_identity(workspace.active_base()))
+        self.assertEqual(worker.options["expected_workspace_id"], spec.workspace_id)
         self.assertEqual(spec.gates, RS.APPROVAL_GATES)
         self.assertEqual(spec.inputs, ())
         self.assertEqual(spec.chat_context, "")

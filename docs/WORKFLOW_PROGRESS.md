@@ -11,7 +11,7 @@
 | M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` đã qua kiểm tra khởi động và thoát. Cần dựng lại sau khi đổi cache. |
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần kiểm tra lại sau DATA-03. |
 | DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
-| PRIV-02, DATA-03 | Còn lỗi | Xử lý 7 lỗi kiểm tra nhật ký yêu cầu và xung đột thông báo khi run cũ hết ngân sách. Giữ chế độ chỉ đọc với run chưa xác minh. |
+| PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Đã kiểm tra quyền ghi prompt và chặn Resume với run chưa xác minh. Định danh workspace vẫn phụ thuộc đường dẫn. Cần kiểm tra toàn bộ. |
 | DATA-02b • Cache riêng | Đang làm | Kiểm tra chuyển bookmark trước khi dọn cache, lỗi ghi, TTL, giới hạn dung lượng và tốc độ lưu tùy chọn. |
 | Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Kiểm tra tiếp từ mốc duyệt, kiểm soát chi phí sửa bài và đối chiếu trích dẫn. Bản thảo cần người đọc kiểm tra. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
@@ -47,3 +47,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | data03-regression | 247 đạt, 1 lỗi | Run thiếu định danh workspace và hết lượt chưa hiện đủ lý do. |
 | data03a | Dừng giữa chừng | Không có kết luận toàn bộ. Gói Windows đã qua cả hai kiểu. |
 | progress01 | 53 đạt | PRIV-02, ngữ cảnh nguồn và tiếp tục run. Chỉ ghi prompt khi cả chính sách và checkpoint cho phép. |
+| progress02 | 123 đạt, 39 kiểm tra con đạt | DATA-03, UI, budget, project và authoring. Chặn tiếp tục trước khi mở báo cáo, hiển thị đồng thời giới hạn và lý do chỉ đọc. |
