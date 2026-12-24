@@ -4,9 +4,9 @@
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
-**Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Tại `5a4bb8c`, lần đánh giá lại riêng paper4 dùng 6 yêu cầu miễn phí cho 8/32 câu. Còn 24 câu thiếu nguồn. Lần kiểm tra hai gói Windows gần nhất ở `56ce885`. Chưa dựng lại gói sau các thay đổi Labs.
+**Tổng kết 24/12.** Hai workflow đều tạo được bản thảo bằng API miễn phí, vẫn cần duyệt. Paper5 đã chạy xong và lưu sau nhiều lần tiếp tục, lũy kế 67/80 yêu cầu và 374.181 token được ghi nhận. Hai yêu cầu hết thời gian không có số token thực tế. Bản cuối có 26/38 câu được model đánh giá có nguồn ủng hộ, 6 chưa chắc chắn và 6 thiếu nguồn. Kiểm tra số liệu riêng còn 20/30 mục chưa xác minh. Hai phép kiểm tra có thể trùng nội dung. Chưa đủ điều kiện nghiệm thu chất lượng.
 
-**Kiểm thử gần nhất.** Toàn bộ bộ kiểm thử ngoại tuyến trên `5a4bb8c` có 2.665 ca đạt, 19 bỏ qua, 0 lỗi. Sau hai thay đổi xuất tệp, 207 ca tích hợp trên mã `70ed561` đều đạt. Chưa chạy lại toàn bộ trên bản xuất tệp mới.
+**Kiểm thử gần nhất.** Tại `275634a`, hai gói Windows qua kiểm tra khởi động và thoát. Bộ ngoại tuyến có 2.725 ca đạt, 19 bỏ qua và 1 lỗi kiểm tra dàn trang. Đã sửa cách chờ Qt ở `b8df94a` và kiểm tra Resume ở `622def4`. Cần chạy lại toàn bộ và dựng lại trên bản ứng viên.
 
 **Sau [review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã sửa Copy (`117d70d`), Polish (`7d0cc6e`), xác nhận Start (`794bc55`) và hiển thị nhánh Restore (`f5501bb`). Chỉ còn cổng cuối thì có thể duyệt cục bộ khi hết quota (`1839593`, `5a4bb8c`). Đã lọc câu chưa có nguồn hợp lệ trước khi gọi model (`f07de77`) và thêm Claim evidence để xem trạng thái, dòng và đoạn trích theo bản thảo (`2ff375b`). Xem bảng cuối trang để đối chiếu từng lượt.
 
@@ -38,7 +38,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 1. **Xuất bản thảo.** Cho tạo định dạng cục bộ từ phiên bản được chọn mà không cần gọi Polish. Thử biên dịch trong môi trường cách ly đã chuẩn bị và kiểm tra lại quyền từng tệp.
 2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Đối chiếu dữ liệu và quyền ở đích. Đo lại Saved runs.
-3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Rà 24 câu chưa có nguồn của paper4. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
+3. **Kiểm chứng chất lượng.** Đã đối chiếu 24 mục thiếu nguồn của paper4 gồm 2 mục từ bảng tự sinh và 22 câu văn. Tiếp tục giảm lỗi gắn nguồn khi sửa bài, tách số đo khỏi phép tính và giải thích 20 mục định lượng còn thiếu ở paper5. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Lượt dùng API thật
@@ -183,3 +183,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | resume-21c • `b8df94a` + khôi phục qua worker | 123 đạt, 1 lỗi | Khôi phục đối tượng mới từ checkpoint vẫn gọi dàn ý trong ca thử, khác với thử trên cùng đối tượng. Tiếp theo so sánh các trường đầu vào trước và sau khôi phục, không bỏ kiểm tra mã băm. |
 | resume-21d • `b8df94a` + khôi phục thực từ checkpoint | 1 ca tích hợp đạt | Ca trước chỉ đặt độ dài bài hiệu lực, khác độ dài yêu cầu được khôi phục. Khởi tạo đúng 3.000 từ qua constructor đã xác nhận đối tượng mới dùng lại phần đã viết và từ chối hợp đồng khác. Tiếp theo chạy bộ tích hợp. |
 | resume-21e • `b8df94a` + tái sử dụng dàn ý | 124 đạt | Bao gồm dừng giữa lúc viết, khôi phục từ checkpoint mới, từ chối hợp đồng khác và duyệt cuối. Chưa thử bằng model từ checkpoint mới. Tiếp theo kiểm tra kết quả paper5 và hồi quy toàn bộ. |
+| paper5e • `f266034` + Resume API miễn phí | Chạy xong, đã lưu, `needs_review`. Lũy kế 67/80 yêu cầu, 374.181 token đã ghi nhận | Lượt cuối dùng 46 yêu cầu. Cổng QA xác nhận lưu bản thử nghiệm, không duyệt khoa học. Đánh giá trước và sau sửa lần lượt 17/24 và 32/38 câu. Bản cuối có 26 câu được ủng hộ, 6 chưa chắc chắn, 6 thiếu nguồn và 0 mâu thuẫn. Còn 12 vấn đề. Dừng sửa tự động vì chỉ còn 13 yêu cầu so với dự trù 17. Từng tạo lại dàn ý và mở đầu ngoài ý muốn, đã có bản sửa sau khi bắt đầu lượt này. Tiếp theo đối chiếu bằng chứng, phép tính và trạng thái đã lưu. |
