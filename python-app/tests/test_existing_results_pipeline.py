@@ -151,7 +151,8 @@ def test_paper_retains_discussion_across_table_binding_and_revision(tmp_path):
         assert contract.check_numeric_bindings(report, crew.results_registry, crew.manuscript_contract)["passed"]
 
 
-def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tmp_path):
+@pytest.mark.parametrize("failure", ["broken_table", "misplaced_marker"])
+def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tmp_path, failure):
     import hashlib
     from core.crew import CrewError
     from core import crew_graph, crew_revision, manuscript_contract
@@ -168,12 +169,17 @@ def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tm
                 "repetition is available in these records. It would be inappropriate to infer a "
                 "distribution, a causal effect or the behavior of other systems.")
 
+    misplaced = "The trial used batch size 1 and seed 7 [observation:latency-1]."
+
     def answer(role, stage, messages, **kwargs):
         editable = messages[1]["content"].split("[REVIEWER FIXES", 1)[0]
         assert "labs-table" not in editable
         assert "Interpret the reported values." in editable
         with pytest.raises(ValueError, match="table"):
             kwargs["response_validator"](response + "\n\n" + bound.splitlines()[0])
+        with pytest.raises(ValueError, match="numeric_mismatch"):
+            kwargs["response_validator"](response + "\n\n" + misplaced)
+        kwargs["response_validator"](response + "\n\nThe value was 0.125 s [observation:latency-1].")
         kwargs["response_validator"](response)
         return response
 
@@ -185,16 +191,18 @@ def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tm
     checkpoint = folder / "checkpoint.json"
     manifest = json.loads(checkpoint.read_text(encoding="utf8"))
     path = folder / "ket_qua.md"
-    broken = response + "\n" + bound.splitlines()[0]
+    broken = (response + "\n" + bound.splitlines()[0] if failure == "broken_table"
+              else path.read_text(encoding="utf8") + "\n\n" + misplaced)
     path.write_bytes(broken.encode())
     with pytest.raises(CrewError, match="Saved revised section changed"):
         crew_revision.revise(crew)
-    # A legacy run committed these malformed bytes before validating the table.
+    # A legacy run committed these bytes before validating the assembled report.
     manifest["completed"]["ket_qua"]["sha256"] = hashlib.sha256(broken.encode()).hexdigest()
     checkpoint.write_text(json.dumps(manifest), encoding="utf8")
     assert crew_revision.revise(crew)["report"] == first["report"]
     assert crew_revision.revise(crew)["report"] == first["report"]
     assert crew.ask.call_count == 2
+    assert (folder / f"rejected-{hashlib.sha256(broken.encode()).hexdigest()}.md").read_bytes() == broken.encode()
     assert crew.report == original
 
 

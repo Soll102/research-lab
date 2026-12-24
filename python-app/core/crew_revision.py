@@ -183,9 +183,9 @@ def revise(crew) -> dict:
                 text = WS.read_text(rel, base=crew.dir)
                 if hashlib.sha256(text.encode("utf-8")).hexdigest() != saved["sha256"]:
                     raise CrewError(f"Saved revised section changed: {rel}; not overwriting it.")
-                if block and not _has_exact_table(text, block):
-                    # Older writers checkpointed malformed model markers before
-                    # validating the whole article. Preserve the failed section.
+                if (block and not _has_exact_table(text, block)) or CONTRACT.observation_issues(crew, text):
+                    # Earlier writers could checkpoint invalid table or measurement
+                    # markers. Preserve those exact bytes before retrying this section.
                     crew._write(f"{folder}/rejected-{saved['sha256']}.md", text)
                     del manifest["completed"][sec["id"]]
                     manifest["status"] = "revising"

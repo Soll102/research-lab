@@ -124,10 +124,26 @@ def registry(crew):
     return papers + load(crew)["sources"]
 
 
+def observation_issues(crew, text):
+    """Reject invalid measurement citations before caching model-written prose."""
+    contract = getattr(crew, "manuscript_contract", None)
+    if not contract or "[observation:" not in text:
+        return []
+    from . import manuscript_contract as manuscript
+    result = manuscript.check_numeric_bindings(text, crew.results_registry, contract)
+    advice = {
+        "numeric_mismatch": "Cite an observation only beside its exact reported value and unit. "
+                            "Remove measurement markers from setup, limitations and derived comparisons.",
+        "unapproved_observation": "Use only the exact observation IDs from the approved records.",
+    }
+    codes = dict.fromkeys(issue["code"] for issue in result["issues"] if issue["code"] in advice)
+    return [f"{code}: {advice[code]}" for code in codes]
+
+
 def issues(crew, text):
     from . import crew_claims as CLAIMS
     prose = CLAIMS._prose(text, getattr(crew, "task_kind", "research"), keep_inline=True)
-    problems = []
+    problems = observation_issues(crew, prose)
     for fact in load(crew)["facts"]:
         if any(re.search(pattern, prose, re.I | re.S) for pattern in fact.get("reject_patterns", [])):
             problems.append(f"Source-reviewed fact {fact['id']}: {fact['statement']}")
