@@ -15,8 +15,10 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import tempfile
+import time
 import types
 
 TESTS = Path(__file__).absolute().parent
@@ -141,13 +143,30 @@ def exercise(boundary):
     return 3 if boundary.counts else 0
 
 
+def _cleanup_temp(path: Path):
+    """Retry Windows temp cleanup when the OS recreates an empty cache folder."""
+    for _ in range(12):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 145 or not path.is_dir():
+                raise
+            time.sleep(0.1)
+    if any(p.is_file() for p in path.rglob("*")):
+        raise OSError(145, "Windows temp cleanup left files behind", str(path))
+
+
 def main():
     parent = Path(os.environ["LOCALAPPDATA"]) / "Temp/opencode"
-    with tempfile.TemporaryDirectory(prefix="ai-build-cli-boundaries-", dir=parent) as directory:
-        boundary = CliBoundary(Path(directory))
+    directory = Path(tempfile.mkdtemp(prefix="ai-build-cli-boundaries-", dir=parent))
+    try:
+        boundary = CliBoundary(directory)
         boundary.install()
         with contextlib.chdir(directory):
             return exercise(boundary)
+    finally:
+        _cleanup_temp(directory)
 
 
 if __name__ == "__main__":
