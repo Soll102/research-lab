@@ -16,6 +16,7 @@ from .ui_design import configure_labs_tool_scroll
 
 class ConferenceAuthoringPanel(QScrollArea):
     exportRequested=Signal()
+    publicRequested=Signal()
     approvalRequested=Signal()
     runtimeRequested=Signal()
     cancelRequested=Signal()
@@ -90,10 +91,15 @@ class ConferenceAuthoringPanel(QScrollArea):
 
         layout.addSpacing(6)
         heading("Export and human approval")
-        self.export_btn = QPushButton("Export manuscript / public package")
+        self.draft_note = note("Open an original draft and choose CVPR or ICLR to export sources.")
+        self.export_btn = QPushButton("Export source project")
         self.export_btn.setObjectName("labsExportManuscript")
         self.export_btn.clicked.connect(self.exportRequested.emit)
         layout.addWidget(self.export_btn)
+        self.public_btn = QPushButton("Export public ZIP")
+        self.public_btn.setObjectName("labsExportPublicZip")
+        self.public_btn.clicked.connect(self.publicRequested.emit)
+        layout.addWidget(self.public_btn)
         self.approve_btn = QPushButton("Record human submission approval")
         self.approve_btn.setObjectName("labsApproveSubmission")
         self.approve_btn.clicked.connect(self.approvalRequested.emit)
@@ -127,12 +133,14 @@ class ConferenceAuthoringPanel(QScrollArea):
         layout.addStretch(1)
 
         for widget in (self.venue, self.plot_kind, self.comparison, self.plot_btn, self.image,
-                       self.prepare_btn, self.compile_btn, self.cancel_btn, self.export_btn,
+                       self.prepare_btn, self.compile_btn, self.cancel_btn, self.export_btn, self.public_btn,
                        self.approve_btn, self.grant_scope, self.recipient, self.reviewer, self.grant_btn):
             widget.setMinimumHeight(36)
             widget.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         configure_labs_tool_scroll(self, body, "Export and formatting controls")
         self.set_status({"status": "not_requested", "rules_status": "rules_unverified"})
+        self._busy = self._eligible = self._compiled = False
+        self.set_busy(False)
 
     def _profile_changed(self,value):
         self.approval=None
@@ -147,11 +155,25 @@ class ConferenceAuthoringPanel(QScrollArea):
         self.status.setPlainText(json.dumps(record,ensure_ascii=False,indent=2))
         self.rules.setText(str(record.get('rules_status','rules_unverified'))+' — compilation is separate from scientific validity and human approval.')
 
+    def set_export_state(self, eligible, compiled, message):
+        self._eligible, self._compiled = eligible, compiled
+        self.draft_note.setText(message)
+        self._update_exports()
+
+    def _update_exports(self):
+        enabled = self._eligible and not self._busy
+        self.export_btn.setEnabled(enabled)
+        self.compile_btn.setEnabled(enabled)
+        self.public_btn.setEnabled(enabled and self._compiled)
+        self.approve_btn.setEnabled(enabled and self._compiled)
+
     def set_busy(self,busy):
+        self._busy = busy
         for widget in (self.venue,self.plot_kind,self.plot_btn,self.comparison,self.image,self.prepare_btn,
-                       self.compile_btn,self.export_btn,self.approve_btn,self.assets,self.grant_scope,
+                       self.assets,self.grant_scope,
                        self.recipient,self.reviewer,self.grant_btn):widget.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
+        self._update_exports()
 
 
 class AuthoringController:
@@ -159,9 +181,37 @@ class AuthoringController:
         self.window=window;self.panel=panel;self.worker=None;self.stop_flag={'stop':False}
         self.project=None;self.validation=None;self.package=None;self.context_run=None;self.close_when_done=False
         panel.exportRequested.connect(self.export);panel.approvalRequested.connect(self.approve)
+        panel.publicRequested.connect(lambda: self._action(self._export_public))
         panel.runtimeRequested.connect(self.runtime_help);panel.cancelRequested.connect(self.cancel)
         panel.profileChanged.connect(self.change_profile)
         panel.grantAssetsRequested.connect(lambda:self._action(self.grant_assets))
+        self.refresh_draft()
+
+    def _invalidate(self):
+        self.project = self.validation = self.package = self.panel.approval = None
+        self.panel.assets.clear()
+
+    def refresh_draft(self):
+        raw = getattr(self.window, "_crew_run_dir", "")
+        run = Path(raw).absolute() if raw else None
+        if run != self.context_run:
+            self.context_run = run
+            self._invalidate()
+            self.panel.set_status({"status": "not_requested", "publication_ready": False})
+        reason = ""
+        if run and getattr(self.window, "_crew_run_read_only", False):
+            reason = "Open read-only: restore this run before exporting conference files."
+        elif not run or not getattr(self.window, "_crew_report", "").strip():
+            reason = "Open a saved draft first."
+        elif getattr(self.window, "_report_version_key", "") != "original":
+            reason = "Conference files require the original draft. Select Original draft in Review."
+        elif self.panel.venue.currentText() == "generic":
+            reason = "Choose CVPR or ICLR for conference files."
+        compiled = (self.validation or {}).get("status") == "compiled"
+        hint = ("Public ZIP and approval require current public export grants." if compiled else
+                "Compile the original draft before exporting a public ZIP or recording approval.")
+        self.panel.set_export_state(not reason, compiled, reason or "Original draft. " + hint)
+        return reason
 
     def _action(self,fn):
         try:return fn()
@@ -175,13 +225,15 @@ class AuthoringController:
         if getattr(self.window,'_crew_run_read_only',False):
             raise PermissionError('Open read-only: use “Restore as new run” before authoring or granting assets')
         run=Path(raw).absolute();unlinked(run.parent,run.name)
-        if self.context_run!=run:
-            self.context_run=run;self.project=None;self.validation=None;self.package=None;self.panel.approval=None
+        from .workspace_branch import writable_checkpoint
+        writable_checkpoint(run)
+        self.refresh_draft()
         return run
 
     def change_profile(self,value):
+        self._invalidate()
+        self.refresh_draft()
         if getattr(self.window,'_crew_run_read_only',False):return
-        self.project=None;self.validation=None;self.package=None
         materials=self.window.workspace_panel.research_panel
         if materials.project is not None and not self.window._workspace_busy():
             materials.project['venue_profile']=value
@@ -255,13 +307,20 @@ class AuthoringController:
             self.package=None;self.validation=None;self.panel.approval=None
         self._start(worker,complete)
 
-    def _source_project(self):
+    def _source_project(self, *, existing=False):
         from .research_project import unlinked,read_record
         from . import crew_latex as LATEX,crew_report_contract as C
         from .venue_profiles import resolve_profile
+        reason = self.refresh_draft()
+        if reason:
+            raise ValueError(reason)
         run=self._run();profile=resolve_profile(self.panel.venue.currentText())
         if profile['template'] is None:raise ValueError('Choose CVPR/ICLR for conference source export; ordinary Markdown export remains available')
         report=read_record(unlinked(run,'08_report.md')).decode('utf8')
+        if report.replace("\r\n", "\n").replace("\r", "\n") != self.window._crew_report:
+            self._invalidate()
+            self.refresh_draft()
+            raise ValueError("Original draft changed. Reopen the saved run.")
         if self.project is not None:
             from .research_export import _sources
             from .research_project import sha
@@ -269,7 +328,10 @@ class AuthoringController:
             changed=manifest.get('source_report_sha256')!=sha(report.encode('utf8'))
             changed=changed or any(sha(read_record(unlinked(run,rel)))!=h for rel,h in manifest.get('source_figure_hashes',{}).items())
             if not changed:return self.project,profile
-            self.project=None;self.validation=None;self.package=None;self.panel.approval=None
+            self._invalidate()
+            self.refresh_draft()
+        if existing:
+            raise ValueError("Export the current source project first.")
         papers=json.loads(read_record(unlinked(run,'01_papers.json'))) if (run/'01_papers.json').is_file() else []
         local_inputs=json.loads(read_record(unlinked(run,'00_workspace_inputs.json'))) if (run/'00_workspace_inputs.json').is_file() else []
         proxy=SimpleNamespace(dir=run,papers=papers,local_inputs=local_inputs)
@@ -302,6 +364,7 @@ class AuthoringController:
             item.setData(0,Qt.UserRole,{'id':name,'kind':'manuscript_asset','sha256':h});self.panel.assets.addTopLevelItem(item)
 
     def grant_assets(self):
+        self._source_project(existing=True)
         from . import research_sharing as S
         from .research_project import canonical,unlinked,read_record
         run=self._run();base=Path(json.loads(read_record(unlinked(run,'context/checkpoint.json')))['workspace_root'])
@@ -331,7 +394,10 @@ class AuthoringController:
         worker=ResearchExportWorker(project,profile,self.panel.image.text().strip(),self.stop_flag)
         worker.progress.connect(self.panel.set_status)
         def complete(result):
+            if self.project != project:
+                return
             self.validation=result;self.package=None;self.panel.approval=None;self.panel.set_status(result);self.show_assets()
+            self.refresh_draft()
         self._start(worker,complete)
 
     def _grants(self):
@@ -346,17 +412,26 @@ class AuthoringController:
     def export(self):return self._action(self._export)
 
     def _export(self):
-        from .research_export import write_public_package
         project,profile=self._source_project()
-        if not self.validation or self.validation.get('status')!='compiled':
-            self.show_assets()
-            self.panel.set_status({'status':'sources_exported','project':str(project),'rules_status':profile['rules_status'],
-                                   'message':'Source project exported. A public PDF package needs fresh isolated compilation and public_export grants.'})
-            return
+        self.show_assets()
+        self.panel.set_status({'status':'sources_exported','project':str(project),'rules_status':profile['rules_status'],
+                               'message':'Source project exported from the original draft.'})
+
+    def _compiled_project(self):
+        project, _ = self._source_project(existing=True)
+        if (self.validation or {}).get("status") != "compiled":
+            raise ValueError("Compile a fresh manuscript package first.")
+        return project, self.validation
+
+    def _export_public(self):
+        from .research_export import write_public_package
+        project, validation = self._compiled_project()
         destination,_=QFileDialog.getSaveFileName(self.panel,'New public manuscript package',str(project.parent/'manuscript.zip'),'ZIP (*.zip)')
         if not destination:return
+        if self._compiled_project() != (project, validation):
+            raise ValueError("The selected manuscript changed. Choose the destination again.")
         # Public grants are intentionally not inferred from earlier provider consent.
-        result=write_public_package(project,self.validation,grants=self._grants(),recipient='public',
+        result=write_public_package(project,validation,grants=self._grants(),recipient='public',
                     destination=Path(destination),current_grants=self._grants)
         self.package=result['manifest'];self.panel.set_status({'status':'public_package_exported','path':result['path'],
             'package_sha256':self.package['sha256'],'rules_status':self.package['rules_status'],'publication_ready':False})
@@ -365,10 +440,13 @@ class AuthoringController:
 
     def _approve(self):
         from .research_export import publication_manifest,approve_submission
-        if self.project is None or self.validation is None:raise ValueError('Compile a fresh manuscript package first')
-        package=publication_manifest(self.project,self.validation,grants=self._grants(),recipient='public')
+        project, validation = self._compiled_project()
+        package=publication_manifest(project,validation,grants=self._grants(),recipient='public')
         reviewer,ok=QInputDialog.getText(self.panel,'Named human submission decision','Reviewer name for this exact package:')
         if not ok:return
+        if (self._compiled_project() != (project, validation) or
+                publication_manifest(project, validation, grants=self._grants(), recipient='public') != package):
+            raise ValueError("The manuscript changed during approval. Review it again.")
         approval=approve_submission(package,reviewer=reviewer,approved_at=datetime.now(timezone.utc).isoformat())
         from .research_project import canonical
         from .workspace import atomic_write

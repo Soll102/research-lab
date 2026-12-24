@@ -51,6 +51,55 @@ def test_runtime_help_does_not_build_or_compile(qapp,monkeypatch):
     assert 'already-local' in panel.status.toPlainText() and 'not_prepared' in panel.status.toPlainText()
 
 
+def test_conference_actions_require_original_and_do_not_switch_to_public_export(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from core import research_authoring_ui as UI, workspace_branch, workspace, research_export
+
+    run = tmp_path / "runs" / "run-original"
+    run.mkdir(parents=True)
+    original = "# Example\n\n## Abstract\n\nDraft."
+    draft = run / "08_report.md"
+    draft.write_bytes(original.encode())
+    monkeypatch.setattr(workspace, "active_base", lambda: tmp_path)
+    checkpoint = {"workspace_id": workspace_branch.workspace_id_for(tmp_path), "workspace_root": str(tmp_path)}
+    import json
+    (run / "context").mkdir()
+    (run / "context/checkpoint.json").write_text(json.dumps(checkpoint), encoding="utf8")
+    window = SimpleNamespace(_crew_run_dir=str(run), _crew_run_read_only=False,
+                             _crew_report="Changed", _report_version_key="revised")
+    panel = UI.ConferenceAuthoringPanel(lambda: None, lambda: None)
+    panel.venue.setCurrentText("cvpr-2027-review")
+    controller = UI.AuthoringController(window, panel)
+    assert not panel.export_btn.isEnabled() and not panel.compile_btn.isEnabled()
+    controller.export()
+    assert "Original draft" in panel.status.toPlainText() and not (run / "conference").exists()
+    window._crew_report = original
+    window._report_version_key = "original"
+    controller.refresh_draft()
+    assert panel.export_btn.isEnabled() and not panel.public_btn.isEnabled()
+    panel.export_btn.click()
+    assert panel.record["status"] == "sources_exported", panel.record
+    project = controller.project
+    controller.validation = {"status": "compiled"}
+    controller.refresh_draft()
+    assert panel.public_btn.isEnabled()
+    requests = []
+
+    def choose_path(*args):
+        requests.append(True)
+        draft.write_text("Changed during file selection", encoding="utf8")
+        return str(tmp_path / "out.zip"), ""
+
+    monkeypatch.setattr(UI.QFileDialog, "getSaveFileName", choose_path)
+    monkeypatch.setattr(research_export, "write_public_package", lambda *a, **k: pytest.fail("Stale export"))
+    panel.export_btn.click()
+    assert not requests and controller.project == project
+    panel.public_btn.click()
+    assert requests == [True] and not (tmp_path / "out.zip").exists()
+    assert "draft changed" in panel.record["error"] and not panel.public_btn.isEnabled()
+    assert controller.validation is None and not panel.assets.topLevelItemCount()
+
+
 def test_export_worker_returns_unavailable_without_host_compiler(qapp,tmp_path,monkeypatch):
     from core.workers import ResearchExportWorker
     from core.crew_latex import export_project

@@ -5102,6 +5102,8 @@ class MainWindow(QMainWindow):
             return "unknown"
 
     def _update_crew_pdf_caption(self, text: str) -> bool:
+        if hasattr(self, "_authoring"):
+            self._authoring.refresh_draft()
         state = self._crew_pdf_review_state(text) if text.strip() else "empty"
         draft_reasons = {
             "needs_review": "This report still needs review.",
@@ -5125,7 +5127,7 @@ class MainWindow(QMainWindow):
                                        and not getattr(self, "_crew_run_read_only", True))
         self.btn_crew_markdown.setText("Export draft .md" if note else "Export Report .md")
         self.btn_crew_markdown.setToolTip(
-            "Save the original Markdown unchanged. " + (note or "Verify claims before publication."))
+            f"Save the selected Markdown ({version}). " + (note or "Verify claims before publication."))
         if note:
             self.btn_crew_pdf.setText("Export draft PDF")
             self.btn_crew_pdf.setToolTip("Save a local draft PDF. " + note)
