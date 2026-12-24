@@ -145,6 +145,19 @@ def test_native_bibliographic_names_do_not_count_as_vietnamese_prose():
     assert A.language_issues("## Abstract\n\nUnresolved [font-error] text.")
 
 
+def test_writer_count_footer_is_not_a_measurement_or_part_of_the_abstract():
+    title = "6. Conclusion"
+    body = prose(title).strip()
+    footer = "[word count: ~425]"
+    cleaned, notes = A.clean_section(body + "\n\n" + footer, title, "survey")
+    assert cleaned == body and notes
+    assert A.clean_section(cleaned, title, "survey") == (body, [])
+    for suffix in (" " + footer, "\n\n" + footer + "\n\nMore text.", "\n\n[observation:425]",
+                   "\n\n[Word count: 425 participants]", "\n\n~~~txt\n\n" + footer):
+        intact = body + suffix
+        assert A.clean_section(intact, title, "survey")[0] == intact
+
+
 def test_plain_bibliography_cleanup_only_removes_unambiguous_terminal_entries():
     title = "1. Introduction"
     body = prose(title).strip()

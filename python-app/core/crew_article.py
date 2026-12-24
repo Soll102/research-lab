@@ -148,7 +148,7 @@ def section_issues(text: str, title: str, kind: str = "research", prior: str = "
 
 
 def clean_section(text: str, title: str, kind: str = "research") -> tuple[str, list[str]]:
-    """Remove accidental outer fences and model bibliography (code owns references).
+    """Remove accidental outer fences, model bibliography and word-count footers.
 
     Do not silently extract a requested section from a different whole article.
     Other sibling sections remain a contract violation and require correction.
@@ -180,6 +180,14 @@ def clean_section(text: str, title: str, kind: str = "research") -> tuple[str, l
                 text = text[:label.start()].rstrip()
                 removed.append("Model-generated bibliography omitted; final references are code-owned.")
                 break
+        # A standalone generation note can otherwise enter the quantitative
+        # claim audit. Preserve inline examples, fenced text and actual prose.
+        footer = re.search(r"\n[ \t]*\n(\[word count:[ \t]*~?[0-9]{1,6}\])\Z", text, re.I)
+        if footer and len(sections) == 1:
+            last, editable = list(_paragraph_blocks(text))[-1]
+            if editable and last == footer[1]:
+                text = text[:footer.start()].rstrip()
+                removed.append("Model-generated word count omitted.")
     return text, removed
 
 
