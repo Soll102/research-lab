@@ -130,6 +130,7 @@ class RunSpec:
     approval_sha256: str = ""
     sharing_sha256: str = ""
     payload_sha256: str = ""
+    recipient: str = ""
     chat_context: str = ""
     seed_papers_json: str = "[]"
     search_mode: str = "web"
@@ -234,6 +235,7 @@ class RunSpec:
             "approval_sha256": self.approval_sha256,
             "sharing_sha256": self.sharing_sha256,
             "payload_sha256": self.payload_sha256,
+            "recipient": self.recipient,
             "chat_context": self.chat_context,
             "seed_papers": self.seed_papers,
             "search_mode": self.search_mode,
@@ -264,7 +266,7 @@ def build_run_spec(*, workspace_base, workflow: str, question: str,
                    workspace_files=(), project=None, project_file: str = "",
                    project_version: str = "", material_paths=(),
                    approval_sha256: str = "", sharing_sha256: str = "",
-                   payload_sha256: str = "", chat_context: str = "", seed_papers=(),
+                   payload_sha256: str = "", recipient: str = "", chat_context: str = "", seed_papers=(),
                    role_models=None, resume_from: str = "",
                    resume_task_kind: str = "", resume_gates=APPROVAL_GATES,
                    max_tokens: int = 1000000, max_run_seconds: int = 1200,
@@ -304,6 +306,7 @@ def build_run_spec(*, workspace_base, workflow: str, question: str,
         approval_sha256=approval_sha256,
         sharing_sha256=sharing_sha256,
         payload_sha256=payload_sha256,
+        recipient=recipient,
         chat_context=chat_context or "",
         seed_papers_json=canonical_json(list(seed_papers or [])),
         search_mode=search_mode,

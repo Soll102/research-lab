@@ -1472,13 +1472,17 @@ class Crew:
                 data = f.read(WS.MAX_READ_BYTES + 1)
             if len(data) > WS.MAX_READ_BYTES:
                 raise ValueError(f"Input too large: {rel}")
+            digest = hashlib.sha256(data).hexdigest()
+            pinned = getattr(self, "expected_workspace_inputs", None)
+            if pinned is not None and pinned.get(rel) != digest:
+                raise PermissionError("An attached file changed. Review the inputs and confirm again.")
             check_content((rel, data.decode("utf-8-sig", errors="replace")), self.api_key)
             # Re-read the same bytes used in experiments, not a stale preview.
             snapshot_rel = "inputs/" + Path(rel.replace("\\", "/")).as_posix()
             target = WS._jail(snapshot_rel, base=self.dir)
             WS.atomic_write(target, data)
             info = {"path": rel, "snapshot": snapshot_rel, "bytes": len(data),
-                    "sha256": hashlib.sha256(data).hexdigest()}
+                    "sha256": digest}
             self.local_inputs.append(info)
         from . import crew_context as CC
         self.local_context, coverage = CC.workspace_context(self, self.question)

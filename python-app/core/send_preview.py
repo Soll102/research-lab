@@ -65,12 +65,46 @@ def build_send_preview(*, project: dict, inventory: dict, registry: dict, approv
     return summary
 
 
+def for_new_run(spec, project_summary: dict | None = None) -> dict:
+    """Describe the same recipient, search policy and limits that the worker will use."""
+    if spec.resume_from or not spec.recipient:
+        raise ValueError("A new run and recipient are required for the send preview.")
+    if spec.project_file:
+        if (not project_summary or not spec.payload_sha256
+                or project_summary.get("payload_sha256") != spec.payload_sha256
+                or project_summary.get("recipient") != spec.recipient):
+            raise ValueError("Cannot verify project sharing. Review materials before starting.")
+        summary = dict(project_summary)
+    else:
+        categories = ["research_question"]
+        if spec.chat_context:
+            categories.append(f"chat ({len(spec.chat_context)} characters)")
+        if spec.seed_papers:
+            categories.append(f"selected sources ({len(spec.seed_papers)})")
+        if spec.inputs:
+            categories.append("attached text")
+        summary = {
+            "schema": 1, "recipient": spec.recipient, "scope": "provider",
+            "data_categories": categories,
+            "selected_files": [{"id": item.rel, "role": item.source, "sha256": item.sha256,
+                                "bytes": item.size} for item in spec.inputs],
+            "derived_data": {"observations": 0, "trial_context": 0, "has_approved_results": False},
+            "payload_sha256": "",
+        }
+    summary.update(task_kind=spec.task_kind, external_search=spec.search_mode == "web",
+                   call_cap=spec.limits.requests, max_tokens=spec.limits.max_tokens,
+                   max_run_seconds=spec.limits.max_run_seconds, target_words=spec.limits.words,
+                   retention=spec.retention, storage=str(Path(spec.workspace_base) / "runs"),
+                   run_spec_digest=spec.digest())
+    return summary
+
+
 def describe_preview(summary: dict) -> str:
     """Short human-readable preview text without any payload content."""
     lines = [
         "Recipient: " + summary["recipient"],
         "Scope: " + summary["scope"],
-        "Data categories: " + ", ".join(summary["data_categories"]) or "none",
+        "Data categories: " + (", ".join(summary["data_categories"]) or "none"),
         "Selected files: " + (", ".join(
             f"{f['id']} ({f['role']}, {f['sha256'][:16]}…)" for f in summary["selected_files"]
         ) or "none"),
@@ -79,6 +113,17 @@ def describe_preview(summary: dict) -> str:
         "External search: " + ("yes" if summary["external_search"] else "no"),
         "Request cap: " + (str(summary["call_cap"]) if summary["call_cap"] else "not set"),
         "Stored in: " + (summary["storage"] or "workspace runs folder"),
-        "Payload fingerprint: " + summary["payload_sha256"][:16] + "…",
     ]
+    if summary.get("external_search"):
+        lines.append("Search queries may be sent to external search services.")
+    if summary.get("target_words"):
+        lines.extend([
+            f"Target: {summary['target_words']:,} words",
+            f"Limits: {summary['max_tokens']:,} tokens, {summary['max_run_seconds']:,} active seconds",
+            "Retention: " + summary["retention"],
+        ])
+    if summary.get("payload_sha256"):
+        lines.append("Payload fingerprint: " + summary["payload_sha256"][:16] + "…")
+    if summary.get("run_spec_digest"):
+        lines.append("Run fingerprint: " + summary["run_spec_digest"][:16] + "…")
     return "\n".join(lines)

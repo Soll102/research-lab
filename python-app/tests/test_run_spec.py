@@ -137,6 +137,20 @@ def test_direct_run_spec_accepts_none_or_tuple_role_models(tmp_path):
     assert none_roles.digest() == RS.RunSpec(**common).digest()
 
 
+def test_worker_rejects_changed_attachment_before_snapshot(tmp_path):
+    from core.crew import Crew
+    path = tmp_path / "notes.md"
+    path.write_text("Initial text", encoding="utf8")
+    pinned, = RS.fingerprint_inputs(tmp_path, [path.name])
+    crew = Crew("Compare two methods", "offline", workspace_base=tmp_path, out_dir=tmp_path / "run",
+                workspace_files=[path.name])
+    crew.expected_workspace_inputs = {pinned.rel: pinned.sha256}
+    path.write_text("Changed text", encoding="utf8")
+    with pytest.raises(PermissionError, match="attached file changed"):
+        crew._prepare_workspace_inputs()
+    assert not (crew.dir / "inputs/notes.md").exists()
+
+
 def test_worker_refuses_arguments_that_drift_from_the_preview(tmp_path):
     base = _workspace(tmp_path)
     spec = RS.build_run_spec(

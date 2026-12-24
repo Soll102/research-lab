@@ -99,6 +99,8 @@ class CrewWorker(QThread):
                   run_spec=None, retention: str = "", expected_workspace_id: str = ""):
         super().__init__()
         if run_spec is not None:
+            if not resume_from and autonomous_web != (run_spec.search_mode == "web"):
+                raise ValueError("Search mode differs from the confirmed run.")
             self._validate_run_spec(run_spec, question=question, task_kind=task_kind,
                                     max_requests=max_requests, article_words=article_words,
                                     gates_enabled=gates_enabled, run_experiments=run_experiments,
@@ -271,6 +273,11 @@ class CrewWorker(QThread):
                     from .run_budget import RunBudget
                     options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
                 crew = Crew(log=lambda s: self.step.emit(s), **options)
+                if self.run_spec is not None:
+                    if self.run_spec.recipient and self.run_spec.recipient != crew.provider_recipient:
+                        raise PermissionError("The recipient changed. Confirm the run again.")
+                    crew.expected_workspace_inputs = {
+                        item.rel: item.sha256 for item in self.run_spec.inputs if item.source == "workspace"}
             pinned = getattr(getattr(self, "run_spec", None), "payload_sha256", "")
             if pinned:
                 crew.expected_payload_sha256 = pinned

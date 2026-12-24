@@ -391,7 +391,9 @@ class ResearchMaterialsPanel(QWidget):
             summary=SP.build_send_preview(project=self.project,inventory=self.inventory,
                                           registry=self.registry,approval=self.project_state.get('approval'),
                                           base=self._base(),recipient=recipient,grants=prospective,
-                                          sharing_stamp=stamp,scope=scope)
+                                          sharing_stamp=stamp,scope=scope,
+                                          external_search=(scope == "provider" and
+                                                           self.project["mode"] == "literature_synthesis"))
             if not self.confirm_send_preview(summary,title='Confirm grant data selection'):
                 return
         def mutate(store):
@@ -437,7 +439,10 @@ class ResearchMaterialsPanel(QWidget):
         approval=CR._optional(self.base,'research_approval.json')
         sharing=CR._optional(self.base,'research_sharing.json',S.empty_store())
         from .providers import current_config
-        S.provider_projection(self.project,inventory,registry,approval,sharing,recipient=current_config().recipient)
+        recipient = current_config().recipient
+        S.provider_projection(self.project,inventory,registry,approval,sharing,recipient=recipient)
+        if self.project['mode'] == 'paper_from_existing_results':
+            S.require_derivation_grant(sharing, recipient)
         return {'project_file':self.relative,'research_mode':self.project['mode'],'question':self.project['question']}
 
     def set_busy(self,busy:bool)->None:

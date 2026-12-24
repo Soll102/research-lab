@@ -231,7 +231,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn("Resume", win.lbl_crew_run_status.text())
         self.assertEqual(win.crew_artifacts_layout.count(), count)
 
-    def load_results(self, win, *, approve=False):
+    def load_results(self, win, *, approve=False, derivations=True):
         from research_fixtures import project_fixture
         panel = win.workspace_panel.research_panel
         project = project_fixture(workspace.ensure_layout())
@@ -245,7 +245,7 @@ class LabsUiTests(unittest.TestCase):
                 item = panel.artifacts.topLevelItem(i)
                 if item.data(0, Qt.UserRole)["kind"] != "raw":
                     item.setSelected(True)
-            panel.derivations.setChecked(True)
+            panel.derivations.setChecked(derivations)
             panel.grant_selected()
         return project
 
@@ -2227,6 +2227,70 @@ class LabsUiTests(unittest.TestCase):
         self.assertNotEqual(spec.question, "How does heat affect city blocks?")
         self.assertTrue(win._verify_run_preview(spec, resume_from=str(run)))
 
+
+    def test_topic_preview_includes_context_and_rechecks_files_after_confirmation(self):
+        from core import send_preview
+        win = self.window()
+        base = self.fill_topic(win)
+        with patch.object(win, "_confirm_send_preview", return_value=False) as confirm:
+            win.btn_crew_run.click()
+        self.assertFalse(FakeCrewWorker.instances)
+        summary = confirm.call_args.args[0]
+        self.assertTrue(summary["external_search"])
+        self.assertEqual(summary["call_cap"], 43)
+        self.assertEqual(summary["selected_files"][0]["id"], "notes.md")
+        displayed = send_preview.describe_preview(summary)
+        self.assertIn("selected sources (1)", displayed)
+        self.assertIn("chat (", displayed)
+        self.assertNotIn("Only for the topic", displayed)
+        self.assertNotIn(win._crew_pending_ctx, displayed)
+
+        def edit_while_confirming(_summary):
+            (base / "notes.md").write_text("Changed after preview", encoding="utf8")
+            return True
+        win._confirm_send_preview = edit_while_confirming
+        win.btn_crew_run.click()
+        self.assertFalse(FakeCrewWorker.instances)
+        self.assertIn("inputs", win.labs_setup.error.text())
+
+    def test_linked_survey_preview_matches_worker_search(self):
+        win = self.window()
+        base = workspace.ensure_layout()
+        project = dict(schema=1, project_id="survey", mode="literature_synthesis",
+                       question="Review the selected literature.", materials=[])
+        (base / "survey.json").write_text(json.dumps(project), encoding="utf8")
+        panel = win.workspace_panel.research_panel
+        panel.load_project("survey.json")
+        panel.validate_inputs()
+        panel.reviewer.setText("Researcher")
+        panel.artifacts.topLevelItem(0).setSelected(True)
+        panel.derivations.setChecked(True)
+        panel.grant_selected()
+        with patch.object(win, "_confirm_send_preview", return_value=True) as confirm:
+            win.btn_crew_run.click()
+        worker = FakeCrewWorker.instances[-1]
+        worker.running = False
+        self.assertTrue(confirm.call_args.args[0]["external_search"])
+        self.assertTrue(worker.options["autonomous_web"])
+
+    def test_project_preview_error_blocks_worker(self):
+        from core import send_preview
+        win = self.window()
+        self.load_results(win, approve=True)
+        with patch.object(send_preview, "build_send_preview", side_effect=OSError("Cannot read selection")):
+            win.btn_crew_run.click()
+        self.assertFalse(FakeCrewWorker.instances)
+        self.assertIn("Cannot read selection", win.labs_setup.error.text())
+
+    def test_start_writing_explains_missing_derived_permission_before_start(self):
+        win = self.window()
+        self.load_results(win, approve=True, derivations=False)
+        panel = win.workspace_panel.research_panel
+        win.btn_crew_run.click()
+        self.assertFalse(FakeCrewWorker.instances)
+        self.assertFalse(panel.derivations.isChecked())
+        self.assertEqual(panel.steps.currentIndex(), 3)
+        self.assertIn("derived context", win.labs_setup.error.text())
 
     def test_pre_send_confirmation_blocks_start_and_pins_payload_digest(self):
         from core import research_sharing as S, sharing_store as SS

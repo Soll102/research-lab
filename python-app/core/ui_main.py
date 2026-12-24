@@ -3201,6 +3201,8 @@ class MainWindow(QMainWindow):
         index = 0
         if not panel.relative:
             tip = "Save a Write from results project, then add and validate its data."
+        elif "derived context" in lower:
+            index, tip = 3, "Review the derived context option before granting access. You can keep analysis local."
         elif "share" in lower or "recipient" in lower or "consent" in lower:
             index, tip = 3, "Choose the approved observations and authorize the intended recipient in Sharing."
         elif "approval" in lower or "observation" in lower:
@@ -3910,7 +3912,12 @@ class MainWindow(QMainWindow):
 
     # ---------- run ----------
     def _build_run_preview(self, *, resume_from=None, project_options=None, record=None):
-        """Prepare the single immutable RunSpec for the currently displayed setup."""
+        spec, _ = self._prepare_labs_start(resume_from=resume_from, project_options=project_options,
+                                           record=record)
+        return spec
+
+    def _prepare_labs_start(self, *, resume_from=None, project_options=None, record=None):
+        """Keep the confirmation attached to its own immutable RunSpec."""
         from . import research_project as RP
         from . import workspace as WS
         if resume_from:
@@ -3930,7 +3937,7 @@ class MainWindow(QMainWindow):
                 resume_task_kind=str(saved.get("task_kind") or "research"),
                 resume_gates=gates,
                 retention=self._labs_retention_mode(resume_from),
-            )
+            ), None
         base = WS.ensure_layout()
         self.labs_presenter.check_workspace(base)
         if project_options is None:
@@ -3942,7 +3949,10 @@ class MainWindow(QMainWindow):
         project = None
         material_paths = []
         approval_sha256 = sharing_sha256 = project_version = payload_sha256 = ""
-        self._crew_preview_summary = None
+        from . import send_preview as SP
+        from .providers import current_config
+        recipient = current_config().recipient
+        preview = None
         if project_options:
             project_file = project_options.get("project_file", "")
             project = RP.load_project(base, project_file)
@@ -3958,26 +3968,15 @@ class MainWindow(QMainWindow):
                         approval_sha256 = digest
                     else:
                         sharing_sha256 = digest
-            from . import send_preview as SP
-            from .providers import current_config
             panel = self.workspace_panel.research_panel
-            if (panel.inventory is not None and panel.registry is not None
-                    and panel.project == project):
-                try:
-                    preview = SP.build_send_preview(
-                        project=project, inventory=panel.inventory, registry=panel.registry,
-                        approval=panel.project_state.get("approval"), base=base,
-                        recipient=current_config().recipient,
-                        call_cap=self.labs_setup.requests.value(),
-                        external_search=False, storage=str(base / "runs"),
-                        task_kind=self.labs_setup.workflow())
-                    payload_sha256 = preview["payload_sha256"]
-                    self._crew_preview_summary = preview
-                except (ValueError, PermissionError, OSError):
-                    # The start preflight and worker surface the concrete sharing blocker.
-                    payload_sha256 = ""
+            if panel.inventory is None or panel.registry is None or panel.project != project:
+                raise RS.RunSpecError("Validate this project in Research materials before starting.")
+            preview = SP.build_send_preview(
+                project=project, inventory=panel.inventory, registry=panel.registry,
+                approval=panel.project_state.get("approval"), base=base, recipient=recipient)
+            payload_sha256 = preview["payload_sha256"]
         use_context = not project_options
-        return RS.build_run_spec(
+        spec = RS.build_run_spec(
             workspace_base=base,
             workflow=self.labs_setup.workflow(),
             question=self.txt_question.toPlainText().strip(),
@@ -3991,11 +3990,13 @@ class MainWindow(QMainWindow):
             approval_sha256=approval_sha256,
             sharing_sha256=sharing_sha256,
             payload_sha256=payload_sha256,
+            recipient=recipient,
             chat_context=self._crew_pending_ctx if use_context else "",
             seed_papers=deepcopy(self._crew_pending_seeds) if use_context else [],
             role_models=self._labs_role_model_plan(),
             retention=self._labs_retention_mode(),
         )
+        return spec, SP.for_new_run(spec, preview)
 
     def _confirm_send_preview(self, summary, *, title="Confirm data to send"):
         """Explicit pre-send confirmation; no worker or key is touched if refused."""
@@ -4075,14 +4076,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(message, 10000)
             return
         try:
-            spec = self._build_run_preview(resume_from=resume_from,
-                                           project_options=project_options, record=record)
+            spec, summary = self._prepare_labs_start(resume_from=resume_from,
+                                                     project_options=project_options, record=record)
         except (RS.RunSpecError, ValueError, OSError) as exc:
             self.labs_setup.show_error(str(exc))
             return
         use_context = not resume_from and not project_options
-        chat_ctx = self._crew_pending_ctx if use_context else ""
-        seeds = deepcopy(self._crew_pending_seeds) if use_context else []
+        chat_ctx = spec.chat_context
+        seeds = spec.seed_papers
         try:
             key = storage.get_api_key()
             check_content((q, chat_ctx, seeds), key)
@@ -4099,12 +4100,12 @@ class MainWindow(QMainWindow):
                 f"Quota resets at {budget.reset_countdown()} — 00:00 UTC is 7:00 AM Vietnam time.")
             return
         try:
+            if not resume_from:
+                if not summary or not self._confirm_send_preview(summary):
+                    return
+                options["autonomous_web"] = spec.search_mode == "web"
             if not self._verify_run_preview(spec, resume_from=resume_from, record=record):
                 return
-            summary = getattr(self, "_crew_preview_summary", None)
-            if spec.payload_sha256 and summary is not None:
-                if not self._confirm_send_preview(summary):
-                    return
         except (RS.RunSpecError, ValueError, OSError) as exc:
             self.labs_setup.show_error(str(exc))
             return
@@ -4139,11 +4140,11 @@ class MainWindow(QMainWindow):
         expected_workspace_id = spec.workspace_id if resume_from else ""
         w = CrewWorker(q, key, self._crew_stop_flag, **options,
                        chat_context=chat_ctx, seed_papers=seeds,
-                        workspace_base=workspace_base, workspace_files=list(self.workspace_panel.inputs) if use_context else [],
+                        workspace_base=workspace_base, workspace_files=spec.input_rels if use_context else [],
                        project_file=project_options.get('project_file'),research_mode=project_options.get('research_mode'),
                          resume_from=resume_from,
                          preserve_resume_settings=True,
-                         role_models=self._labs_role_model_plan(),
+                         role_models=spec.role_models_dict,
                          retention=spec.retention,
                          expected_workspace_id=expected_workspace_id,
                          run_spec=spec)
