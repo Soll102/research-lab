@@ -61,7 +61,8 @@ def test_conference_actions_require_original_and_do_not_switch_to_public_export(
     draft = run / "08_report.md"
     draft.write_bytes(original.encode())
     monkeypatch.setattr(workspace, "active_base", lambda: tmp_path)
-    checkpoint = {"workspace_id": workspace_branch.workspace_id_for(tmp_path), "workspace_root": str(tmp_path)}
+    from core import run_spec
+    checkpoint = {"workspace_id": run_spec.initialize_workspace_identity(tmp_path), "workspace_root": str(tmp_path)}
     import json
     (run / "context").mkdir()
     (run / "context/checkpoint.json").write_text(json.dumps(checkpoint), encoding="utf8")

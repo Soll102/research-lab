@@ -107,6 +107,32 @@ def test_inspect_run_blocks_foreign_and_legacy_workspaces_without_writes(tmp_pat
     assert _snapshot(a) == before
 
 
+def test_recreating_workspace_at_same_path_does_not_authorize_old_runs(tmp_path, monkeypatch):
+    import shutil
+    from core import run_spec as RS, workspace as WS, workspace_branch as WB
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = _make_source(root)
+    old_id = RS.workspace_identity(root)
+    archive = tmp_path / "archive"
+    root.rename(archive)
+    assert RS.workspace_identity(archive) == old_id
+    run = root / "runs" / source.name
+    shutil.copytree(archive / source.name, run)
+    monkeypatch.setattr(WS, "active_base", lambda: root)
+    before = _snapshot(root)
+    assert not WB.inspect_run(run, active_workspace=root)["can_resume"]
+    with pytest.raises(PermissionError):
+        WB.writable_checkpoint(run)
+    assert _snapshot(root) == before
+    replacement = RS.initialize_workspace_identity(root)
+    assert replacement and replacement != old_id
+    assert RS.workspace_identity(root) == replacement
+    with pytest.raises(PermissionError):
+        WB.writable_checkpoint(run)
+
+
 def test_restored_topic_uses_a_new_history_identity_on_first_save(tmp_path):
     from core import crew_state as CS, workspace_branch as WB
     from core.crew import Crew
@@ -316,7 +342,7 @@ def test_resume_guard_rejects_foreign_workspace_id_without_writes(tmp_path):
     run = _make_source(a)
     before = _snapshot(a)
     with pytest.raises(PermissionError, match="another workspace"):
-        CS.resume(run, "offline", expected_workspace_id=RS.workspace_identity(b))
+        CS.resume(run, "offline", expected_workspace_id=RS.initialize_workspace_identity(b))
     assert _snapshot(a) == before
     check = run / "context/checkpoint.json"
     original = check.read_text(encoding="utf-8")

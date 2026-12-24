@@ -121,7 +121,7 @@ def test_direct_run_spec_accepts_none_or_tuple_role_models(tmp_path):
     base = _workspace(tmp_path)
     common = dict(
         spec_version=RS.RUN_SPEC_VERSION,
-        workspace_id=RS.workspace_identity(base),
+        workspace_id=RS.initialize_workspace_identity(base),
         workspace_base=str(base),
         workflow="literature_synthesis",
         task_kind="survey",

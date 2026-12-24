@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 RUN_SPEC_VERSION = 1
 WORKFLOW_TASK_KINDS = {
@@ -40,10 +44,65 @@ def canonical_json(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+IDENTITY_FILE = ".labs-workspace"
+
+
+def new_workspace_identity() -> str:
+    return "ws-v2-" + uuid4().hex
+
+
+def identity_bytes(identity: str) -> bytes:
+    if not isinstance(identity, str) or not re.fullmatch(r"ws-v2-[0-9a-f]{32}", identity):
+        raise RunSpecError("Invalid workspace identity. Restore the original workspace metadata.")
+    return canonical_json({"schema": 1, "workspace_id": identity}).encode("utf8")
+
+
 def workspace_identity(base: Path | str) -> str:
-    """Stable workspace identifier independent of the profile or run path."""
-    resolved = Path(base).expanduser().resolve()
-    return "ws-" + hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:24]
+    """Read a workspace marker without initializing or repairing the directory."""
+    path = Path(base).expanduser().resolve() / IDENTITY_FILE
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise RunSpecError("Linked workspace identity file.")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(513)
+    except FileNotFoundError:
+        return ""
+    try:
+        record = json.loads(raw)
+        if (len(raw) > 512 or not isinstance(record, dict) or type(record.get("schema")) is not int
+                or record["schema"] != 1 or set(record) != {"schema", "workspace_id"}):
+            raise ValueError
+        identity = record["workspace_id"]
+        identity_bytes(identity)
+        return identity
+    except (ValueError, RecursionError) as exc:
+        raise RunSpecError("Invalid workspace metadata. Restore the original identity file.") from exc
+
+
+def initialize_workspace_identity(base: Path | str) -> str:
+    """Publish one complete marker exclusively, even for concurrent first writers."""
+    root = Path(base).expanduser().resolve()
+    current = workspace_identity(root)
+    if current:
+        return current
+    identity = new_workspace_identity()
+    with tempfile.TemporaryDirectory(prefix=".ws-init-", dir=root) as folder:
+        staged = Path(folder) / IDENTITY_FILE
+        with staged.open("xb") as stream:
+            stream.write(identity_bytes(identity))
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            if os.name == "nt":
+                staged.rename(root / IDENTITY_FILE)
+            else:
+                os.link(staged, root / IDENTITY_FILE)
+        except FileExistsError:
+            current = workspace_identity(root)
+            if not current:
+                raise RunSpecError("Workspace identity changed during initialization.")
+            return current
+    return identity
 
 
 def fingerprint_inputs(base: Path | str, rels, *, source: str = "workspace") -> tuple:
@@ -293,7 +352,7 @@ def build_run_spec(*, workspace_base, workflow: str, question: str,
               if project else fingerprint_inputs(base, workspace_files, source="workspace"))
     return RunSpec(
         spec_version=RUN_SPEC_VERSION,
-        workspace_id=workspace_identity(base) if base else "",
+        workspace_id=(workspace_identity(base) if resume_from else initialize_workspace_identity(base)) if base else "",
         workspace_base=base,
         workflow=workflow,
         task_kind=task_kind,

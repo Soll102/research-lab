@@ -104,7 +104,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
                    else "awaiting_approval" if current.get("pending_gates") and getattr(crew, "gates_required", False)
                    else "paused"),
         "workspace_root": str(crew.workspace_base),
-        "workspace_id": (RS.workspace_identity(crew.workspace_base)
+        "workspace_id": (RS.initialize_workspace_identity(crew.workspace_base)
                          if getattr(crew, "workspace_base", None) else ""),
         "options": {key: getattr(crew, key) for key in OPTIONS},
         "research_cutoff": getattr(crew, "research_cutoff", None),

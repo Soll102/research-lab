@@ -172,7 +172,10 @@ def inspect_run(run_dir: str | Path, *, active_workspace: str | Path | None = No
     record = _read_json(run / CHECKPOINT_FILE) if run.is_dir() else None
     identity = checkpoint_workspace_id(record)
     source_root = str(record.get("workspace_root") or "") if record else ""
-    current_id = workspace_id_for(active_workspace) if active_workspace else ""
+    try:
+        current_id = workspace_id_for(active_workspace) if active_workspace else ""
+    except (OSError, ValueError):
+        current_id = ""
     checks = {}
     reasons = []
     if not run.is_dir():
@@ -188,7 +191,8 @@ def inspect_run(run_dir: str | Path, *, active_workspace: str | Path | None = No
         checks["workspace_id"] = "missing"
     else:
         checks["workspace_id"] = identity
-    if active_workspace is not None and identity and current_id != identity:
+    if active_workspace is not None and identity and (current_id != identity or (
+            source_root and Path(source_root).resolve() != Path(active_workspace).resolve())):
         reasons.append("Run belongs to another workspace; open read-only or restore as a new run")
         checks["workspace_match"] = "different"
     elif active_workspace is not None and identity:
@@ -217,7 +221,7 @@ def writable_checkpoint(run_dir: str | Path) -> dict:
     if run != P.unlinked(root, f"runs/{run.name}") or not run.is_dir():
         raise PermissionError("Open read-only: this run is outside the active workspace.")
     record = _read_json(P.unlinked(run, CHECKPOINT_FILE))
-    if (not record or checkpoint_workspace_id(record) != workspace_id_for(root)
+    if (not record or not checkpoint_workspace_id(record) or checkpoint_workspace_id(record) != workspace_id_for(root)
             or Path(record.get("workspace_root") or root).resolve() != root):
         raise PermissionError("Open read-only: restore this run in the active workspace first.")
     return record
@@ -260,7 +264,11 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
     else:
         checks["workspace_id"] = source_id
 
-    dest_id = workspace_id_for(dest) if dest.is_dir() else ""
+    try:
+        dest_id = workspace_id_for(dest) if dest.is_dir() else ""
+    except (OSError, ValueError) as exc:
+        reject("destination_metadata", str(exc))
+        dest_id = ""
     if dest_id and dest_id == source_id:
         reject("destination_identity", "Destination is the same workspace; open in place instead")
     else:
@@ -279,7 +287,11 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
     except (OSError, ValueError) as exc:
         reject("destination_project", str(exc))
     if source_available:
-        if workspace_id_for(source_root) != source_id:
+        try:
+            original_id = workspace_id_for(source_root)
+        except (OSError, ValueError):
+            original_id = ""
+        if not source_id or original_id != source_id:
             reject("source_workspace", "Source workspace A no longer matches the checkpoint identity")
         else:
             checks["source_workspace"] = "present and verified"
@@ -371,7 +383,7 @@ def _assessment(source: Path, dest: Path, record: dict | None, checks: dict,
         "source_run_id": source.name,
         "destination_base": str(dest),
         "source_workspace_id": source_id or checkpoint_workspace_id(record),
-        "destination_workspace_id": dest_id or (workspace_id_for(dest) if dest.is_dir() else ""),
+        "destination_workspace_id": dest_id,
         "source_workspace_available": source_available,
         "duplicate_name": duplicate_name,
         "checks": checks,
@@ -398,6 +410,11 @@ def restore_as_new_run(source_run: str | Path, destination_base: str | Path,
     target = dest / "runs" / branch_id
     source_root = Path(record["workspace_root"]).resolve() if assessment["source_workspace_available"] else None
     additions = _project_additions(source_root, dest)
+    if not assessment["destination_workspace_id"]:
+        from . import run_spec as RS
+        identity = RS.new_workspace_identity()
+        additions[RS.IDENTITY_FILE] = RS.identity_bytes(identity)
+        assessment["destination_workspace_id"] = identity
     with tempfile.TemporaryDirectory(prefix=".ws-restore-", dir=dest) as temp:
         staged = Path(temp) / branch_id
         staged.mkdir()

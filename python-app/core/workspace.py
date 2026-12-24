@@ -94,6 +94,7 @@ def label() -> str:
 
 
 def list_files(rel: str = "", depth: int = 6, *, base: Path | None = None) -> list[dict]:
+    from .run_spec import IDENTITY_FILE
     base = Path(base).resolve() if base is not None else active_base()
     top = _jail(rel, base=base)
     out: list[dict] = []
@@ -106,6 +107,8 @@ def list_files(rel: str = "", depth: int = 6, *, base: Path | None = None) -> li
         except OSError:
             return
         for e in entries:
+            if e.name == IDENTITY_FILE or e.name.startswith(".ws-init-"):
+                continue
             if len(out) >= MAX_FILES:
                 return
             try:

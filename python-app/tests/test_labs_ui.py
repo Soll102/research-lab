@@ -675,7 +675,7 @@ class LabsUiTests(unittest.TestCase):
             checkpoint = dict(checkpoint)
             if checkpoint.get("schema") == 1:
                 checkpoint.setdefault("workflow_version", PROTOCOL.WORKFLOW_VERSION)
-                checkpoint.setdefault("workspace_id", ui_main.RS.workspace_identity(path.parent.parent))
+                checkpoint.setdefault("workspace_id", ui_main.RS.initialize_workspace_identity(path.parent.parent))
             (path / "context" / "checkpoint.json").write_text(json.dumps(checkpoint), encoding="utf-8")
         (path / "run.json").write_text(json.dumps({"task_kind": "survey"}), encoding="utf-8")
         (path / "08_report.md").write_text("# Saved report\n\nExisting evidence only.", encoding="utf-8")
