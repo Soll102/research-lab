@@ -2708,8 +2708,9 @@ class MainWindow(QMainWindow):
         self.cbo_latex_tpl.addItem("ICML", "icml")
         self.cbo_latex_tpl.addItem("CVPR 2027", "cvpr")
         self.cbo_latex_tpl.setFixedWidth(120)
-        self.cbo_latex_tpl.setToolTip("CVPR 2027 and ICLR 2026 export a complete project with official "
-                                    "styles under the run's latex folder. Other layouts retain legacy hints.")
+        self.cbo_latex_tpl.setToolTip("Local LaTeX projects include references and figures. "
+                                      "CVPR and ICLR include bundled styles. NeurIPS and ICML use plain "
+                                      "article layout and require separate official styles.")
         self.lbl_qc = QLabel("")
         self.lbl_qc.setTextFormat(Qt.PlainText)
         self.lbl_qc.setObjectName("hint")
@@ -2719,18 +2720,18 @@ class MainWindow(QMainWindow):
         self.btn_bib = QPushButton("BibTeX")
         self.btn_bib.setObjectName("chipbtn")
         self.btn_bib.setEnabled(False)
-        self.btn_bib.clicked.connect(lambda: self._export_polish_file("bib_path", "BibTeX", "*.bib"))
+        self.btn_bib.clicked.connect(lambda: self._export_draft_format("bib_path", "BibTeX"))
         export_row.addWidget(self.btn_bib)
         self.btn_ris = QPushButton("RIS")
         self.btn_ris.setObjectName("chipbtn")
         self.btn_ris.setEnabled(False)
-        self.btn_ris.clicked.connect(lambda: self._export_polish_file("ris_path", "RIS", "*.ris"))
+        self.btn_ris.clicked.connect(lambda: self._export_draft_format("ris_path", "RIS"))
         export_row.addWidget(self.btn_ris)
         self.btn_tex = QPushButton("LaTeX")
         self.btn_tex.setObjectName("chipbtn")
-        self.btn_tex.setToolTip("Compilable LaTeX article (sections, citations, figure) + references.bib")
         self.btn_tex.setEnabled(False)
-        self.btn_tex.clicked.connect(lambda: self._export_polish_file("tex_path", "LaTeX", "*.tex"))
+        self.btn_tex.clicked.connect(lambda: self._export_draft_format("tex_path", "LaTeX"))
+        self.cbo_latex_tpl.currentIndexChanged.connect(self._update_draft_formats)
         export_row.addWidget(self.btn_tex)
         qc_row.addStretch(1)
         draft_layout.addLayout(qc_row)
@@ -2781,6 +2782,7 @@ class MainWindow(QMainWindow):
         self._crew_report = ""
         self._crew_kind = storage.get_setting("crew_task_kind", "research")
         self._report_versions = {}
+        self._draft_has_citations = {}
         self._report_version_key = "original"
         self._render_quota_bar()
         self._quota_last_attempt = None
@@ -3780,8 +3782,6 @@ class MainWindow(QMainWindow):
             self.crew_timeline.setText(
                 f"Opened {html.escape(Path(run_dir).name)}. {usage_text(info)}<br>"
                 "Saved outputs are under Review → Report options → Run artifacts." + read_only_note)
-            for button in (self.btn_bib, self.btn_ris, self.btn_tex):
-                button.setEnabled(False)
             self._read_crew_artifacts(run_dir)
             if hasattr(self,'_quality'):self._quality.offer_run(run_dir)
             self._render_crew_report()
@@ -4602,31 +4602,83 @@ class MainWindow(QMainWindow):
         lines = [f"{f.get('line', '?')}: {f.get('message', '')}" for f in findings[:12]]
         self.lbl_qc.setToolTip("\n".join(lines) if lines else "No issues")
 
-    def _export_polish_file(self, key: str, label: str, pattern: str):
+    def _format_source(self, key):
+        result = self._polish_result
+        if not self._crew_report or self._report_versions.get(self._report_version_key) != self._crew_report:
+            return "none"
+        if key != "tex_path" and not self._draft_has_citations.get(self._report_version_key):
+            return "uncited"
+        receipt = result.get("receipt") or {}
+        if result.get("report") == self._crew_report and key in receipt.get("files", {}):
+            if key != "tex_path" or self.cbo_latex_tpl.currentData() == receipt.get("template"):
+                return "saved" if result.get(key) and Path(result[key]).is_file() else "stale"
+        return "local"
+
+    def _update_draft_formats(self, *_args):
+        version = "revised" if self._report_version_key == "revised" else "original"
+        for button, key in ((self.btn_bib, "bib_path"), (self.btn_ris, "ris_path"), (self.btn_tex, "tex_path")):
+            mode = self._format_source(key)
+            button.setEnabled(mode in ("local", "saved"))
+            label = button.text()
+            if key == "tex_path" and (mode == "local" or self._polish_result.get("latex_project")):
+                label += " source ZIP"
+            tip = {
+                "none": "Open a saved draft to export.",
+                "uncited": "No numbered publication citations in this draft.",
+                "stale": "The saved format changed or is missing. Check the original files.",
+                "saved": f"Copy the verified {label} for the {version} draft.",
+                "local": f"Create {label} from the {version} draft locally. No AI or web requests.",
+            }
+            button.setToolTip(tip[mode])
+
+    def _export_draft_format(self, key, label):
+        from . import draft_formats
+        from .atomic_io import atomic_write
         from .crew_polish import verified_format
+
+        mode = self._format_source(key)
+        if mode not in ("local", "saved"):
+            return
         selected = (self._crew_run_dir, self._report_version_key, self._crew_report)
         result = self._polish_result
-        src = (self._polish_result or {}).get(key)
-        project = (self._polish_result or {}).get("latex_project") if key == "tex_path" else None
-        if project:
-            src, label, pattern = project, "LaTeX project", "*.zip"
-        if not src or not Path(src).exists():
-            QMessageBox.information(self, f"Export {label}", "Run QC & Polish first.")
-            return
-        default = self._export_default(f"crew-report-{config.stamp()}" + pattern.replace("*", ""))
-        path, _ = QFileDialog.getSaveFileName(self, f"Export {label}", default,
-                                              f"{label} ({pattern});;All (*)")
-        if not path:
-            return
+        template = self.cbo_latex_tpl.currentData()
+        suffix = draft_formats.SUFFIXES[key]
+        if mode == "saved" and key == "tex_path" and not result.get("latex_project"):
+            suffix = ".tex"
         try:
-            if selected != (self._crew_run_dir, self._report_version_key, self._crew_report):
+            if mode == "local":
+                style = template if template in ("cvpr", "iclr") else "plain"
+                plan = draft_formats.prepare(*selected, key, style)
+                if plan.figures:
+                    names = "\n".join(name for name, _ in plan.figures)
+                    confirm = QMessageBox(self)
+                    confirm.setTextFormat(Qt.PlainText)
+                    confirm.setWindowTitle("Local LaTeX project")
+                    confirm.setText("Include these files from the run in your ZIP?\n\n" + names)
+                    confirm.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+                    confirm.setDefaultButton(QMessageBox.No)
+                    if confirm.exec() != QMessageBox.Yes:
+                        return
+                if key == "tex_path":
+                    label = f"LaTeX draft ZIP ({style.upper()})"
+            default = self._export_default(f"crew-{selected[1]}-{config.stamp()}{suffix}")
+            path, _ = QFileDialog.getSaveFileName(self, f"Export {label} · {selected[1]} draft", default,
+                                                  f"{label} (*{suffix})")
+            if not path:
+                return
+            if (selected != (self._crew_run_dir, self._report_version_key, self._crew_report)
+                    or (key == "tex_path" and template != self.cbo_latex_tpl.currentData())):
                 raise ValueError("The selected draft changed. Choose the destination again.")
-            verified = verified_format(*selected, result, key)
-            if project:
-                from . import crew_latex as LATEX
-                LATEX.package_project(verified, path)
+            if mode == "local":
+                draft_formats.save(plan, selected[2], path)
             else:
-                Path(path).write_bytes(verified)
+                verified = verified_format(*selected, result, key)
+                target = draft_formats.destination(selected[0], path, suffix)
+                if suffix == ".zip":
+                    from . import crew_latex
+                    crew_latex.package_project(verified, target)
+                else:
+                    atomic_write(target, verified)
             self.statusBar().showMessage(f"Exported {label}: {path}", 6000)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Export error", str(e))
@@ -4815,11 +4867,22 @@ class MainWindow(QMainWindow):
         if versions.get("original") == versions.get("revised"):
             versions.pop("revised", None)
         self._report_versions = versions
+        from . import crew_latex
+        self._draft_has_citations = {}
+        for key, text in versions.items():
+            try:
+                self._draft_has_citations[key] = bool(crew_latex.indices(text))
+            except ValueError:
+                # The export dialog explains invalid markers instead of silently hiding them.
+                self._draft_has_citations[key] = True
         from .crew_polish import saved_formats
         formats = saved_formats(self._crew_run_dir, versions) if versions else {}
         self._polish_result = {"qc_path": self._polish_result.get("qc_path"), **formats}
         self._report_version_key = preferred if preferred in versions else next(iter(versions), "original")
         self._crew_report = versions.get(self._report_version_key, "")
+        template = (formats.get("receipt") or {}).get("template")
+        if template and self.cbo_latex_tpl.findData(template) >= 0:
+            self.cbo_latex_tpl.setCurrentIndex(self.cbo_latex_tpl.findData(template))
         combo = self.cbo_report_version
         combo.blockSignals(True)
         try:
@@ -5177,10 +5240,7 @@ class MainWindow(QMainWindow):
         version = "Revised draft" if self._report_version_key == "revised" else "Original draft"
         detail = (note or "Reviewed draft; not publication approval.") if text.strip() else "No report selected"
         self.lbl_report_version.setText(f"{version} | {detail}" if text.strip() else detail)
-        result = self._polish_result or {}
-        matches_polish = bool(text.strip() and result.get("report") == text)
-        for button, key in ((self.btn_bib, "bib_path"), (self.btn_ris, "ris_path"), (self.btn_tex, "tex_path")):
-            button.setEnabled(matches_polish and isinstance(result.get(key), str) and Path(result[key]).is_file())
+        self._update_draft_formats()
         self.btn_crew_markdown.setEnabled(bool(text.strip()))
         self.btn_claim_evidence.setEnabled(bool(self._crew_run_dir and text.strip()))
         self.btn_crew_pdf.setEnabled(bool(text.strip()))

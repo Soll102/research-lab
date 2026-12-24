@@ -1837,6 +1837,90 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(result["report"], original)
         self.assertEqual((run / "08_report.md").read_text(encoding="utf8"), original)
 
+    def test_local_export_both_versions_without_polish_or_run_writes(self):
+        import zipfile
+        from core import crew_polish
+        run = self.saved_run("run-local", None)
+        (run / "08_report.md").write_text("# Original\n\nOne [1].", encoding="utf8")
+        (run / "08_report_polished.md").write_text("# Revised\n\nTwo [2].", encoding="utf8")
+        (run / "01_papers.json").write_text(json.dumps([{"title": "Paper A"}, {"title": "Paper B"}]))
+        before = {p.name: p.read_bytes() for p in run.iterdir() if p.is_file()}
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        self.assertTrue(win._crew_run_read_only)
+        with patch.object(crew_polish, "run_polish", side_effect=AssertionError("no AI")), \
+                patch.object(ui_main.QMessageBox, "warning") as warning:
+            for version, expected, missing in (("original", "Paper A", "Paper B"), ("revised", "Paper B", "Paper A")):
+                win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData(version))
+                for button, ext in ((win.btn_bib, ".bib"), (win.btn_ris, ".ris"), (win.btn_tex, ".zip")):
+                    self.assertTrue(button.isEnabled())
+                    target = self.base / (version + ext)
+                    with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                        button.click()
+                    warning.assert_not_called()
+                    if ext == ".zip":
+                        with zipfile.ZipFile(target) as archive:
+                            self.assertIn(version.title(), archive.read("main.tex").decode())
+                            data = archive.read("references.bib").decode()
+                    else:
+                        data = target.read_text(encoding="utf8")
+                    self.assertIn(expected, data)
+                    self.assertNotIn(missing, data)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in run.iterdir() if p.is_file()})
+
+    def test_local_export_cancels_on_changed_selection_or_source(self):
+        run = self.saved_run("run-local", None)
+        (run / "08_report.md").write_text("One [1].")
+        (run / "08_report_polished.md").write_text("Another [1].")
+        papers = run / "01_papers.json"
+        papers.write_text('[{"title":"One"}]')
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        output = self.base / "copy.ris"
+        for change in (lambda: win.cbo_report_version.setCurrentIndex(1),
+                       lambda: papers.write_text('[{"title":"Replacement"}]')):
+            def choose(*args):
+                change()
+                return str(output), ""
+            with patch.object(ui_main.QFileDialog, "getSaveFileName", side_effect=choose), \
+                    patch.object(ui_main.QMessageBox, "warning") as warning:
+                win.btn_ris.click()
+                warning.assert_called_once()
+            self.assertFalse(output.exists())
+
+    def test_local_figures_require_consent_and_template_is_pinned(self):
+        run = self.saved_run("run-figures", None)
+        (run / "08_report.md").write_text("![Plot](plot.png)")
+        (run / "plot.png").write_bytes(b"demo")
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        output = self.base / "copy.zip"
+        box = ui_main.QMessageBox
+        with patch.object(box, "exec", return_value=box.No), \
+                patch.object(ui_main.QFileDialog, "getSaveFileName") as choose:
+            win.btn_tex.click()
+            choose.assert_not_called()
+        def change_template(*_):
+            win.cbo_latex_tpl.setCurrentIndex(win.cbo_latex_tpl.findData("iclr"))
+            return str(output), ""
+        with patch.object(box, "exec", return_value=box.Yes), \
+                patch.object(ui_main.QFileDialog, "getSaveFileName", side_effect=change_template), \
+                patch.object(box, "warning") as warning:
+            win.btn_tex.click()
+            warning.assert_called_once()
+            self.assertIn("changed", warning.call_args.args[2])
+        self.assertFalse(output.exists())
+        with patch.object(box, "exec", return_value=box.Yes), \
+                patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(output), "")):
+            win.btn_tex.click()
+        import zipfile
+        with zipfile.ZipFile(output) as archive:
+            self.assertIn("iclr2026_conference.sty", archive.namelist())
+            self.assertEqual(sum(p.startswith("figures/") for p in archive.namelist()), 1)
+
     def test_reopen_formats_checks_version_and_rechecks_file_after_dialog(self):
         from core import crew_polish as P, crew_citations
         from core.crew import Crew
@@ -1855,7 +1939,9 @@ class LabsUiTests(unittest.TestCase):
         buttons = (win.btn_bib, win.btn_ris, win.btn_tex)
         self.assertTrue(all(b.isEnabled() for b in buttons))
         win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("revised"))
-        self.assertFalse(any(b.isEnabled() for b in buttons))
+        self.assertFalse(win.btn_bib.isEnabled() or win.btn_ris.isEnabled())
+        self.assertTrue(win.btn_tex.isEnabled())
+        self.assertIn("revised draft locally", win.btn_tex.toolTip())
         win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("original"))
         self.assertTrue(all(b.isEnabled() for b in buttons))
         package = self.base / "source.zip"
@@ -1882,7 +1968,11 @@ class LabsUiTests(unittest.TestCase):
         self.assertTrue(win.btn_ris.isEnabled())
         (run / P.FORMAT_RECEIPT).unlink()
         win.btn_labs_open_run.click()
-        self.assertFalse(any(b.isEnabled() for b in buttons))
+        self.assertTrue(all(b.isEnabled() and "locally" in b.toolTip() for b in buttons))
+        with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            win.btn_bib.click()
+        self.assertIn("Demo source", target.read_text(encoding="utf8"))
+        self.assertEqual((run / "09_bibliography.bib").read_bytes(), b"changed")
 
     def test_final_gate_pins_original_preview_and_export(self):
         run = self.saved_run("run-final-version", {"schema": 1, "status": "needs_review"})
