@@ -10,6 +10,54 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,
 
 from .ui_design import configure_labs_tool_scroll
 
+
+class ClaimReviewDialog(QDialog):
+    """Inspect one bound draft at a time, with unreviewed claims first."""
+
+    def __init__(self, record, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Claim evidence")
+        self.resize(820, 590)
+        layout = QVBoxLayout(self)
+        summary = QLabel(record["summary"])
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter by claim or status…")
+        layout.addWidget(self.search)
+        panes = QSplitter(Qt.Vertical)
+        self.claims = QListWidget()
+        self.details = QPlainTextEdit()
+        self.details.setReadOnly(True)
+        panes.addWidget(self.claims)
+        panes.addWidget(self.details)
+        layout.addWidget(panes, 1)
+        self.rows = sorted(record["rows"], key=lambda row: row["status"] == "Supported")
+        self.claims.currentRowChanged.connect(self._show_claim)
+        self.search.textChanged.connect(self._filter)
+        self._filter("")
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _filter(self, text):
+        self.claims.clear()
+        self.details.clear()
+        self.visible_rows = [row for row in self.rows if text.casefold() in
+                             (row["status"] + " " + row["claim"]).casefold()]
+        for row in self.visible_rows:
+            self.claims.addItem(f"{row['status']} · Line {row['line']} · {row['claim'][:140]}")
+        self.claims.setCurrentRow(0)
+
+    def _show_claim(self, index):
+        if index < 0:
+            return
+        row = self.visible_rows[index]
+        parts = [f"{row['status']} · Line {row['line']}", row["claim"], row["reason"]]
+        parts.extend(row["quotes"] or ["No verified quotation available."])
+        self.details.setPlainText("\n\n".join(filter(None, parts)))
+
+
 class ResearchQualityPanel(QScrollArea):
     runSelected=Signal(str);findingSelected=Signal(object);compareRequested=Signal();reviewRequested=Signal();cancelRequested=Signal();exportRequested=Signal();shareRequested=Signal();packetRequested=Signal();noteRequested=Signal()
     def __init__(self,parent=None):

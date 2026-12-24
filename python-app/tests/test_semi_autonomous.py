@@ -63,6 +63,24 @@ def workflow(monkeypatch, events):
     monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **k: nodes)
 
 
+def test_quality_gate_counts_only_matching_claims_and_keeps_warnings(tmp_path):
+    crew = make(tmp_path)
+    crew.report = "Example draft"
+    crew.warnings = ["Example warning"]
+    crew.article_audit = {"report_sha256": G.PROTOCOL.digest(crew.report), "assigned": 2, "assessed": 1,
+                          "claims": [{"claim_ref": "a", "verdict": "uncertain"},
+                                     {"claim_ref": "b", "assessment_status": "no_eligible_evidence"}],
+                          "unresolved": ["b"]}
+    items = "\n".join(G._gate_payload(crew, "quality", {})["items"])
+    assert "Claims assessed: 1/2" in items and "Missing evidence: 1" in items
+    assert "Uncertain: 1" in items and "Example warning" in items
+    crew.article_audit["assessed"] = 2
+    assert "Claims assessed" not in "\n".join(G._gate_payload(crew, "quality", {})["items"])
+    crew.article_audit["assessed"] = 1
+    crew.report += " revised"
+    assert "Claims assessed" not in "\n".join(G._gate_payload(crew, "quality", {})["items"])
+
+
 def test_optional_readiness_copy_cannot_abort_the_final_gate(tmp_path, monkeypatch):
     events = []
     workflow(monkeypatch, events)

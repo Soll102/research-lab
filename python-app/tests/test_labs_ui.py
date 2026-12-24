@@ -681,6 +681,62 @@ class LabsUiTests(unittest.TestCase):
         (path / "08_report.md").write_text("# Saved report\n\nExisting evidence only.", encoding="utf-8")
         return path
 
+    def test_claim_evidence_matches_draft_lines_and_only_shows_verified_excerpts(self):
+        from core.research_quality_data import claim_review
+        from core.research_quality_ui import ClaimReviewDialog
+
+        run = self.saved_run("run-evidence", {"schema": 1, "status": "paused"})
+        text = "Repeat this claim."
+        report = text + "\n" + text
+        (run / "08_report.md").write_text(report, encoding="utf-8")
+        quote = "Demo quotation"
+        source = {"id": "source1", "source_ref": "P1A", "kind": "paper_abstract",
+                  "text": quote + " hidden rest"}
+        source["sha256"] = PROTOCOL.digest(source["text"])
+        ledger = run / "evidence_ledger.json"
+        ledger.write_text(json.dumps({"sources": [source]}), encoding="utf-8")
+        audit = {"report_sha256": PROTOCOL.digest(report), "assigned": 2, "assessed": 1,
+                 "unresolved": ["second"], "coverage_complete": False, "claims": [
+                     {"claim_ref": "first", "claim": text, "grounded": True, "verdict": "supported",
+                      "claim_span": {"start": len(text) + 1, "end": len(report)},
+                      "source_id": source["id"], "source_sha256": source["sha256"],
+                      "quote": quote, "quote_span": {"start": 0, "end": len(quote)}, "quote_found": True},
+                     {"claim_ref": "second", "claim": text, "assessment_status": "no_eligible_evidence",
+                      "claim_span": {"start": 0, "end": len(text)}, "verdict": "uncertain",
+                      "evidence_binding_issue": "Missing citation"}]}
+        (run / "08d_article_audit.json").write_text(json.dumps(audit), encoding="utf-8")
+        record = claim_review(run, "original", report)
+        self.assertIn("Claims assessed: 1/2", record["summary"])
+        self.assertIn("Uncertain: 0", record["summary"])
+        dialog = ClaimReviewDialog(record)
+        self.assertIn("Missing evidence · Line 1", dialog.details.toPlainText())
+        self.assertIn("Missing citation", dialog.details.toPlainText())
+        dialog.search.setText("supported")
+        self.assertEqual(dialog.claims.count(), 1)
+        self.assertIn("Line 2", dialog.details.toPlainText())
+        self.assertIn(quote, dialog.details.toPlainText())
+        self.assertNotIn("hidden rest", dialog.details.toPlainText())
+        dialog.close()
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        with patch.object(ClaimReviewDialog, "exec", return_value=0) as show:
+            win.btn_claim_evidence.click()
+            until = time.monotonic() + 5
+            while not show.called and time.monotonic() < until:
+                APP.processEvents()
+                time.sleep(.01)
+            show.assert_called_once()
+        (run / "08_report_polished.md").write_text("Other", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "No matching"):
+            claim_review(run, "revised", "Other")
+        with self.assertRaisesRegex(ValueError, "draft changed"):
+            claim_review(run, "original", "Other")
+        source["text"] += " changed"
+        ledger.write_text(json.dumps({"sources": [source]}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            claim_review(run, "original", report)
+
     def test_evidence_ledger_preview_omits_large_source_bodies(self):
         win = self.window()
         answer = win._crew_section("Evidence Ledger")

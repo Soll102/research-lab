@@ -59,6 +59,7 @@ GRAPH_ARTIFACTS: list[tuple[str, str]] = [
     ("Input Data and Forecast Context", "02b_data.md"),
     ("Experiment Resources", "03c_resources.json"),
     ("Reviewed Research Design", "03_proposal.md"),
+    ("Plan Critique", "03b_critic_plan.json"),
     ("Experiment Code", "04_experiment.py"),
     ("Run Results", "05_results.json"),
     ("Analysis", "06_analysis.md"),
@@ -75,6 +76,7 @@ GRAPH_ARTIFACTS: list[tuple[str, str]] = [
     ("Argument Outline", "08a_outline.json"),
     ("Manuscript Story", "08a_manuscript_plan.json"),
     ("Article Claim Audit", "08d_article_audit.json"),
+    ("Draft Validation", "08f_validation.json"),
     ("Article Revision Findings", "08g_article_review.json"),
     ("Measured Run Diagnostics", "run_diagnostics.json"),
     ("Task Output Validation", "08h_task_validation.json"),
@@ -2288,13 +2290,17 @@ def _gate_payload(crew, stage: str, ctx: dict) -> dict:
     task_checks = TASK.check(crew.question, crew.report or "")
     task_status = task_checks["assessment_status"]
     task_label = ("not automatically assessed" if task_status == "unassessed" else task_status)
+    from .crew_claim_batch import review_summary
+    evidence = review_summary(getattr(crew, "article_audit", None), crew.report)
     return {**base,
         "title": "Final draft review",
         "summary": f"Internal revision check: {ctx.get('verdict') or 'pending'} (unscored).",
         "items": [f"Question: {crew.question}",
                   f"Explicit task constraints: {task_label}; semantic goal still requires review.",
                   f"draft readiness: {(ctx.get('readiness') or {}).get('state', 'needs_review')}"]
+                 + ([evidence] if evidence else ["No matching claim assessment for this draft."])
                  + list((ctx.get("readiness") or {}).get("reasons", []))[:4]
+                 + (["Use Claim evidence to inspect individual statements and quotations."] if evidence else [])
                  + [f"warnings: {w}" for w in (getattr(crew, "warnings", []) or [])[:5]],
         "artifacts": ["08_report.md", "08g_article_review.json", "08d_article_audit.json",
                       "08h_task_validation.json"],

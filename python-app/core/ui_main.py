@@ -2747,6 +2747,10 @@ class MainWindow(QMainWindow):
         av.insertWidget(1, self.lbl_crew_dir)
 
         report_actions = QHBoxLayout()
+        self.btn_claim_evidence = QPushButton("Claim evidence")
+        self.btn_claim_evidence.setEnabled(False)
+        self.btn_claim_evidence.clicked.connect(self._show_claim_evidence)
+        report_actions.addWidget(self.btn_claim_evidence)
         report_actions.addStretch(1)
         self.btn_crew_markdown = QPushButton("Export Report .md")
         self.btn_crew_markdown.setObjectName("chipbtn")
@@ -4302,6 +4306,26 @@ class MainWindow(QMainWindow):
             self.lbl_sandbox.setText(message)
 
     # ---------- local check & AI polish ----------
+    def _show_claim_evidence(self):
+        from .research_quality_data import claim_review
+        from .research_quality_ui import ClaimReviewDialog
+        selected = (self._crew_run_dir, self._report_version_key, self._crew_report)
+        if not selected[0] or not selected[2]:
+            return
+
+        def current():
+            return selected == (self._crew_run_dir, self._report_version_key, self._crew_report)
+
+        def show(record):
+            if current():
+                ClaimReviewDialog(record, self).exec()
+
+        def failed(error):
+            if current():
+                self.statusBar().showMessage(f"Claim evidence unavailable. {error}", 9000)
+
+        self._run(claim_review, show, *selected, modal=False, on_error=failed)
+
     def _on_local_report_check(self):
         from .crew_polish import check_local_report
         if not self._crew_run_dir or not self._crew_report.strip() or self._workspace_busy():
@@ -5093,6 +5117,7 @@ class MainWindow(QMainWindow):
         for button, key in ((self.btn_bib, "bib_path"), (self.btn_ris, "ris_path"), (self.btn_tex, "tex_path")):
             button.setEnabled(matches_polish and isinstance(result.get(key), str) and Path(result[key]).is_file())
         self.btn_crew_markdown.setEnabled(bool(text.strip()))
+        self.btn_claim_evidence.setEnabled(bool(self._crew_run_dir and text.strip()))
         self.btn_crew_pdf.setEnabled(bool(text.strip()))
         if not self._workspace_busy():
             self.btn_check_draft.setEnabled(bool(text.strip()))

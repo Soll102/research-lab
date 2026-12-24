@@ -6,6 +6,42 @@ import re
 _VERDICTS = {"supported", "contradicted", "uncertain"}
 
 
+def review_status(claim, unresolved):
+    if claim.get("assessment_status") == "no_eligible_evidence":
+        return "Missing evidence"
+    if claim.get("claim_ref") in unresolved:
+        return "Not assessed"
+    verdict = claim.get("verdict")
+    if claim.get("grounded") is True and verdict in ("supported", "contradicted"):
+        return verdict.capitalize()
+    return "Uncertain"
+
+
+def review_summary(audit, report):
+    """Only show counts bound to the selected draft. Keep unassessed claims separate."""
+    from .crew_protocol import digest
+    if not isinstance(audit, dict) or not report or audit.get("report_sha256") != digest(report):
+        return ""
+    claims = audit.get("claims")
+    unresolved = audit.get("unresolved", [])
+    if (not isinstance(claims, list) or not claims or len(claims) != audit.get("assigned")
+            or not isinstance(unresolved, list) or not all(isinstance(r, str) for r in unresolved)
+            or not all(isinstance(c, dict) and isinstance(c.get("claim_ref"), str) for c in claims)):
+        return ""
+    pending = set(unresolved)
+    refs = {c["claim_ref"] for c in claims}
+    if (len(refs) != len(claims) or not pending <= refs or audit.get("assessed") != len(refs - pending)
+            or any(c.get("assessment_status") == "no_eligible_evidence" and c["claim_ref"] not in pending
+                   for c in claims)):
+        return ""
+    counts = Counter(review_status(c, pending) for c in claims)
+    coverage = "complete" if audit.get("coverage_complete") is True and not pending else "incomplete"
+    return (f"Claims assessed: {audit['assessed']}/{len(claims)} · coverage {coverage}\n"
+            f"Supported: {counts['Supported']} · Contradicted: {counts['Contradicted']} · "
+            f"Uncertain: {counts['Uncertain']}\nMissing evidence: {counts['Missing evidence']} · "
+            f"Other unassessed: {counts['Not assessed']}")
+
+
 def missing_evidence_reason(sources, cited, local):
     """Explain an empty allowed quote set without inferring a model verdict."""
     if local:

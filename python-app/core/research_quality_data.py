@@ -8,6 +8,63 @@ from .run_summary import SUMMARY_VERSION, read_run_summary
 
 MAX_JSON=2*1024*1024
 
+
+def _matches_span(text, span, expected):
+    if not isinstance(span, dict) or not isinstance(text, str) or not expected:
+        return False
+    start, end = span.get("start"), span.get("end")
+    return (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+            and text[start:end] == expected)
+
+
+def _verified_quote(row, sources):
+    source = sources.get(row.get("source_id"))
+    if (not source or not row.get("quote_found") or not source.get("sha256")
+            or row.get("source_sha256") != source["sha256"]
+            or not _matches_span(source.get("text"), row.get("quote_span"), row.get("quote"))):
+        raise ValueError("A quotation changed or cannot be verified. Refresh the evidence review.")
+    span = row["quote_span"]
+    return (f"{source.get('source_ref') or source['id']} · {source.get('kind', '')} · "
+            f"characters {span['start'] + 1}–{span['end']}\n{row['quote']}")
+
+
+def claim_review(run, version, report):
+    """Return bounded excerpts, never source bodies, for the exact selected draft."""
+    from .crew_claim_batch import review_status, review_summary
+    from .crew_protocol import digest
+    name = {"original": "08_report.md", "revised": "08_report_polished.md"}[version]
+    current = read_bytes(unlinked(Path(run), name)).decode("utf8").replace("\r\n", "\n").replace("\r", "\n")
+    if current != report:
+        raise ValueError("The selected draft changed. Reopen the saved run.")
+    audit = read_json(run, "08d_article_audit.json")
+    summary = review_summary(audit, report)
+    if not summary:
+        raise ValueError("No matching claim assessment for this draft version.")
+    ledger = read_json(run, "evidence_ledger.json") or {}
+    sources = {}
+    for source in ledger.get("sources", []):
+        if (not isinstance(source, dict) or not isinstance(source.get("text"), str)
+                or not source.get("id") or source["id"] in sources
+                or digest(source["text"]) != source.get("sha256")):
+            raise ValueError("A saved source changed. Refresh the evidence review.")
+        sources[source["id"]] = source
+    unresolved = set(audit.get("unresolved", []))
+    rows = []
+    for claim in audit["claims"]:
+        span = claim.get("claim_span")
+        if not _matches_span(report, span, claim.get("claim")):
+            raise ValueError("A claim no longer matches its position in this draft.")
+        status = review_status(claim, unresolved)
+        evidence = claim.get("evidence", [claim])
+        quotes = [_verified_quote(item, sources) for item in evidence if item.get("quote_found")]
+        if status in ("Supported", "Contradicted") and (not quotes or len(quotes) != len(evidence)):
+            raise ValueError("Missing quotation for a saved assessment.")
+        reason = claim.get("evidence_binding_issue") or claim.get("entailment_issue") or ""
+        line = report.count("\n", 0, span["start"]) + 1
+        rows.append({"status": status, "line": line, "claim": claim["claim"],
+                     "reason": str(reason), "quotes": quotes})
+    return {"summary": summary, "rows": rows}
+
 def read_json(root,name):
     path=unlinked(Path(root).absolute(),name)
     if not path.exists():return None
