@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -308,25 +309,39 @@ def compile_project(project, compiler="tectonic", timeout=180, *, image_digest=N
         return {'status':'error','pdf':None,'error':str(exc),'host_fallback':False}
 
 
-def package_project(project, destination):
-    """Package only verified generated files, never runtime prompts or inputs."""
+def project_bytes(project, *, expected_manifest_sha256=None):
+    """Archive the exact verified bytes, without reopening files while compressing."""
     from .research_export import SOURCE_NAME
-    from .research_project import unlinked,read_record
+    from .research_project import unlinked, read_record, sha
     project = Path(project).absolute()
-    unlinked(project.parent,project.name)
-    manifest = json.loads((project / "manifest.json").read_text(encoding="utf8"))
-    checked = []
-    for name, expected in manifest["files"].items():
-        if not isinstance(name,str) or not SOURCE_NAME.fullmatch(name):
-            raise ValueError('Non-allowlisted manuscript source')
-        path = unlinked(project,name)
-        if not path.is_relative_to(project) or not path.is_file() or hashlib.sha256(read_record(path)).hexdigest() != expected:
-            raise ValueError("LaTeX project file changed or escaped the project folder")
-        checked.append((name, path))
-    destination=Path(destination).absolute();unlinked(destination.parent,destination.name)
-    if destination.exists():raise ValueError('Choose a fresh source package path')
-    with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, path in checked:
-            archive.write(path, name)
-        archive.write(project / "manifest.json", "manifest.json")
+    unlinked(project.parent, project.name)
+    raw = read_record(unlinked(project, "manifest.json"))
+    if expected_manifest_sha256 is not None and sha(raw) != expected_manifest_sha256:
+        raise ValueError("LaTeX manifest changed before packaging")
+    files = json.loads(raw)["files"]
+    if not {"main.tex", "references.bib"} <= files.keys() or len(files) > 128:
+        raise ValueError("Incomplete or excessive generated source set")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, expected in files.items():
+            if not SOURCE_NAME.fullmatch(name):
+                raise ValueError("Non-allowlisted manuscript source")
+            data = read_record(unlinked(project, name))
+            if sha(data) != expected:
+                raise ValueError("LaTeX project file changed")
+            archive.writestr(name, data)
+        archive.writestr("manifest.json", raw)
+    return output.getvalue()
+
+
+def package_project(project, destination):
+    """Create a new archive and preserve existing destinations."""
+    from .research_project import unlinked
+    destination = Path(destination).absolute()
+    unlinked(destination.parent, destination.name)
+    if destination.exists():
+        raise ValueError("Choose a fresh source package path")
+    data = project_bytes(project)
+    with destination.open("xb") as stream:
+        stream.write(data)
     return str(destination)

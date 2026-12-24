@@ -113,3 +113,31 @@ def test_project_zip_rejects_changed_generated_source(tmp_path):
     (project / "main.tex").write_text("Changed after generation")
     with pytest.raises(ValueError, match="changed"):
         L.package_project(project, tmp_path / "paper.zip")
+
+
+def test_source_zip_reuses_verified_bytes_and_checks_receipt(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from core import research_project as project_io
+    project = tmp_path / "project"
+    L.export_project(REPORT, PAPERS, project)
+    main = project / "main.tex"
+    original = main.read_bytes()
+    manifest = project / "manifest.json"
+    expected = project_io.sha(manifest.read_bytes())
+    read = project_io.read_record
+
+    def read_then_change(path):
+        data = read(path)
+        if path == main:
+            main.write_bytes(b"new version")
+        return data
+
+    monkeypatch.setattr(project_io, "read_record", read_then_change)
+    data = L.project_bytes(project, expected_manifest_sha256=expected)
+    assert main.read_bytes() != original
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.read("main.tex") == original
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="manifest changed"):
+        L.project_bytes(project, expected_manifest_sha256=expected)

@@ -128,9 +128,7 @@ def save(plan, report, target):
             project = crew_latex.export_project(report, papers, folder, plan.template, figure_base=plan.run)
             if project["manifest"]["source_figure_hashes"] != dict(plan.figures):
                 raise ValueError("A figure changed while preparing the source project.")
-            package = Path(temp) / "draft.zip"
-            crew_latex.package_project(folder, package)
-            data = package.read_bytes()
+            data = crew_latex.project_bytes(folder)
     else:
         render = crew_polish.to_bibtex if plan.key == "bib_path" else crew_polish.to_ris
         data = render(papers, plan.cited).encode("utf8")

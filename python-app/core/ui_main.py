@@ -4676,9 +4676,9 @@ class MainWindow(QMainWindow):
                 target = draft_formats.destination(selected[0], path, suffix)
                 if suffix == ".zip":
                     from . import crew_latex
-                    crew_latex.package_project(verified, target)
-                else:
-                    atomic_write(target, verified)
+                    verified = crew_latex.project_bytes(
+                        verified, expected_manifest_sha256=result["receipt"]["manifest_sha256"])
+                atomic_write(target, verified)
             self.statusBar().showMessage(f"Exported {label}: {path}", 6000)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Export error", str(e))
