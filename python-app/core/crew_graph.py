@@ -2346,7 +2346,11 @@ def _check_reviewed_draft(crew, stage: str) -> None:
         return
     from . import workspace as WS
     path = WS._jail("08_report.md", base=crew.dir)
-    if path.is_file() and path.read_bytes() != (crew.report or "").encode("utf-8"):
+    if not path.is_file():
+        if getattr(crew, "review_only", False):
+            raise C.CrewError("The saved draft is missing. Restore it before reviewing.")
+        return
+    if path.read_bytes() != (crew.report or "").encode("utf-8"):
         raise C.CrewError("Draft on disk changed outside this run. Your edits are preserved; "
                           "reconcile the draft before requesting another review.")
 
@@ -2462,10 +2466,8 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         if (not CS.final_review_only(restored) or progress.get("graph_signature") != signature
                 or completed_layer != len(layers) - 1 or any(n.name not in completed_nodes for n in nodes)):
             raise C.CrewError("A local review requires a completed research workflow.")
-        _run_gate(crew, "quality", ctx)
-        ctx["quality_gate_report_sha256"] = PROTOCOL.digest(crew.report or "")
-        CS.checkpoint(crew, ctx, phase="complete", pending_gates=[])
-        return ctx
+        _check_reviewed_draft(crew, "quality")
+        return _final_review(crew, ctx)
     if not restored:
         CS.checkpoint(crew, ctx, completed_layer=-1, phase="layers", pending_gates=[],
                       completed_nodes=[], graph_signature=signature)
@@ -2669,6 +2671,12 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     ctx["verdict"] = verdict
     ctx["graph_seconds"] = round(time.time() - t0, 1)
     _finalize_warnings(crew)
+    return _final_review(crew, ctx)
+
+
+def _final_review(crew, ctx: dict) -> dict:
+    """Recompute local validation for the exact draft before presenting a decision."""
+    from . import crew_state as CS
     ctx.pop("review_score", None)
     from . import crew_task_validation as TASK
     task_checks = TASK.check(crew.question, crew.report or "")

@@ -257,6 +257,29 @@ def test_local_review_worker_never_loads_a_key_or_executes_another_node(tmp_path
         CS.resume(crew.dir, "", review_only=True)
 
 
+def test_local_review_recomputes_readiness_and_rejects_deletion_during_gate(tmp_path, monkeypatch):
+    install(monkeypatch, G.Node("writer", "writer", "Writer", [], writer))
+    crew = make(tmp_path)
+    assert crew.run(max_revise=0)["status"] == "awaiting_approval"
+    saved = CS.read_json(crew.dir, "context/checkpoint.json")
+    saved["context"]["readiness"] = {"state": "reviewed_draft", "reasons": []}
+    crew._write("context/checkpoint.json", json.dumps(saved))
+    seen = []
+
+    def approve(stage, payload):
+        seen.append(payload["items"])
+        (crew.dir / "08_report.md").unlink()
+        return True
+
+    restored = CS.resume(crew.dir, "", review_only=True, gate=approve)
+    result = restored.run()
+    assert len(seen) == 1 and "draft readiness: needs_review" in seen[0]
+    assert result["execution_status"] == "error" and "draft is missing" in restored.error
+    assert result["status"] == result["persistence_status"] == "save_failed"
+    assert not (crew.dir / "human_decisions.json").exists()
+    assert CS.final_review_only(CS.read_json(crew.dir, "context/checkpoint.json"))
+
+
 def test_local_review_refuses_an_edited_draft_before_writing(tmp_path, monkeypatch):
     install(monkeypatch, G.Node("writer", "writer", "Writer", [], writer))
     crew = make(tmp_path)
