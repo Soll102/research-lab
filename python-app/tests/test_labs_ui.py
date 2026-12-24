@@ -1913,6 +1913,27 @@ class LabsUiTests(unittest.TestCase):
             (run / "context" / "resume.json").write_text(json.dumps(marker), encoding="utf-8")
             self.assertEqual(ui_main.MainWindow._labs_checkpoint_resumable(run), enabled)
 
+    def test_review_draft_button_requires_no_key_or_quota_and_can_defer(self):
+        self.saved_run("run-local-review", {
+            "schema": 1, "status": "awaiting_approval", "gates_required": True,
+            "options": {"question": "Review the saved report", "task_kind": "survey"},
+            "production_budget": {"requests": 1, "max_requests": 1},
+            "progress": {"phase": "final_gate", "pending_gates": ["quality"]}})
+        win = self.window()
+        win._refresh_labs_runs()
+        self.assertEqual(win.btn_labs_resume.text(), "Review draft")
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("Local review")), \
+                patch.object(ui_main.budget.BUDGET, "remaining", return_value=0):
+            win.btn_labs_resume.click()
+        worker = FakeCrewWorker.instances[-1]
+        self.assertTrue(worker.options["review_only"])
+        worker.gate.emit({"stage": "quality", "title": "Final review"})
+        self.assertEqual(win.btn_gate_stop.text(), "Reject and stop")
+        win.btn_gate_later.click()
+        self.assertTrue(win._crew_stop_flag["stop"])
+        self.assertFalse(hasattr(worker, "decision"))
+        worker.running = False
+
     def test_early_failure_shows_unknown_usage_without_claiming_a_save(self):
         win = self.window()
         win._on_crew_done({"status": "error", "execution_status": "error", "calls": None,

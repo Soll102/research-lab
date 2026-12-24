@@ -2422,6 +2422,14 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     if progress.get("graph_signature") and progress["graph_signature"] != signature:
         raise C.CrewError("Saved DAG differs from this workflow; start a new run")
     completed_nodes = set(progress.get("completed_nodes") or [])
+    if getattr(crew, "review_only", False):
+        if (not CS.final_review_only(restored) or progress.get("graph_signature") != signature
+                or completed_layer != len(layers) - 1 or any(n.name not in completed_nodes for n in nodes)):
+            raise C.CrewError("A local review requires a completed research workflow.")
+        _run_gate(crew, "quality", ctx)
+        ctx["quality_gate_report_sha256"] = PROTOCOL.digest(crew.report or "")
+        CS.checkpoint(crew, ctx, phase="complete", pending_gates=[])
+        return ctx
     if not restored:
         CS.checkpoint(crew, ctx, completed_layer=-1, phase="layers", pending_gates=[],
                       completed_nodes=[], graph_signature=signature)

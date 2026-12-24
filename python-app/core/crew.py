@@ -1256,12 +1256,13 @@ class Crew:
                  research_mode: str | None = None, role_models: dict[str,list[str]] | None = None,
                  autonomous_web: bool = False, semi_autonomous: bool = False,
                  editorial_profile: str = "default", retention: str = "",
-                 initialize_run_metadata: bool = True):
+                 initialize_run_metadata: bool = True, review_provider=None):
         check_content((question, chat_context, seed_papers), api_key)
         self.question = (question or "").strip()
         self.api_key = api_key
         from . import providers
-        self.provider_config = providers.current_config()
+        self.review_only = review_provider is not None
+        self.provider_config = review_provider if self.review_only else providers.current_config()
         self.api_provider = self.provider_config.kind
         self.provider_recipient = self.provider_config.recipient
         self.production_budget = production_budget
@@ -1629,6 +1630,8 @@ class Crew:
           original token, request and time caps. Busy retries do not consume the
           one permitted response-length or contract repair.
         """
+        if self.review_only:
+            raise PermissionError("A local draft decision cannot send model requests.")
         from .model_policy import generation_options as validate_generation_options
         generation_options = validate_generation_options({**getattr(self,'generation_options',{}),**(generation_options or {})})
         if self.project_file:

@@ -225,6 +225,49 @@ def test_bad_clock_receipt_is_not_a_new_budget(tmp_path, seconds):
         CS.resume(crew.dir, "offline")
 
 
+def test_local_review_worker_never_loads_a_key_or_executes_another_node(tmp_path, monkeypatch):
+    from core import providers, workspace, workspace_branch
+    from core.workers import CrewWorker
+    install(monkeypatch, G.Node("writer", "writer", "Writer", [], writer))
+    crew = make(tmp_path)
+    assert crew.run(max_revise=0)["status"] == "awaiting_approval"
+    monkeypatch.setattr(workspace, "active_base", lambda: tmp_path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Local review must not load credentials or rerun the graph")
+
+    monkeypatch.setattr(providers, "current_config", forbidden)
+    monkeypatch.setattr(G, "_execute_node", forbidden)
+    worker = CrewWorker(crew.question, "", {"stop": False}, resume_from=str(crew.dir),
+                        review_only=True, preserve_resume_settings=True, gates_enabled=True,
+                        expected_workspace_id=workspace_branch.workspace_id_for(tmp_path))
+    worker.GATE_TIMEOUT_S = 2
+    results, gates = [], []
+    def approve(payload):
+        gates.append(payload["stage"])
+        worker.decide(True, gate_id=payload["gate_id"])
+    worker.gate.connect(approve)
+    worker.done.connect(results.append)
+    worker.run()
+    assert gates == ["quality"], results[-1].get("error")
+    assert results[-1]["execution_status"] == "complete"
+    assert not results[-1]["readiness"]["publication_ready"]
+    assert results[-1]["requests_this_session"] == 0
+    with pytest.raises(ValueError, match="review step changed"):
+        CS.resume(crew.dir, "", review_only=True)
+
+
+def test_local_review_refuses_an_edited_draft_before_writing(tmp_path, monkeypatch):
+    install(monkeypatch, G.Node("writer", "writer", "Writer", [], writer))
+    crew = make(tmp_path)
+    assert crew.run(max_revise=0)["status"] == "awaiting_approval"
+    before = (crew.dir / "context/checkpoint.json").read_bytes()
+    (crew.dir / "08_report.md").write_text("Edited manually", encoding="utf8")
+    with pytest.raises(ValueError, match="draft is missing or has changed"):
+        CS.resume(crew.dir, "", review_only=True)
+    assert (crew.dir / "context/checkpoint.json").read_bytes() == before
+
+
 def test_full_request_cap_still_allows_final_human_review_without_new_call(tmp_path, monkeypatch):
     from core.run_budget import RunBudget
     budget = RunBudget(max_requests=1)

@@ -96,7 +96,8 @@ class CrewWorker(QThread):
                  role_models: dict[str, list[str]] | None = None,
                   autonomous_web: bool = True, max_run_seconds: int = 0,
                   max_tokens: int = 0, preserve_resume_settings: bool = False,
-                  run_spec=None, retention: str = "", expected_workspace_id: str = ""):
+                  run_spec=None, retention: str = "", expected_workspace_id: str = "",
+                  review_only: bool = False):
         super().__init__()
         if run_spec is not None:
             if not resume_from and autonomous_web != (run_spec.search_mode == "web"):
@@ -109,6 +110,9 @@ class CrewWorker(QThread):
                                     resume_from=resume_from, research_mode=research_mode,
                                     project_file=project_file, retention=retention)
         self.run_spec = run_spec
+        if review_only and not resume_from:
+            raise ValueError("Local review requires a saved run.")
+        self.review_only = review_only
         self.expected_workspace_id = expected_workspace_id
         self.resume_from = resume_from
         self.project_file=project_file
@@ -248,6 +252,9 @@ class CrewWorker(QThread):
             from .crew import Crew
             if self.resume_from:
                 from . import crew_state
+                if self.review_only:
+                    from . import workspace_branch
+                    workspace_branch.writable_checkpoint(self.resume_from)
                 restore_options = {k: self.args[k] for k in ("allow_run", "should_stop", "gate",
                                                              "max_requests", "power_step_timeout", "semi_autonomous")}
                 if self.preserve_resume_settings:
@@ -264,6 +271,7 @@ class CrewWorker(QThread):
                     self.resume_from, self.args["api_key"],
                     log=lambda s: self.step.emit(s),
                     expected_workspace_id=self.expected_workspace_id,
+                    review_only=self.review_only,
                     **restore_options)
                 if crew.gates_required:
                     crew.gate = self._gate_cb

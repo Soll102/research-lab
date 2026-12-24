@@ -110,6 +110,18 @@ def profile_config(profile: dict) -> ProviderConfig:
         str(profile.get("api_key") or ""), selected, models, overrides, token_parameter)
 
 
+def review_config(receipt: dict | None) -> ProviderConfig:
+    """Read historical provider metadata without loading credentials or discovering models."""
+    from . import config
+    saved = receipt or {}
+    return ProviderConfig(
+        kind=saved.get("kind", "openrouter"), profile_id=saved.get("profile_id", "openrouter"),
+        name=saved.get("name", "OpenRouter"), endpoint=saved.get("endpoint", config.OPENROUTER_ENDPOINT),
+        api_key="", model=saved.get("model", ""), models=saved.get("models", {}),
+        token_parameter=saved.get("token_parameter", "max_tokens"),
+    )
+
+
 def current_config() -> ProviderConfig:
     if storage.get_api_provider() == "custom":
         return profile_config(storage.get_custom_api_profile())

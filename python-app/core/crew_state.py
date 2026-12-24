@@ -151,10 +151,20 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
     }, ensure_ascii=False, indent=2))
 
 
+def final_review_only(record) -> bool:
+    """Recognize only a saved, pending human decision with no revision to run."""
+    if not isinstance(record, dict):
+        return False
+    progress = record.get("progress")
+    return (record.get("status") == "awaiting_approval" and record.get("gates_required") is True
+            and isinstance(progress, dict) and progress.get("phase") == "final_gate"
+            and progress.get("pending_gates") == ["quality"] and not progress.get("revision_pending"))
+
+
 def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
            should_stop=None, log=None, gate=None, max_requests: int = 0,
            power_step_timeout: int = 900, allow_completed: bool = False,
-           semi_autonomous: bool = False, expected_workspace_id: str = ""):
+           semi_autonomous: bool = False, expected_workspace_id: str = "", review_only: bool = False):
     """Rehydrate only known data fields. Execution permission is NEVER restored.
 
     max_requests is a fresh session allowance; total call/token counters survive.
@@ -180,8 +190,20 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     if not all(key in options for key in OPTIONS) or not all(key in state for key in STATE):
         raise ValueError("Checkpoint is missing required fields.")
     from . import providers
-    provider = providers.current_config()
     saved_provider = record.get("provider")
+    if review_only:
+        if not final_review_only(record):
+            raise ValueError("The saved review step changed. Refresh Saved runs.")
+        from .research_project import unlinked
+        draft = state.get("report")
+        if (not isinstance(draft, str) or not draft.strip()
+                or unlinked(base, "08_report.md").read_bytes() != draft.encode("utf-8")):
+            raise ValueError("The saved draft is missing or has changed. Reopen it before reviewing.")
+        # Use only the public receipt. Do not open the credential store for a local decision.
+        provider = providers.review_config(saved_provider)
+        api_key, allow_run = "", False
+    else:
+        provider = providers.current_config()
     if saved_provider is None:
         if provider.kind != "openrouter":
             raise ValueError("This older checkpoint uses OpenRouter. Select OpenRouter before resuming.")
@@ -211,7 +233,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
             raise ValueError(f"Input snapshot changed: {item['snapshot']}. Start a new run.")
     kwargs = {key: options[key] for key in OPTIONS}
     retired_models = []
-    if provider.kind == "openrouter" and isinstance(kwargs.get("role_models"), dict):
+    if not review_only and provider.kind == "openrouter" and isinstance(kwargs.get("role_models"), dict):
         from .model_catalog import available_role_plan
         saved_plan = kwargs["role_models"]
         kwargs["role_models"] = available_role_plan(saved_plan)
@@ -243,7 +265,8 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
         kwargs["production_budget"] = budget
     crew = Crew(api_key=api_key, out_dir=base, workspace_base=workspace,
                 allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
-                max_requests=max_requests, **kwargs)
+                max_requests=max_requests, review_provider=provider if review_only else None,
+                initialize_run_metadata=not review_only, **kwargs)
     crew._resume_remaining_seconds = remaining
     crew.gates_required = crew.gates_required or bool(record.get("gates_required", False))
     if saved_provider and provider.kind == "custom":

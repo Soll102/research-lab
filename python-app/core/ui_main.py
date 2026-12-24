@@ -2523,7 +2523,10 @@ class MainWindow(QMainWindow):
         self.btn_gate_ok.setObjectName("primary")
         self.btn_gate_ok.clicked.connect(lambda: self._gate_decide(True))
         gh.addWidget(self.btn_gate_ok)
-        self.btn_gate_stop = QPushButton("Stop here")
+        self.btn_gate_later = QPushButton("Review later")
+        self.btn_gate_later.clicked.connect(self._on_crew_stop)
+        gh.addWidget(self.btn_gate_later)
+        self.btn_gate_stop = QPushButton("Reject and stop")
         self.btn_gate_stop.setObjectName("danger")
         self.btn_gate_stop.clicked.connect(lambda: self._gate_decide(False))
         gh.addWidget(self.btn_gate_stop)
@@ -3613,10 +3616,8 @@ class MainWindow(QMainWindow):
 
         # The last gate only records the human decision. It neither revises the
         # draft nor grants publication or any further model requests.
-        progress = record.get("progress") or {}
-        if (record.get("status") == "awaiting_approval" and record.get("gates_required")
-                and isinstance(progress, dict) and progress.get("phase") == "final_gate"
-                and progress.get("pending_gates") == ["quality"] and not progress.get("revision_pending")):
+        from .crew_state import final_review_only
+        if final_review_only(record):
             return ""
 
         # A node may fail after additional paid requests, so check its newer
@@ -3655,10 +3656,16 @@ class MainWindow(QMainWindow):
         resumable = not blocker
         self._labs_resume_available = resumable
         self.btn_labs_open_run.setEnabled(bool(run_dir) and not busy)
+        from .crew_state import final_review_only
+        local_review = final_review_only(record)
+        self.btn_labs_resume.setText("Review draft" if local_review else
+                                     "Reassess draft" if (record or {}).get("status") == "needs_review"
+                                     else "Resume")
         self.btn_labs_resume.setEnabled(resumable and not busy)
         self.btn_labs_restore.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setToolTip(
-            blocker or "Continue the document workflow with the saved run limits.")
+            blocker or ("Record a local decision without model requests." if local_review else
+                        "Continue the document workflow with the saved run limits. Model requests may be sent."))
         if run_dir:
             header = self._labs_run_headers.get(run_dir)
             status = status_label(header) if isinstance(header, dict) else "Status unavailable"
@@ -4090,16 +4097,19 @@ class MainWindow(QMainWindow):
         use_context = not resume_from and not project_options
         chat_ctx = spec.chat_context
         seeds = spec.seed_papers
+        from .crew_state import final_review_only
+        review_only = bool(resume_from) and final_review_only(record)
         try:
-            key = storage.get_api_key()
-            check_content((q, chat_ctx, seeds), key)
+            key = "" if review_only else storage.get_api_key()
+            if not review_only:
+                check_content((q, chat_ctx, seeds), key)
         except (credentials.CredentialStoreError, SensitiveContentError) as exc:
             self.labs_setup.show_error(str(exc))
             return
-        if not key:
+        if not review_only and not key:
             QMessageBox.information(self, "Labs", "No OpenRouter API key yet — go to Settings.")
             return
-        if budget.BUDGET.remaining("crew") <= 0:
+        if not review_only and budget.BUDGET.remaining("crew") <= 0:
             QMessageBox.warning(
                 self, "Out of quota",
                 f"Used {budget.BUDGET.day_used}/{budget.BUDGET.day_cap} requests today.\n"
@@ -4150,6 +4160,7 @@ class MainWindow(QMainWindow):
                        project_file=project_options.get('project_file'),research_mode=project_options.get('research_mode'),
                          resume_from=resume_from,
                          preserve_resume_settings=True,
+                         review_only=review_only,
                          role_models=spec.role_models_dict,
                          retention=spec.retention,
                          expected_workspace_id=expected_workspace_id,
@@ -4426,6 +4437,7 @@ class MainWindow(QMainWindow):
         stage = payload.get("stage") or ""
         self._labs_gate_id = payload.get("gate_id")
         self._labs_pending_gate = stage
+        self.btn_gate_ok.setText("Approve draft" if stage == "quality" else "Approve && continue")
         self.agent_progress.gate(stage)
         self.btn_gate_experiment.setVisible(stage == "plan")
         self.lbl_gate_title.setText(
@@ -4469,7 +4481,7 @@ class MainWindow(QMainWindow):
         self.btn_gate_ok.setEnabled(True)
         self.btn_gate_stop.setEnabled(True)
         self.statusBar().showMessage(
-            f"Paused at gate “{payload.get('title') or stage}” — approve or stop.", 0)
+            f"Paused at gate “{payload.get('title') or stage}” — approve, review later or reject.", 0)
 
     def _gate_decide(self, ok: bool):
         if type(ok) is not bool or not self.btn_gate_ok.isEnabled():
