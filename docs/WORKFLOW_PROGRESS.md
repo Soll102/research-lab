@@ -4,13 +4,13 @@
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
-**Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Bản `56ce885` có 2.638 kiểm thử đạt, 19 bỏ qua, 0 lỗi và đã qua kiểm tra hai gói Windows. Sau các sửa đổi tiếp theo, bản `57fb098` có 529 kiểm thử theo nhóm đạt, 2 bỏ qua. Chưa dựng lại gói và chưa chạy lại toàn bộ trên bản này.
+**Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Tại `5a4bb8c`, lần đánh giá lại riêng paper4 dùng 6 yêu cầu miễn phí cho 8/32 câu. Còn 24 câu thiếu nguồn. Lần kiểm tra hai gói Windows gần nhất ở `56ce885`. Chưa dựng lại gói sau các thay đổi Labs.
 
-**[Review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã kiểm tra các nút và phát lại bước chọn bằng chứng. Ưu tiên chặn ghi vào run chỉ đọc và sửa xác nhận trước khi gửi. Sau đó xử lý Restore, Resume và kiểm tra bằng chứng trước khi gọi model. Các phát hiện này chưa được sửa trong đợt review.
+**Sau [review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã sửa Copy (`117d70d`), Polish (`7d0cc6e`), xác nhận Start (`794bc55`) và hiển thị nhánh Restore (`f5501bb`). Chỉ còn cổng cuối thì có thể duyệt cục bộ khi hết quota (`1839593`, `5a4bb8c`). Đã lọc câu chưa có nguồn hợp lệ trước khi gọi model (`f07de77`) và thêm Claim evidence để xem trạng thái, dòng và đoạn trích theo bản thảo (`2ff375b`). Xem bảng cuối trang để đối chiếu từng lượt.
 
 ## Đang làm và bước tiếp theo
 
-**[Bảng quyết định cho từng chức năng Labs](2026-12-24-labs-controls.md)** gồm 93 mục giữ, 62 mục phát triển và 7 mục bỏ hoặc gộp cách hiển thị. Cần sửa Copy để không lấy phần nguồn bị ẩn, kiểm tra phiên bản xuất hội nghị và khôi phục định dạng xuất khi mở lại.
+**[Bảng quyết định cho từng chức năng Labs](2026-12-24-labs-controls.md)** ghi hiện trạng trước khi sửa, gồm 93 mục giữ, 62 mục phát triển và 7 mục bỏ hoặc gộp cách hiển thị. Ưu tiên kiểm tra phiên bản xuất hội nghị và khôi phục định dạng xuất khi mở lại.
 
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
 
@@ -18,7 +18,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 |---|---|---|
 | M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` và `56ce885` đã qua kiểm tra khởi động và thoát. Cần dựng lại bản ứng viên khi chốt mã. |
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai, còn chậm | Có RunSummary, RunSpec và sửa chỉ mục. Với 250 run và 50 lần mở từ mã nguồn, p95 là 1.631 ms. Cần tối ưu, kiểm tra tìm cuối câu và đo lại trên gói Windows. |
-| DATA-01, PRIV-01, DATA-02a | Còn lỗi khi thao tác qua UI | Bộ đầy đủ trên `56ce885` không có ca lỗi. Review mới phát hiện Polish ghi vào run chỉ đọc, xác nhận gửi có thể bị bỏ qua và nhánh Restore không hiện trong lịch sử. Xem L1–L3. |
+| DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Đã kiểm tra chặn Polish, hủy xác nhận Start, thay đổi tệp và mở lại nhánh Restore. Chưa hoàn tất chuyển dự án kết quả sang workspace mới với đầy đủ tệp và quyền. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
 | Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Dự trù chi phí theo vòng sửa trước tại `6602b8a`. Đã sửa hướng dẫn dẫn chứng tại `57fb098`. Xem kiểm thử riêng ở dưới. |
@@ -26,9 +26,9 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 ## Kế hoạch tiếp theo
 
-1. **Bảo vệ bản gốc và quyền gửi.** Thêm ca hồi quy từ nút tới worker cho Polish, Start và quyền dùng tiếp kết quả phân tích. Chặn ghi hoặc gửi khi quyền không khớp, không thể xác nhận hoặc người dùng hủy. Giới hạn Copy đúng nội dung đang hiển thị.
-2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Mở lại nhánh Restore, đối chiếu dữ liệu ở đích và kiểm tra Resume khi chỉ còn duyệt mà quota bằng 0. Đo lại Saved runs.
-3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Kiểm tra liên kết trước khi gửi. Hiện từng câu thiếu nguồn hoặc có bằng chứng mâu thuẫn ngay tại Review.
+1. **Xuất bản thảo.** Tách xuất nguồn hội nghị và ZIP công khai, đối chiếu bản đang xem trước khi xuất và duyệt. Khôi phục BibTeX, RIS và LaTeX có bằng chứng khớp phiên bản.
+2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Đối chiếu dữ liệu và quyền ở đích. Đo lại Saved runs.
+3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Rà 24 câu chưa có nguồn của paper4. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Lượt dùng API thật
@@ -141,3 +141,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | evidence-03b • `f07de77` + Claim evidence | 224 đạt, 42 kiểm thử con đạt, 2 bỏ qua do thiếu hồ sơ tùy chọn | Nút mở từ Saved runs, lọc từng câu và hiển thị đoạn trích đã kiểm chứng theo dòng. Cổng cuối phân biệt thiếu nguồn, chưa đánh giá và chưa chắc chắn. Từ chối dùng đánh giá sai phiên bản. Tiếp theo kiểm tra thay đổi tệp trong lúc duyệt. |
 | gate-02a • `2ff375b` + tính lại mức sẵn sàng | 114 đạt, 1 lỗi | Kịch bản xóa tệp lúc đang duyệt bị chặn. Kiểm thử mong trạng thái lỗi thực thi nhưng nhận `save_failed`. Tiếp theo đối chiếu hợp đồng lưu, kiểm tra quyết định duyệt và checkpoint. |
 | gate-02b • `2ff375b` + kiểm tra lại trước và sau duyệt | 136 đạt | Tính lại mức sẵn sàng từ bản thảo. Khi mất tệp, thực thi trả `error`, lưu trả `save_failed`, không ghi quyết định và giữ checkpoint đang chờ. Đã kiểm thử cả hợp đồng lưu. Tiếp theo chạy bộ đầy đủ. |
+| evidence-04 • `5a4bb8c` + API miễn phí, run riêng | 6/6 phản hồi HTTP 200, 9.606 token | Chạy lại riêng bước đánh giá paper4 bằng `nvidia/nemotron-3.5-super-vl:free`, giới hạn giá 0. Bỏ 2/8 nhóm trống. Đánh giá 8/32 câu, 7 có bằng chứng ủng hộ, 1 chưa chắc chắn, 0 mâu thuẫn. Màn hình đọc đủ 32 câu, 24 thiếu nguồn. Còn 25 vấn đề, trạng thái `incomplete`. Không thay bản gốc, chưa chạy lại toàn workflow. Tiếp theo phân loại câu cần nguồn và kiểm tra toàn bộ. |
