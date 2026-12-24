@@ -1626,6 +1626,8 @@ class Crew:
                   + ". Do not call already-published current-year research a future-date anomaly.")
         if self.project_file and self.research_mode == "paper_from_existing_results":
             policy += "\n" + RESEARCH.IMPORTED_EVIDENCE_POLICY
+            if role in {"writer", "reporter", "reviewer"}:
+                policy += "\n" + RESEARCH.IMPORTED_MANUSCRIPT_POLICY
         if messages and messages[0].get("role") == "system":
             messages[0]["content"] = str(messages[0].get("content", "")) + "\n\n" + policy
         else:
@@ -2936,7 +2938,7 @@ class Crew:
                    'Describe supplied methods and exact imported observations as user_reported. '
                    'No experiment was executed by this run. Preserve supplied failed/excluded trials, '
                    'unknown conditions and collection limitations; do not invent novelty or error bars. '
-                   'Published findings use only the supplied [n] references. Imported numbers use material IDs. '
+                   'Published findings use only the supplied [n] references. '
                    'Use this structure:\n'+struct)
             user += MEASURED.prompt(self)
         if getattr(self, "deep_report", False):

@@ -105,11 +105,29 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     report=crew.stage8_report()
     captured=json.dumps(offline_transport.call_args.kwargs['json'])
     assert '0.125' in captured and 'user_reported' in captured
+    assert '[observation:latency-1]' in captured
+    assert 'Imported numbers use material IDs' not in captured
     assert 'PRIVATE_CANARY' not in captured and 'idea.md' not in captured
     assert '0.125' in report and not crew.results['ran']
     assert '0.125' in json.dumps(M.packet(crew))
     assert 'PRIVATE_CANARY' not in json.dumps(E.build_sources(crew))
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
+
+
+def test_excerpts_use_only_approved_observation_markers(tmp_path):
+    from core import crew_results, manuscript_contract
+
+    crew = approved_crew(tmp_path)
+    packet = crew_results.packet(crew)
+    assert packet["observation_markers"] == {"latency-1": "[observation:latency-1]"}
+    marker = packet["observation_markers"]["latency-1"]
+    contract = {"selected_ids": ["latency-1"], "tables": {}, "figures": {}}
+    findings = manuscript_contract.check_numeric_bindings(
+        f"The reported latency was 0.125 s {marker}.", crew.results_registry, contract)
+    assert findings["checked"] == 1 and not findings["unresolved"]
+    changed = manuscript_contract.check_numeric_bindings(
+        f"The reported latency was 0.124 s {marker}.", crew.results_registry, contract)
+    assert not changed["passed"]
 
 
 def test_paper_retains_discussion_across_table_binding_and_revision(tmp_path):

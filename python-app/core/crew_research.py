@@ -16,6 +16,17 @@ IMPORTED_EVIDENCE_POLICY = (
     "experimenters did. Flag unsupported assertions in earlier text instead of repeating them."
 )
 
+IMPORTED_MANUSCRIPT_POLICY = (
+    "In manuscript prose, follow each reported measurement with its exact [observation:id] "
+    "marker from observation_markers, before the sentence ends. Preserve the literal decimal "
+    "precision and unit in the same sentence. Never use a material name, bare ID or paper number "
+    "to cite an observation. Keep calculated comparisons explicitly separate from measurements. "
+    "Do not attach a marker to an inferred value or to prose without its reported value. "
+    "The application inserts the approved table. Give interpretation and limitations in Results "
+    "and Discussion without generating tables or repeating data records. During review, check "
+    "these bindings against the supplied records and retain valid markers during revisions."
+)
+
 
 def prepare_bundle(project, base, run):
     inventory = P.freeze_materials(project,base,run)

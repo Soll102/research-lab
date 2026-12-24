@@ -212,6 +212,8 @@ def packet(crew) -> dict:
         return {'schema':1,'verification':{'execution':'not_executed' if crew.research_mode!='new_experiment' else 'separate_execution_required',
                 'original_collection_conditions':'not_independently_established'},
                 'imported_observations':view['observations'],'trial_context':view['trial_context'],
+                'observation_markers': {row['id']: f"[observation:{row['id']}]"
+                                        for row in view['observations'] if row['value'] is not None},
                 'origin':'user_reported','manuscript_contract':getattr(crew,'manuscript_contract',None),
                 'rules':['Do not describe imported results as locally executed.',
                 'Use exact approved values/units and preserve supplied adverse trials.']}
