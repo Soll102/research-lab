@@ -2015,6 +2015,134 @@ class LabsUiTests(unittest.TestCase):
         toggle.click()
         self.assertEqual(len(wrapper.findChildren(QLabel)), count)
 
+    def test_run_spec_contract_for_two_drafts_and_real_materials(self):
+        from core import run_spec as RS
+        from core.workers import CrewWorker as RealCrewWorker
+        win = self.window()
+        base = self.fill_topic(win)  # draft A
+        spec_a = win._build_run_preview()
+        self.assertEqual(spec_a.question, "How does heat affect city blocks?")
+        self.assertEqual(spec_a.task_kind, "survey")
+        self.assertEqual(spec_a.search_mode, "web")
+        self.assertEqual(spec_a.limits.requests, 43)
+        self.assertEqual(spec_a.input_rels, ["notes.md"])
+        self.assertEqual(spec_a.gates, RS.APPROVAL_GATES)
+        self.assertFalse(spec_a.run_experiments)
+        self.assertNotIn("api_key", spec_a.to_dict())
+        self.assertIsNone(spec_a.research_mode)
+
+        # Draft B: different question, inputs, chat context and request cap.
+        (base / "second.md").write_text("Only for draft B", encoding="utf-8")
+        win.txt_question.setPlainText("What changes for the second study?")
+        win.labs_setup.requests.setValue(57)
+        win.workspace_panel.inputs = ["second.md"]
+        win.workspace_panel._inputs_changed()
+        win._crew_pending_ctx = "Private second draft history"
+        win._crew_pending_seeds = [{"title": "Second source"}]
+        spec_b = win._build_run_preview()
+        self.assertNotEqual(spec_a.digest(), spec_b.digest())
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        spec = worker.options["run_spec"]
+        self.assertEqual(spec.digest(), spec_b.digest())
+        self.assertEqual(worker.question, spec_b.question)
+        self.assertEqual(worker.options["max_requests"], 57)
+        self.assertEqual(worker.options["chat_context"], "Private second draft history")
+        self.assertEqual(worker.options["seed_papers"], [{"title": "Second source"}])
+        self.assertEqual(worker.options["workspace_files"], ["second.md"])
+        self.assertEqual(worker.options["task_kind"], "survey")
+        self.assertIsNone(worker.options["research_mode"])
+        RealCrewWorker._validate_run_spec(
+            spec, question=worker.question, task_kind=worker.options["task_kind"],
+            max_requests=worker.options["max_requests"],
+            article_words=worker.options["article_words"],
+            gates_enabled=worker.options["gates_enabled"],
+            run_experiments=worker.options["run_experiments"],
+            allow_run=worker.options["allow_run"],
+            chat_context=worker.options["chat_context"],
+            seed_papers=worker.options["seed_papers"],
+            workspace_files=worker.options["workspace_files"],
+            resume_from=worker.options["resume_from"],
+            research_mode=worker.options["research_mode"],
+            project_file=worker.options["project_file"])
+        with self.assertRaises(RS.RunSpecChanged):
+            RealCrewWorker._validate_run_spec(
+                spec, question="A different question", task_kind="survey",
+                max_requests=57, article_words=spec.limits.words, gates_enabled=True,
+                run_experiments=False, allow_run=False, chat_context="",
+                seed_papers=[], workspace_files=["second.md"], resume_from=None,
+                research_mode=None, project_file=None)
+        worker.running = False
+        worker.done.emit({"status": "error", "question": worker.question})
+        worker.finished.emit()
+
+        # Return to A, then switch B to a real Materials project.
+        win.txt_question.setPlainText("How does heat affect city blocks?")
+        win.labs_setup.requests.setValue(43)
+        win.workspace_panel.inputs = ["notes.md"]
+        win.workspace_panel._inputs_changed()
+        win._crew_pending_ctx = "Private topic history"
+        win._crew_pending_seeds = [{"title": "Urban heat"}]
+        win.lbl_crew_ctx.setText("Saved topic context")
+        win.crew_ctx_row.show()
+        self.assert_topic(win)
+        self.assertEqual(win._build_run_preview().digest(), spec_a.digest())
+        project = self.load_results(win, approve=True)
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        spec = worker.options["run_spec"]
+        self.assertEqual(spec.question, project["question"])
+        self.assertEqual(spec.task_kind, "paper")
+        self.assertEqual(spec.search_mode, "none")
+        self.assertEqual(spec.project_file, worker.options["project_file"])
+        self.assertEqual(spec.research_mode, "paper_from_existing_results")
+        self.assertEqual(len(spec.project_version), 64)
+        self.assertEqual(worker.options["chat_context"], "")
+        self.assertEqual(worker.options["workspace_files"], [])
+        self.assertTrue(all(item.source == "material" for item in spec.inputs))
+        worker.running = False
+        worker.done.emit({"status": "ok", "question": worker.question})
+        worker.finished.emit()
+
+        # A workspace switch cannot silently reuse the old contract.
+        other = self.base / "other-workspace"
+        other.mkdir()
+        workspace.set_root(other)
+        win._workspace_changed()
+        with self.assertRaises(RS.RunSpecError):
+            win._build_run_preview()
+
+    def test_run_spec_preview_blocks_inputs_changed_after_preview_and_uses_checkpoint_on_resume(self):
+        from core import run_spec as RS
+        win = self.window()
+        base = self.fill_topic(win)
+        spec = win._build_run_preview()
+        (base / "notes.md").write_text("Edited after preview", encoding="utf-8")
+        self.assertFalse(win._verify_run_preview(spec))
+        self.assertIn("changed after preview", win.labs_setup.error.text().lower())
+        self.assertFalse(FakeCrewWorker.instances)
+        win._on_crew_start()
+        self.assertEqual(FakeCrewWorker.instances[-1].options["run_spec"].inputs[0].sha256,
+                         win._build_run_preview().inputs[0].sha256)
+        FakeCrewWorker.instances[-1].running = False
+
+        # Resume takes its question and gates from the checkpoint, not Setup's draft A.
+        run = self.saved_run("run-resume", {
+            "schema": 1, "status": "awaiting_approval", "semi_autonomous": True,
+            "gates_required": True,
+            "options": {"question": "Continue the saved research question.", "task_kind": "survey"}})
+        win._on_crew_start(resume_from=str(run))
+        worker = FakeCrewWorker.instances[-1]
+        spec = worker.options["run_spec"]
+        self.assertEqual(spec.question, "Continue the saved research question.")
+        self.assertEqual(spec.resume_from, str(run))
+        self.assertEqual(spec.gates, RS.APPROVAL_GATES)
+        self.assertEqual(spec.inputs, ())
+        self.assertEqual(spec.chat_context, "")
+        self.assertEqual(spec.question, worker.question)
+        self.assertNotEqual(spec.question, "How does heat affect city blocks?")
+        self.assertTrue(win._verify_run_preview(spec, resume_from=str(run)))
+
 
 if __name__ == "__main__":
     try:

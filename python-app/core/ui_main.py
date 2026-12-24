@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from . import budget, chat, config, credentials, md, storage, services
 from . import bookmark_library as BL
+from . import run_spec as RS
 from .content_safety import SensitiveContentError, check_content, web_link
 from .ui_design import SLATE, configure_labs_tool_scroll, configure_typography
 from .ui_icons import IconView, NAV_ICONS, decorate_button, decorate_buttons, icon
@@ -3801,6 +3802,83 @@ class MainWindow(QMainWindow):
         return str(WS.exports_dir() / name)
 
     # ---------- run ----------
+    def _build_run_preview(self, *, resume_from=None, project_options=None, record=None):
+        """Prepare the single immutable RunSpec for the currently displayed setup."""
+        from . import research_project as RP
+        from . import workspace as WS
+        if resume_from:
+            record = record if isinstance(record, dict) else self._labs_resume_metadata(resume_from)
+            saved = record.get("options") if isinstance(record, dict) else None
+            saved = saved if isinstance(saved, dict) else (record or {})
+            gates = RS.APPROVAL_GATES if bool(record.get("semi_autonomous")
+                                              or record.get("gates_required")) else ()
+            return RS.build_run_spec(
+                workspace_base=str(Path(resume_from).resolve()),
+                workflow=self.labs_setup.workflow(),
+                question=str(saved.get("question") or ""),
+                words=self.labs_setup.words.currentData(),
+                requests=self.labs_setup.requests.value(),
+                role_models=self._labs_role_model_plan(),
+                resume_from=str(resume_from),
+                resume_task_kind=str(saved.get("task_kind") or "research"),
+                resume_gates=gates,
+            )
+        base = WS.ensure_layout()
+        self.labs_presenter.check_workspace(base)
+        if project_options is None:
+            try:
+                project_options = self.labs_presenter.project_options(
+                    self.txt_question.toPlainText().strip())
+            except ValueError as exc:
+                raise RS.RunSpecError(str(exc)) from exc
+        project = None
+        material_paths = []
+        approval_sha256 = sharing_sha256 = project_version = ""
+        if project_options:
+            project_file = project_options.get("project_file", "")
+            project = RP.load_project(base, project_file)
+            if project is None:
+                raise RS.RunSpecError("The saved project is missing. Reload it in Materials.")
+            project_version = RS.fingerprint_bytes(RP.canonical(project))
+            material_paths = [str(m.get("path") or "") for m in project.get("materials", [])]
+            for name in ("research_approval.json", "research_sharing.json"):
+                path = RP.unlinked(base, name)
+                if path.is_file():
+                    digest = RS.fingerprint_bytes(path.read_bytes())
+                    if name == "research_approval.json":
+                        approval_sha256 = digest
+                    else:
+                        sharing_sha256 = digest
+        use_context = not project_options
+        return RS.build_run_spec(
+            workspace_base=base,
+            workflow=self.labs_setup.workflow(),
+            question=self.txt_question.toPlainText().strip(),
+            words=self.labs_setup.words.currentData(),
+            requests=self.labs_setup.requests.value(),
+            workspace_files=list(self.workspace_panel.inputs) if use_context else [],
+            project=project,
+            project_file=project_options.get("project_file", "") if project_options else "",
+            project_version=project_version,
+            material_paths=material_paths,
+            approval_sha256=approval_sha256,
+            sharing_sha256=sharing_sha256,
+            chat_context=self._crew_pending_ctx if use_context else "",
+            seed_papers=deepcopy(self._crew_pending_seeds) if use_context else [],
+            role_models=self._labs_role_model_plan(),
+        )
+
+    def _verify_run_preview(self, spec, *, resume_from=None, record=None):
+        """Block Start when setup, project, permissions or pinned inputs changed."""
+        current = self._build_run_preview(resume_from=resume_from, record=record)
+        changed = spec.changed_reason(current)
+        if changed:
+            self.labs_setup.show_error(
+                "The run changed after preview (" + str(changed)
+                + "). Review the current setup and start again.")
+            return False
+        return True
+
     def _on_crew_start(self, _checked=False, *, resume_from=None, experiment=False):
         if experiment:
             self._labs_start_experiment()
@@ -3839,6 +3917,7 @@ class MainWindow(QMainWindow):
                     self._labs_materials_blocker(exc)
                 return
         task_kind = options['task_kind']
+        record = None
         if resume_from:
             record = self._labs_resume_metadata(resume_from)
             if self._labs_resume_blocker(resume_from, record):
@@ -3861,6 +3940,12 @@ class MainWindow(QMainWindow):
             self.labs_setup.show_error(message)
             self.statusBar().showMessage(message, 10000)
             return
+        try:
+            spec = self._build_run_preview(resume_from=resume_from,
+                                           project_options=project_options, record=record)
+        except (RS.RunSpecError, ValueError, OSError) as exc:
+            self.labs_setup.show_error(str(exc))
+            return
         use_context = not resume_from and not project_options
         chat_ctx = self._crew_pending_ctx if use_context else ""
         seeds = deepcopy(self._crew_pending_seeds) if use_context else []
@@ -3878,6 +3963,12 @@ class MainWindow(QMainWindow):
                 self, "Out of quota",
                 f"Used {budget.BUDGET.day_used}/{budget.BUDGET.day_cap} requests today.\n"
                 f"Quota resets at {budget.reset_countdown()} — 00:00 UTC is 7:00 AM Vietnam time.")
+            return
+        try:
+            if not self._verify_run_preview(spec, resume_from=resume_from, record=record):
+                return
+        except (RS.RunSpecError, ValueError, OSError) as exc:
+            self.labs_setup.show_error(str(exc))
             return
         self._crew_stop_flag = {"stop": False}
         self.save_notice.clear()
@@ -3913,7 +4004,8 @@ class MainWindow(QMainWindow):
                        project_file=project_options.get('project_file'),research_mode=project_options.get('research_mode'),
                          resume_from=resume_from,
                          preserve_resume_settings=True,
-                         role_models=self._labs_role_model_plan())
+                         role_models=self._labs_role_model_plan(),
+                         run_spec=spec)
         if chat_ctx or seeds:
             self._crew_timeline_lines = [
                 f"Chat Context ({len(chat_ctx)} characters"

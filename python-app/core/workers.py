@@ -95,8 +95,18 @@ class CrewWorker(QThread):
                  project_file: str | None = None, research_mode: str | None = None,
                  role_models: dict[str, list[str]] | None = None,
                   autonomous_web: bool = True, max_run_seconds: int = 0,
-                  max_tokens: int = 0, preserve_resume_settings: bool = False):
+                  max_tokens: int = 0, preserve_resume_settings: bool = False,
+                  run_spec=None):
         super().__init__()
+        if run_spec is not None:
+            self._validate_run_spec(run_spec, question=question, task_kind=task_kind,
+                                    max_requests=max_requests, article_words=article_words,
+                                    gates_enabled=gates_enabled, run_experiments=run_experiments,
+                                    allow_run=allow_run, chat_context=chat_context,
+                                    seed_papers=seed_papers, workspace_files=workspace_files,
+                                    resume_from=resume_from, research_mode=research_mode,
+                                    project_file=project_file)
+        self.run_spec = run_spec
         self.resume_from = resume_from
         self.project_file=project_file
         self.research_mode=research_mode
@@ -134,6 +144,36 @@ class CrewWorker(QThread):
                          if budget_mode in ("eco", "balanced", "premium")
                           else "balanced")
         self.args["max_run_seconds"] = max_run_seconds
+
+    @staticmethod
+    def _validate_run_spec(spec, *, question, task_kind, max_requests, article_words,
+                           gates_enabled, run_experiments, allow_run, chat_context,
+                           seed_papers, workspace_files, resume_from, research_mode,
+                           project_file):
+        """Refuse a worker whose arguments drifted from the approved preview."""
+        from .run_spec import RunSpecChanged
+        checks = (
+            ("question", question, spec.question),
+            ("task_kind", task_kind or "research", spec.task_kind),
+            ("max_requests", max_requests, spec.limits.requests),
+            ("article_words", article_words, spec.limits.words),
+            ("gates_enabled", bool(gates_enabled), bool(spec.gates)),
+            ("run_experiments", bool(run_experiments), spec.run_experiments),
+            ("allow_run", bool(allow_run), spec.allow_run),
+            ("chat_context", chat_context or "", spec.chat_context),
+            ("seed_papers", list(seed_papers or []), spec.seed_papers),
+            ("research_mode", research_mode, spec.research_mode),
+            ("project_file", project_file, spec.project_file or None),
+            ("resume_from", resume_from or "", spec.resume_from),
+        )
+        for name, actual, expected in checks:
+            if actual != expected:
+                raise RunSpecChanged(f"CrewWorker {name} differs from the approved RunSpec")
+        if not spec.resume_from:
+            workspace_rels = spec.input_rels if all(
+                item.source == "workspace" for item in spec.inputs) else []
+            if list(workspace_files or []) != workspace_rels:
+                raise RunSpecChanged("CrewWorker inputs differ from the approved RunSpec")
 
     def _failure_result(self, exc: Exception, crew) -> dict:
         """Keep known observations on setup/checkpoint errors. Missing counts are unknown."""
