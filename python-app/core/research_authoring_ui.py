@@ -75,6 +75,13 @@ class ConferenceAuthoringPanel(QScrollArea):
 
         layout.addSpacing(6)
         heading("Isolated draft compilation")
+        self.runtime_backend = QComboBox()
+        self.runtime_backend.addItem("Local Docker", "docker")
+        self.runtime_backend.addItem("WSL Docker (Ubuntu)", "wsl-docker")
+        self.runtime_backend.setToolTip(
+            "WSL uses the Ubuntu root client for the local Docker socket. "
+            "The compiler runs unprivileged with networking disabled.")
+        field("Container runtime", self.runtime_backend)
         self.image = QLineEdit()
         self.image.setPlaceholderText("sha256:...")
         field("Prepared local image digest", self.image)
@@ -132,7 +139,7 @@ class ConferenceAuthoringPanel(QScrollArea):
         layout.addWidget(self.status)
         layout.addStretch(1)
 
-        for widget in (self.venue, self.plot_kind, self.comparison, self.plot_btn, self.image,
+        for widget in (self.venue, self.plot_kind, self.comparison, self.plot_btn, self.runtime_backend, self.image,
                        self.prepare_btn, self.compile_btn, self.cancel_btn, self.export_btn, self.public_btn,
                        self.approve_btn, self.grant_scope, self.recipient, self.reviewer, self.grant_btn):
             widget.setMinimumHeight(36)
@@ -169,7 +176,7 @@ class ConferenceAuthoringPanel(QScrollArea):
 
     def set_busy(self,busy):
         self._busy = busy
-        for widget in (self.venue,self.plot_kind,self.plot_btn,self.comparison,self.image,self.prepare_btn,
+        for widget in (self.venue,self.plot_kind,self.plot_btn,self.comparison,self.runtime_backend,self.image,self.prepare_btn,
                        self.assets,self.grant_scope,
                        self.recipient,self.reviewer,self.grant_btn):widget.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
@@ -244,6 +251,7 @@ class AuthoringController:
             'message':'Build setup is explicit. tools/research_worker/build_runtime.py requires a reviewed prepared lock, '
                       'an already-local digest-pinned Python/TeX image and exact tool version identities. '
                       'Run it with --lock <reviewed-lock.json> --output <new-runtime.json>, then paste the returned image digest. '
+                      'Choose the Docker engine that holds the image. WSL requires a local Windows drive and Ubuntu. '
                       'No pull, installation, image build or host compiler is triggered by this panel.'})
 
     def _start(self,worker,done):
@@ -391,7 +399,8 @@ class AuthoringController:
     def _compile(self):
         from .workers import ResearchExportWorker
         project,profile=self._source_project();self.stop_flag={'stop':False}
-        worker=ResearchExportWorker(project,profile,self.panel.image.text().strip(),self.stop_flag)
+        worker=ResearchExportWorker(project,profile,self.panel.image.text().strip(),self.stop_flag,
+                                    runtime_backend=self.panel.runtime_backend.currentData())
         worker.progress.connect(self.panel.set_status)
         def complete(result):
             if self.project != project:

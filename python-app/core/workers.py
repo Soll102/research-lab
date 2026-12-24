@@ -300,16 +300,20 @@ class ResearchExportWorker(QThread):
     progress=Signal(object)
     done=Signal(object)
 
-    def __init__(self,project,profile,image_digest,stop_flag):
+    def __init__(self,project,profile,image_digest,stop_flag,*,runtime_backend="docker"):
         super().__init__()
         self.project=project;self.profile=profile;self.image_digest=image_digest;self.stop_flag=stop_flag
+        self.runtime_backend = runtime_backend
 
     def run(self):
         from . import research_export as EXPORT,isolated_jobs as JOB
         self.progress.emit({'status':'compiling','message':'Checking pinned sources and isolated runtime'})
         try:
-            result=EXPORT.compile_draft(self.project,self.profile,self.image_digest,
-                runner=lambda spec:JOB.run_isolated(spec,should_stop=lambda:bool(self.stop_flag.get('stop'))))
+            def run_compile(spec):
+                return JOB.run_isolated(dict(spec, runtime_backend=self.runtime_backend),
+                                        should_stop=lambda: bool(self.stop_flag.get("stop")))
+
+            result = EXPORT.compile_draft(self.project, self.profile, self.image_digest, runner=run_compile)
         except Exception as exc:
             result={'status':'failed','pdf':None,'error':str(exc),'publication_ready':False}
         self.done.emit(result)

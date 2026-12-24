@@ -112,6 +112,35 @@ def test_export_worker_returns_unavailable_without_host_compiler(qapp,tmp_path,m
     assert results[0]['status']=='unavailable' and results[0]['pdf'] is None
 
 
+def test_compile_uses_explicit_runtime_and_disables_switches_while_busy(qapp, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from core import research_authoring_ui as UI, isolated_jobs
+    from core.crew_latex import export_project
+    from core.venue_profiles import resolve_profile
+
+    panel = UI.ConferenceAuthoringPanel(lambda: None, lambda: None)
+    controller = UI.AuthoringController(SimpleNamespace(), panel)
+    assert panel.runtime_backend.currentData() == "docker"
+    panel.runtime_backend.setCurrentIndex(panel.runtime_backend.findData("wsl-docker"))
+    panel.image.setText("sha256:" + "1" * 64)
+    panel.set_busy(True)
+    assert not panel.runtime_backend.isEnabled()
+    panel.set_busy(False)
+    root = tmp_path / "project"
+    export_project("# Draft\n\nText", [], root)
+    monkeypatch.setattr(controller, "_source_project", lambda: (root, resolve_profile("cvpr-2027-review")))
+    requests = []
+
+    def unavailable(spec, *, should_stop):
+        requests.append((spec["runtime_backend"], spec["kind"], should_stop()))
+        return {"status": "unavailable"}
+
+    monkeypatch.setattr(isolated_jobs, "run_isolated", unavailable)
+    monkeypatch.setattr(controller, "_start", lambda worker, complete: worker.run())
+    controller._compile()
+    assert requests == [("wsl-docker", "compile", False)]
+
+
 def test_venue_change_preserves_measurement_inventory_identity(tmp_path):
     from research_fixtures import project_fixture
     from core.research_project import validate_project,freeze_materials
