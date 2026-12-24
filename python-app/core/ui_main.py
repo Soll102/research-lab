@@ -3654,9 +3654,10 @@ class MainWindow(QMainWindow):
             try:
                 if not identity:
                     reasons.append("Legacy run has no workspace_id; view only until reconciled")
-                elif identity != RS.workspace_identity(WS.active_base()):
+                elif (identity != RS.workspace_identity(WS.active_base())
+                      or (record.get("workspace_root") and Path(record["workspace_root"]).resolve() != WS.active_base().resolve())):
                     reasons.append("Run belongs to another workspace; open read-only or restore as a new run")
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, RuntimeError):
                 reasons.append("Workspace identity could not be verified")
         return " · ".join(filter(None, reasons))
 

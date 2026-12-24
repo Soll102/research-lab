@@ -291,10 +291,14 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
             original_id = workspace_id_for(source_root)
         except (OSError, ValueError):
             original_id = ""
-        if not source_id or original_id != source_id:
+        # A legacy path digest never authorizes in-place writes. Only a new
+        # branch can reconcile it, after checking the original project below.
+        legacy = (source_id == "ws-" + hashlib.sha256(str(source_root).encode("utf8")).hexdigest()[:24]
+                  and source.parent == source_root / "runs" and bool(record.get("research_project")))
+        if not source_id or (original_id != source_id and not legacy):
             reject("source_workspace", "Source workspace A no longer matches the checkpoint identity")
         else:
-            checks["source_workspace"] = "present and verified"
+            checks["source_workspace"] = "legacy project, restore only" if legacy else "present and verified"
             from . import research_project as RP
             try:
                 RP.validate_project_resume(source, record)
@@ -316,7 +320,6 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
         if not isinstance(inputs, list):
             reject("inputs", "Source workspace is missing and input snapshot manifest is absent")
         else:
-            import hashlib
             bad = []
             for entry in inputs:
                 if not isinstance(entry, dict):
@@ -472,6 +475,7 @@ def _stage_branch(source: Path, target: Path, dest: Path, assessment: dict, reco
     resume = _read_json(target / RESUME_FILE)
     if isinstance(resume, dict):
         resume["workspace_id"] = assessment["destination_workspace_id"]
+        resume["workspace_root"] = str(dest)
         resume["branch_id"] = target.name
         resume["source_run"] = source.name
         resume["source_workspace_id"] = assessment["source_workspace_id"]

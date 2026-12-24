@@ -133,6 +133,51 @@ def test_recreating_workspace_at_same_path_does_not_authorize_old_runs(tmp_path,
         WB.writable_checkpoint(run)
 
 
+def test_running_crew_cannot_rebind_after_identity_changes(tmp_path):
+    from core import crew_state as CS, run_spec as RS
+    from core.crew import Crew
+
+    crew = Crew("Study", "offline", workspace_base=tmp_path, out_dir=tmp_path / "run",
+                long_run=True, task_kind="survey", run_experiments=False, allow_run=False)
+    CS.checkpoint(crew, {}, phase="layers")
+    (tmp_path / RS.IDENTITY_FILE).write_bytes(RS.identity_bytes(RS.new_workspace_identity()))
+    before = _snapshot(tmp_path)
+    with pytest.raises(PermissionError, match="identity changed"):
+        CS.checkpoint(crew, {}, phase="write")
+    with pytest.raises(PermissionError, match="another workspace"):
+        CS.resume(crew.dir, "offline")
+    assert _snapshot(tmp_path) == before
+
+
+def test_legacy_path_digest_can_only_restore_a_verified_project(tmp_path, monkeypatch):
+    import hashlib
+    from core import run_spec as RS, workspace as WS, workspace_branch as WB
+
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    run = _make_source(a)
+    source = a / "runs" / "run"
+    source.parent.mkdir()
+    run.rename(source)
+    (a / RS.IDENTITY_FILE).unlink()
+    check = source / WB.CHECKPOINT_FILE
+    record = json.loads(check.read_bytes())
+    record["workspace_id"] = "ws-" + hashlib.sha256(str(a).encode()).hexdigest()[:24]
+    check.write_text(json.dumps(record), encoding="utf8")
+    monkeypatch.setattr(WS, "active_base", lambda: a)
+    before = _snapshot(a)
+    assert WB.inspect_run(source, active_workspace=a)["read_only"]
+    with pytest.raises(PermissionError):
+        WB.writable_checkpoint(source)
+    branch = WB.restore_as_new_run(source, b)
+    assert branch["ok"], branch["assessment"]["reasons"]
+    assert _snapshot(a) == before
+    assert RS.workspace_identity(b).startswith("ws-v2-")
+    marker = json.loads((Path(branch["branch_dir"]) / WB.RESUME_FILE).read_bytes())
+    assert marker["workspace_root"] == str(b) and marker["workspace_id"] == RS.workspace_identity(b)
+
+
 def test_restored_topic_uses_a_new_history_identity_on_first_save(tmp_path):
     from core import crew_state as CS, workspace_branch as WB
     from core.crew import Crew

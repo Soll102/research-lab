@@ -93,6 +93,13 @@ def read_json(base: Path, name: str) -> dict:
 def checkpoint(crew, ctx: dict, **progress) -> None:
     if not enabled(crew):
         return
+    workspace_id = getattr(crew, "_checkpoint_workspace_id", "")
+    if workspace_id:
+        if RS.workspace_identity(crew.workspace_base) != workspace_id:
+            raise PermissionError("Workspace identity changed. Reopen the original workspace.")
+    elif getattr(crew, "workspace_base", None):
+        workspace_id = RS.initialize_workspace_identity(crew.workspace_base)
+        crew._checkpoint_workspace_id = workspace_id
     current = dict(getattr(crew, "_progress", {}))
     current.update(progress)
     crew._progress = current
@@ -104,8 +111,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
                    else "awaiting_approval" if current.get("pending_gates") and getattr(crew, "gates_required", False)
                    else "paused"),
         "workspace_root": str(crew.workspace_base),
-        "workspace_id": (RS.initialize_workspace_identity(crew.workspace_base)
-                         if getattr(crew, "workspace_base", None) else ""),
+        "workspace_id": workspace_id,
         "options": {key: getattr(crew, key) for key in OPTIONS},
         "research_cutoff": getattr(crew, "research_cutoff", None),
         "state": {key: getattr(crew, key) for key in STATE},
@@ -137,6 +143,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
     crew._write("context/resume.json", json.dumps({
         "schema": SCHEMA, "status": record["status"],
         "workspace_id": record.get("workspace_id", ""),
+        "workspace_root": record["workspace_root"],
         "workflow_version": PROTOCOL.WORKFLOW_VERSION,
         "question": crew.question, "task_kind": crew.task_kind,
         "semi_autonomous": record["semi_autonomous"], "gates_required": record["gates_required"],
@@ -213,12 +220,12 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     workspace = Path(record["workspace_root"]).resolve()
     if not workspace.is_dir():
         raise FileNotFoundError("The original workspace is unavailable; restore it before resuming.")
-    if expected_workspace_id:
-        saved_id = record.get("workspace_id")
-        if not saved_id:
-            raise PermissionError("This legacy checkpoint has no workspace_id; open read-only or restore as a new run.")
-        if saved_id != expected_workspace_id or RS.workspace_identity(workspace) != saved_id:
-            raise PermissionError("Checkpoint belongs to another workspace; open read-only or restore as a new run.")
+    saved_id = record.get("workspace_id")
+    if not saved_id:
+        raise PermissionError("This legacy checkpoint has no workspace_id; open read-only until reconciled.")
+    if ((expected_workspace_id and saved_id != expected_workspace_id)
+            or RS.workspace_identity(workspace) != saved_id):
+        raise PermissionError("Checkpoint belongs to another workspace; open read-only or restore as a new run.")
     from .research_project import validate_project_resume
     typed=validate_project_resume(base,record)
     if typed is not None:
@@ -267,6 +274,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
                 allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
                 max_requests=max_requests, review_provider=provider if review_only else None,
                 initialize_run_metadata=not review_only, **kwargs)
+    crew._checkpoint_workspace_id = saved_id
     crew._resume_remaining_seconds = remaining
     crew.gates_required = crew.gates_required or bool(record.get("gates_required", False))
     if saved_provider and provider.kind == "custom":

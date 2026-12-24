@@ -169,3 +169,25 @@ def test_worker_refuses_arguments_that_drift_from_the_preview(tmp_path):
         CrewWorker._validate_run_spec(spec, **{**args, "workspace_files": []})
     with pytest.raises(RS.RunSpecChanged):
         CrewWorker._validate_run_spec(spec, **{**args, "research_mode": "literature_synthesis"})
+
+
+def test_concurrent_initialization_keeps_one_complete_identity(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from core import workspace
+
+    assert RS.workspace_identity(tmp_path) == ""
+    assert not list(tmp_path.iterdir())
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        ids = list(executor.map(RS.initialize_workspace_identity, [tmp_path] * 24))
+    assert set(ids) == {RS.workspace_identity(tmp_path)}
+    assert [p.name for p in tmp_path.iterdir()] == [RS.IDENTITY_FILE]
+    assert not workspace.list_files(base=tmp_path)
+
+
+@pytest.mark.parametrize("raw", [b"", b"{}", b'{"schema":2}', b" " * 514])
+def test_corrupt_identity_is_never_regenerated(tmp_path, raw):
+    marker = tmp_path / RS.IDENTITY_FILE
+    marker.write_bytes(raw)
+    with pytest.raises(RS.RunSpecError):
+        RS.initialize_workspace_identity(tmp_path)
+    assert marker.read_bytes() == raw

@@ -250,6 +250,12 @@ class CrewWorker(QThread):
         crew = None
         try:
             from .crew import Crew
+            if self.run_spec is not None:
+                from .run_spec import workspace_identity
+                base = self.args.get("workspace_base") or self.run_spec.workspace_base
+                if (Path(base).resolve() != Path(self.run_spec.workspace_base).resolve()
+                        or workspace_identity(base) != self.run_spec.workspace_id):
+                    raise PermissionError("Workspace changed after confirmation. Review the run again.")
             if self.resume_from:
                 from . import crew_state
                 if self.review_only:
@@ -282,6 +288,7 @@ class CrewWorker(QThread):
                     options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
                 crew = Crew(log=lambda s: self.step.emit(s), **options)
                 if self.run_spec is not None:
+                    crew._checkpoint_workspace_id = self.run_spec.workspace_id
                     if self.run_spec.recipient and self.run_spec.recipient != crew.provider_recipient:
                         raise PermissionError("The recipient changed. Confirm the run again.")
                     crew.expected_workspace_inputs = {
