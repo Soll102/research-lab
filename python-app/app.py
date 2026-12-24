@@ -127,9 +127,36 @@ def _wait_for_window_workers(win, app, timeout_s: float = 120.0) -> None:
         time.sleep(0.02)
 
 
+def _smoke_saved_runs(win, app):
+    """Time the real Saved runs action in a disposable smoke-test profile."""
+    import json
+    from core import config, workspace
+
+    profile = config.data_dir().resolve()
+    if workspace.root() != profile / "smoke-workspace" or profile.parent != Path.cwd().resolve():
+        raise ValueError("Saved runs smoke test requires its own profile")
+    timings = []
+    for _ in range(50):
+        win._show_labs_tool(win.labs_setup_scroll)
+        app.processEvents()
+        start = time.perf_counter()
+        win.labs_more_actions["runs"].trigger()
+        app.processEvents()
+        if (not win.labs_runs_page.isVisible() or not win.btn_labs_open_run.isEnabled()
+                or not win.cbo_labs_runs.currentData() or win.cbo_labs_runs.count() != win._LABS_RUNS_PAGE_SIZE):
+            raise RuntimeError("Saved runs page is not ready")
+        timings.append((time.perf_counter() - start) * 1000)
+    win.txt_labs_runs_search.setText("unique-tail-marker")
+    # Frozen GUI executables do not have stdout. Record only counts and timings.
+    with (profile / "runs-smoke.json").open("x", encoding="utf8") as output:
+        json.dump({"elapsed_ms": timings, "runs": len(win._labs_runs_all),
+                   "tail_matches": len(win._labs_runs_filtered)}, output)
+
+
 def main(*, benchmark_tools=None):
     selftest = "--selftest" in sys.argv
-    smoke = sys.argv[1:] == ["--smoke-test"]
+    smoke_runs = sys.argv[1:] == ["--smoke-test", "--saved-runs"]
+    smoke = sys.argv[1:] == ["--smoke-test"] or smoke_runs
     # Windows groups taskbar buttons + shows the correct icon per AppUserModelID.
     # Without this line, the taskbar may show the default icon instead of app.ico
     # even though the exe has the icon embedded.
@@ -193,11 +220,20 @@ def main(*, benchmark_tools=None):
                 from PySide6.QtCore import QTimer
 
                 def verify_window():
+                    if smoke_runs:
+                        try:
+                            _smoke_saved_runs(win, app)
+                        except Exception:
+                            if sys.stderr is not None:
+                                import traceback
+                                traceback.print_exc()
+                            app.exit(1)
+                            return
                     if not win.isVisible() or not win.pages["crew"].isVisible() or not win.close():
                         app.exit(1)
 
                 QTimer.singleShot(200, verify_window)
-                QTimer.singleShot(15000, lambda: app.exit(2))
+                QTimer.singleShot(90000 if smoke_runs else 15000, lambda: app.exit(2))
             exit_code = app.exec()
             _wait_for_window_workers(win, app)
     finally:
