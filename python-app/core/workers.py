@@ -96,7 +96,7 @@ class CrewWorker(QThread):
                  role_models: dict[str, list[str]] | None = None,
                   autonomous_web: bool = True, max_run_seconds: int = 0,
                   max_tokens: int = 0, preserve_resume_settings: bool = False,
-                  run_spec=None, retention: str = ""):
+                  run_spec=None, retention: str = "", expected_workspace_id: str = ""):
         super().__init__()
         if run_spec is not None:
             self._validate_run_spec(run_spec, question=question, task_kind=task_kind,
@@ -107,6 +107,7 @@ class CrewWorker(QThread):
                                     resume_from=resume_from, research_mode=research_mode,
                                     project_file=project_file, retention=retention)
         self.run_spec = run_spec
+        self.expected_workspace_id = expected_workspace_id
         self.resume_from = resume_from
         self.project_file=project_file
         self.research_mode=research_mode
@@ -260,6 +261,7 @@ class CrewWorker(QThread):
                 crew = crew_state.resume(
                     self.resume_from, self.args["api_key"],
                     log=lambda s: self.step.emit(s),
+                    expected_workspace_id=self.expected_workspace_id,
                     **restore_options)
                 if crew.gates_required:
                     crew.gate = self._gate_cb

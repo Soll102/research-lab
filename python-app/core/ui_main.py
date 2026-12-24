@@ -2408,6 +2408,10 @@ class MainWindow(QMainWindow):
         self.btn_labs_resume.setObjectName("primary")
         self.btn_labs_resume.clicked.connect(self._resume_labs_run)
         run_actions.addWidget(self.btn_labs_resume)
+        self.btn_labs_restore = QPushButton("Restore as new run")
+        self.btn_labs_restore.setObjectName("labsRestoreRun")
+        self.btn_labs_restore.clicked.connect(self._restore_labs_run)
+        run_actions.addWidget(self.btn_labs_restore)
         refresh_runs = QPushButton("Refresh")
         refresh_runs.clicked.connect(self._refresh_labs_runs)
         run_actions.addWidget(refresh_runs)
@@ -3631,12 +3635,21 @@ class MainWindow(QMainWindow):
         self._labs_resume_available = resumable
         self.btn_labs_open_run.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setEnabled(resumable and not busy)
+        self.btn_labs_restore.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setToolTip(
             blocker or "Continue the document workflow with the saved run limits.")
         if run_dir:
             header = self._labs_run_headers.get(run_dir)
             status = status_label(header) if isinstance(header, dict) else "Status unavailable"
-            self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{blocker or 'Checkpoint available.'}")
+            from . import workspace as WS, workspace_branch as WB
+            try:
+                inspection = WB.inspect_run(run_dir, active_workspace=WS.active_base())
+            except (OSError, ValueError):
+                inspection = {"read_only": False, "reasons": []}
+            note = blocker or "Checkpoint available."
+            if inspection["read_only"]:
+                note += " · " + "; ".join(inspection["reasons"])
+            self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{note}")
         else:
             self.lbl_labs_run.setText("No saved runs in this workspace yet.")
 
@@ -3656,6 +3669,12 @@ class MainWindow(QMainWindow):
             self._crew_kind = info.get("task_kind") or "research"
             self._crew_question = str(info.get("question") or "")
             self._crew_run_dir = run_dir
+            from . import workspace as WS, workspace_branch as WB
+            try:
+                inspection = WB.inspect_run(run_dir, active_workspace=WS.active_base())
+            except (OSError, ValueError):
+                inspection = {"read_only": True, "reasons": ["Workspace identity could not be verified"]}
+            self._crew_run_read_only = bool(inspection["read_only"])
             self._crew_report = ""
             self._polish_result = {}
             self.lbl_qc.setText("")
@@ -3674,9 +3693,13 @@ class MainWindow(QMainWindow):
             else:
                 self._set_crew_run_status("warning", "Saved run: draft needs review.")
             self._crew_timeline_lines = []
+            read_only_note = (
+                "<br><b>Open read-only:</b> " + html.escape("; ".join(inspection["reasons"]))
+                + " Use “Restore as new run” to continue in the current workspace."
+                if self._crew_run_read_only else "")
             self.crew_timeline.setText(
                 f"Opened {html.escape(Path(run_dir).name)}. {usage_text(info)}<br>"
-                "Saved outputs are under Review → Report options → Run artifacts.")
+                "Saved outputs are under Review → Report options → Run artifacts." + read_only_note)
             for button in (self.btn_bib, self.btn_ris, self.btn_tex):
                 button.setEnabled(False)
             self._read_crew_artifacts(run_dir)
@@ -3727,7 +3750,44 @@ class MainWindow(QMainWindow):
         if not self._labs_checkpoint_resumable(run_dir):
             self._labs_run_selected()
             return
+        if getattr(self, "_crew_run_read_only", False) and self._crew_run_dir == run_dir:
+            QMessageBox.information(
+                self, "Open read-only",
+                "This run belongs to another workspace or has no workspace identity. "
+                "Use “Restore as new run” to continue in the current workspace.")
+            return
         self._on_crew_start(resume_from=run_dir)
+
+    def _restore_labs_run(self):
+        if self._workspace_busy():
+            return
+        run_dir = self.cbo_labs_runs.currentData()
+        if not run_dir:
+            return
+        from . import workspace as WS, workspace_branch as WB
+        try:
+            base = WS.active_base()
+            assessment = WB.assess_restore(run_dir, base)
+            text = assessment["impact"]
+            text += "\n\nChecks:\n" + "\n".join(
+                f"- {key}: {value}" for key, value in assessment["checks"].items())
+            if assessment["reasons"]:
+                text += "\n\nCannot restore:\n" + "\n".join("- " + r for r in assessment["reasons"])
+            answer = QMessageBox.question(
+                self, "Restore as new run", text, QMessageBox.Ok | QMessageBox.Cancel,
+                QMessageBox.Ok if assessment["ok"] else QMessageBox.Cancel)
+            if answer != QMessageBox.Ok or not assessment["ok"]:
+                return
+            result = WB.restore_as_new_run(run_dir, base)
+            if not result["ok"]:
+                QMessageBox.warning(
+                    self, "Restore as new run", "\n".join(result["assessment"]["reasons"]))
+                return
+            self._refresh_labs_runs()
+            self.statusBar().showMessage(
+                "Created branch " + result["branch_id"] + " without changing the original.", 6000)
+        except (OSError, ValueError, PermissionError) as exc:
+            QMessageBox.warning(self, "Restore as new run", str(exc))
 
     def _render_workspace_label(self):
         from . import workspace as WS
@@ -4044,6 +4104,12 @@ class MainWindow(QMainWindow):
         self._crew_kind = task_kind  # to read the right artifact when done
         self._crew_question = q
         options['task_kind'] = task_kind
+        expected_workspace_id = ""
+        if resume_from:
+            try:
+                expected_workspace_id = RS.workspace_identity(WS.active_base())
+            except (OSError, ValueError):
+                expected_workspace_id = ""
         w = CrewWorker(q, key, self._crew_stop_flag, **options,
                        chat_context=chat_ctx, seed_papers=seeds,
                         workspace_base=workspace_base, workspace_files=list(self.workspace_panel.inputs) if use_context else [],
@@ -4052,6 +4118,7 @@ class MainWindow(QMainWindow):
                          preserve_resume_settings=True,
                          role_models=self._labs_role_model_plan(),
                          retention=spec.retention,
+                         expected_workspace_id=expected_workspace_id,
                          run_spec=spec)
         if chat_ctx or seeds:
             self._crew_timeline_lines = [

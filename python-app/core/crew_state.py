@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import workspace as WS, crew_protocol as PROTOCOL
+from . import workspace as WS, crew_protocol as PROTOCOL, run_spec as RS
 
 SCHEMA = 1
 MAX_STATE_BYTES = 32 * 1024 * 1024
@@ -105,6 +105,8 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
                    else "awaiting_approval" if current.get("pending_gates") and getattr(crew, "gates_required", False)
                    else "paused"),
         "workspace_root": str(crew.workspace_base),
+        "workspace_id": (RS.workspace_identity(crew.workspace_base)
+                         if getattr(crew, "workspace_base", None) else ""),
         "options": {key: getattr(crew, key) for key in OPTIONS},
         "research_cutoff": getattr(crew, "research_cutoff", None),
         "state": {key: getattr(crew, key) for key in STATE},
@@ -134,6 +136,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
     # The GUI reads only this small marker, not a potentially 32 MB source record.
     crew._write("context/resume.json", json.dumps({
         "schema": SCHEMA, "status": record["status"],
+        "workspace_id": record.get("workspace_id", ""),
         "workflow_version": PROTOCOL.WORKFLOW_VERSION,
         "question": crew.question, "task_kind": crew.task_kind,
         "semi_autonomous": record["semi_autonomous"], "gates_required": record["gates_required"],
@@ -151,7 +154,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
 def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
            should_stop=None, log=None, gate=None, max_requests: int = 0,
            power_step_timeout: int = 900, allow_completed: bool = False,
-           semi_autonomous: bool = False):
+           semi_autonomous: bool = False, expected_workspace_id: str = ""):
     """Rehydrate only known data fields. Execution permission is NEVER restored.
 
     max_requests is a fresh session allowance; total call/token counters survive.
@@ -188,6 +191,12 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     workspace = Path(record["workspace_root"]).resolve()
     if not workspace.is_dir():
         raise FileNotFoundError("The original workspace is unavailable; restore it before resuming.")
+    if expected_workspace_id:
+        saved_id = record.get("workspace_id")
+        if not saved_id:
+            raise PermissionError("This legacy checkpoint has no workspace_id; open read-only or restore as a new run.")
+        if saved_id != expected_workspace_id or RS.workspace_identity(workspace) != saved_id:
+            raise PermissionError("Checkpoint belongs to another workspace; open read-only or restore as a new run.")
     from .research_project import validate_project_resume
     typed=validate_project_resume(base,record)
     if typed is not None:

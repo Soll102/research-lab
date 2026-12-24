@@ -262,6 +262,8 @@ class ResearchQualityController(QObject):
         packet=self.choose_packet()
         if packet:self.begin(lambda:freeze_packet(packet,should_stop=lambda:self.cancelled),[],self.ask_grants)
     def ask_grants(self,record):
+        if getattr(self.window,'_crew_run_read_only',False):
+            raise PermissionError('Open read-only: use “Restore as new run” before granting review assets')
         from . import research_sharing as S,workspace as WS
         from .research_project import canonical
         dialog=QDialog(self.panel);dialog.setWindowTitle('Explicit human-review asset grants');v=QVBoxLayout(dialog);listing=QListWidget();v.addWidget(listing)

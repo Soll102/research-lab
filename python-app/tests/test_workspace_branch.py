@@ -1,0 +1,246 @@
+"""DATA-03: read-only open, workspace identity and restore-as-new-run branching."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+
+import pytest
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["NEWSREPORTS_NO_AUTO_MODEL_REFRESH"] = "1"
+_TEMP = tempfile.TemporaryDirectory(prefix="workspace-branch-tests-")
+_ROOT = Path(_TEMP.name)
+for _name, _sub in (("LOCALAPPDATA", "local"), ("APPDATA", "roaming"),
+                    ("USERPROFILE", "home"), ("HOME", "home"), ("TEMP", "temp"), ("TMP", "temp")):
+    os.environ[_name] = str(_ROOT / _sub)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from test_existing_results_pipeline import approved_crew  # noqa: E402
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in root.rglob("*") if p.is_file()}
+
+
+def _no_http(monkeypatch):
+    from core import services
+    monkeypatch.setattr(services.requests, "post",
+                        lambda *a, **kw: pytest.fail("Restore must not send HTTP requests"))
+
+
+def _make_source(base: Path) -> Path:
+    from core import crew_state as CS, run_record as RR, run_history as RH
+    from core.run_budget import RunBudget
+    crew = approved_crew(base)
+    budget = RunBudget(200000, 80, None)
+    budget.reserve("req-settled", 1000, 500)
+    budget.settle("req-settled", {"usage_complete": True, "prompt": 900, "total": 400})
+    budget.reserve("req-pending", 2000, 1000)
+    crew.production_budget = budget
+    crew._resume_remaining_seconds = 420
+    CS.checkpoint(crew, {}, phase="layers")
+    check = base / "run" / "context/checkpoint.json"
+    record = json.loads(check.read_text(encoding="utf-8"))
+    record["production_budget"] = budget.snapshot()
+    record["remaining_run_seconds"] = 420
+    check.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    frozen = base / "run/inputs/idea.md"
+    frozen.parent.mkdir(parents=True, exist_ok=True)
+    frozen.write_bytes((base / "idea.md").read_bytes())
+    (base / "run/00_workspace_inputs.json").write_text(json.dumps([{
+        "path": "idea.md", "snapshot": "inputs/idea.md", "bytes": frozen.stat().st_size,
+        "sha256": RR.sha(frozen.read_bytes()),
+    }]), encoding="utf-8")
+    manifest = {
+        "id": crew.dir.name, "run_id": crew.dir.name, "attempt_id": "attempt-1",
+        "summary_version": RH.SUMMARY_VERSION, "status": "paused",
+        "question": crew.question, "dir": str(crew.dir),
+        "workspace_root": str(base), "has_report": False,
+    }
+    manifest["commit_id"] = RR.commit_id_for(manifest)
+    (crew.dir / "run.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (crew.dir / "run_header.json").write_text(RH.build_header(crew.dir, manifest), encoding="utf-8")
+    return crew.dir
+
+
+def test_checkpoint_and_resume_json_carry_explicit_workspace_id(tmp_path):
+    from core import run_spec as RS, workspace_branch as WB
+    base = tmp_path / "A"
+    base.mkdir()
+    run = _make_source(base)
+    check = json.loads((run / "context/checkpoint.json").read_text(encoding="utf-8"))
+    resume = json.loads((run / "context/resume.json").read_text(encoding="utf-8"))
+    expected = RS.workspace_identity(base)
+    assert check["workspace_id"] == expected
+    assert resume["workspace_id"] == expected
+    assert WB.checkpoint_workspace_id(check) == expected
+    assert WB.checkpoint_workspace_id({"workspace_root": str(base)}) == ""
+
+
+def test_inspect_run_blocks_foreign_and_legacy_workspaces_without_writes(tmp_path):
+    from core import workspace_branch as WB
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    run = _make_source(a)
+    before = _snapshot(a)
+    same = WB.inspect_run(run, active_workspace=a)
+    assert same["read_only"] is False and same["can_resume"]
+    foreign = WB.inspect_run(run, active_workspace=b)
+    assert foreign["read_only"] is True and foreign["can_resume"] is False
+    assert foreign["can_restore"] is True
+    assert any("another workspace" in reason for reason in foreign["reasons"])
+    check = run / "context/checkpoint.json"
+    record_text = check.read_text(encoding="utf-8")
+    record = json.loads(record_text)
+    del record["workspace_id"]
+    check.write_text(json.dumps(record), encoding="utf-8")
+    legacy = WB.inspect_run(run, active_workspace=a)
+    check.write_text(record_text, encoding="utf-8")
+    assert legacy["read_only"] is True
+    assert any("no workspace_id" in reason for reason in legacy["reasons"])
+    assert _snapshot(a) == before
+
+
+def test_restore_as_new_run_preserves_budget_receipts_and_keeps_A_immutable(tmp_path, monkeypatch):
+    from core import run_spec as RS, workspace as WS, workspace_branch as WB
+    from core import research_sharing as S, sharing_store as SS
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    run = _make_source(a)
+    a_before, b_before = _snapshot(a), _snapshot(b)
+    original_root = WS.root()
+
+    result = WB.restore_as_new_run(run, b)
+    assert result["ok"], result["assessment"]["reasons"]
+    branch = Path(result["branch_dir"])
+    assert branch.parent == b / "runs"
+    assert branch.name.startswith("branch-") and branch.name != run.name
+    assert WS.root() == original_root
+    assert _snapshot(a) == a_before
+    assert b_before.keys() <= _snapshot(b).keys()
+
+    meta = json.loads((branch / WB.BRANCH_FILE).read_text(encoding="utf-8"))
+    assert meta["source_run_id"] == run.name
+    assert meta["source_workspace_id"] == RS.workspace_identity(a)
+    assert meta["destination_workspace_id"] == RS.workspace_identity(b)
+    assert meta["inherited_permissions"] == [] and meta["requires_reapproval"]
+    assert (branch / "run.json").read_bytes() == (run / "run.json").read_bytes()
+    assert (branch / "run_header.json").read_bytes() == (run / "run_header.json").read_bytes()
+    check = json.loads((branch / "context/checkpoint.json").read_text(encoding="utf-8"))
+    assert check["workspace_id"] == RS.workspace_identity(b)
+    assert check["workspace_root"] == str(b)
+    assert check["production_budget"] == json.loads(
+        (run / "context/checkpoint.json").read_text(encoding="utf-8"))["production_budget"]
+    assert check["remaining_run_seconds"] == 420
+    pending = [r for r in check["production_budget"]["receipts"] if not r["settled"]]
+    assert len(pending) == 1
+    grants = json.loads((b / SS.SHARING_FILE).read_text(encoding="utf-8"))
+    assert grants["grants"] == [] and grants["revocations"] == []
+    assert (branch / "inputs/idea.md").read_bytes() == (run / "inputs/idea.md").read_bytes()
+
+
+def test_restore_refusals_change_nothing_and_send_nothing(tmp_path, monkeypatch):
+    from core import workspace_branch as WB, research_sharing as S
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    run = _make_source(a)
+    # Same-workspace refusal.
+    same = WB.restore_as_new_run(run, a)
+    assert not same["ok"] and any("same workspace" in r for r in same["assessment"]["reasons"])
+
+    # Duplicate name is not a blocker: a fresh branch ID is allocated.
+    first = WB.restore_as_new_run(run, b)
+    assert first["ok"]
+    second = WB.restore_as_new_run(run, b)
+    assert second["ok"] and second["branch_dir"] != first["branch_dir"]
+    assert second["assessment"]["duplicate_name"]
+
+    def assert_refused(mutate, expect):
+        before_a, before_b = _snapshot(a), _snapshot(b)
+        mutate()
+        mid_a, mid_b = _snapshot(a), _snapshot(b)
+        result = WB.restore_as_new_run(run, b)
+        assert not result["ok"], result
+        assert any(expect in reason for reason in result["assessment"]["reasons"]), result["assessment"]["reasons"]
+        assert _snapshot(a) == mid_a
+        assert _snapshot(b) == mid_b
+        assert (b / "runs").is_dir()  # no new branch directory
+
+    def revoke_grants():
+        path = a / "research_sharing.json"
+        store = json.loads(path.read_text(encoding="utf-8"))
+        for grant in list(store["grants"]):
+            store = S.revoke(store, grant["id"], revoked_at="2026-11-21T01:00:00Z")
+        path.write_text(json.dumps(store), encoding="utf-8")
+    assert_refused(revoke_grants, "project, approval or grants")
+
+    def break_receipt():
+        (run / "run.json").unlink()
+    assert_refused(break_receipt, "receipt")
+
+    def change_byte():
+        (a / "research_inventory.json").write_text("{}", encoding="utf-8")
+    assert_refused(change_byte, "project, approval or grants")
+
+
+def test_restore_when_A_is_missing_uses_frozen_snapshots(tmp_path, monkeypatch):
+    import shutil
+    from core import workspace_branch as WB
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    run = _make_source(a)
+    frozen = tmp_path / "frozen-run"
+    shutil.copytree(run, frozen)
+    shutil.rmtree(a)
+    b_before = _snapshot(b)
+    result = WB.restore_as_new_run(frozen, b)
+    assert result["ok"], result["assessment"]["reasons"]
+    assert result["assessment"]["source_workspace_available"] is False
+    assert b_before.keys() <= _snapshot(b).keys()
+    (frozen / "inputs/idea.md").write_text("tampered", encoding="utf-8")
+    refused = WB.restore_as_new_run(frozen, b)
+    assert not refused["ok"] and any("snapshot" in r for r in refused["assessment"]["reasons"])
+
+
+def test_resume_guard_rejects_foreign_workspace_id_without_writes(tmp_path):
+    from core import crew_state as CS, run_spec as RS
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    run = _make_source(a)
+    before = _snapshot(a)
+    with pytest.raises(PermissionError, match="another workspace"):
+        CS.resume(run, "offline", expected_workspace_id=RS.workspace_identity(b))
+    assert _snapshot(a) == before
+    check = run / "context/checkpoint.json"
+    original = check.read_text(encoding="utf-8")
+    record = json.loads(original)
+    del record["workspace_id"]
+    check.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(PermissionError, match="no workspace_id"):
+        CS.resume(run, "offline", expected_workspace_id=RS.workspace_identity(a))
+    check.write_text(original, encoding="utf-8")
+
+
+def test_authoring_read_only_blocks_grants_without_writes(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from core import research_authoring_ui as AU
+    assert QApplication.instance() or QApplication([])
+    a = tmp_path / "A"
+    a.mkdir()
+    run = _make_source(a)
+    before = _snapshot(a)
+    window = SimpleNamespace(_crew_run_dir=str(run), _crew_run_read_only=True)
+    from core.research_authoring_ui import ConferenceAuthoringPanel
+    panel = ConferenceAuthoringPanel(lambda: None, lambda: None)
+    controller = AU.AuthoringController(window, panel)
+    controller._action(controller.grant_assets)
+    assert "Open read-only" in panel.status.toPlainText()
+    assert _snapshot(a) == before

@@ -172,12 +172,15 @@ class AuthoringController:
         from .research_project import unlinked
         raw=getattr(self.window,'_crew_run_dir','')
         if not raw:raise ValueError('Open a saved research run first')
+        if getattr(self.window,'_crew_run_read_only',False):
+            raise PermissionError('Open read-only: use “Restore as new run” before authoring or granting assets')
         run=Path(raw).absolute();unlinked(run.parent,run.name)
         if self.context_run!=run:
             self.context_run=run;self.project=None;self.validation=None;self.package=None;self.panel.approval=None
         return run
 
     def change_profile(self,value):
+        if getattr(self.window,'_crew_run_read_only',False):return
         self.project=None;self.validation=None;self.package=None
         materials=self.window.workspace_panel.research_panel
         if materials.project is not None and not self.window._workspace_busy():
