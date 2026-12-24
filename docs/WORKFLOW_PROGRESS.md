@@ -8,7 +8,9 @@
 
 **Kiểm tra số liệu.** Hồ sơ gốc của Paper5 còn 20/30 mục chưa xác minh. Khi đọc lại cùng bản thảo bằng `554deb4`, còn 16/30 mục gồm 15 mục thiếu liên kết và 1 mục có số dư ngoài giá trị đã dẫn. Đã loại 4 cảnh báo giả do mã phép đo. Giữ nguyên hồ sơ đã lưu. Kiểm tra số liệu và đánh giá từng câu có thể trùng nội dung, không cộng hai nhóm lỗi.
 
-**Kiểm thử gần nhất.** Mã ứng dụng `00cb291` có 2.743 ca đạt, 85 kiểm tra con đạt, 0 lỗi và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Cả hai gói Windows cùng phiên bản qua kiểm tra tài nguyên, khởi động, thoát và mã băm. Ca bàn phím tại `d77a727` chạy riêng, đạt cả ba kích thước cửa sổ. Lượt này dùng hồ sơ giả lập và bản sao hai run đã gọi model ở các lượt trước, không gửi thêm yêu cầu API.
+**Xuất và biên dịch.** Review tạo được BibTeX, RIS và ZIP LaTeX từ phiên bản đang xem mà không gọi Polish. Hai lượt kiểm tra qua Qt xác nhận mã băm 625 tệp của hai bản sao run không đổi. Sau khi chỉnh bố cục bảng rộng, cả 6 PDF ICLR và CVPR từ bản thử, Paper5 và Survey4 đều biên dịch được ở `8fb7894`. Không còn cảnh báo tràn mà trình kiểm phát hiện. Duyệt khoa học và cấp quyền công bố vẫn là hai việc riêng. Lượt này không gọi thêm API.
+
+**Kiểm thử gần nhất.** Lượt toàn bộ ở `318713e` có 2.768 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Đang kiểm tra gói Windows `45c41d3` có thêm phần biên dịch qua WSL, sửa bảng rộng và hủy khi chờ Docker.
 
 **Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
@@ -28,7 +30,7 @@
 | Write from results | Với hồ sơ chỉ có số đo, ghi rõ phạm vi thay cho tổng quan tài liệu khi không có công bố. Dùng cùng quy tắc chèn giá trị, đơn vị và dẫn chứng khi viết và sửa. | Chỉ tự chèn phép trừ cho đúng hai số đo thời gian đủ điều kiện so sánh. Cấu hình ghi ngoài bảng vẫn có thể gây cảnh báo. |
 | Export source project | Từ `90d8475`, chọn Original draft và hồ sơ CVPR hoặc ICLR để tạo dự án nguồn tại máy. | Chưa hỗ trợ dùng bản sửa làm nguồn hội nghị. |
 | BibTeX, RIS, LaTeX | Từ `318713e`, tạo bản sao cục bộ theo Original hoặc Revised, kể cả run chỉ đọc. Có biên nhận thì dùng bản lưu đã kiểm tra hoặc chọn Regenerate locally. Không gọi AI. | BibTeX và RIS cần trích dẫn công bố. Khi tạo ZIP mới, NeurIPS và ICML dùng bố cục plain. Cần xác nhận tệp hình trước khi lưu. |
-| Compile isolated draft | Từ `33ab200`, chọn Local Docker hoặc WSL Docker (Ubuntu). Đã biên dịch thật bằng WSL trên cả ICLR và CVPR. Bản `8fb7894` hết cảnh báo tràn ở bảng 9 cột của Paper5. | Cần ảnh worker có sẵn. Chưa xác minh quy tắc nộp bài của hội nghị. Không tự duyệt. |
+| Compile isolated draft, Cancel compile | Chọn Local Docker hoặc WSL Docker (Ubuntu). Từ `45c41d3`, kiểm tra ảnh biên dịch WSL tối đa 30 giây, có thể hủy trong lúc chờ. Hai lần thử thực tế ở compile24r trả về trong dưới 400 ms sau khi bấm hủy. | Cần ảnh worker có sẵn. Có lần WSL quá hạn khi chạy cùng PyInstaller và toàn bộ kiểm thử. Chưa xác minh quy tắc nộp bài của hội nghị. |
 | Export public ZIP | Hai mẫu đã qua kiểm tra Qt trên dữ liệu giả. Đủ 6 quyền thì ZIP đúng tệp và mã băm. Thu hồi 1 quyền chặn lần xuất tiếp theo. | Chỉ tạo tệp tại máy. Chưa cấp quyền công bố cho các bài thật hoặc gửi bài đi. |
 
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
@@ -49,6 +51,19 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, đối chiếu dữ liệu và quyền khi di chuyển hoặc tạo lại thư mục. Đo riêng thời gian Open bản thảo lớn. Xem xét chuyển phần quét thư mục còn lại sang nền khi mở workspace lớn.
 3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
+
+## Cách kiểm tra lại luồng xuất
+
+1. Trong **Saved runs**, mở một run và chọn phiên bản trong **Review**. Thử BibTeX hoặc RIS khi bản này có dẫn nguồn. Chọn mẫu rồi lưu ZIP LaTeX ngoài thư mục run. Nếu có biên nhận cũ, có thể bật **Regenerate locally** để tạo bản sao mới. Đối chiếu mã băm thư mục run trước và sau.
+2. Để biên dịch, mở bản gốc có quyền ghi. Trong **More → Export and formatting**, chọn hồ sơ CVPR hoặc ICLR, chọn môi trường đã có ảnh worker, nhập mã băm của ảnh và bấm **Compile isolated draft**. Luồng này tạo tệp trong run. Dừng khi chưa có môi trường phù hợp. Không tự tải ảnh hoặc tự chuyển sang TeX trên máy.
+3. Để kiểm thử riêng với dữ liệu giả, chạy lệnh dưới đây từ `python-app` trong môi trường kiểm thử có PySide6, PyMuPDF và pytest. Dùng mã băm ảnh worker từ kết quả `build_runtime.py`. Chọn `docker` nếu ảnh nằm trong Docker cục bộ hoặc `wsl-docker` nếu ảnh nằm trong Ubuntu của WSL.
+
+```powershell
+$worker = Read-Host "Mã băm ảnh worker đã chuẩn bị, gồm tiền tố sha256"
+python -I -B tests/smoke_labs_compiler.py --backend wsl-docker --image $worker
+```
+
+Lệnh kiểm tra hai mẫu, quyền từng tệp và thu hồi quyền trong hồ sơ tạm. Không dùng khóa thật, gửi bài hay lưu phê duyệt. Nhật ký bên dưới chỉ ghi số liệu tổng hợp.
 
 ## Đo lại Saved runs
 

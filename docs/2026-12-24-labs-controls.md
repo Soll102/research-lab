@@ -12,7 +12,22 @@
 
 **Phiên bản và phạm vi.** Đối chiếu mã ứng dụng ở `8d5f7cc` và kiểm tra bổ sung tại `e5f913d`, hai mốc có cùng mã Labs. Kiểm tra Qt trên dữ liệu giả xác nhận 9 trang đích trong More kể cả các mục con ở bản thường, 24 bộ chọn model và một số đường thao tác trọng yếu. Các hàng còn lại mô tả điều kiện trong mã. Chưa chạy thủ công từng tùy chọn trên mọi gói hoặc hệ điều hành. Xem [review kỹ thuật](2026-12-24-labs-senior-review.md) và [nhật ký kiểm thử](WORKFLOW_PROGRESS.md).
 
-## Việc cần làm trước
+## Thay đổi sau review ngày 24/12
+
+Bảng 162 mục bên dưới giữ quyết định ban đầu để đối chiếu. Khi dùng bản mới, áp dụng các thay đổi sau cho các mục 88–91 và 114–126. Hai điều khiển mới là **Regenerate locally** và **Container runtime**.
+
+| Thao tác hiện tại | Khi nào dùng | Giới hạn |
+|---|---|---|
+| Review → Original draft hoặc Revised draft → BibTeX, RIS | Lưu các công bố được trích dẫn trong đúng bản đang xem. Tạo được từ nguồn khi chưa từng Polish, kể cả với run chỉ đọc. | Không có trích dẫn đánh số thì hai nút tắt. Nếu số trích dẫn không khớp nguồn có tiêu đề thì dừng và báo lỗi. |
+| Review → LaTeX template → LaTeX | ZIP cục bộ mới có `main.tex`, `references.bib`, `manifest.json` và hình đã xác nhận nếu có. ICLR 2026 và CVPR 2027 có bộ định dạng đi kèm. Plain, NeurIPS và ICML dùng bố cục bài báo cơ bản. | Không tự biên dịch. Mỗi hình Markdown cần một dòng riêng. Bảng từ 7 cột có 1–3 dòng dữ liệu được chuyển tên trường sang bên trái khi dựng dự án mới. |
+| Regenerate locally | Chỉ hiện khi có biên nhận định dạng khớp bản đang xem. Bật để tạo tệp mới từ nguồn, kể cả khi bản xuất cũ đã hỏng. | Mặc định dùng bản lưu đã xác minh nếu khớp định dạng và mẫu. Bản lưu LaTeX cũ có thể chỉ là tệp .tex. Nếu tệp đã thay đổi thì không thể chép trực tiếp. |
+| More → Export and formatting → Export source project | Chọn bản gốc, run có quyền ghi và hồ sơ CVPR hoặc ICLR. Xuất dự án hội nghị trong run. | Tách khỏi ZIP cục bộ trong Review. Cần khôi phục run chỉ đọc thành nhánh mới trước khi dùng. |
+| Container runtime → Prepared local image digest → Compile isolated draft | Chọn Local Docker hoặc WSL Docker (Ubuntu) chứa ảnh đã chuẩn bị. Dán mã băm ảnh worker biên dịch. Có thể dừng bằng Cancel compile. | Phải có sẵn môi trường. WSL dùng Docker cục bộ trong Ubuntu và đường dẫn ổ Windows. Trình biên dịch chạy không đặc quyền, không mạng. PDF thành công vẫn cần duyệt nội dung. |
+| Grant checked generated assets → Export public ZIP | Sau biên dịch, chỉ cấp quyền cho tệp đã kiểm tra. Khi xuất, cần đủ quyền public_export cho người nhận public, còn hiệu lực trên từng mã băm. | Chỉ tạo ZIP trên máy. Việc thu hồi ngăn lần xuất kế tiếp. Các tệp đã lưu trước đó vẫn tồn tại. |
+
+Các thao tác xuất ở Review không gọi model hoặc dịch vụ trực tuyến. Chúng không tự đổi trạng thái duyệt. **Polish original with AI** là thao tác riêng có yêu cầu xác nhận. [Nhật ký chung](WORKFLOW_PROGRESS.md) ghi các lần chạy, phạm vi kiểm thử và phần chưa nghiệm thu.
+
+## Ưu tiên tại thời điểm review
 
 | Ưu tiên | Tình huống và bằng chứng | Tiêu chí đạt |
 |---|---|---|
