@@ -268,6 +268,25 @@ def test_short_abstract_repair_feedback_uses_exact_word_deficit(tmp_path, monkey
     assert "rejected abstract has 142 words" in feedback
     assert "add about 28 substantive words" in feedback
     assert "target roughly 170 total" in feedback
+    assert "method and evidence limits" in feedback
+    assert short not in feedback
+
+
+def test_summary_writer_and_repair_share_a_paragraph_plan_without_padding(tmp_path):
+    c = make(tmp_path)
+    outline, section = setup_section(c)
+    section.update(title="Abstract", id="tom_tat", words=200)
+    seen = []
+    def ask(role, stage, messages, **kwargs):
+        seen.append(messages)
+        return "## Abstract\n\n" + " ".join(["evidence"] * 165)
+    c.ask = ask
+    D._section(c, outline, section)
+    assert A.ABSTRACT_GUIDE in seen[0][0]["content"]
+    assert A.ABSTRACT_GUIDE in A.abstract_repair(128)
+    assert "Shorten" in A.abstract_repair(318)
+    assert "add about" not in A.abstract_repair(318)
+    assert "word count" in A.ABSTRACT_GUIDE
 
 
 def test_initial_writer_removes_its_accidental_bibliography(tmp_path):

@@ -234,10 +234,8 @@ def revise(crew) -> dict:
                 ]
                 if sec["id"] == "tom_tat":
                     messages[0]["content"] = (
-                        "Revise ONE English scientific abstract. Start with '## Abstract'. Target 180 words; "
-                        "return exactly one prose paragraph of 150-220 words, preferably five or six sentences. "
-                        "State the question, archived-data method, one or two headline findings and the main "
-                        "limitation. Fix the listed issues within that short abstract. The complete evidence "
+                        "Revise ONE English scientific abstract. Start with '## Abstract'. "
+                        f"{ARTICLE.ABSTRACT_GUIDE} Fix the listed issues within that abstract. The complete evidence "
                         "supports accuracy; do not enumerate every measured cell, input hash, path, code name "
                         "or review procedure. Remove the previous abstract's full cell inventory; rewrite "
                         "its sentences freely and do not treat that inventory as text that must be retained. "

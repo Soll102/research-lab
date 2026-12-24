@@ -1907,19 +1907,10 @@ class Crew:
                                         "what a study did not test. Keep the conditional conclusion and "
                                         "the published positive observations with their own citations.")
                                 elif role == "writer" and "Abstract has" in str(exc):
+                                    from .crew_article import abstract_repair
                                     count_match = re.search(r"Abstract has (\d+) words", str(exc), re.I)
-                                    count = int(count_match.group(1)) if count_match else 0
-                                    if count < 150:
-                                        missing = max(1, 170 - count)
-                                        feedback += (f"The rejected abstract has {count} words. It needs at least 150; "
-                                            f"add about {missing} substantive words and target roughly 170 total. "
-                                            "Add one concise, source-supported sentence about the comparison result or "
-                                            "its evidence limitation; do not pad, invent a finding, or shorten other "
-                                            "sentences. Return exactly one 150-220-word paragraph under ## Abstract.")
-                                    else:
-                                        feedback += (f"The rejected abstract has {count} words. Shorten it to 180-200 "
-                                            "words while preserving the question, method, supported finding, and main "
-                                            "limitation. Return exactly one paragraph under ## Abstract.")
+                                    if count_match:
+                                        feedback += abstract_repair(int(count_match.group(1)))
                                 elif role == "writer" and ("Abstract" in str(exc) or
                                         "Revise ONE English scientific abstract" in str(messages[0].get("content", ""))):
                                     feedback += ("Rewrite the abstract body freely; do not preserve its old cell inventory. "

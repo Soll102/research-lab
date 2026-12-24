@@ -360,9 +360,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
            "under matched conditions.")
     if sec["title"].casefold() == "abstract":
         sys = (f"Write ONE section of a research report, in {crew.output_lang}, Markdown. "
-               "Start with '## Abstract' and nothing before it. Target 180 words. "
-               "Return exactly one paragraph of 150-220 words, preferably five or six sentences. "
-               "State the question, method, one or two headline findings and the main limitation. "
+               f"Start with '## Abstract' and nothing before it. {ARTICLE.ABSTRACT_GUIDE} "
                "Use only the supplied evidence; do not enumerate every measured cell. "
                "Leave tables, hashes, paths, code names, source-audit mechanics and figures to later sections. "
                "Do not summarize the entire methods section. Cite published findings by their registered "
