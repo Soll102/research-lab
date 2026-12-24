@@ -373,4 +373,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from core.profile_lock import run_cli_with_lock
+    _read_only = not (len(sys.argv) > 1 and sys.argv[1] == "run")
+    raise SystemExit(run_cli_with_lock(main, read_only=_read_only))

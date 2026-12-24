@@ -1008,8 +1008,43 @@ def _new_usage() -> dict:
             "tokens_in": 0, "tokens_out": 0, "fails": 0, "errors": {}}
 
 
-# One shared instance for the whole app (AI page + crew).
-BUDGET = Budget()
+class _LazyBudget:
+    """Create the shared Budget on first use so import never reads the profile."""
+
+    def __init__(self, factory):
+        object.__setattr__(self, "_factory", factory)
+        object.__setattr__(self, "_instance", None)
+        object.__setattr__(self, "_load_lock", threading.Lock())
+
+    def _get(self):
+        instance = object.__getattribute__(self, "_instance")
+        if instance is None:
+            with object.__getattribute__(self, "_load_lock"):
+                instance = object.__getattribute__(self, "_instance")
+                if instance is None:
+                    instance = object.__getattribute__(self, "_factory")()
+                    object.__setattr__(self, "_instance", instance)
+        return instance
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+    def __setattr__(self, name, value):
+        setattr(self._get(), name, value)
+
+    def __delattr__(self, name):
+        instance = self._get()
+        if name in instance.__dict__:
+            delattr(instance, name)
+
+    def __repr__(self):
+        instance = object.__getattribute__(self, "_instance")
+        return "<LazyBudget unloaded>" if instance is None else repr(instance)
+
+
+# One shared instance for the whole app (AI page + crew), loaded after the
+# profile writer lock is acquired by the entry point.
+BUDGET = _LazyBudget(Budget)
 
 
 def fit_context(messages: list[dict], model: str, reserve: int = 4000, *, info=None) -> list[dict]:

@@ -1373,4 +1373,6 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from core.profile_lock import run_cli_with_lock
+    _read_only = len(sys.argv) > 1 and sys.argv[1] in {"validate", "score", "inspect", "compare"}
+    raise SystemExit(run_cli_with_lock(main, read_only=_read_only))

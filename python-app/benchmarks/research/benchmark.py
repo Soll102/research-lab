@@ -301,4 +301,7 @@ def main(argv=None):
         from core.research_reviews import export_review
         loader=lambda:json.loads(read_record(unlinked(args.grants.absolute().parent,args.grants.name)))
         print(json.dumps(export_review(args.packet,args.output,grants=loader(),recipient=args.recipient,current_grants=loader)));return 0
-if __name__=='__main__':raise SystemExit(main())
+if __name__=='__main__':
+    from core.profile_lock import run_cli_with_lock
+    _read_only = not (len(sys.argv) > 1 and sys.argv[1] in {'run', 'resume'})
+    raise SystemExit(run_cli_with_lock(main, read_only=_read_only))

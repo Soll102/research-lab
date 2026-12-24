@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path, PureWindowsPath
 
-from . import config, storage
+from . import config, profile_lock, storage
 from .atomic_io import atomic_write as _atomic_write
 
 _LOCK = threading.RLock()
@@ -112,6 +112,8 @@ def list_files(rel: str = "", depth: int = 6, *, base: Path | None = None) -> li
                 # Do not follow directory links/junctions, cycles or escaped files.
                 if e.is_symlink() or e.resolve() != e.absolute():
                     continue
+                if e.is_dir() and e.name == profile_lock.WORKSPACE_LOCK_DIR:
+                    continue
                 if e.is_dir():
                     walk(e, lvl + 1)
                 elif e.is_file():
@@ -152,14 +154,35 @@ def write_text(rel: str, content: str, *, base: Path | None = None,
     return p
 
 
-def atomic_write(path: Path, data: bytes) -> Path:
+def _workspace_lock_base(path: Path, base: Path | None = None) -> Path | None:
+    """Find the workspace root whose layout marks this write as workspace metadata."""
+    if base is not None:
+        return Path(base).resolve()
+    candidate = path.parent
+    for _ in range(12):
+        if all((candidate / name).is_dir() for name in SUBFOLDERS):
+            return candidate
+        parent = candidate.parent
+        if parent == candidate:
+            break
+        candidate = parent
+    return None
+
+
+def atomic_write(path: Path, data: bytes, *, base: Path | None = None) -> Path:
     """Internal artifact writer; callers must resolve their path through _jail first.
 
     Unlike user text edits, trusted pipeline snapshots can exceed the 1 MB edit cap.
     Flush before replacement so an interrupted checkpoint leaves the previous one intact.
+    Short workspace metadata writes take the workspace writer lock; profile settings
+    are not routed through this function and never wait on that lock.
     """
+    lock_base = _workspace_lock_base(Path(path), base)
     with _LOCK:
-        return _atomic_write(path, data)
+        if lock_base is None:
+            return _atomic_write(path, data)
+        with profile_lock.workspace_write_lock(lock_base):
+            return _atomic_write(path, data)
 
 
 def results_base(*, base: Path | None = None) -> Path:

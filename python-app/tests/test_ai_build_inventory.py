@@ -15,6 +15,7 @@ ENTRY_INPUTS = (
     "app.py", "core/__init__.py", "core/ui_main.py", "core/ui_design.py", "core/ui_icons.py",
     "core/discovery_ui.py", "core/workers.py", "core/budget.py", "core/chat.py", "core/config.py",
     "core/credentials.py", "core/md.py", "core/storage.py", "core/atomic_io.py", "core/services.py",
+    "core/profile_lock.py",
     "core/feed_http.py", "core/token_hud.py", "core/model_catalog.py", "core/model_health.py",
     "core/labs_presenter.py", "core/labs_ui.py", "core/bench_ui.py", "core/workspace_ui.py",
     "core/research_authoring_ui.py",

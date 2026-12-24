@@ -45,9 +45,9 @@ def load(path=None) -> list[dict]:
 def save(lessons: list[dict], path=None) -> bool:
     p = _path(path)
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(lessons[:MAX_LESSONS], ensure_ascii=False, indent=2),
-                     encoding="utf-8")
+        from .atomic_io import atomic_write
+        atomic_write(p, json.dumps(lessons[:MAX_LESSONS], ensure_ascii=False, indent=2)
+                     .encode("utf-8"))
         return True
     except Exception:
         return False

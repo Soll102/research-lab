@@ -6,6 +6,7 @@ from pathlib import Path
 
 APP_DISPLAY_NAME = "Research Lab"
 APP_NAME = "ResearchLab"
+PROFILE_LOCK_NAME = "writer.lock"
 DISTRIBUTION = "openrouter-free"
 # Reuse existing data in place so a rename never resets quota/history or loses keys.
 LEGACY_APP_NAMES = ("AILabs", "NewsReports")
@@ -147,15 +148,23 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 
+def _profile_has_state(path: Path) -> bool:
+    """A lock file alone does not make a new profile populated."""
+    try:
+        return any(entry.name != PROFILE_LOCK_NAME for entry in path.iterdir())
+    except OSError:
+        return False
+
+
 def data_dir() -> Path:
     # New installs use ResearchLab; populated legacy folders stay in place.
     base = os.environ.get("LOCALAPPDATA")
     if base:
         p = Path(base) / APP_NAME
-        if not p.is_dir() or not any(p.iterdir()):
+        if not p.is_dir() or not _profile_has_state(p):
             for old in LEGACY_APP_NAMES:
                 legacy = Path(base) / old
-                if legacy.is_dir() and any(legacy.iterdir()):
+                if legacy.is_dir() and _profile_has_state(legacy):
                     return legacy
     else:
         p = Path(__file__).resolve().parent.parent / "data"
