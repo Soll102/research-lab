@@ -51,3 +51,7 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | data03a | Dừng giữa chừng | Không có kết luận toàn bộ. Gói Windows đã qua cả hai kiểu. |
 | progress01 | 53 đạt | PRIV-02, ngữ cảnh nguồn và tiếp tục run. Chỉ ghi prompt khi cả chính sách và checkpoint cho phép. |
 | progress02 | 123 đạt, 39 kiểm tra con đạt | DATA-03, UI, budget, project và authoring. Chặn tiếp tục trước khi mở báo cáo, hiển thị đồng thời giới hạn và lý do chỉ đọc. |
+| perf03 | Đo đủ 3 cỡ, lỗi dọn thư mục tạm | Windows giữ thư mục đang làm việc. Đo lại sau khi rời thư mục trước khi dọn, không lấy số liệu lượt này làm kết quả nghiệm thu. |
+| perf04 | Đạt ngưỡng lưu thiết lập | Windows 10 19045, i5-1135G7, RAM 8 GB, Python 3.11.9 từ source. Mỗi cỡ 5 lượt làm nóng + 50 mẫu. Cache 0 / 5 / 20 MiB có trung vị 3,443 / 3,422 / 3,399 ms và p95 4,054 / 4,305 / 4,136 ms. Mỗi lần ghi 49 byte vào store, không ghi cache. Mục tiêu p95 ≤ 25 ms tại 20 MiB. |
+| progress03 | 189 đạt, 1 lỗi | Cache, bookmark, khôi phục, discovery, danh sách đóng gói và UI. Mock của test bảng điểm vẫn ném ngoại lệ thay vì trả kết quả rỗng. Sửa fixture và chạy lại nhóm liên quan. |
+| progress05 | 95 đạt | Bài viết, ngân sách, tiếp tục và chế độ giải thích. Tái hiện bằng kiểm thử offline trường hợp paper3 đã dùng 22 yêu cầu cho vòng trước và còn 21. Đã hoãn vòng mới, không trừ thêm lượt. |

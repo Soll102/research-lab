@@ -551,6 +551,38 @@ def test_optional_rewrite_defers_when_new_claim_review_will_not_fit(tmp_path, mo
     assert c.report == article() and CS.read_json(c.dir, "context/checkpoint.json")["progress"]["phase"] == "complete"
 
 
+def test_measured_revision_cost_survives_resume_and_defers_a_second_round(tmp_path, monkeypatch):
+    from core.run_budget import RunBudget
+    c = make(tmp_path, long_run=True)
+    c.production_budget = RunBudget(max_requests=80)
+    c.report = article()
+    c._write("08_report.md", c.report)
+    digest = G.PROTOCOL.digest(c.report)
+    c.article_audit = {"report_sha256": digest, "assigned": 23, "policy_version": G.ARTICLE_AUDIT_POLICY}
+    ctx = {"review": {"verdict": "Revise", "report_sha256": digest}}
+    for i in range(47):
+        c.production_budget.reserve(str(i), 1, 1)
+    # paper3 used calls 38-47 to write and 48-59 for review and repairs.
+    ctx["revision_start_requests"] = 37
+    CS.checkpoint(c, ctx, phase="revise", revision_pending="reviewer")
+    ctx = CS.read_json(c.dir, "context/checkpoint.json")["context"]
+    def review(crew, context):
+        for i in range(47, 59):
+            crew.production_budget.reserve(str(i), 1, 1)
+        return {}
+    monkeypatch.setattr(G, "node_reviewer", review)
+    G._revision_node(c, ctx, "reviewer")
+    assert "revision_start_requests" not in ctx
+    assert ctx["last_revision_usage"] == {"requests": 22, "report_sha256": digest}
+    assert G._defer_revision(c, ctx, {"must_fix": ["Expand Limitations"]})
+    assert ctx["revision_budget"]["estimated_requests"] == 22
+    assert ctx["revision_budget"]["remaining"] == 21
+    assert c.production_budget.snapshot()["requests"] == 59
+    assert not G._defer_revision(c, ctx, {}, pending=True)
+    ctx["last_revision_usage"]["report_sha256"] = "previous"
+    assert not G._defer_revision(c, ctx, {})
+
+
 def test_revision_estimate_never_uses_a_stale_audit_or_review(tmp_path):
     from core.run_budget import RunBudget
     c = make(tmp_path)

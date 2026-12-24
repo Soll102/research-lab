@@ -2079,17 +2079,31 @@ def _defer_revision(crew, ctx, request, *, pending=False):
         targets, _ = revision.select_targets(crew.report, request, crew.task_kind, contract.registry(crew))
         sections = len(targets)
     batches = (audit["assigned"] + ARTICLE_AUDIT_BATCH_SIZE - 1) // ARTICLE_AUDIT_BATCH_SIZE
-    estimate = sections + 1 + batches
+    minimum = sections + 1 + batches
     snapshot = budget.snapshot()
+    # A full revision can also consume calls for rejected responses and
+    # repairs. Use the last measured round only for its resulting draft.
+    prior = ctx.get("last_revision_usage")
+    observed = 0
+    if (not pending and isinstance(prior, dict)
+            and prior.get("report_sha256") == review["report_sha256"]
+            and type(prior.get("requests")) is int
+            and 0 < prior["requests"] <= snapshot["requests"]):
+        observed = prior["requests"]
+    estimate = max(minimum, observed)
     remaining = snapshot["max_requests"] - snapshot["requests"]
     if remaining >= estimate:
         return False
     _check_reviewed_draft(crew, "quality")
     writing = "excluding unfinished writing" if pending else f"including {sections} section rewrites"
+    measured = (f"The previous round used {observed} requests including retries. "
+                if observed > minimum else "")
     note = (f"Automatic revision deferred by request budget. {remaining} requests left. "
-            f"Peer review and {batches} audit batches bring the estimate to {estimate} requests, {writing}. "
+            f"Peer review and {batches} audit batches require an estimated {minimum} requests, {writing}. "
+            f"{measured}"
             "The existing draft and unresolved findings are preserved.")
     ctx["revision_budget"] = {"remaining": remaining, "estimated_requests": estimate,
+                              "previous_round_requests": observed,
                               "audit_batches": batches, "pending_writer": pending, "reason": note}
     crew._log("phan-bien", "Deferred automatic revision", ok=False, note=note)
     return True
@@ -2101,6 +2115,14 @@ def _revision_node(crew, ctx, name):
                 node_writer if name == "writer" else node_reviewer)
     previous = crew.report
     result = _execute_node(crew, node, ctx)
+    if name == "reviewer":
+        start = ctx.pop("revision_start_requests", None)
+        budget = getattr(crew, "production_budget", None)
+        if budget and type(start) is int and start >= 0:
+            used = budget.snapshot()["requests"] - start
+            if used > 0:
+                ctx["last_revision_usage"] = {
+                    "requests": used, "report_sha256": PROTOCOL.digest(crew.report or "")}
     # Revisions bypass the layer commit callback. The assembled manuscript
     # differs from each individual model response, including after cleanup.
     if getattr(crew, "project_file", None) and crew.report and crew.report != previous:
@@ -2570,6 +2592,8 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         if getattr(crew, "article_quality", False):
             from . import crew_refinement as REFINE
             REFINE.capture(crew, ctx)
+        if getattr(crew, "production_budget", None) and getattr(crew, "article_quality", False):
+            ctx["revision_start_requests"] = crew.production_budget.snapshot()["requests"]
         CS.checkpoint(crew, ctx, phase="revise", revise_rounds=rounds,
                       prev_sig=prev_sig, revision_pending="writer")
         ctx.update(_revision_node(crew, ctx, "writer"))
