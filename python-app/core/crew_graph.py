@@ -2063,7 +2063,14 @@ def _revision_node(crew, ctx, name):
     node = Node(name, "bao-cao" if name == "writer" else "phan-bien",
                 "Research Writer" if name == "writer" else "Peer Reviewer", [],
                 node_writer if name == "writer" else node_reviewer)
-    return _execute_node(crew, node, ctx)
+    previous = crew.report
+    result = _execute_node(crew, node, ctx)
+    # Revisions bypass the layer commit callback. The assembled manuscript
+    # differs from each individual model response, including after cleanup.
+    if getattr(crew, "project_file", None) and crew.report and crew.report != previous:
+        from . import crew_research
+        crew_research.register(crew, crew.report, "revision:report")
+    return result
 
 
 NODES: list[Node] = [
@@ -2510,6 +2517,10 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
         crew.reviewer_feedback = (
             "Reviewer requests revisions (round %d):\n%s" % (rounds, "\n".join(
                 f"- {m}" for m in must) or "- re-review the known weak points yourself"))
+        if getattr(crew, "project_file", None):
+            from . import crew_research
+            crew_research.register(crew, crew.reviewer_feedback, "revision:feedback")
+            crew_research.register(crew, crew.revision_request, "revision:request")
         crew._log("phan-bien", f"Revise round {rounds}/{max_revise}", ok=True,
                   note="; ".join(str(m)[: 60] for m in must) or "no specific requests")
         # if the previous draft had strange characters, switch models to rewrite (glitch follows the model)

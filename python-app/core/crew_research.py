@@ -154,7 +154,7 @@ def context(crew):
 
 def guard_generated_context(crew):
     from .crew_context import FIELDS
-    for key in FIELDS:
+    for key in (*FIELDS, 'revision_request'):
         if key in ('question','chat_context','results','papers'): continue
         value=getattr(crew,key,None)
         if value:

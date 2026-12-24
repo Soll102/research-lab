@@ -1773,6 +1773,7 @@ class Crew:
                 if callable(guard):guard()
                 if self.project_file:
                     RESEARCH.refresh(self)
+                    RESEARCH.guard_generated_context(self)
                 call_id = self._reserve_request(model, stage, role, deadline=attempt_deadline)
                 if self.long_run:
                     self._write(f"context/request-{call_id:04d}-{hop}.json", json.dumps({

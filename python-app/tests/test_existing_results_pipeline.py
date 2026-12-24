@@ -112,6 +112,50 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
 
 
+def test_revision_round_binds_feedback_and_reassembled_draft_before_next_send(
+        tmp_path, offline_transport, monkeypatch):
+    from core import crew_graph as graph, crew_state, crew_research
+
+    crew = approved_crew(tmp_path)
+    crew.role_models["reviewer"] = list(crew.role_models.get("writer") or ["nvidia/nemotron-3.5-super-vl:free"])
+    calls = []
+
+    def writer(run, ctx):
+        calls.append("writer")
+        text = run.ask("writer", "test", [{"role": "user", "content": "Report latency."}])
+        run.report = text + f"\n\nDraft revision {len(calls)}"
+        run._write("08_report.md", run.report)
+        return {"report_len": len(run.report)}
+
+    def reviewer(run, ctx):
+        calls.append("reviewer")
+        run.ask("reviewer", "test", [{"role": "user", "content": run.report}])
+        if len(calls) == 2:
+            return {"verdict": "Revise", "review": {"must_fix": ["State limitations."]}}
+        return {"verdict": "Accept", "review": {}}
+
+    monkeypatch.setattr(graph, "node_writer", writer)
+    monkeypatch.setattr(graph, "node_reviewer", reviewer)
+    nodes = [graph.Node("writer", "test", "Writer", [], writer),
+             graph.Node("reviewer", "test", "Reviewer", ["writer"], reviewer)]
+    monkeypatch.setattr(graph, "nodes_for_kind", lambda *args, **kwargs: nodes)
+    result = graph.run_graph(crew, max_revise=1)
+    assert result["verdict"] == "Accept"
+    assert calls == ["writer", "reviewer"] * 2
+    assert offline_transport.call_count == 4
+    restored = crew_state.resume(crew.dir, "offline", allow_completed=True)
+    assert restored.report.endswith("Draft revision 3")
+    assert "State limitations." in restored.reviewer_feedback
+    crew_research.guard_generated_context(restored)
+    restored.revision_request["must_fix"].append("unapproved feedback")
+    with pytest.raises(PermissionError):
+        crew_research.guard_generated_context(restored)
+    restored.revision_request["must_fix"].pop()
+    restored.reviewer_feedback += " unapproved edit"
+    with pytest.raises(PermissionError):
+        crew_research.guard_generated_context(restored)
+
+
 def test_revocation_before_send_and_unbound_memory_block_http(tmp_path,offline_transport):
     from core import research_sharing as S
     crew=approved_crew(tmp_path)
