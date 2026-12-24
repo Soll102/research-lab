@@ -106,3 +106,11 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | audit4c • `57fb098` | Dừng trước khi gửi nội dung | Script QA so sánh JSON thô với dự án đã chuẩn hóa trường định dạng. Chuyển sang đối chiếu hai dự án sau cùng một bước chuẩn hóa. |
 | audit4d • `57fb098` | 9 yêu cầu, 14.315 token đã biết, 1 timeout | Xác minh lại đúng quyền, nguồn, bản thảo và địa chỉ 8/8 nhóm. API trực tiếp đánh giá 31/32, 8 có bằng chứng, 25 vấn đề. Còn C3 nhóm 1 thiếu mã trích dẫn. Dùng lại ngân sách cũ và chỉ hỏi lại phần thiếu. |
 | audit4e • tiếp tục audit4d | 11/16 yêu cầu lũy kế, 15.288 token đã biết, 2 timeout | Chỉ gửi C3. Thêm hai lần gọi gồm một timeout và một lần thành công. Bảy nhóm có kết quả vẫn giữ nguyên từng byte. Đã đánh giá 32/32, có 8 nhận định được hỗ trợ như cũ, 24 chưa chắc chắn. Chưa đủ để công bố. |
+
+## Rà soát riêng Labs ngày 24/12/2026
+
+| Lượt và phiên bản | Kết quả | Đã làm, còn thiếu và bước tiếp theo |
+|---|---|---|
+| review-01 • `8d5f7cc` | 257 đạt, 2 bỏ qua, 42 kiểm thử con đạt trong 88,78 giây | Chạy 13 tệp kiểm thử offline cho UI, lịch sử, khôi phục, xác nhận gửi, phân tích và duyệt bản thảo. Hai ca cần biên nhận cục bộ ngoài bộ phân phối. Chưa kiểm tra các nút xuyên suốt khi đổi workspace và hết quota. Tiếp theo mô phỏng trên Qt với dữ liệu tổng hợp. |
+| review-02 • `8d5f7cc` | Qt offline, có kết quả nhưng thoát lỗi khi dọn thư mục tạm do Qt giữ phông chữ trên Windows | Mô phỏng thấy Polish ghi 2 tệp cấu hình ở run chỉ đọc, Resume ở cổng cuối bị chặn khi quota bằng 0 và 3 tình huống xác nhận gửi có vấn đề. Với 250 header, Refresh đầu 5.414 ms, trung vị 10 lượt sau 925 ms, lớn nhất 1.220 ms. Chưa kết luận Restore do kịch bản chọn sai nút xác nhận. Sửa kịch bản và chạy riêng bước này. |
+| review-03 • `8d5f7cc` | Qt offline, hoàn tất. Restore tạo 1 nhánh, 0 nhánh trong Saved runs sau Refresh | Nhánh thiếu tệp đầu vào tại workspace đích, gọi Resume trực tiếp dừng vì thiếu tệp. Với quyền mặc định chưa cho dùng tiếp phân tích sinh ra, Start writing vẫn khởi tạo worker giả. Chưa sửa ứng dụng. Tiếp theo đối chiếu mã và lập thứ tự sửa, thêm ca kiểm tra từ nút tới kết quả. |
