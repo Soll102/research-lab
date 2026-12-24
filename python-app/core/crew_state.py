@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import copy
-import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -236,39 +235,12 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     kwargs["semi_autonomous"] = bool(record.get("semi_autonomous", False) or semi_autonomous)
     kwargs["research_cutoff"] = record.get("research_cutoff")
     kwargs["max_run_seconds"] = int(record.get("max_run_seconds", 0))
+    from .run_budget import restore_limits
     usage = (read_json(base, "context/usage_checkpoint.json")
-             if WS._jail("context/usage_checkpoint.json", base=base).is_file() else {})
-    # Use the tighter bound: an interrupted node can consume time after the
-    # last durable node checkpoint. Legacy records lack both time receipts.
-    remaining = kwargs["max_run_seconds"]
-    for receipt in (record, usage):
-        if "remaining_run_seconds" in receipt:
-            seconds = receipt["remaining_run_seconds"]
-            if (type(seconds) not in (int, float) or not 0 <= seconds <= kwargs["max_run_seconds"]
-                    or not math.isfinite(seconds)):
-                raise ValueError("Invalid remaining active time in saved run")
-            remaining = min(remaining, seconds)
-    saved_budget = usage.get("production_budget", record.get("production_budget"))
-    if record.get("production_budget") is not None and usage and usage.get("production_budget") is None:
-        raise ValueError("Production budget is missing from the usage checkpoint")
-    if saved_budget is not None:
-        from .run_budget import RunBudget
-        prior = record.get("production_budget")
-        if prior is not None:
-            RunBudget.restore(prior, deadline=None)
-            if (saved_budget.get("max_tokens"), saved_budget.get("max_requests")) != (prior["max_tokens"], prior["max_requests"]):
-                raise ValueError("Production budget caps changed since checkpoint")
-            old_ids = {r["request_id"] for r in prior["receipts"]}
-            if not old_ids <= {r.get("request_id") for r in saved_budget.get("receipts", [])}:
-                raise ValueError("Production budget lost earlier requests")
-            current = {r["request_id"]: r for r in saved_budget["receipts"]}
-            for old in prior["receipts"]:
-                now = current[old["request_id"]]
-                if (old["prompt_bound"], old["max_output"]) != (now["prompt_bound"], now["max_output"]):
-                    raise ValueError("Production request bounds changed since checkpoint")
-                if old["usage_complete"] and old != now:
-                    raise ValueError("Settled production receipt changed since checkpoint")
-        kwargs["production_budget"] = RunBudget.restore(saved_budget, deadline=None)
+             if WS._jail("context/usage_checkpoint.json", base=base).is_file() else None)
+    budget, remaining = restore_limits(record, usage)
+    if budget is not None:
+        kwargs["production_budget"] = budget
     crew = Crew(api_key=api_key, out_dir=base, workspace_base=workspace,
                 allow_run=allow_run, should_stop=should_stop, log=log, gate=gate,
                 max_requests=max_requests, **kwargs)

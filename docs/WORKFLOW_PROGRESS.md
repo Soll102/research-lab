@@ -59,3 +59,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | progress06-pkg | Chưa chạy được | Chính sách PowerShell chặn khởi động script cục bộ. Thử lại bằng quy trình dựng gói của dự án trong phiên riêng. |
 | progress06 • collect / validate-labs / validate-research | Thu thập 2.657 ca, đã xác thực dữ liệu benchmark | Labs 10 ca, 8 nguồn. Research 12 ca thuộc 6 nhóm, 10 nguồn. Đây là kiểm tra dữ liệu đầu vào, không tính là điểm chất lượng của model. |
 | progress07 | 27 đạt | DATA-03 chặn tệp dự án khác nội dung tại B. Giả lập lỗi khi tạo bản sao, ghi dự án và công bố thư mục run. Không để lại nhánh dở hoặc thay byte của tệp ban đầu. |
+| progress08 | 122 đạt | Xem trước và Resume dùng chung cách đối chiếu ngân sách. Nhận đủ 3 yêu cầu gồm 2 đang chờ, dùng 275 giây thay vì mốc 420 cũ. Chặn biên nhận hỏng hoặc mất lượt. |

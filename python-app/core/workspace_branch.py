@@ -144,21 +144,17 @@ def _receipt_check(run_dir: Path) -> tuple[bool, str]:
 
 def _budget_summary(record: dict, run_dir: Path) -> tuple[dict, str]:
     from . import run_budget as RB
-    prior = record.get("production_budget")
-    usage = _read_json(run_dir / USAGE_FILE) or {}
-    if prior is None:
-        prior = usage.get("production_budget")
-    if prior is None:
-        return {}, "No production budget receipt in checkpoint"
+    from . import crew_state as CS
     try:
-        RB.RunBudget.restore(prior, deadline=None)
-    except (ValueError, KeyError, TypeError) as exc:
+        usage = CS.read_json(run_dir, USAGE_FILE) if (run_dir / USAGE_FILE).exists() else None
+        restored, remaining = RB.restore_limits(record, usage)
+    except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
         return {}, f"Invalid production budget receipt: {exc}"
+    if restored is None:
+        return {}, "No production budget receipt in checkpoint"
+    prior = restored.snapshot()
     receipts = prior.get("receipts") or []
     pending = sum(1 for r in receipts if isinstance(r, dict) and not r.get("settled"))
-    remaining = record.get("remaining_run_seconds")
-    if remaining is None:
-        remaining = usage.get("remaining_run_seconds")
     return {
         "used_requests": prior.get("requests", 0),
         "max_requests": prior.get("max_requests", 0),
@@ -349,6 +345,12 @@ def _assessment(source: Path, dest: Path, record: dict | None, checks: dict,
         "Creates a new run branch with a fresh ID; does not switch the active workspace, "
         "does not inherit code-run or data-send permissions, and requires fresh approval before sending."
     )
+    if budget:
+        impact += (f"\nRequests used: {budget['used_requests']}/{budget['max_requests']}"
+                   f" · pending: {budget['pending_receipts']}"
+                   f" · remaining tokens: {budget['remaining_tokens']}")
+        if budget["max_run_seconds"]:
+            impact += f" · active seconds remaining: {budget['remaining_run_seconds']:.1f}"
     return {
         "ok": ok,
         "source_run": str(source),

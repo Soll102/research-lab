@@ -42,6 +42,7 @@ def _make_source(base: Path) -> Path:
     budget.settle("req-settled", {"usage_complete": True, "prompt": 900, "total": 400})
     budget.reserve("req-pending", 2000, 1000)
     crew.production_budget = budget
+    crew.max_run_seconds = 600
     crew._resume_remaining_seconds = 420
     CS.checkpoint(crew, {}, phase="layers")
     check = base / "run" / "context/checkpoint.json"
@@ -188,6 +189,36 @@ def test_restore_refusals_change_nothing_and_send_nothing(tmp_path, monkeypatch)
     def change_byte():
         (a / "research_inventory.json").write_text("{}", encoding="utf-8")
     assert_refused(change_byte, "project, approval or grants")
+
+
+def test_restore_preview_uses_latest_usage_and_shortest_time(tmp_path, monkeypatch):
+    from core import workspace_branch as WB, run_budget
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    run = _make_source(a)
+    record = json.loads((run / WB.CHECKPOINT_FILE).read_bytes())
+    budget = run_budget.RunBudget.restore(record["production_budget"], deadline=None)
+    budget.reserve("new-pending", 1500, 750)
+    usage = {"production_budget": budget.snapshot(), "remaining_run_seconds": 275}
+    path = run / WB.USAGE_FILE
+    path.write_text(json.dumps(usage), encoding="utf-8")
+    preview = WB.assess_restore(run, b)
+    assert preview["ok"]
+    assert preview["budget"]["used_requests"] == 3
+    assert preview["budget"]["pending_receipts"] == 2
+    assert preview["budget"]["remaining_run_seconds"] == 275
+    assert "3/80" in preview["impact"] and "275" in preview["impact"]
+    usage["remaining_run_seconds"] = 595
+    path.write_text(json.dumps(usage), encoding="utf-8")
+    assert WB.assess_restore(run, b)["budget"]["remaining_run_seconds"] == 420
+    for invalid in ["{", "{}", json.dumps({"production_budget": run_budget.RunBudget(200000, 80).snapshot()})]:
+        path.write_text(invalid, encoding="utf-8")
+        before = _snapshot(tmp_path)
+        result = WB.restore_as_new_run(run, b)
+        assert not result["ok"] and result["assessment"]["checks"]["budget"] == "failed"
+        assert before == _snapshot(tmp_path)
 
 
 def test_destination_project_conflict_after_preview_refuses_without_writes(tmp_path, monkeypatch):

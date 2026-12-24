@@ -29,6 +29,44 @@ def prompt_upper_bound(messages: list[dict]) -> int:
     return len(json.dumps(messages, ensure_ascii=False, allow_nan=False).encode("utf-8")) + 1024 * len(messages)
 
 
+def restore_limits(record: dict, usage: dict | None) -> tuple[RunBudget | None, float]:
+    """Use identical budget and active-time checks for restore preview and resume."""
+    limit = _counter(record.get("max_run_seconds", 0), "max_run_seconds")
+    remaining = limit
+    # An interrupted node can consume time after the last completed node.
+    for receipt in (record, usage or {}):
+        if "remaining_run_seconds" in receipt:
+            seconds = receipt["remaining_run_seconds"]
+            if (type(seconds) not in (int, float) or not 0 <= seconds <= limit
+                    or not math.isfinite(seconds)):
+                raise ValueError("Invalid remaining active time in saved run")
+            remaining = min(remaining, seconds)
+
+    prior = record.get("production_budget")
+    if usage is None:
+        return (RunBudget.restore(prior, deadline=None) if prior is not None else None), remaining
+    current = usage.get("production_budget")
+    if current is None:
+        if prior is not None:
+            raise ValueError("Production budget is missing from the usage checkpoint")
+        return None, remaining
+    budget = RunBudget.restore(current, deadline=None)
+    if prior is not None:
+        RunBudget.restore(prior, deadline=None)
+        if (budget.max_tokens, budget.max_requests) != (prior["max_tokens"], prior["max_requests"]):
+            raise ValueError("Production budget caps changed since checkpoint")
+        receipts = {r["request_id"]: r for r in current["receipts"]}
+        for old in prior["receipts"]:
+            now = receipts.get(old["request_id"])
+            if now is None:
+                raise ValueError("Production budget lost earlier requests")
+            if (old["prompt_bound"], old["max_output"]) != (now["prompt_bound"], now["max_output"]):
+                raise ValueError("Production request bounds changed since checkpoint")
+            if old["usage_complete"] and old != now:
+                raise ValueError("Settled production receipt changed since checkpoint")
+    return budget, remaining
+
+
 class RunBudget:
     def __init__(self, max_tokens=100000, max_requests=80, deadline=None):
         self.max_tokens = _counter(max_tokens, "max_tokens")
