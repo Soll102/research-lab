@@ -198,6 +198,38 @@ def _measurement_spans(text: str):
                 yield sentence[start:]
 
 
+def _match_measurements(clean, ids, bank, add):
+    """Match literal value/unit pairs once each, in the order of grouped markers."""
+    remaining = list(NUMBER.finditer(clean))
+    previous = -1
+    valid = True
+    for sid in ids:
+        row = bank.get(sid)
+        if row is None:
+            add("unapproved_observation", clean)
+            valid = False
+            continue
+        matches = [m for m in remaining if m.start() > previous and m[0] == row["value"]]
+        if not matches or row["trial_status"] != "succeeded":
+            add("numeric_mismatch", clean)
+            valid = False
+            continue
+        unit = row.get("unit")
+        if unit:
+            suffix = re.compile(r"[ \t]*" + re.escape(unit) + r"(?![\w/%^²³·])")
+            matches = [m for m in matches if suffix.match(clean, m.end())]
+            if not matches:
+                add("unit_mismatch", clean)
+                valid = False
+                continue
+        previous = matches[0].start()
+        remaining.remove(matches[0])
+    if remaining:
+        add("unresolved_numeric_derivation", clean, "warning")
+        valid = False
+    return valid
+
+
 def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
     R.verify_registry(registry)
     allowed=set(contract.get('selected_ids',[])); bank={r['id']:r for r in registry['observations'] if r['id'] in allowed}
@@ -237,7 +269,7 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
             scope=heading[0].casefold()
         paragraph=re.sub(r'(?m)^#+[^\n]*','',block)
         ids=re.findall(r'\[observation:([a-z0-9-]+)\]',paragraph)
-        clean=re.sub(r'\[observation:[^\]]+\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
+        clean=re.sub(r'\[observation:[^\]]+\]|\[trial:(?:0|[1-9][0-9]{0,3})\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
         check=None
         if fixed and not re.search(r'\b(?:references|bibliography|related work)\b',scope):
             check=_fixed_prose(paragraph,clean,fixed,bool(re.search(r'\bresults\b',scope)),add)
@@ -249,16 +281,8 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
         detected+=1
         if not ids:
             add('unbound_numeric_claim',paragraph,'warning'); continue
-        valid=True
-        for sid in ids:
-            row=bank.get(sid)
-            if row is None:add('unapproved_observation',paragraph);valid=False
-            elif row['value'] is None or row['value'] not in numbers:
-                add('numeric_mismatch',paragraph);valid=False
-        # Extra numbers are not silently vouched for by one matching observation.
-        if set(numbers)-{bank[s]['value'] for s in ids if s in bank}:
-            add('unresolved_numeric_derivation',paragraph,'warning');valid=False
-        if valid:checked+=1
+        if _match_measurements(clean, ids, bank, add):
+            checked += 1
     return {'schema':1,'report_sha256':sha(document.encode('utf8')),'registry_sha256':registry['sha256'],'detected':detected,'checked':checked,'unresolved':max(0,detected-checked),
             'passed':not any(i['severity']=='error' for i in issues),'issues':issues,'exhaustive':False,
             'scope':'Heuristic numeric/caption detection and literal binding; not exhaustive semantic or scientific verification.'}

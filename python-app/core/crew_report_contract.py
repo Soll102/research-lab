@@ -135,6 +135,7 @@ def observation_issues(crew, text):
         "numeric_mismatch": "Cite an observation only beside its exact reported value and unit. "
                             "Remove measurement markers from setup, limitations and derived comparisons.",
         "unapproved_observation": "Use only the exact observation IDs from the approved records.",
+        "unit_mismatch": "Keep the approved unit exactly as recorded immediately after its value.",
     }
     codes = dict.fromkeys(issue["code"] for issue in result["issues"] if issue["code"] in advice)
     return [f"{code}: {advice[code]}" for code in codes]

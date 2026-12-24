@@ -47,6 +47,36 @@ def test_section_contract_uses_only_approved_observations_and_binds_venue():
     with pytest.raises(ValueError):bind_sections(outline,contributions,r,a,resolve_profile('generic'))
 
 
+@pytest.mark.parametrize("unit", ["ms", "S", "s/step", "s²", "s^2", "samples", ""])
+def test_reported_value_cannot_change_or_lose_its_unit(unit):
+    from core.manuscript_contract import check_numeric_bindings
+    registry, approval = approved()
+    report = f"Latency was 0.125 {unit} [observation:latency-1]."
+    check = check_numeric_bindings(report, registry, approval)
+    assert not check["passed"] and check["unresolved"] == 1
+    assert "unit_mismatch" in [x["code"] for x in check["issues"]]
+
+
+def test_equal_values_with_different_units_bind_individually_and_in_order():
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    registry = validate_registry([observation(), observation(id="latency-2", run_id="run-2", unit="ms")])
+    def check(values):
+        text = f"{values} [observation:latency-1] [observation:latency-2]."
+        return check_numeric_bindings(text, registry, {"selected_ids": ["latency-1", "latency-2"]})
+    assert check("0.125 s and 0.125 ms")["checked"] == 1
+    assert not check("0.125 ms and 0.125 s")["passed"]
+    assert not check("0.125 s")["passed"]
+    assert check("0.125 s, 0.125 ms and 0.125 ms")["unresolved"] == 1
+
+
+def test_trial_marker_is_not_a_number_or_support_for_a_measurement():
+    from core.manuscript_contract import check_numeric_bindings
+    registry, approval = approved()
+    assert not check_numeric_bindings("Scope is limited [trial:0].", registry, approval)["detected"]
+    assert check_numeric_bindings("Latency was 0.125 s [trial:0].", registry, approval)["unresolved"] == 1
+
+
 def test_numeric_labels_tables_and_caption_findings_stay_scoped():
     from core.manuscript_contract import check_numeric_bindings
     r,a=approved(); contract={'selected_ids':a['selected_ids'],'tables':{},'figures':{}}

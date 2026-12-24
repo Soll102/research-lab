@@ -151,6 +151,7 @@ def test_excerpts_use_only_approved_observation_markers(tmp_path):
     crew = approved_crew(tmp_path)
     packet = crew_results.packet(crew)
     assert packet["observation_markers"] == {"latency-1": "[observation:latency-1]"}
+    assert packet["trial_markers"] == ["[trial:0]"]
     marker = packet["observation_markers"]["latency-1"]
     contract = {"selected_ids": ["latency-1"], "tables": {}, "figures": {}}
     findings = manuscript_contract.check_numeric_bindings(
