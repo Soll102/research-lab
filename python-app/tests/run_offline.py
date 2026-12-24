@@ -72,6 +72,10 @@ def run(mode: str, *targets: str) -> int:
         raise AssertionError('Use a fake credential backend in offline tests')
 
     credentials.system_store = deny_native_store
+    if mode == 'measure-runs':
+        from measure_saved_runs import measure
+        measure()
+        return 0
     if mode.startswith('validate-'):
         script = APP / 'benchmarks' / mode.removeprefix('validate-') / 'benchmark.py'
         sys.argv = [str(script), 'validate']
@@ -86,7 +90,7 @@ def run(mode: str, *targets: str) -> int:
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('mode', choices=('collect', 'test', 'validate-labs', 'validate-research'))
+    cli.add_argument('mode', choices=('collect', 'test', 'validate-labs', 'validate-research', 'measure-runs'))
     cli.add_argument('targets', nargs='*', help='Optional tests/test_name.py[::Class::method] selectors')
     args = cli.parse_args()
     if args.targets and args.mode not in ('test', 'collect'):
