@@ -87,14 +87,18 @@ def document(report, papers, template="cvpr", authors=None):
     if any(not 1 <= i <= len(papers) for i in cited):
         raise ValueError("Report has out-of-range citations")
     keys = {i: _bib_key(papers[i-1], i) for i in cited}
-    if template not in TEMPLATES:
-        raise ValueError("Choose cvpr or iclr for a conference project")
-    _, style, bst = TEMPLATES[template]
-    if template == "cvpr":
+    if template == "plain":
+        bst = "plain"
+        head = r"\documentclass[11pt]{article}" + "\n" + r"\usepackage[margin=1in]{geometry}"
+    elif template == "cvpr":
+        bst = TEMPLATES[template][2]
         head = (r"\documentclass[10pt,twocolumn,letterpaper]{article}" + "\n" +
                 r"\usepackage[review]{cvpr}" + "\n" + r"\def\confName{CVPR}\def\confYear{2027}\def\cvprPaperID{0000}")
-    else:
+    elif template == "iclr":
+        bst = TEMPLATES[template][2]
         head = r"\documentclass{article}" + "\n" + r"\usepackage{iclr2026_conference,times}"
+    else:
+        raise ValueError("Choose plain, cvpr or iclr for a source project")
     head += "\n" + r"\usepackage[utf8]{inputenc}\usepackage[T1]{fontenc}" + "\n"
     head += r"\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,url,flafter}" + "\n" + r"\usepackage[hidelinks]{hyperref}" + "\n"
     lines, body, title = report.splitlines(), [], "Research draft"
@@ -189,8 +193,11 @@ def export_project(report, papers, output, template="cvpr", *, figure_base=None,
         raise ValueError("Choose an empty LaTeX project folder; existing sources are preserved")
     output.mkdir(parents=True, exist_ok=True)
     assets = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) / "assets/latex"
-    name, _, _ = TEMPLATES[template]
-    metadata = json.loads((assets / "sources.json").read_text(encoding="utf8"))[name]
+    if template == "plain":
+        name, metadata = "plain", {"files": []}
+    else:
+        name = TEMPLATES[template][0]
+        metadata = json.loads((assets / "sources.json").read_text(encoding="utf8"))[name]
     generated = {}
     source_figures={}
     def save(name, data):
@@ -201,7 +208,8 @@ def export_project(report, papers, output, template="cvpr", *, figure_base=None,
         if hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise ValueError("Bundled style digest mismatch")
         save(item["file"], data)
-    save('STYLE_NOTICE.md',(assets/'NOTICE.md').read_bytes())
+    if template != "plain":
+        save('STYLE_NOTICE.md',(assets/'NOTICE.md').read_bytes())
     for match in list(re.finditer(r"!\[([^\]]*)\]\(([^)]+)\)", report)):
         if figure_base is None:
             raise ValueError("Figure source folder is required")
