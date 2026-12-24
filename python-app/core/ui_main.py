@@ -743,6 +743,7 @@ class AiAnswer:
     def __init__(self, vbox: QVBoxLayout, model: str = "", on_crew=None):
         self._v = vbox
         self.text = ""      # raw text the AI returned (for saving + copying)
+        self.copy_verbatim = False
         self.model = model
         self.user_text = ""  # the question that produced this answer (to pass to Crew)
         self._on_crew = on_crew
@@ -858,7 +859,7 @@ class AiAnswer:
         return f
 
     def copy(self):
-        QApplication.clipboard().setText(md.to_plain(self.text))
+        QApplication.clipboard().setText(self.text if self.copy_verbatim else md.to_plain(self.text))
 
     def _send_to_crew(self):
         fn = getattr(self, "_on_crew", None)
@@ -4931,8 +4932,6 @@ class MainWindow(QMainWindow):
                 answer.toggle_btn.hide()
                 answer._artifact_wrapper.setVisible(False)
                 return
-            answer._artifact_text = text
-            answer.text = text
             self._populate_crew_artifact(answer, name, text)
             if hasattr(self, "lbl_crew_artifact_status"):
                 self.lbl_crew_artifact_status.setText(
@@ -4963,9 +4962,12 @@ class MainWindow(QMainWindow):
                                    for s in data.get("sources", [])]
                 data["preview_note"] = "Source bodies omitted from preview; full text remains in evidence_ledger.json."
                 text = json.dumps(data, ensure_ascii=False, indent=2)
-            except (ValueError, TypeError, AttributeError):
-                text = text[:50000] + "\n[Preview bounded; open the full file in the workspace.]"
-        if name.endswith((".py", ".json")):
+            except (ValueError, TypeError, AttributeError, RecursionError):
+                text = "Cannot safely preview this evidence ledger. Open the file in the workspace."
+        # Cache and copy only what the preview exposes, including after re-expansion.
+        answer._artifact_text = answer.text = text
+        answer.copy_verbatim = name.endswith((".py", ".json"))
+        if answer.copy_verbatim:
             label = QLabel(text)
             label.setObjectName("code")
             label.setTextFormat(Qt.PlainText)

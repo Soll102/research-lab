@@ -316,6 +316,39 @@ class RunsAndArtifactsTests(unittest.TestCase):
         cancel.set()
         self.assertEqual(ui_main._read_bounded_artifact(str(exact), 64, cancel), {"cancelled": True})
 
+    def test_ledger_clipboard_and_cache_match_the_visible_preview(self):
+        folder = self.base / "workspace" / "runs" / "run-ledger"
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text('{"task_kind":"survey"}', encoding="utf-8")
+        name = "evidence_ledger.json"
+        body = "hidden source text"
+        payload = json.dumps({"sources": [{"id": "test_id", "text": body}], "claims": []})
+        (folder / name).write_text(payload, encoding="utf-8")
+        win = self.window()
+        self.open_runs_tab(win)
+        win.btn_labs_open_run.click()
+        answer = win._artifact_sections[name]
+        answer.toggle_btn.click()
+        self.assertTrue(wait_until(lambda: answer._artifact_rendered))
+        for _ in range(2):
+            preview = answer.frame.findChild(QLabel, "code").text()
+            with patch.object(ui_main, "QApplication") as app:
+                answer.copy_btn.click()
+                app.clipboard.return_value.setText.assert_called_once_with(preview)
+            self.assertNotIn(body, preview)
+            self.assertEqual(json.loads(preview)["sources"][0]["text_chars"], len(body))
+            self.assertEqual(answer._artifact_text, preview)
+            answer.toggle_btn.click()
+            answer.toggle_btn.click()
+
+    def test_invalid_ledger_never_falls_back_to_raw_source_text(self):
+        win = self.window()
+        for malformed in ('{"sources":[{"text":"hidden"', '{"sources":["hidden"]}'):
+            answer = win._crew_section("Evidence Ledger")
+            win._populate_crew_artifact(answer, "evidence_ledger.json", malformed)
+            self.assertNotIn("hidden", answer.text)
+            self.assertIn("Cannot safely preview", answer.text)
+
     def test_artifacts_read_on_demand_only_and_oversize_is_reported(self):
         folder = self.base / "workspace" / "runs" / "run-0100-artifacts"
         folder.mkdir(parents=True)

@@ -130,3 +130,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | Mốc và phiên bản | Kết quả | Đã làm, còn thiếu và bước tiếp theo |
 |---|---|---|
 | docs-01 • `f534a10` | Dọn 20 tài liệu cũ | 18 tệp có thể khôi phục từ Git. Hai tệp cục bộ có bản sao ngoài Git. Giữ kế hoạch nghiệm thu và tài liệu đang được tham chiếu. Bắt đầu với Copy, Polish và xác nhận gửi. |
+| copy-01 • `9a9b850` + sửa Copy | 10 kiểm thử đạt, 3 kiểm thử con đạt | Đã kiểm tra Copy và bộ nhớ đệm trùng phần xem trước, kể cả khi mở lại. JSON lỗi không hiện nguồn thô. Chưa sửa Polish và xác nhận gửi. Tiếp theo chặn ghi vào run chỉ đọc. |
