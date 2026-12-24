@@ -10,7 +10,15 @@
 
 ## Đang làm và bước tiếp theo
 
-**[Bảng quyết định cho từng chức năng Labs](2026-12-24-labs-controls.md)** ghi hiện trạng trước khi sửa, gồm 93 mục giữ, 62 mục phát triển và 7 mục bỏ hoặc gộp cách hiển thị. Ưu tiên kiểm tra phiên bản xuất hội nghị và khôi phục định dạng xuất khi mở lại.
+**[Bảng quyết định cho từng chức năng Labs](2026-12-24-labs-controls.md)** ghi hiện trạng trước khi sửa, gồm 93 mục giữ, 62 mục phát triển và 7 mục bỏ hoặc gộp cách hiển thị. Các thay đổi sau review cần lưu ý khi thao tác trên bản mới được ghi ở bảng dưới.
+
+| Thao tác trong Labs | Hành vi đã kiểm tra | Giới hạn còn lại |
+|---|---|---|
+| Review draft, Review later | Chỉ duyệt cổng cuối thì không cần khóa hay quota. Duyệt sau giữ quyết định ở trạng thái chờ. | Phê duyệt bản thảo không đồng nghĩa với chấp thuận công bố. |
+| Claim evidence | Trong Review, lọc theo nội dung hoặc trạng thái. Xem số dòng, lý do và đoạn trích khớp vị trí trong nguồn. | Cần hồ sơ đánh giá khớp bản đang xem. Chưa sửa từng câu trong cửa sổ này. |
+| Export source project | Từ `90d8475`, chọn Original draft và hồ sơ CVPR hoặc ICLR để tạo dự án nguồn tại máy. | Chưa hỗ trợ dùng bản sửa làm nguồn hội nghị. |
+| Export public ZIP | Tách khỏi xuất nguồn. Cần biên dịch hợp lệ và quyền xuất từng tài sản. Kiểm tra lại khi chọn xong đích. | Chỉ lưu tệp tại máy. Chưa gửi đi và chưa thử biên dịch thật trong lượt này. |
+| BibTeX, RIS, LaTeX | Từ `70ed561`, mở lại run có biên nhận mới và chọn đúng phiên bản sẽ khôi phục định dạng đã lưu. Kiểm tra lại khi xuất. | Run cũ thiếu biên nhận không tự bật các nút. Không tự động gọi Polish. |
 
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
 
@@ -26,7 +34,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 ## Kế hoạch tiếp theo
 
-1. **Xuất bản thảo.** Tách xuất nguồn hội nghị và ZIP công khai, đối chiếu bản đang xem trước khi xuất và duyệt. Khôi phục BibTeX, RIS và LaTeX có bằng chứng khớp phiên bản.
+1. **Xuất bản thảo.** Cho tạo định dạng cục bộ từ phiên bản được chọn mà không cần gọi Polish. Thử biên dịch trong môi trường cách ly đã chuẩn bị và kiểm tra lại quyền từng tệp.
 2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Đối chiếu dữ liệu và quyền ở đích. Đo lại Saved runs.
 3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Rà 24 câu chưa có nguồn của paper4. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
@@ -145,3 +153,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | export-01 • `5a0ff51` + tách xuất hội nghị | 44 đạt | Đã tách xuất nguồn và ZIP công khai. Chỉ cho xuất nguồn hội nghị từ Original draft. Chặn bản sửa, đổi bản gốc lúc chọn đích, run chỉ đọc và thiếu biên dịch. Không biên dịch hay công bố thật. Tiếp theo rà giao diện Labs và các định dạng sau Polish. |
 | export-02a • `90d8475` + biên nhận định dạng | 10 đạt | Đã mở lại 3 định dạng theo đúng bản, tạo ZIP nguồn ICLR, đổi phiên bản và chặn BibTeX bị đổi khi chọn đích. Chưa kiểm toàn bộ tương tác. Tiếp theo rà tệp thiếu, tệp cũ và chạy kiểm thử tích hợp. |
 | export-02b • `90d8475` + biên nhận định dạng | 207 đạt, 39 kiểm thử con đạt | Đã kiểm tra Labs, xuất hội nghị, tác vụ cũ và quyền workspace. Biên nhận mới lưu mã băm, bỏ riêng LaTeX nếu mất manifest. Thiếu biên nhận thì không tự kích hoạt nút. Chưa tạo định dạng độc lập với Polish. Tiếp theo đối chiếu hồi quy toàn repo. |
+| docs-02 • `70ed561` + kế hoạch chung | 246 đường dẫn tệp nội bộ hợp lệ, 0 thiếu | Đối chiếu 5 tài liệu chính và các tệp được quản lý trong Git, tính cả kế hoạch sắp ghi nhận. Chưa kiểm tra nội dung từng liên kết neo. Tiếp theo ghi trạng thái cuối của hai đợt kiểm thử. |
