@@ -71,6 +71,37 @@ def test_existing_results_do_not_expand_sources_or_read_unshared_notes(tmp_path,
     assert crew.papers == []
 
 
+@pytest.mark.parametrize("assertion", [
+    "No repetition, randomization, blinding, or inferential statistics were applied.",
+    "The experiment used no randomization or blinding.",
+    "The trials were not randomized.",
+    "The trials were randomised and blinded.",
+    "Randomization was not performed.",
+])
+def test_observation_only_reports_cannot_assume_collection_procedures(tmp_path, assertion):
+    from core import crew_report_contract
+    crew = approved_crew(tmp_path)
+    assert any("undocumented" in issue for issue in crew_report_contract.issues(crew, assertion))
+    crew.provider_view["materials"] = [{"role": "experiment_log", "content": assertion}]
+    assert not crew_report_contract.issues(crew, assertion)
+
+
+def test_procedure_check_allows_uncertainty_and_recommendations(tmp_path):
+    from core import crew_report_contract
+    crew = approved_crew(tmp_path)
+    for text in (
+        "No randomization or blinding was documented.",
+        "The records do not establish whether trials were randomized.",
+        "Randomization and blinding were not reported.",
+        "The supplied trial order is unknown. Future trials should use blinding.",
+        "No inferential tests were performed in this report.",
+        "Without evidence of randomization the result remains descriptive.",
+    ):
+        assert not crew_report_contract.issues(crew, text)
+    crew.research_mode = "literature_synthesis"
+    assert not crew_report_contract.issues(crew, "The trials were randomized.")
+
+
 def test_imported_results_keep_undocumented_procedures_unknown_at_every_role(tmp_path, offline_transport):
     crew = approved_crew(tmp_path)
     for role in ("manager", "synthesizer", "writer", "reviewer"):

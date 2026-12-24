@@ -140,10 +140,48 @@ def observation_issues(crew, text):
     return [f"{code}: {advice[code]}" for code in codes]
 
 
+_PROCEDURE = r"(?:randomi[sz]ation|blinding)"
+_PROCEDURE_ASSERTION = re.compile(
+    rf"\b(?:trials?|runs?|participants?|experiments?)\s+(?:was|were)\s+(?:not\s+)?(?:randomi[sz]ed|blinded)\b"
+    rf"|\b(?:used|applied|performed|employed)\s+(?:no\s+)?{_PROCEDURE}\b"
+    rf"|\b{_PROCEDURE}(?:[, ]+(?:and |or )?[\w-]+){{0,8}}\s+(?:was|were)\s+"
+    r"(?:not\s+)?(?:performed|used|applied|implemented|absent|omitted)\b",
+    re.I,
+)
+
+
+def _procedures(text):
+    return {name for name, pattern in (("randomization", r"\brandomi[sz]"), ("blinding", r"\bblind"))
+            if re.search(pattern, text, re.I)}
+
+
+def procedure_issues(crew, prose):
+    """Flag categorical design claims in reports based on measurements alone."""
+    if getattr(crew, "research_mode", None) != "paper_from_existing_results":
+        return []
+    view = getattr(crew, "provider_view", None) or {}
+    if not view.get("observations"):
+        return []
+    shared = None
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", prose):
+        match = _PROCEDURE_ASSERTION.search(sentence)
+        if not match or re.search(r"\b(?:whether|if)\s+(?:the\s+)?$", sentence[:match.start()], re.I):
+            continue
+        # A procedure may be explicitly named in approved context. Leave such
+        # claims to the source review. Never consult private workspace files.
+        if shared is None:
+            shared = _procedures(json.dumps([view.get(k, []) for k in
+                                             ("observations", "trial_context", "materials")]))
+        if _procedures(match.group()) - shared:
+            return ["Randomization or blinding is undocumented in the supplied records. "
+                    "Omit the assertion or describe the procedure as unknown."]
+    return []
+
+
 def issues(crew, text):
     from . import crew_claims as CLAIMS
     prose = CLAIMS._prose(text, getattr(crew, "task_kind", "research"), keep_inline=True)
-    problems = observation_issues(crew, prose)
+    problems = observation_issues(crew, prose) + procedure_issues(crew, prose)
     for fact in load(crew)["facts"]:
         if any(re.search(pattern, prose, re.I | re.S) for pattern in fact.get("reject_patterns", [])):
             problems.append(f"Source-reviewed fact {fact['id']}: {fact['statement']}")
