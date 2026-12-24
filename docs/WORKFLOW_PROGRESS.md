@@ -6,6 +6,8 @@
 
 **Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Bản `56ce885` có 2.638 kiểm thử đạt, 19 bỏ qua, 0 lỗi và đã qua kiểm tra hai gói Windows. Sau các sửa đổi tiếp theo, bản `57fb098` có 529 kiểm thử theo nhóm đạt, 2 bỏ qua. Chưa dựng lại gói và chưa chạy lại toàn bộ trên bản này.
 
+**[Review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã kiểm tra các nút và phát lại bước chọn bằng chứng. Ưu tiên chặn ghi vào run chỉ đọc và sửa xác nhận trước khi gửi. Sau đó xử lý Restore, Resume và kiểm tra bằng chứng trước khi gọi model. Các phát hiện này chưa được sửa trong đợt review.
+
 ## Đang làm và bước tiếp theo
 
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
@@ -13,8 +15,8 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
 | M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` và `56ce885` đã qua kiểm tra khởi động và thoát. Cần dựng lại bản ứng viên khi chốt mã. |
-| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai và kiểm tra | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần đo thời gian hiển thị với 250 run. |
-| DATA-01, PRIV-01, DATA-02a | Đạt kiểm tra cục bộ | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Bộ đầy đủ trên `56ce885` không có ca lỗi. |
+| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai, còn chậm | Có RunSummary, RunSpec và sửa chỉ mục. Với 250 run và 50 lần mở từ mã nguồn, p95 là 1.631 ms. Cần tối ưu, kiểm tra tìm cuối câu và đo lại trên gói Windows. |
+| DATA-01, PRIV-01, DATA-02a | Còn lỗi khi thao tác qua UI | Bộ đầy đủ trên `56ce885` không có ca lỗi. Review mới phát hiện Polish ghi vào run chỉ đọc, xác nhận gửi có thể bị bỏ qua và nhánh Restore không hiện trong lịch sử. Xem L1–L3. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
 | Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Dự trù chi phí theo vòng sửa trước tại `6602b8a`. Đã sửa hướng dẫn dẫn chứng tại `57fb098`. Xem kiểm thử riêng ở dưới. |
@@ -22,9 +24,10 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 ## Kế hoạch tiếp theo
 
-1. **Chốt M3.** Tách định danh workspace khỏi đường dẫn. Thử đổi tên, di chuyển và tạo lại thư mục cũ. Khi thiếu định danh, tiếp tục chặn Resume cho tới khi đối chiếu xong.
-2. **Kiểm chứng chất lượng.** Đối chiếu từng nhận định có số liệu với đúng quan sát hoặc nguồn trích dẫn. Kiểm tra riêng các kết luận suy diễn và bất định. Đánh giá đủ số câu chưa đồng nghĩa với chứng minh nội dung.
-3. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
+1. **Bảo vệ bản gốc và quyền gửi.** Thêm ca hồi quy từ nút tới worker cho Polish, Start và quyền dùng tiếp kết quả phân tích. Chặn ghi hoặc gửi khi quyền không khớp, không thể xác nhận hoặc người dùng hủy.
+2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Mở lại nhánh Restore, đối chiếu dữ liệu ở đích và kiểm tra Resume khi chỉ còn duyệt mà quota bằng 0. Đo lại Saved runs.
+3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Kiểm tra liên kết trước khi gửi. Hiện từng câu thiếu nguồn hoặc có bằng chứng mâu thuẫn ngay tại Review.
+4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Lượt dùng API thật
 
@@ -116,3 +119,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | review-03 • `8d5f7cc` | Qt offline, hoàn tất. Restore tạo 1 nhánh, 0 nhánh trong Saved runs sau Refresh | Nhánh thiếu tệp đầu vào tại workspace đích, gọi Resume trực tiếp dừng vì thiếu tệp. Với quyền mặc định chưa cho dùng tiếp phân tích sinh ra, Start writing vẫn khởi tạo worker giả. Chưa sửa ứng dụng. Tiếp theo đối chiếu mã và lập thứ tự sửa, thêm ca kiểm tra từ nút tới kết quả. |
 | review-04 • `8406d55` (mã Labs như `8d5f7cc`) | Qt offscreen từ mã nguồn, 250 header, 50 lần More → Saved runs. Trung vị 1.302,5 ms, p95 1.631 ms, lớn nhất 5.062 ms | Vượt ngưỡng đề xuất 500 ms trên máy đo. Cần đo lại trên gói Windows. Chạy lại bước chọn bằng chứng cục bộ cho survey4 khớp 93 nhận định. Hai phép đối chiếu với paper4 và audit4e dừng do kịch bản chọn sai loại bài. Đọc loại từ manifest rồi đối chiếu lại. |
 | review-05 • `8406d55` | Khớp mã băm bản thảo và danh sách giao đánh giá ở 3 bộ hồ sơ, không gọi API | Survey4 có đoạn nguồn ứng viên cho 93/93, gồm 62 được hỗ trợ, 28 chưa chắc chắn, 3 bị đánh giá mâu thuẫn. Cùng bản thảo paper4 ở lần gốc và audit4e đều chỉ có 8/32 nhận định được cấp đoạn đối chiếu. 24 còn lại thiếu liên kết cục bộ, 2/8 nhóm trống hoàn toàn. Cần kiểm tra liên kết trước khi gọi model và tách phép tính khỏi quan sát. |
+| review-06 • `88cbc0a` và tài liệu review | Hoàn thành báo cáo, phân loại 7 nhóm phát hiện và kế hoạch 4 mốc | Đối chiếu review cũ, đường dẫn mã và kết quả kiểm thử. Chưa sửa ứng dụng, chưa dựng gói hoặc gọi model mới. Bắt đầu bằng ca hồi quy L1 và L2 rồi sửa quyền ghi và xác nhận gửi. |
