@@ -95,6 +95,20 @@ def bind_sections(outline:dict,contributions:dict,registry:dict,approval:dict,ve
     result['sha256']=sha(result); return result
 
 
+def discussion_prose(section: str) -> str:
+    """Retain interpretation, never model-written tables or earlier table bytes."""
+    text = TABLE_BLOCK.sub("", section)
+    text = TABLE_PLACEHOLDER.sub("", text)
+    if "<!-- labs-table:" in text:
+        raise ValueError("Malformed table marker in Results and Discussion")
+    # Drop pipe tables with or without outer delimiters. Keep narrative on
+    # either side, including explicit observation bindings for numeric checks.
+    text = re.sub(r"(?im)<table\b[^>]*>[\s\S]*?</table\s*>", "", text)
+    text = re.sub(r"(?m)^[^\n]*\|[^\n]*\n(?=[ \t|:-]*-{2,})[ \t|:-]+(?:\n[^\n]*\|[^\n]*)*", "", text)
+    text = re.sub(r"(?m)^[ \t]*\|[^\n]*$", "", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def replace_bound_tables(document:str,tables:dict[str,str])->str:
     if not isinstance(document,str) or not isinstance(tables,dict):raise ValueError('Invalid table input')
     for sid,table in tables.items():

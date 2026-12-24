@@ -112,6 +112,27 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
 
 
+def test_paper_retains_discussion_across_table_binding_and_revision(tmp_path):
+    from core import crew_graph, manuscript_contract as contract
+
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    crew_graph.node_imported_analysis(crew, {})
+    discussion = "The supplied latency was 0.125 s [observation:latency-1]."
+    caveat = "A single trial cannot establish a distribution."
+    draft = ("# Latency\n\n## 4. Results and Discussion\n\n" + discussion
+             + "\n\n| Bad | Table |\n|---|---|\n| latency | 999 |\n\n"
+             + caveat + "\n\n## References\n")
+    first = crew._finalize_report(draft)
+    second = crew._finalize_report(first)
+    for report in (first, second):
+        assert report.count(discussion) == 1 and report.count(caveat) == 1
+        assert "999" not in contract.TABLE_BLOCK.sub("", report)
+        assert report.count("<!-- labs-table:results:start") == 1
+        assert report.count("> Imported results:") == 1
+        assert contract.check_numeric_bindings(report, crew.results_registry, crew.manuscript_contract)["passed"]
+
+
 def test_revision_round_binds_feedback_and_reassembled_draft_before_next_send(
         tmp_path, offline_transport, monkeypatch):
     from core import crew_graph as graph, crew_state, crew_research

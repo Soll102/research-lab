@@ -3005,10 +3005,21 @@ class Crew:
                 MANUSCRIPT.bind_project_outline(self,{'sections':[{'id':'results','title':'Results','words':0}]})
             canonical=MC.canonical_tables(self.results_registry,self.research_approval)
             table=MC.replace_bound_tables('<!-- labs-table:results -->',canonical)
-            out, replaced = replace_section(out,_sec('ket_qua',kind)['match'],table)
+            keyword = _sec("ket_qua", kind)["match"]
+            if kind == "paper":
+                lines = out.splitlines()
+                bounds = section_bounds(lines, keyword)
+                if bounds:
+                    start, end = bounds
+                    discussion = MC.discussion_prose("\n".join(lines[start + 1:end]))
+                    if discussion:
+                        table += "\n\n" + discussion
+            out, replaced = replace_section(out, keyword, table)
             if not replaced:
                 raise CrewError('Imported article must retain a Results section with the canonical approved table')
-            out = '> Imported results: user_reported; no local experiment execution or independent collection verification.\n\n'+out
+            notice = ("> Imported results: user_reported; no local experiment execution "
+                      "or independent collection verification.\n\n")
+            out = notice + out.removeprefix(notice)
         else:
             out, warns = harden_report(out, r, CONTRACT.registry(self), self.question, kind,
                                        preserve_prose=self.article_quality)
