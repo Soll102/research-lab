@@ -3662,6 +3662,21 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_labs_run.setText("No saved runs in this workspace yet.")
 
+    def _bind_labs_run(self, run_dir):
+        """Keep the write permission and the version being viewed on the same run."""
+        from . import workspace_branch as WB
+        self._crew_run_dir = str(run_dir or "")
+        self._crew_run_read_only = True
+        self._polish_result = {}
+        if not run_dir:
+            return ""
+        try:
+            WB.writable_checkpoint(run_dir)
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            return str(exc)
+        self._crew_run_read_only = False
+        return ""
+
     def _open_labs_run(self):
         if self._workspace_busy():
             return
@@ -3677,15 +3692,8 @@ class MainWindow(QMainWindow):
             self.save_notice.show_result(run_dir, info, reopened=True)
             self._crew_kind = info.get("task_kind") or "research"
             self._crew_question = str(info.get("question") or "")
-            self._crew_run_dir = run_dir
-            from . import workspace as WS, workspace_branch as WB
-            try:
-                inspection = WB.inspect_run(run_dir, active_workspace=WS.active_base())
-            except (OSError, ValueError):
-                inspection = {"read_only": True, "reasons": ["Workspace identity could not be verified"]}
-            self._crew_run_read_only = bool(inspection["read_only"])
+            read_only_reason = self._bind_labs_run(run_dir)
             self._crew_report = ""
-            self._polish_result = {}
             self.lbl_qc.setText("")
             self._clear_labs_step_details()
             self.agent_progress.reset()
@@ -3703,7 +3711,7 @@ class MainWindow(QMainWindow):
                 self._set_crew_run_status("warning", "Saved run: draft needs review.")
             self._crew_timeline_lines = []
             read_only_note = (
-                "<br><b>Open read-only:</b> " + html.escape("; ".join(inspection["reasons"]))
+                "<br><b>Open read-only:</b> " + html.escape(read_only_reason)
                 + " Use “Restore as new run” to continue in the current workspace."
                 if self._crew_run_read_only else "")
             self.crew_timeline.setText(
@@ -3865,6 +3873,21 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Workspace", f"Could not use that folder: {e}")
 
     def _workspace_changed(self):
+        self._bind_labs_run("")
+        self._crew_open_seq = getattr(self, "_crew_open_seq", 0) + 1
+        self._crew_question = ""
+        self.lbl_crew_dir.clear()
+        self.lbl_qc.clear()
+        self.crew_timeline.clear()
+        self.agent_progress.reset()
+        self._clear_labs_step_details()
+        self._reset_crew_artifacts()
+        self._load_labs_report_versions()
+        self._render_crew_report()
+        if hasattr(self, "_quality"):
+            self._quality.run = self._quality.packet = None
+            self.quality_panel.path.clear()
+            self.quality_panel.clear_run("Select a saved run in this workspace.")
         self.save_notice.clear()
         self._render_workspace_label()
         self.workspace_panel.reload(discard=True)
@@ -4103,7 +4126,7 @@ class MainWindow(QMainWindow):
         self.btn_polish.setEnabled(False)
         self.btn_check_draft.setEnabled(False)
         self._crew_report = ""
-        self._crew_run_dir = ""
+        self._bind_labs_run("")
         self._load_labs_report_versions()
         self._update_crew_pdf_caption("")
         self._report_render_signature = None
@@ -4297,6 +4320,14 @@ class MainWindow(QMainWindow):
             return
         if self._workspace_busy():
             return
+        from . import providers, workspace_branch
+        try:
+            workspace_branch.writable_checkpoint(self._crew_run_dir)
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            self._crew_run_read_only = True
+            self.btn_polish.setEnabled(False)
+            self.lbl_qc.setText(f"Cannot polish this saved run. {exc}")
+            return
         if self._openrouter_pool_empty():
             self.lbl_qc.setText("No runnable OpenRouter model. Add and test one in Settings → Free model catalog.")
             return
@@ -4314,12 +4345,19 @@ class MainWindow(QMainWindow):
             self.lbl_qc.setText("Open an original draft before starting AI polish.")
             return
         rounds = int(self.spn_polish_rounds.currentText() or 1)
-        provider = storage.get_api_provider()
+        provider = providers.current_config().recipient
+        from .crew_protocol import digest
+        original_digest = digest(self._report_versions["original"])
+        run_dir = self._crew_run_dir
         if QMessageBox.question(self, "Polish the original draft with AI?",
-                f"Check references online and send flagged excerpts to {provider}. "
+                f"Check reference metadata online. Send flagged blocks and findings to {provider} "
+                "(up to 20,000 characters per edit). After an edit, the reviewer may receive "
+                "the first 12,000 characters of the revised draft and the previous findings. "
                 f"Up to {rounds} round(s) and {2 * rounds} model requests. "
                 "The original stays unchanged; revisions need their own review.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return
+        if run_dir != self._crew_run_dir or self._workspace_busy():
             return
         self.btn_polish.setEnabled(False)
         self.btn_check_draft.setEnabled(False)
@@ -4330,13 +4368,12 @@ class MainWindow(QMainWindow):
         self._update_labs_navigation()
         self.hud.set_active(True)
         self.lbl_qc.setText("AI polish: checking references and flagged sections.")
-        from .crew_protocol import digest
         w = PolishWorker(getattr(self, "_crew_question", "") or
                          self.txt_question.toPlainText().strip() or "QC",
                          key, self._crew_run_dir, {"stop": False},
                          task_kind=getattr(self, "_crew_kind", "research"),
                           lang="en",
-                          max_rounds=rounds, expected_report_sha256=digest(self._report_versions["original"]),
+                          max_rounds=rounds, expected_report_sha256=original_digest, expected_recipient=provider,
                           template=self.cbo_latex_tpl.currentData() or "plain",
                           role_models=self._labs_role_model_plan())
         w.step.connect(self._on_crew_step)
@@ -4347,7 +4384,8 @@ class MainWindow(QMainWindow):
         w.start()
 
     def _on_polish_done(self, result: dict):
-        self.btn_polish.setEnabled(bool(self._report_versions.get("original")))
+        self.btn_polish.setEnabled(bool(self._report_versions.get("original"))
+                                   and not getattr(self, "_crew_run_read_only", True))
         self.btn_check_draft.setEnabled(bool(self._crew_report.strip()))
         self.btn_crew_run.setEnabled(True)
         self.btn_crew_stop.setEnabled(False)
@@ -4407,7 +4445,7 @@ class MainWindow(QMainWindow):
         self.lbl_gate_body.setText("\n".join(lines))
         run_dir = payload.get("run_dir")
         if run_dir:
-            self._crew_run_dir = str(run_dir)
+            self._bind_labs_run(run_dir)
             self.lbl_crew_dir.setText(f"Results: {run_dir}")
             self._read_crew_artifacts(str(run_dir))
             self._load_labs_report_versions()
@@ -4618,13 +4656,12 @@ class MainWindow(QMainWindow):
         self.btn_gate_stop.setEnabled(False)
         if hasattr(self,'_quality'):self._quality.offer_run(summary.get('dir'))
         self.btn_crew_run.setEnabled(True)
-        self.btn_polish.setEnabled(True)
         self.btn_crew_stop.setEnabled(False)
         self.btn_crew_stop.hide()
         self._set_workspace_busy(False)
         self.workspace_panel.reload(discard=True)
         self.hud.set_active(False)
-        self._crew_run_dir = summary.get("dir", "")
+        self._bind_labs_run(summary.get("dir"))
         self._crew_question = str(summary.get("question") or getattr(self, "_crew_question", ""))
         self._crew_kind = summary.get("task_kind") or getattr(
             self, "_crew_kind", "research")
@@ -5040,7 +5077,8 @@ class MainWindow(QMainWindow):
         self.btn_crew_pdf.setEnabled(bool(text.strip()))
         if not self._workspace_busy():
             self.btn_check_draft.setEnabled(bool(text.strip()))
-            self.btn_polish.setEnabled(bool(self._report_versions.get("original")))
+            self.btn_polish.setEnabled(bool(self._report_versions.get("original"))
+                                       and not getattr(self, "_crew_run_read_only", True))
         self.btn_crew_markdown.setText("Export draft .md" if note else "Export Report .md")
         self.btn_crew_markdown.setToolTip(
             "Save the original Markdown unchanged. " + (note or "Verify claims before publication."))

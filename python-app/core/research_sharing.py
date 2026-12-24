@@ -92,6 +92,15 @@ def require_grant(store: dict, artifact_sha256: str, scope: str, recipient: str)
         raise PermissionError('Artifact is local-only, revoked, or not shared with this recipient/scope')
 
 
+def require_derivation_grant(store: dict, recipient: str) -> None:
+    """Match the live parent-grant requirement used by register_generated."""
+    validate_store(store)
+    if not any(g["scope"] == "provider" and g["recipient"] == recipient
+               and g["allow_run_derivations"] and _active(store, g) for g in store["grants"]):
+        raise PermissionError("Derived analysis stays local. Review the derived context permission "
+                              "in Research materials → Sharing before using AI for this draft.")
+
+
 def register_generated(store: dict, artifact: dict, ancestor_hashes: list[str], *, run_grant_id: str) -> dict:
     validate_store(store); _artifact(artifact)
     if not isinstance(ancestor_hashes,list) or not ancestor_hashes or len(set(ancestor_hashes)) != len(ancestor_hashes):

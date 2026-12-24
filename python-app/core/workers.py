@@ -322,11 +322,13 @@ class PolishWorker(QThread):
     def __init__(self, question: str, api_key: str, run_dir: str, stop_flag: dict,
                  task_kind: str = "research", lang: str = "keep",
                  max_rounds: int = 5, template: str = "plain",
-                 role_models: dict[str, list[str]] | None = None, expected_report_sha256: str | None = None):
+                 role_models: dict[str, list[str]] | None = None, expected_report_sha256: str | None = None,
+                 expected_recipient: str = ""):
         super().__init__()
         self.args = dict(question=question, api_key=api_key, run_dir=run_dir,
                          stop_flag=stop_flag, task_kind=task_kind, lang=lang,
                          max_rounds=max_rounds, template=template, expected_report_sha256=expected_report_sha256,
+                         expected_recipient=expected_recipient,
                          role_models={role: list(pool) for role, pool in (role_models or {}).items()})
 
     def run(self):
@@ -335,11 +337,18 @@ class PolishWorker(QThread):
         try:
             a = self.args
             stop = lambda: bool(a["stop_flag"].get("stop", False))
+            def check_access():
+                CP.check_saved_draft(Path(a["run_dir"]), a["expected_recipient"], a["expected_report_sha256"])
+
+            check_access()
             crew = Crew(a["question"], a["api_key"], out_dir=a["run_dir"],
                         should_stop=stop, max_requests=max(1, 2 * a["max_rounds"]),
-                        allow_run=False, run_experiments=False,
+                         allow_run=False, run_experiments=False, initialize_run_metadata=False,
                         role_models=a["role_models"],
                         log=lambda s: self.step.emit(s))
+            if crew.provider_recipient != a["expected_recipient"]:
+                raise PermissionError("The provider changed. Confirm AI polish again.")
+            crew.before_provider_dispatch = check_access
             res = CP.run_polish(a["question"], a["api_key"], a["run_dir"],
                                 task_kind=a["task_kind"], lang=a["lang"],
                                 max_rounds=a["max_rounds"],

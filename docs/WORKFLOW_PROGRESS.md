@@ -131,3 +131,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 |---|---|---|
 | docs-01 • `f534a10` | Dọn 20 tài liệu cũ | 18 tệp có thể khôi phục từ Git. Hai tệp cục bộ có bản sao ngoài Git. Giữ kế hoạch nghiệm thu và tài liệu đang được tham chiếu. Bắt đầu với Copy, Polish và xác nhận gửi. |
 | copy-01 • `9a9b850` + sửa Copy | 10 kiểm thử đạt, 3 kiểm thử con đạt | Đã kiểm tra Copy và bộ nhớ đệm trùng phần xem trước, kể cả khi mở lại. JSON lỗi không hiện nguồn thô. Chưa sửa Polish và xác nhận gửi. Tiếp theo chặn ghi vào run chỉ đọc. |
+| polish-01 • `117d70d` + sửa quyền ghi | 126 đạt, 39 kiểm thử con đạt | Qt chặn run chỉ đọc, đặt lại trạng thái khi đổi run và workspace. Worker kiểm tra lại phiên bản, nơi nhận, quyền dự án và giữ nguyên cấu hình run. Đã thử thu hồi quyền, đổi bản và đổi workspace, chưa gọi API. Tiếp theo kiểm tra xác nhận gửi ở Start. |

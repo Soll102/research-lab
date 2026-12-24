@@ -341,6 +341,26 @@ def test_revocation_before_send_and_unbound_memory_block_http(tmp_path,offline_t
     assert offline_transport.call_count==0
 
 
+def test_saved_project_polish_rechecks_derivation_permission(tmp_path, monkeypatch):
+    from core import crew_polish, crew_protocol, crew_state, research_sharing, workspace
+    crew = approved_crew(tmp_path)
+    crew.report = "Saved draft"
+    crew._write("08_report.md", crew.report)
+    crew_state.checkpoint(crew, {}, phase="complete")
+    run = tmp_path / "runs/run-saved"
+    run.parent.mkdir(exist_ok=True)
+    crew.dir.rename(run)
+    monkeypatch.setattr(workspace, "active_base", lambda: tmp_path)
+    digest = crew_protocol.digest(crew.report)
+    crew_polish.check_saved_draft(run, "openrouter", digest)
+    path = tmp_path / "research_sharing.json"
+    store = json.loads(path.read_text(encoding="utf8"))
+    store = research_sharing.revoke(store, store["grants"][0]["id"], revoked_at="2026-12-24T00:00:00Z")
+    path.write_text(json.dumps(store), encoding="utf8")
+    with pytest.raises(PermissionError):
+        crew_polish.check_saved_draft(run, "openrouter", digest)
+
+
 def test_without_derivation_grant_generated_analysis_stays_local(tmp_path,offline_transport):
     from core import crew_graph as G
     crew=approved_crew(tmp_path,continuation=False)

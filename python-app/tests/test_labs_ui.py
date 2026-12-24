@@ -1631,6 +1631,58 @@ class LabsUiTests(unittest.TestCase):
                 self.assertTrue(panel.feedback.isVisible())
         self.assertEqual(FakeCrewWorker.instances, [])
 
+    def test_read_only_polish_is_blocked_and_run_selection_resets_on_workspace_change(self):
+        saved = self.saved_run("run-foreign", {"schema": 1, "status": "paused", "workspace_id": "other"})
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        self.assertTrue(win._crew_run_read_only)
+        self.assertFalse(win.btn_polish.isEnabled())
+        self.assertTrue(win.btn_check_draft.isEnabled())
+        with patch.object(ui_main, "PolishWorker") as worker, patch.object(storage, "get_api_key") as key:
+            win._on_polish_start()
+            key.assert_not_called()
+            worker.assert_not_called()
+        self.assertFalse((saved / "context/provider.json").exists())
+        fresh = self.saved_run("run-fresh", {"schema": 1, "status": "needs_review"})
+        win._on_crew_done({"dir": str(fresh), "status": "needs_review", "execution_status": "complete"})
+        self.assertFalse(win._crew_run_read_only)
+        self.assertTrue(win.btn_polish.isEnabled())
+        win._workspace_changed()
+        self.assertFalse(win._crew_run_dir)
+        self.assertFalse(win._report_versions)
+        self.assertFalse(win.btn_polish.isEnabled())
+        self.assertFalse(win.quality_panel.path.text())
+
+    def test_polish_worker_rechecks_workspace_and_draft_before_creating_outputs(self):
+        from core import crew_polish, crew_protocol
+        run = self.saved_run("run-guard", {"schema": 1, "status": "paused"})
+        report = run / "08_report.md"
+        original = report.read_text(encoding="utf8")
+        digest = crew_protocol.digest(original)
+        results = []
+        def execute(recipient="openrouter"):
+            worker = ui_main.PolishWorker("Test draft", "offline", str(run), {"stop": False},
+                                          expected_report_sha256=digest, expected_recipient=recipient)
+            worker.done.connect(results.append)
+            worker.run()
+            return results[-1]
+
+        with patch.object(crew_polish, "run_polish", return_value={"status": "ok"}) as polish:
+            self.assertEqual(execute()["status"], "ok")
+            guard = polish.call_args.kwargs["crew"].before_provider_dispatch
+            guard()
+            self.assertEqual(execute("changed")["status"], "error")
+            report.write_text("Edited after confirmation", encoding="utf8")
+            self.assertEqual(execute()["status"], "error")
+            report.write_text(original, encoding="utf8")
+            with patch.object(workspace, "active_base", return_value=self.base / "different"):
+                with self.assertRaises(PermissionError):
+                    guard()
+                self.assertEqual(execute()["status"], "error")
+            self.assertEqual(polish.call_count, 1)
+        self.assertEqual({p.name for p in (run / "context").iterdir()}, {"checkpoint.json"})
+
     def test_local_check_has_no_model_key_or_network_and_polish_cancel_sets_worker_flag(self):
         run = self.saved_run("run-qc", {"schema": 1, "status": "needs_review"})
         win = self.window()

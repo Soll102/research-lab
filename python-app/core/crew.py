@@ -1255,7 +1255,8 @@ class Crew:
                  production_budget=None, project_file: str | None = None,
                  research_mode: str | None = None, role_models: dict[str,list[str]] | None = None,
                  autonomous_web: bool = False, semi_autonomous: bool = False,
-                 editorial_profile: str = "default", retention: str = ""):
+                 editorial_profile: str = "default", retention: str = "",
+                 initialize_run_metadata: bool = True):
         check_content((question, chat_context, seed_papers), api_key)
         self.question = (question or "").strip()
         self.api_key = api_key
@@ -1384,7 +1385,10 @@ class Crew:
         self.local_inputs: list[dict] = []
         self.local_context = ""
         self.dir = Path(out_dir).resolve() if out_dir else _WS.new_run_dir(self.ts, base=self.workspace_base)
-        self.dir.mkdir(parents=True, exist_ok=True)
+        if initialize_run_metadata:
+            self.dir.mkdir(parents=True, exist_ok=True)
+        elif not self.dir.is_dir():
+            raise FileNotFoundError("The saved run is no longer available.")
         # Explicit output directories can start concurrently within one
         # second. A timestamp alone made their history entries overwrite each
         # other; bind the ID to the resolved directory as well.
@@ -1416,12 +1420,13 @@ class Crew:
         self.warnings: list[str] = []       # quality warnings (thin evidence base…)
         self.token_mem = B.TokenMemory()   # remember the token budget per model/role
         self._lock = threading.RLock()     # graph runs nodes in parallel → lock the state
-        self._write("context/provider.json", json.dumps({
-            **self.provider_config.public(), "role_models": self.role_models,
-        }, ensure_ascii=False, indent=2))
-        policy = PR.write_retention_policy(self.dir, mode=self.retention)
-        if not policy.raw_prompt_allowed:
-            self.retention = PR.DEFAULT_RETENTION_MODE
+        if initialize_run_metadata:
+            self._write("context/provider.json", json.dumps({
+                **self.provider_config.public(), "role_models": self.role_models,
+            }, ensure_ascii=False, indent=2))
+            policy = PR.write_retention_policy(self.dir, mode=self.retention)
+            if not policy.raw_prompt_allowed:
+                self.retention = PR.DEFAULT_RETENTION_MODE
 
     # ---------- internal utilities ----------
     def _log(self, stage: str, title: str, **kw):

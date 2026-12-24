@@ -451,6 +451,36 @@ def check_local_report(text: str, run_dir: Path) -> list[dict]:
     return QC.scan(text, papers) + _english_findings(text)
 
 
+def check_saved_draft(run_dir: Path, recipient: str, expected_report_sha256: str) -> None:
+    """Recheck the saved version, workspace and live project grants before dispatch."""
+    from . import crew_protocol, providers, research_project as P, research_sharing as S
+    from . import sharing_store, workspace_branch
+
+    record = workspace_branch.writable_checkpoint(run_dir)
+    if not recipient or providers.current_config().recipient != recipient:
+        raise PermissionError("The provider changed. Confirm AI polish again.")
+    report = P.unlinked(run_dir, "08_report.md").read_text(encoding="utf-8")
+    if not report.strip() or crew_protocol.digest(report) != expected_report_sha256:
+        raise ValueError("Original draft changed. Reopen the run before polishing.")
+    typed = P.validate_project_resume(run_dir, record)
+    if typed is None:
+        return
+    if (record.get("provider") or {}).get("recipient", "openrouter") != recipient:
+        raise PermissionError("Select the original project recipient before polishing.")
+    if record["state"].get("report") != report:
+        raise PermissionError("The draft does not match the saved project checkpoint.")
+    live, _ = sharing_store.read_store(Path(record["workspace_root"]))
+    S.require_derivation_grant(live, recipient)
+    # Optional raw materials can disappear from the current projection on revocation.
+    # A draft written from those materials still depends on their original grants.
+    for material in typed["inventory"]["materials"]:
+        try:
+            S.require_grant(typed["sharing"], material["sha256"], "provider", recipient)
+        except PermissionError:
+            continue
+        S.require_grant(live, material["sha256"], "provider", recipient)
+
+
 def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
                lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
                crew=None, template: str = "plain", expected_report_sha256: str | None = None) -> dict:

@@ -209,6 +209,20 @@ def inspect_run(run_dir: str | Path, *, active_workspace: str | Path | None = No
     }
 
 
+def writable_checkpoint(run_dir: str | Path) -> dict:
+    """Authorize writes against the currently selected workspace, never the UI cache."""
+    from . import research_project as P, workspace as WS
+    root = WS.active_base().resolve()
+    run = Path(run_dir).absolute()
+    if run != P.unlinked(root, f"runs/{run.name}") or not run.is_dir():
+        raise PermissionError("Open read-only: this run is outside the active workspace.")
+    record = _read_json(P.unlinked(run, CHECKPOINT_FILE))
+    if (not record or checkpoint_workspace_id(record) != workspace_id_for(root)
+            or Path(record.get("workspace_root") or root).resolve() != root):
+        raise PermissionError("Open read-only: restore this run in the active workspace first.")
+    return record
+
+
 def assess_restore(source_run: str | Path, destination_base: str | Path,
                    *, expected_source_id: str = "") -> dict:
     """Pre-validate every DATA-03 condition before any file is written."""
