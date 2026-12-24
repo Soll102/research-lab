@@ -77,9 +77,31 @@ def test_audit_distinguishes_missing_evidence_from_quotable_claims(tmp_path, mon
 
     crew.ask = ask
     audit = G._article_claim_audit(crew, report, ledger)
-    assert seen == [True, False]
-    assert audit["assessed"] == 2 and audit["issues"] >= 1
+    assert seen == [True]
+    assert audit["assigned"] == 2 and audit["assessed"] == 1 and audit["issues"] >= 1
+    assert audit["without_evidence"] == 1 and audit["skipped_empty_batches"] == 0
+    assert not audit["coverage_complete"] and audit["unresolved"] == [audit["claims"][1]["claim_ref"]]
+    assert audit["claims"][1]["model_verdict"] is None
     assert audit["claims"][1]["verdict"] == "uncertain"
+    assert "cited paper" in audit["claims"][1]["evidence_binding_issue"]
+    replay = G._article_claim_audit(crew, report, ledger)
+    assert seen == [True] and replay["assessed"] == 1
+
+
+def test_empty_batches_never_request_or_invent_model_decisions(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
+    crew = Crew("Compare trial outcomes", "offline-test-key", workspace_base=tmp_path,
+                out_dir=tmp_path / "runs/empty", task_kind="paper", article_quality=True)
+    crew.report = "## Results\n\n" + " ".join(
+        f"Trial {i} achieved a measured speedup of {i}%." for i in range(1, 7))
+    crew.ask = lambda *a, **kw: pytest.fail("An empty evidence batch must stay local")
+    audit = G._article_claim_audit(crew, crew.report, E.ensure(crew))
+    assert audit["assigned"] == audit["without_evidence"] == len(audit["unresolved"]) == 6
+    assert audit["assessed"] == 0 and not audit["coverage_complete"]
+    assert audit["skipped_empty_batches"] == audit["batches"] == 2
+    assert all(c["assessment_status"] == "no_eligible_evidence" and not c["grounded"]
+               and c["verdict"] == "uncertain" and c["model_verdict"] is None for c in audit["claims"])
+    assert not list(crew.dir.glob("context/article_audits/*/batch_*.json"))
 
 
 def test_spurious_unknown_extra_id_keeps_review_incomplete_even_with_all_assigned_rows(tmp_path, monkeypatch):

@@ -6,6 +6,20 @@ import re
 _VERDICTS = {"supported", "contradicted", "uncertain"}
 
 
+def missing_evidence_reason(sources, cited, local):
+    """Explain an empty allowed quote set without inferring a model verdict."""
+    if local:
+        return "No eligible quote for the cited observation or trial. Check the ID and approved records."
+    if cited:
+        return "No eligible quote for the cited paper. Check its reference number and available text."
+    if not sources:
+        return "No sources are available for this draft. Add evidence or narrow the claim."
+    if all(source.get("kind") in {"imported_observation", "imported_trial_context"} for source in sources):
+        return ("No explicit local evidence link. Cite the observation or trial for reported values. "
+                "Identify calculations, interpretations and limitations separately.")
+    return "No eligible passage was retrieved. Review the claim and its source links."
+
+
 def inspect(raw, claim_addresses, quote_addresses, requirements, allowed, quote_citations, max_quotes):
     """Return individually bound checks and separate schema/quote repair diagnostics.
 

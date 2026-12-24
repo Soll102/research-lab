@@ -32,7 +32,7 @@ from . import crew_rerank as RR
 from . import crew_analysis as AN
 from . import crew_protocol as PROTOCOL
 
-ARTICLE_AUDIT_POLICY = 18
+ARTICLE_AUDIT_POLICY = 19
 ARTICLE_AUDIT_BATCH_SIZE = 4
 MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
 
@@ -1434,10 +1434,22 @@ def _coverage_note(crew, rep: str) -> str:
     return note
 
 
-def _save_interrupted_audit(crew, report, candidates, checks, pause_reason):
+def _record_unavailable_evidence(audit, unavailable, skipped_batches):
+    """Retain every assignment. A locally blocked claim is not a model assessment."""
+    audit["without_evidence"] = len(unavailable)
+    audit["skipped_empty_batches"] = skipped_batches
+    for claim in audit["claims"]:
+        reason = unavailable.get(claim["claim_ref"])
+        if reason:
+            claim.update(assessment_status="no_eligible_evidence", evidence_binding_issue=reason,
+                         model_verdict=None, reported_model_verdict=None)
+
+
+def _save_interrupted_audit(crew, report, candidates, checks, pause_reason, unavailable, skipped_batches):
     from . import crew_evidence as E
 
     partial = E.audit(crew, checks, report, assigned=candidates, persist=False)
+    _record_unavailable_evidence(partial, unavailable, skipped_batches)
     partial.update(status="incomplete", coverage_complete=False, policy_version=ARTICLE_AUDIT_POLICY,
                    remaining=partial["assigned"] - partial["assessed"], pause_reason=pause_reason)
     crew.article_audit = partial
@@ -1458,6 +1470,8 @@ def _article_claim_audit(crew, report, ledger):
                                                for p in CONTRACT.registry(crew)],
                                 "reviewed_facts": CONTRACT.load(crew)["facts"]})
     combined, incomplete_batches = [], []
+    unavailable = {}
+    skipped_batches = 0
     batch_size = ARTICLE_AUDIT_BATCH_SIZE
     for start in range(0, len(candidates), batch_size):
         crew._check_stop()
@@ -1482,6 +1496,21 @@ def _article_claim_audit(crew, report, ledger):
         binding = PROTOCOL.digest({"claims": claim_addresses, "quotes": quote_addresses,
                                   "requirements": requirements, "local": {k: sorted(v) for k, v in local.items()},
                                   "allowed": {k: sorted(v) for k, v in allowed.items()}})
+
+        # Preserve the original C/Q aliases and batch boundaries for retries.
+        # Never offer a claim an unrelated sibling's quotes, even on repair.
+        for ref in refs:
+            if not allowed[ref]:
+                unavailable[ref] = BATCH.missing_evidence_reason(
+                    ledger["sources"], requirements[ref], local[ref])
+        batch = [c for c in batch if c["claim_ref"] not in unavailable]
+        refs = {c["claim_ref"] for c in batch}
+        claim_addresses = {alias: ref for alias, ref in claim_addresses.items() if ref in refs}
+        if not batch:
+            skipped_batches += 1
+            crew._log("phan-bien", "Evidence check needs sources", ok=False,
+                      note=f"Batch {batch_index}: no eligible quotes. No model request sent.")
+            continue
 
         def inspect_bound(raw, addresses):
             assigned = set(addresses.values())
@@ -1656,7 +1685,7 @@ def _article_claim_audit(crew, report, ledger):
             except B.BudgetExhausted as exc:
                 partial = _save_interrupted_audit(crew, report, candidates,
                     combined + [protected(row, ambiguities) for row in accepted.values()],
-                    "Request or token budget exhausted")
+                    "Request or token budget exhausted", unavailable, skipped_batches)
                 raise B.BudgetExhausted(
                     f"{exc} Claim audit assessed {partial['assessed']}/{partial['assigned']} "
                     "required claim candidates; the draft is not verified.") from exc
@@ -1669,7 +1698,7 @@ def _article_claim_audit(crew, report, ledger):
                                     and "Invalid response for evidence" in str(exc)))):
                     _save_interrupted_audit(crew, report, candidates,
                         combined + [protected(row, ambiguities) for row in accepted.values()],
-                        "Source audit stopped before completing its assignment")
+                        "Source audit stopped before completing its assignment", unavailable, skipped_batches)
                     raise
             current, schema_errors, binding_errors, _ = latest
             rows = {r["claim_ref"]: r for r in current} | accepted
@@ -1697,6 +1726,7 @@ def _article_claim_audit(crew, report, ledger):
                 break
         combined.extend(checks)
     audit = E.audit(crew, combined, report, assigned=candidates, persist=False)
+    _record_unavailable_evidence(audit, unavailable, skipped_batches)
     if incomplete_batches:
         audit.update(coverage_complete=False, status="incomplete", incomplete_batches=incomplete_batches)
         audit["assignment_errors"].extend(f"Unresolved response contract in batch {item['batch']}"
