@@ -169,6 +169,67 @@ def freeze_materials(project: dict, base: Path, run: Path) -> dict:
     return result
 
 
+def _derivation_snapshot(crew) -> dict:
+    """Bind the in-memory grants, independent of subsequent provider responses."""
+    from .research_sharing import validate_store
+    grants = crew.research_grants
+    validate_store(grants)
+    data = json.dumps(grants, ensure_ascii=False, indent=2).encode('utf8')
+    digest = sha(data)
+    relative = f'research/derivations/{digest}.json'
+    path = unlinked(crew.dir, relative)
+    if not path.exists():
+        WS.atomic_write(path, data)
+    if read_record(path) != data:
+        raise ValueError('Changed research snapshot or approval')
+    return {'path': relative, 'sha256': digest}
+
+
+def _legacy_derivations(data: bytes, digest: str) -> dict:
+    """Recover a pre-snapshot checkpoint only if its exact bytes can be proved.
+
+    Older workers appended generated grants between checkpoints. Discard only
+    that suffix. Keep all revocations and reject changes to any earlier grant.
+    Bound the work for very large or corrupted legacy files.
+    """
+    from .research_sharing import validate_store
+    store = json_bytes(data)
+    validate_store(store)
+
+    def encode():
+        return json.dumps(store, ensure_ascii=False, indent=2).encode('utf8')
+
+    if encode() == data:
+        grants = store['grants']
+        limit = min(len(grants), 128, (64 * 1024 * 1024) // len(data))
+        for _ in range(limit):
+            last = grants.pop()
+            if last['artifact']['kind'] != 'generated' or not last.get('run_grant_id'):
+                break
+            if sha(encode()) == digest:
+                validate_store(store)
+                return store
+    raise ValueError('Changed research snapshot or approval')
+
+
+def _read_binding(run: Path, name: str, binding: dict):
+    if not isinstance(binding, dict) or not re.fullmatch('[a-f0-9]{64}', str(binding.get('sha256'))):
+        raise ValueError('Unsafe project binding')
+    digest = binding['sha256']
+    relative = binding.get('path')
+    legacy = name == 'generated_sharing' and relative == 'research/generated_sharing.json'
+    expected = (f'research/derivations/{digest}.json' if name == 'generated_sharing'
+                else f'research/{name}.json')
+    if not legacy and relative != expected:
+        raise ValueError('Unsafe project binding')
+    data = read_record(unlinked(run, relative))
+    if sha(data) == digest:
+        return json_bytes(data)
+    if legacy:
+        return _legacy_derivations(data, digest)
+    raise ValueError('Changed research snapshot or approval')
+
+
 def project_checkpoint(crew) -> dict | None:
     if not getattr(crew,'project_file',None): return None
     if not getattr(crew,'research_project',None):
@@ -177,9 +238,10 @@ def project_checkpoint(crew) -> dict | None:
     if unlinked(crew.dir,'research/venue.json').is_file():names.append('venue')
     for name in ('contributions','manuscript_contract','figures'):
         if unlinked(crew.dir,f'research/{name}.json').is_file():names.append(name)
-    if unlinked(crew.dir,'research/generated_sharing.json').is_file(): names.append('generated_sharing')
     artifacts={name:{'path':f'research/{name}.json','sha256':sha(read_record(unlinked(crew.dir,f'research/{name}.json')))}
                for name in names}
+    if crew.research_grants != crew._research_original_grants:
+        artifacts['generated_sharing'] = _derivation_snapshot(crew)
     return {'schema':1,'mode':crew.research_mode,'project_file':crew.project_file,'artifacts':artifacts}
 
 
@@ -195,12 +257,7 @@ def validate_project_resume(run: Path, record: dict) -> dict | None:
     required={'project','inventory','registry','approval','sharing'}
     if not isinstance(artifacts,dict) or not required <= artifacts.keys() or set(artifacts)-required-{'generated_sharing','venue','contributions','manuscript_contract','figures'}:
         raise ValueError('Missing or unknown research artifacts')
-    values={}
-    for name,binding in artifacts.items():
-        if not isinstance(binding,dict) or binding.get('path')!=f'research/{name}.json': raise ValueError('Unsafe project binding')
-        data=read_record(unlinked(run,binding['path']))
-        if sha(data)!=binding.get('sha256'): raise ValueError('Changed research snapshot or approval')
-        values[name]=json_bytes(data)
+    values = {name: _read_binding(run, name, binding) for name, binding in artifacts.items()}
     project=validate_project(values['project'])
     if project.get('venue_profile'):
         from .venue_profiles import resolve_profile
