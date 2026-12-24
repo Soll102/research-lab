@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 from PySide6.QtCore import QMimeData, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QTabWidget
 from core import bench_data as BD
 from core.bench_ui import BenchmarksPage, ModelNameDelegate, SORT_ROLE, build_benchmarks_page
@@ -243,8 +243,13 @@ def test_narrow_speed_sort_keeps_the_selected_measurement_visible(page):
 def test_leaderboard_reflows_long_names_without_horizontal_scroll(page, width):
     long_name = "FixtureModelWithoutSpaces" * 8
     page.show_rows([{ "name": long_name, "creator": "A very long provider name", "score": 70, "tok_s": 100}])
+    reflow = QSignalSpy(page.reflow.timeout)
     page.resize(width, 700)
-    settle()
+    # Geometry changes can restart the debounce timer during a busy event loop.
+    # Wait for the actual layout pass, then check the same visible dimensions.
+    APP.processEvents()
+    assert reflow.count() or reflow.wait(2000)
+    APP.processEvents()
     assert page.width() == width
     assert page.table.horizontalScrollBar().maximum() == 0
     assert page.table.rowHeight(0) > 48
