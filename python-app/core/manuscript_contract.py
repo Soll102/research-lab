@@ -201,9 +201,18 @@ def _measurement_spans(text: str):
                 yield sentence[start:]
 
 
+_NUMBERED_LABEL = re.compile(r"(?<![\w.-])[a-z][a-z0-9-]*-[0-9]+(?![\w-]|\.\d)")
+
+
+def _mask_cited_labels(text, ids, bank):
+    """Keep offsets intact so the unit check still reads the original text."""
+    labels = {bank[sid][key] for sid in ids if sid in bank for key in ("id", "run_id", "experiment_id")}
+    return _NUMBERED_LABEL.sub(lambda m: "x" * len(m[0]) if m[0] in labels else m[0], text)
+
+
 def _match_measurements(clean, ids, bank, add):
     """Match literal value/unit pairs once each, in the order of grouped markers."""
-    remaining = list(NUMBER.finditer(clean))
+    remaining = list(NUMBER.finditer(_mask_cited_labels(clean, ids, bank)))
     previous = -1
     valid = True
     for sid in ids:
@@ -212,7 +221,9 @@ def _match_measurements(clean, ids, bank, add):
             add("unapproved_observation", clean)
             valid = False
             continue
-        matches = [m for m in remaining if m.start() > previous and m[0] == row["value"]]
+        # An unknown label still warrants review, but its suffix cannot prove a value.
+        matches = [m for m in remaining if m.start() > previous and m[0] == row["value"]
+                   and (m.start() == 0 or clean[m.start() - 1] != "-")]
         if not matches or row["trial_status"] != "succeeded":
             add("numeric_mismatch", clean)
             valid = False

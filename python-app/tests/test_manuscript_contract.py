@@ -70,6 +70,43 @@ def test_equal_values_with_different_units_bind_individually_and_in_order():
     assert check("0.125 s, 0.125 ms and 0.125 ms")["unresolved"] == 1
 
 
+def test_only_identifiers_of_the_cited_measurement_are_exempt_from_numeric_checks():
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    registry = validate_registry([observation(), observation(id="latency-2", run_id="run-2")])
+    contract = {"selected_ids": ["latency-1", "latency-2"]}
+
+    def check(subject):
+        text = f"{subject} reported 0.125 s [observation:latency-1]."
+        return check_numeric_bindings(text, registry, contract)
+
+    assert check("In exp-1, run-1 (latency-1)")["checked"] == 1
+    for label in ("run-2", "latency-2", "exp-3", "other-latency-1", "latency-1.5",
+                  "latency-1 and 7 samples", "latency-1 at 9 ms"):
+        assert check(label)["unresolved"] == 1, label
+
+
+def test_identifier_suffix_cannot_supply_the_value_of_a_measurement():
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    registry = validate_registry([observation(value="1")])
+    for label in ("latency-1", "run-1", "exp-1", "unrelated-1"):
+        result = check_numeric_bindings(f"{label} s [observation:latency-1].",
+                                        registry, {"selected_ids": ["latency-1"]})
+        assert not result["passed"], label
+        assert result["issues"][0]["code"] == "numeric_mismatch"
+
+
+def test_signed_values_and_plain_numbers_are_not_masked_as_identifiers():
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    registry = validate_registry([observation(value="-1", run_id="42")])
+    contract = {"selected_ids": ["latency-1"]}
+    text = "-1 s [observation:latency-1]."
+    assert check_numeric_bindings(text, registry, contract)["checked"] == 1
+    assert check_numeric_bindings("42 samples at " + text, registry, contract)["unresolved"] == 1
+
+
 def test_trial_marker_is_not_a_number_or_support_for_a_measurement():
     from core.manuscript_contract import check_numeric_bindings
     registry, approval = approved()
