@@ -96,7 +96,7 @@ class CrewWorker(QThread):
                  role_models: dict[str, list[str]] | None = None,
                   autonomous_web: bool = True, max_run_seconds: int = 0,
                   max_tokens: int = 0, preserve_resume_settings: bool = False,
-                  run_spec=None):
+                  run_spec=None, retention: str = ""):
         super().__init__()
         if run_spec is not None:
             self._validate_run_spec(run_spec, question=question, task_kind=task_kind,
@@ -105,7 +105,7 @@ class CrewWorker(QThread):
                                     allow_run=allow_run, chat_context=chat_context,
                                     seed_papers=seed_papers, workspace_files=workspace_files,
                                     resume_from=resume_from, research_mode=research_mode,
-                                    project_file=project_file)
+                                    project_file=project_file, retention=retention)
         self.run_spec = run_spec
         self.resume_from = resume_from
         self.project_file=project_file
@@ -144,12 +144,15 @@ class CrewWorker(QThread):
                          if budget_mode in ("eco", "balanced", "premium")
                           else "balanced")
         self.args["max_run_seconds"] = max_run_seconds
+        self.args["retention"] = (retention
+                                  or getattr(run_spec, "retention", "")
+                                  or "minimal")
 
     @staticmethod
     def _validate_run_spec(spec, *, question, task_kind, max_requests, article_words,
                            gates_enabled, run_experiments, allow_run, chat_context,
                            seed_papers, workspace_files, resume_from, research_mode,
-                           project_file):
+                           project_file, retention=""):
         """Refuse a worker whose arguments drifted from the approved preview."""
         from .run_spec import RunSpecChanged
         checks = (
@@ -165,6 +168,7 @@ class CrewWorker(QThread):
             ("research_mode", research_mode, spec.research_mode),
             ("project_file", project_file, spec.project_file or None),
             ("resume_from", resume_from or "", spec.resume_from),
+            ("retention", retention or "minimal", spec.retention),
         )
         for name, actual, expected in checks:
             if actual != expected:

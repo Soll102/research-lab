@@ -20,7 +20,7 @@ TASK_KIND_WORKFLOWS = {value: key for key, value in WORKFLOW_TASK_KINDS.items()}
 APPROVAL_GATES = ("research_plan", "literature", "plan", "quality")
 WORD_TARGETS = (3000, 6000, 12000)
 MIN_REQUESTS, MAX_REQUESTS = 20, 400
-RETENTION_POLICIES = ("standard",)
+RETENTION_POLICIES = ("minimal", "full_log")
 INPUT_SOURCES = ("workspace", "material")
 
 
@@ -135,7 +135,7 @@ class RunSpec:
     search_mode: str = "web"
     role_models: tuple = ()
     gates: tuple = APPROVAL_GATES
-    retention: str = "standard"
+    retention: str = "minimal"
     resume_from: str = ""
     run_experiments: bool = False
     allow_run: bool = False
@@ -268,7 +268,7 @@ def build_run_spec(*, workspace_base, workflow: str, question: str,
                    role_models=None, resume_from: str = "",
                    resume_task_kind: str = "", resume_gates=APPROVAL_GATES,
                    max_tokens: int = 1000000, max_run_seconds: int = 1200,
-                   power_step_timeout: int = 180) -> RunSpec:
+                   power_step_timeout: int = 180, retention: str = "minimal") -> RunSpec:
     """Build the contract once from the displayed setup and pinned inputs."""
     if seed_papers is not None and not isinstance(seed_papers, (list, tuple)):
         raise RunSpecError("Chat seed papers must be a list")
@@ -309,5 +309,6 @@ def build_run_spec(*, workspace_base, workflow: str, question: str,
         search_mode=search_mode,
         role_models=role_models or {},
         gates=gates,
+        retention=retention,
         resume_from=resume_from or "",
     )

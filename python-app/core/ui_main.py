@@ -2298,6 +2298,7 @@ class MainWindow(QMainWindow):
         setup.attachRequested.connect(self._labs_attach_files)
         setup.materialsRequested.connect(self._labs_open_materials)
         setup.removeRequested.connect(self._labs_remove_input)
+        setup.retentionRequested.connect(self._labs_open_retention)
 
         # context notice from the chat page (hidden when there is none)
         ctx_row = QHBoxLayout()
@@ -3258,6 +3259,19 @@ class MainWindow(QMainWindow):
         if self.workspace_panel.allow_inputs and not self._workspace_busy():
             self.workspace_panel.set_inputs(p for p in self.workspace_panel.inputs if p != rel)
 
+    def _labs_retention_mode(self, resume_from=None):
+        from . import privacy_retention as PR
+        if resume_from:
+            return PR.retention_for(resume_from).mode
+        mode = storage.get_setting("labs_retention_mode_v1", PR.DEFAULT_RETENTION_MODE)
+        return mode if mode in PR.RETENTION_MODES else PR.DEFAULT_RETENTION_MODE
+
+    def _labs_open_retention(self):
+        from . import privacy_retention_ui as PRUI
+        from . import workspace as WS
+        PRUI.open_retention(self, run_dir=getattr(self, "_crew_run_dir", "") or None,
+                            workspace_base=WS.active_base())
+
     def _labs_new_experiment(self):
         if self._workspace_busy():
             answer = QMessageBox.question(self, "Create a separate experiment",
@@ -3823,6 +3837,7 @@ class MainWindow(QMainWindow):
                 resume_from=str(resume_from),
                 resume_task_kind=str(saved.get("task_kind") or "research"),
                 resume_gates=gates,
+                retention=self._labs_retention_mode(resume_from),
             )
         base = WS.ensure_layout()
         self.labs_presenter.check_workspace(base)
@@ -3887,6 +3902,7 @@ class MainWindow(QMainWindow):
             chat_context=self._crew_pending_ctx if use_context else "",
             seed_papers=deepcopy(self._crew_pending_seeds) if use_context else [],
             role_models=self._labs_role_model_plan(),
+            retention=self._labs_retention_mode(),
         )
 
     def _confirm_send_preview(self, summary, *, title="Confirm data to send"):
@@ -4035,6 +4051,7 @@ class MainWindow(QMainWindow):
                          resume_from=resume_from,
                          preserve_resume_settings=True,
                          role_models=self._labs_role_model_plan(),
+                         retention=spec.retention,
                          run_spec=spec)
         if chat_ctx or seeds:
             self._crew_timeline_lines = [
