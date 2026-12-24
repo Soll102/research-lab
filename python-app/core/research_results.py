@@ -23,6 +23,44 @@ def decimal_value(value) -> Decimal:
     return result
 
 
+def difference_sentence(rows):
+    """Render one descriptive subtraction from two comparable supplied durations."""
+    if len(rows) != 2:
+        return None
+    left, right = rows
+    if (left.get("id") == right.get("id") or left.get("run_id") == right.get("run_id")
+            or left.get("unit") not in ("s", "ms", "us", "seconds", "milliseconds", "microseconds")
+            or any(left.get(k) != right.get(k) or not left.get(k)
+                   for k in ("unit", "metric", "experiment_id", "dataset", "split", "conditions"))
+            or any(row.get("trial_status") != "succeeded" or row.get("aggregation") != "raw"
+                   or not re.fullmatch(r"[a-z0-9-]{1,64}", str(row.get("id", "")))
+                   or not re.fullmatch(r"-?\d{1,48}(?:\.\d{1,48})?", str(row.get("value", "")))
+                   for row in rows)):
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 100
+        delta = decimal_value(left["value"]) - decimal_value(right["value"])
+    unit = left["unit"]
+    return (f"The arithmetic difference is {left['value']} {unit} [observation:{left['id']}] "
+            f"- {right['value']} {unit} [observation:{right['id']}] = {delta:f} {unit}.")
+
+
+def is_difference(sentence):
+    return ("[observation:" in sentence and "=" in sentence and
+            (sentence.strip().lower().startswith("the arithmetic difference") or
+             bool(re.search(r"\[observation:[^\]]+\]\s*[-−]", sentence))))
+
+
+def check_difference(sentence, bank):
+    """Return None for ordinary prose. Only the full equation may pass this check."""
+    if not is_difference(sentence):
+        return None
+    refs = re.findall(r"\[observation:([a-z0-9-]+)\]", sentence)
+    if len(refs) != 2 or any(ref not in bank for ref in refs):
+        return False
+    return sentence.strip() == difference_sentence([bank[ref] for ref in refs])
+
+
 def issue(code, *, observation_id=None, material_id=None, severity='error', location=None, message=None):
     return {'code': code, 'severity': severity, 'observation_id': observation_id,
             'material_id': material_id, 'location': location, 'message': message or code.replace('_', ' ')}

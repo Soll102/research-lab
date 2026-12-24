@@ -77,6 +77,33 @@ def test_trial_marker_is_not_a_number_or_support_for_a_measurement():
     assert check_numeric_bindings("Latency was 0.125 s [trial:0].", registry, approval)["unresolved"] == 1
 
 
+def test_exact_subtraction_requires_both_ordered_operands_and_no_extra_claim():
+    from core import research_results as R, manuscript_contract as M
+    rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]
+    registry = R.validate_registry(rows)
+    both = {"selected_ids": ["latency-1", "latency-2"]}
+    sentence = R.difference_sentence(rows)
+    assert sentence.endswith("= 0.025 s.")
+    assert R.difference_sentence(rows[::-1]).endswith("= -0.025 s.")
+    assert M.check_numeric_bindings(sentence, registry, both)["checked"] == 1
+    assert M.check_numeric_bindings(sentence + " Another value was 3 ms.", registry, both)["unresolved"] == 1
+    assert not M.check_numeric_bindings(sentence, registry, {"selected_ids": ["latency-1"]})["passed"]
+    for wrong in ("0.024 s.", "0.025 ms.", "0.025 s, showing 99% superiority.", "0.0250 s."):
+        changed = sentence.replace("0.025 s.", wrong)
+        assert not M.check_numeric_bindings(changed, registry, both)["passed"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"trial_status": "failed"}, {"unit": "ms"}, {"metric": "time"}, {"run_id": "run-1"},
+    {"aggregation": "mean"}, {"conditions": {}}, {"split": "train"}, {"experiment_id": "other"},
+    {"dataset": "different"}, {"id": "latency-1"}, {"value": None},
+])
+def test_incompatible_records_cannot_supply_a_difference(changes):
+    from core.research_results import difference_sentence
+    other = observation(id="latency-2", run_id="run-2", value="0.100")
+    assert difference_sentence([observation(), {**other, **changes}]) is None
+
+
 def test_numeric_labels_tables_and_caption_findings_stay_scoped():
     from core.manuscript_contract import check_numeric_bindings
     r,a=approved(); contract={'selected_ids':a['selected_ids'],'tables':{},'figures':{}}

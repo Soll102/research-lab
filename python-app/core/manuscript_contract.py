@@ -190,6 +190,9 @@ def _measurement_spans(text: str):
         # Separating prose after a marker prevents a second measurement from
         # satisfying an earlier, incorrect citation (and vice versa).
         for sentence in re.split(r'(?<=[.!?;])\s+(?=[A-Za-z0-9(])', paragraph):
+            if R.is_difference(sentence):
+                yield sentence
+                continue
             start = 0
             for group in re.finditer(r'\[observation:[a-z0-9-]+\](?:[ \t]*\[observation:[a-z0-9-]+\])*', sentence):
                 yield sentence[start:group.end()]
@@ -268,6 +271,15 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
         if heading:
             scope=heading[0].casefold()
         paragraph=re.sub(r'(?m)^#+[^\n]*','',block)
+        if not fixed:
+            difference = R.check_difference(paragraph, bank)
+            if difference is not None:
+                detected += 1
+                if difference:
+                    checked += 1
+                else:
+                    add("unverified_difference", paragraph)
+                continue
         ids=re.findall(r'\[observation:([a-z0-9-]+)\]',paragraph)
         clean=re.sub(r'\[observation:[^\]]+\]|\[trial:(?:0|[1-9][0-9]{0,3})\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
         check=None

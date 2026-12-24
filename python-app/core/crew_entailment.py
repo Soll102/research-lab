@@ -409,19 +409,31 @@ def quantity_grounding(claim, evidence, *, observation_refs=None):
     constructions remain unassessed and still need the semantic reviewer.
     """
     sources = []
+    observations = {}
     for index, (paper_idx, quote) in enumerate(evidence):
         if observation_refs and index in observation_refs:
             records = _observation_quantities(quote, observation_refs[index])
+            if records:
+                observation = json.loads(quote)
+                observations[observation["id"]] = observation
         else:
             records = _quantity_records(quote)
         for record in records:
             sources.append(dict(record, evidence_index=index, paper_idx=paper_idx))
     rows, issues = [], []
+    from .research_results import check_difference
+    difference = check_difference(claim, observations)
+    if difference is False:
+        issues.append("The equation does not match the two selected, comparable observation records.")
     for wanted in _quantity_records(claim):
         if wanted["canonical_value"] is None:  # ratio claims need semantic review
             continue
         row = dict(wanted, status="unassessed", evidence=[])
         rows.append(row)
+        if difference and wanted["start"] > claim.index("="):
+            row.update(status="calculation_only", reason="Exact difference of two quoted observations. "
+                       "This value was calculated, not measured.")
+            continue
         if wanted["assertion"] != "direct":
             row["reason"] = "Negation, uncertainty or conditional scope requires semantic review."
             continue

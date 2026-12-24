@@ -32,7 +32,7 @@ from . import crew_rerank as RR
 from . import crew_analysis as AN
 from . import crew_protocol as PROTOCOL
 
-ARTICLE_AUDIT_POLICY = 20
+ARTICLE_AUDIT_POLICY = 21
 ARTICLE_AUDIT_BATCH_SIZE = 4
 MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
 

@@ -131,6 +131,25 @@ def test_mismatched_json_measurement_cannot_support_a_latency_claim(changes):
     assert checked(claim, [local], [local])["verdict"] == "uncertain"
 
 
+def test_local_difference_is_calculation_only_and_cannot_borrow_a_missing_operand():
+    from research_fixtures import observation
+    from core.research_results import difference_sentence
+    rows = [observation(origin="user_reported"),
+            observation(origin="user_reported", id="latency-2", run_id="run-2", value="0.100")]
+    local = [source(None, "M:" + row["id"], json.dumps(row), "imported_observation") for row in rows]
+    claim = difference_sentence(rows)
+    result = checked(claim, local, local)
+    assert result["verdict"] == "supported"
+    quantities = result["quantity_grounding"]["quantities"]
+    assert len(quantities) == 3 and quantities[-1]["status"] == "calculation_only"
+    assert not quantities[-1]["evidence"]
+    assert result["quantity_grounding"]["semantic_support"] == "not_determined"
+    assert checked(claim, local[:1], local)["verdict"] == "uncertain"
+    for changed in (claim.replace("0.025", "0.125"), claim.replace("0.025", "0.026"),
+                    claim.replace("0.025 s", "0.025 ms"), claim.replace("0.100 s", "0.100 ms")):
+        assert checked(changed, local, local)["verdict"] == "uncertain"
+
+
 def test_partial_quote_from_an_observation_note_cannot_donate_its_value():
     from research_fixtures import observation
     note = "A prior run had latency of 0.125 s in the comparison."

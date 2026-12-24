@@ -207,12 +207,13 @@ def verification(crew) -> dict:
 
 def packet(crew) -> dict:
     if getattr(crew,'project_file',None) and getattr(crew,'research_mode',None)!='new_experiment':
-        from . import crew_research
+        from . import crew_research, research_results
         view=crew_research.refresh(crew)
         return {'schema':1,'verification':{'execution':'not_executed' if crew.research_mode!='new_experiment' else 'separate_execution_required',
                 'original_collection_conditions':'not_independently_established'},
                 'imported_observations':view['observations'],'trial_context':view['trial_context'],
                 'trial_markers': [f"[trial:{i}]" for i in range(len(view['trial_context']))],
+                'difference_sentence': research_results.difference_sentence(view['observations']),
                 'observation_markers': {row['id']: f"[observation:{row['id']}]"
                                         for row in view['observations'] if row['value'] is not None},
                 'origin':'user_reported','manuscript_contract':getattr(crew,'manuscript_contract',None),
