@@ -19,13 +19,34 @@ def _matches_span(text, span, expected):
 
 def _verified_quote(row, sources):
     source = sources.get(row.get("source_id"))
-    if (not source or not row.get("quote_found") or not source.get("sha256")
+    if (not source or row.get("quote_found") is not True or not source.get("sha256")
             or row.get("source_sha256") != source["sha256"]
+            or any(row.get(k) != source.get(k) for k in ("kind", "source_ref", "paper_idx") if k in row)
             or not _matches_span(source.get("text"), row.get("quote_span"), row.get("quote"))):
         raise ValueError("A quotation changed or cannot be verified. Refresh the evidence review.")
     span = row["quote_span"]
-    return (f"{source.get('source_ref') or source['id']} · {source.get('kind', '')} · "
-            f"characters {span['start'] + 1}–{span['end']}\n{row['quote']}")
+    ref = source.get("source_ref") or source["id"]
+    scope = source.get("text_scope") or source.get("kind") or "unknown"
+    header = f"{ref} · {scope.replace('_', ' ')} · characters {span['start'] + 1}–{span['end']}"
+    if source.get("kind") == "imported_observation" and row["quote"] == source["text"]:
+        observation = json.loads(row["quote"])
+        if (not isinstance(observation, dict) or ref != "M:" + str(observation.get("id"))
+                or observation.get("origin") != "user_reported"):
+            raise ValueError("Observation identity cannot be verified.")
+        value = observation.get("value")
+        unit = observation.get("unit") or ""
+        label = f"{observation.get('metric')} = {value} {unit}" if value is not None else "No reported value"
+        header += f"\nUser-reported · {observation.get('method')} · {label}"
+    return header + "\n" + row["quote"]
+
+
+def _claim_context(report, span):
+    """Bound the context and map Python offsets to UTF-16 positions for QTextCursor."""
+    start, end = span["start"], span["end"]
+    left = max(0, start - 220)
+    context = report[left:end + 220]
+    offsets = [len(report[left:i].encode("utf-16-le")) // 2 for i in (start, end)]
+    return context, offsets
 
 
 def claim_review(run, version, report):
@@ -41,28 +62,47 @@ def claim_review(run, version, report):
     if not summary:
         raise ValueError("No matching claim assessment for this draft version.")
     ledger = read_json(run, "evidence_ledger.json") or {}
-    sources = {}
+    sources, seen = {}, set()
     for source in ledger.get("sources", []):
-        if (not isinstance(source, dict) or not isinstance(source.get("text"), str)
-                or not source.get("id") or source["id"] in sources
-                or digest(source["text"]) != source.get("sha256")):
-            raise ValueError("A saved source changed. Refresh the evidence review.")
-        sources[source["id"]] = source
+        if not isinstance(source, dict) or not isinstance(source.get("id"), str):
+            continue
+        sid = source["id"]
+        if sid in seen:
+            sources.pop(sid, None)
+            continue
+        seen.add(sid)
+        if sid and isinstance(source.get("text"), str) and digest(source["text"]) == source.get("sha256"):
+            sources[sid] = source
     unresolved = set(audit.get("unresolved", []))
     rows = []
     for claim in audit["claims"]:
         span = claim.get("claim_span")
-        if not _matches_span(report, span, claim.get("claim")):
-            raise ValueError("A claim no longer matches its position in this draft.")
+        if (not _matches_span(report, span, claim.get("claim"))
+                or (claim["claim_ref"].startswith("D") and
+                    claim["claim_ref"] != f"D{span['start']}:{span['end']}")):
+            rows.append({"status": "Unverified", "line": "?", "claim": claim.get("claim") or "",
+                         "reason": "The saved location does not match this statement.", "quotes": []})
+            continue
         status = review_status(claim, unresolved)
         evidence = claim.get("evidence", [claim])
-        quotes = [_verified_quote(item, sources) for item in evidence if item.get("quote_found")]
-        if status in ("Supported", "Contradicted") and (not quotes or len(quotes) != len(evidence)):
-            raise ValueError("Missing quotation for a saved assessment.")
         reason = claim.get("evidence_binding_issue") or claim.get("entailment_issue") or ""
+        try:
+            if not isinstance(evidence, list) or not all(isinstance(item, dict) for item in evidence):
+                raise ValueError("Invalid evidence list.")
+            quotes = [_verified_quote(item, sources) for item in evidence if item.get("quote_found")]
+            if status in ("Supported", "Contradicted") and (not quotes or len(quotes) != len(evidence)):
+                raise ValueError("Missing quotation for a saved assessment.")
+        except (ValueError, TypeError):
+            status, reason, quotes = "Unverified", "Source or quotation changed. Reassess this claim.", []
+        if quotes and any(q.get("status") == "calculation_only" for q in
+                          (claim.get("quantity_grounding") or {}).get("quantities", [])):
+            reason = "Calculated value. Only the operands come from the sources. " + str(reason)
         line = report.count("\n", 0, span["start"]) + 1
         rows.append({"status": status, "line": line, "claim": claim["claim"],
-                     "reason": str(reason), "quotes": quotes})
+                     "reason": str(reason), "quotes": quotes, "context": _claim_context(report, span)})
+    stale = sum(row["status"] == "Unverified" for row in rows)
+    if stale:
+        summary = f"{stale} of {len(rows)} statements could not be verified. Saved totals withheld."
     return {"summary": summary, "rows": rows}
 
 def read_json(root,name):

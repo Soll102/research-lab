@@ -734,8 +734,10 @@ class LabsUiTests(unittest.TestCase):
             claim_review(run, "original", "Other")
         source["text"] += " changed"
         ledger.write_text(json.dumps({"sources": [source]}), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "source changed"):
-            claim_review(run, "original", report)
+        stale = claim_review(run, "original", report)
+        self.assertIn("totals withheld", stale["summary"])
+        self.assertEqual([r["status"] for r in stale["rows"]], ["Unverified", "Missing evidence"])
+        self.assertFalse(stale["rows"][0]["quotes"])
 
     def test_evidence_ledger_preview_omits_large_source_bodies(self):
         win = self.window()

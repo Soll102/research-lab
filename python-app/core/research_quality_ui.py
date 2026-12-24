@@ -4,8 +4,8 @@ from datetime import datetime,timezone
 import json
 from pathlib import Path
 from PySide6.QtCore import Qt,Signal,Slot,QObject
-from PySide6.QtGui import QStandardItemModel,QStandardItem,QShortcut,QKeySequence
-from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,
+from PySide6.QtGui import QStandardItemModel,QStandardItem,QShortcut,QKeySequence,QTextCursor
+from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,QComboBox,
     QPlainTextEdit,QFileDialog,QInputDialog,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter,QScrollArea)
 
 from .ui_design import configure_labs_tool_scroll
@@ -24,17 +24,31 @@ class ClaimReviewDialog(QDialog):
         layout.addWidget(summary)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by claim or status…")
-        layout.addWidget(self.search)
+        self.status_filter = QComboBox()
+        self.status_filter.setAccessibleName("Evidence status")
+        self.status_filter.addItem("All statuses")
+        self.status_filter.addItems(sorted({row["status"] for row in record["rows"]}))
+        filters = QHBoxLayout()
+        filters.addWidget(self.search, 1)
+        filters.addWidget(self.status_filter)
+        layout.addLayout(filters)
         panes = QSplitter(Qt.Vertical)
         self.claims = QListWidget()
+        self.context = QPlainTextEdit()
+        self.context.setReadOnly(True)
+        self.context.setAccessibleName("Selected statement in draft context")
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
+        self.details.setAccessibleName("Evidence and assessment")
         panes.addWidget(self.claims)
+        panes.addWidget(self.context)
         panes.addWidget(self.details)
+        panes.setSizes([180, 100, 210])
         layout.addWidget(panes, 1)
         self.rows = sorted(record["rows"], key=lambda row: row["status"] == "Supported")
         self.claims.currentRowChanged.connect(self._show_claim)
         self.search.textChanged.connect(self._filter)
+        self.status_filter.currentIndexChanged.connect(lambda: self._filter(self.search.text()))
         self._filter("")
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
@@ -42,9 +56,11 @@ class ClaimReviewDialog(QDialog):
 
     def _filter(self, text):
         self.claims.clear()
+        self.context.clear()
         self.details.clear()
-        self.visible_rows = [row for row in self.rows if text.casefold() in
-                             (row["status"] + " " + row["claim"]).casefold()]
+        status = self.status_filter.currentText() if self.status_filter.currentIndex() else None
+        self.visible_rows = [row for row in self.rows if (not status or row["status"] == status)
+                             and text.casefold() in (row["status"] + " " + row["claim"]).casefold()]
         for row in self.visible_rows:
             self.claims.addItem(f"{row['status']} · Line {row['line']} · {row['claim'][:140]}")
         self.claims.setCurrentRow(0)
@@ -53,6 +69,14 @@ class ClaimReviewDialog(QDialog):
         if index < 0:
             return
         row = self.visible_rows[index]
+        context, offsets = row.get("context", ("Draft location unavailable.", None))
+        self.context.setPlainText(context)
+        if offsets:
+            cursor = self.context.textCursor()
+            cursor.setPosition(offsets[0])
+            cursor.setPosition(offsets[1], QTextCursor.KeepAnchor)
+            self.context.setTextCursor(cursor)
+            self.context.centerCursor()
         parts = [f"{row['status']} · Line {row['line']}", row["claim"], row["reason"]]
         parts.extend(row["quotes"] or ["No verified quotation available."])
         self.details.setPlainText("\n\n".join(filter(None, parts)))

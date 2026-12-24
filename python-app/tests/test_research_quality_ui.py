@@ -9,6 +9,77 @@ def qapp():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
 
+
+@pytest.mark.parametrize("prefix", ["🧪 Dữ liệu", "Δt ≥ 0 𐐀", "研究结果\n🧭"])
+@pytest.mark.parametrize("case,expected", [
+    ("first", "Supported"), ("repeat", "Supported"), ("multi", "Supported"),
+    ("missing", "Missing evidence"), ("uncertain", "Uncertain"),
+    ("contradicted", "Contradicted"), ("unit_changed", "Unverified"),
+    ("lost_quote", "Unverified"), ("relocated", "Unverified"), ("new_draft", "stale"),
+])
+def test_claim_review_labeled_positions_and_statuses(qapp, tmp_path, prefix, case, expected):
+    import json
+    from core.crew_protocol import digest
+    from core.research_quality_data import claim_review
+    from core.research_quality_ui import ClaimReviewDialog
+
+    sentence = "Thời gian 📌 là 0.125 s."
+    report = f"{prefix}\n{sentence}\n{prefix}\n{sentence}"
+    positions = [report.index(sentence), report.rindex(sentence)]
+    start = positions[0 if case == "first" else 1]
+    ref = f"D{start}:{start + len(sentence)}"
+    if case == "relocated":
+        start = positions[0]
+    claim = {"claim": sentence, "claim_ref": ref, "claim_span": {"start": start, "end": start + len(sentence)},
+             "verdict": case if case in ("contradicted", "uncertain") else "supported",
+             "grounded": True, "evidence": []}
+    sources = []
+    for key, text in (("a", "0.125 s"), ("b", "0.125 ms")):
+        source = {"id": key, "source_ref": key, "kind": "paper_abstract",
+                  "text_scope": "abstract_only", "text": text, "sha256": digest(text)}
+        sources.append(source)
+        if case != "missing" and (key == "a" or case == "multi"):
+            claim["evidence"].append({"source_id": key, "source_ref": key, "source_sha256": digest(text),
+                                      "quote": text, "quote_span": {"start": 0, "end": len(text)},
+                                      "quote_found": case != "lost_quote"})
+    if case == "missing":
+        claim.update(grounded=False, verdict="uncertain", assessment_status="no_eligible_evidence")
+    if case == "unit_changed":
+        sources[0]["text"] = "0.125 ms"
+        sources[0]["sha256"] = digest(sources[0]["text"])
+    audit = {"report_sha256": digest(report), "assigned": 1, "assessed": int(case != "missing"),
+             "unresolved": [ref] if case == "missing" else [], "claims": [claim]}
+    if case == "new_draft":
+        report = "Edited\n" + report
+    (tmp_path / "08_report.md").write_text(report, encoding="utf8")
+    (tmp_path / "08d_article_audit.json").write_text(json.dumps(audit), encoding="utf8")
+    (tmp_path / "evidence_ledger.json").write_text(json.dumps({"sources": sources}), encoding="utf8")
+    if expected == "stale":
+        with pytest.raises(ValueError, match="No matching"):
+            claim_review(tmp_path, "original", report)
+        return
+    record = claim_review(tmp_path, "original", report)
+    row, = record["rows"]
+    assert row["status"] == expected
+    dialog = ClaimReviewDialog(record)
+    dialog.status_filter.setCurrentText(expected)
+    assert dialog.claims.count() == 1
+    cursor = dialog.context.textCursor()
+    if case == "relocated":
+        assert not cursor.hasSelection()
+    else:
+        assert cursor.selectedText() == sentence
+        assert cursor.selectionStart() == len(report[:start].encode("utf-16-le")) // 2
+    if expected in ("Unverified", "Missing evidence"):
+        assert not row["quotes"] and "Supported" not in dialog.details.toPlainText()
+    if case == "multi":
+        assert len(row["quotes"]) == 2 and "abstract only" in row["quotes"][0]
+        assert "0.125 ms" in row["quotes"][1] and "0.125 s" in row["quotes"][0]
+    dialog.search.setText("No match")
+    assert not dialog.context.toPlainText() and not dialog.details.toPlainText()
+    dialog.deleteLater()
+
+
 def test_unjudged_never_zero_quality_and_critical_states(qapp):
     from core.research_quality_ui import ResearchQualityPanel
     p=ResearchQualityPanel();p.set_run({'engine':'labs','quality':{'manuscript':'needs_review'},'coverage':{'independent_quality':None},'findings':[]})
