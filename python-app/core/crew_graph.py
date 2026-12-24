@@ -1010,15 +1010,26 @@ def node_synthesizer(crew, ctx: dict) -> dict:
                         "do not propagate their numbers or conclusions as established findings. "
                         "Quote existence cannot override an incomplete or adverse support judgment.\n"
                         + json.dumps(_v.get("findings", []), ensure_ascii=False))
-    out = crew.ask("synthesizer", "tong-hop-cao", [
-        {"role": "system", "content":
+    if getattr(crew, "research_mode", None) == "paper_from_existing_results":
+        instructions = (
+            "Synthesize the supplied trial records. Identify observations by ID and preserve their "
+            "units, conditions and trial status. Separate reported values from derived comparisons. "
+            "Explain comparability, adverse outcomes, missing information and limits on inference. "
+            "Use published findings only when supplied and cited by their registry number. "
+            "Do not require cross-study trends from a single experiment. Write concise prose."
+        )
+    else:
+        instructions = (
             "You synthesize research knowledge from multiple sources into ONE document.\n"
             "Mandatory structure: ## 1. Big Picture / ## 2. Recurring Patterns "
             "(any idea appearing in ≥2 sources) / ## 3. Contradictions / ## 4. Research "
             "Gaps (ranked by importance) / ## 5. Proposed Open Questions.\n"
             "Rules: any claim marked 'uncertain' by the evidence must be "
             "written with 'uncertain' alongside it. Cite every paper by [n] matching the number in the "
-            "list. Do not use Markdown tables.\n" + REASONING_POLICY},
+            "list. Do not use Markdown tables."
+        )
+    out = crew.ask("synthesizer", "tong-hop-cao", [
+        {"role": "system", "content": instructions + "\n" + REASONING_POLICY},
         {"role": "user", "content":
             f"Question: {crew.question}\n\n"
             f"[ROADMAP]\n{json.dumps(ctx.get('roadmap') or {}, ensure_ascii=False)[:3000]}\n\n"
@@ -1347,14 +1358,24 @@ def node_idea(crew, ctx: dict) -> dict:
                    "in the literature and open questions worth further research, rather than experiment "
                    "hypotheses.\n"),
     }.get(getattr(crew, "task_kind", "research"), "")
-    out = crew.ask("idea", "y-tuong", [
-        {"role": "system", "content":
+    if getattr(crew, "research_mode", None) == "paper_from_existing_results":
+        instructions = (
+            "Identify limitations that directly affect interpretation of the supplied observations. "
+            "For each, state which missing record or prospective check would resolve it. "
+            "Keep suggestions conditional and separate from findings. Do not claim novelty, "
+            "predict outcomes or propose unrelated experiments. Use at most three short paragraphs."
+        )
+    else:
+        instructions = (
             "You propose new research directions. " + kind_line +
             "Based on the gaps found and the "
             "weaknesses the critic pointed out, give 3-5 hypotheses, each consisting of: a "
             "statement, why it is new (how it differs from existing literature), and the cheapest way "
             "to verify it (CPU-only, available or self-generated data). Discard ideas that cannot be "
-            "verified. Markdown, no tables."},
+            "verified. Markdown, no tables."
+        )
+    out = crew.ask("idea", "y-tuong", [
+        {"role": "system", "content": instructions},
         {"role": "user", "content":
             f"Question: {crew.question}\n\n"
             f"[SYNTHESIS]\n{(ctx.get('synthesis') or '')[:6000]}\n\n"

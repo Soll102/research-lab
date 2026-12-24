@@ -1624,6 +1624,8 @@ class Crew:
         import datetime as _dt
         policy = (ENGLISH_POLICY + "\n" + SOURCE_POLICY + "\nCurrent date: " + _dt.date.today().isoformat()
                   + ". Do not call already-published current-year research a future-date anomaly.")
+        if self.project_file and self.research_mode == "paper_from_existing_results":
+            policy += "\n" + RESEARCH.IMPORTED_EVIDENCE_POLICY
         if messages and messages[0].get("role") == "system":
             messages[0]["content"] = str(messages[0].get("content", "")) + "\n\n" + policy
         else:

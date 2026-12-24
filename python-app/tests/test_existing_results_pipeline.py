@@ -71,6 +71,32 @@ def test_existing_results_do_not_expand_sources_or_read_unshared_notes(tmp_path,
     assert crew.papers == []
 
 
+def test_imported_results_keep_undocumented_procedures_unknown_at_every_role(tmp_path, offline_transport):
+    crew = approved_crew(tmp_path)
+    for role in ("manager", "synthesizer", "writer", "reviewer"):
+        crew.role_models[role] = ["nvidia/nemotron-3.5-super-vl:free"]
+        crew.ask(role, "test", [{"role": "user", "content": "Compare observed latency."}])
+        messages = offline_transport.call_args.kwargs["json"]["messages"]
+        assert messages[0]["role"] == "system"
+        assert "unreported" in messages[0]["content"]
+        assert "randomization" in messages[0]["content"]
+        assert "PRIVATE_CANARY" not in json.dumps(messages)
+
+
+def test_existing_results_prompts_do_not_require_recurring_patterns_or_novelty(tmp_path):
+    from core import crew_graph as graph
+    crew = approved_crew(tmp_path)
+    crew.ask = Mock(return_value="Only two reported observations.")
+    graph.node_synthesizer(crew, {})
+    synthesis = crew.ask.call_args.args[2][0]["content"]
+    assert "Recurring Patterns" not in synthesis
+    assert "trial" in synthesis
+    graph.node_idea(crew, {})
+    directions = crew.ask.call_args.args[2][0]["content"]
+    assert "why it is new" not in directions
+    assert "limitations" in directions
+
+
 def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path,offline_transport):
     from core import crew_graph as G,crew_evidence as E,crew_context as CC,crew_results as M
     crew=approved_crew(tmp_path)

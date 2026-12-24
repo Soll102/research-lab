@@ -7,6 +7,16 @@ import json
 from . import research_project as P, research_import as I, research_results as R, research_sharing as S
 
 
+IMPORTED_EVIDENCE_POLICY = (
+    "Treat supplied observations as user-reported. Only the approved records and shared materials "
+    "can establish collection procedures. Generated plans, summaries and prior drafts are not evidence. "
+    "If repetition, randomization, blinding, trial order, exclusions or statistical tests are unreported, "
+    "say they are undocumented or omit them. Never infer that a procedure occurred or was absent "
+    "from silence in the records. Distinguish what this report calculates from what the original "
+    "experimenters did. Flag unsupported assertions in earlier text instead of repeating them."
+)
+
+
 def prepare_bundle(project, base, run):
     inventory = P.freeze_materials(project,base,run)
     rows, issues = [], []
