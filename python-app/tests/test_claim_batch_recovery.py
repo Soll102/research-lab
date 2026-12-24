@@ -51,6 +51,41 @@ def test_invalid_json_cannot_use_nested_valid_looking_rows():
     assert not checks and errors and not binding
 
 
+@pytest.mark.parametrize("change", ["none", "untyped", "drift", "duplicate", "missing_approval", "fabricated"])
+def test_only_approved_machine_rendered_table_is_outside_prose_scope(change):
+    from types import SimpleNamespace
+    from core import manuscript_contract as M, research_results as R
+    from research_fixtures import observation
+
+    registry = R.validate_registry([observation()])
+    approval = R.approve_registry(registry, ["latency-1"], reviewer="Reviewer",
+                                  approved_at="2026-11-21T00:00:00Z", inventory_sha256="a" * 64)
+    crew = SimpleNamespace(task_kind="paper", research_mode="paper_from_existing_results",
+                           results_registry=registry, research_approval=approval)
+    tables = M.canonical_tables(registry, approval)
+    if change == "fabricated":
+        tables["results"] += "\n\nThe method improved by 75%."
+    block = M.replace_bound_tables("<!-- labs-table:results -->", tables)
+    if change == "drift":
+        block = block.replace("0.125", "0.124")
+    if change == "untyped":
+        crew.research_mode = None
+    if change == "missing_approval":
+        crew.research_approval = None
+    if change == "duplicate":
+        block += "\n\n" + block
+    claim = "Repeated observation of 0.125 s [observation:latency-1]."
+    report = f"## Results\n\n{claim}\n\n{block}\n\n{claim}"
+    candidates, verified = CLAIMS.article_assignment(crew, report)
+    if change == "none":
+        assert [c["start"] for c in candidates] == [report.index(claim), report.rindex(claim)]
+        assert report[verified[0]["start"]:verified[0]["end"]] == block
+        assert verified[0]["approval_sha256"] == approval["sha256"]
+    else:
+        assert not verified and len(candidates) > 2
+        assert candidates == CLAIMS.required_candidates(report, "paper")
+
+
 def test_audit_distinguishes_missing_evidence_from_quotable_claims(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
     crew = Crew("Compare retrieval approaches", "offline-test-key", workspace_base=tmp_path,

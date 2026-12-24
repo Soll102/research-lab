@@ -32,7 +32,7 @@ from . import crew_rerank as RR
 from . import crew_analysis as AN
 from . import crew_protocol as PROTOCOL
 
-ARTICLE_AUDIT_POLICY = 19
+ARTICLE_AUDIT_POLICY = 20
 ARTICLE_AUDIT_BATCH_SIZE = 4
 MAX_REVISE = 2          # max report revise rounds — free models struggle to converge on revise
 
@@ -1463,7 +1463,7 @@ def _article_claim_audit(crew, report, ledger):
     """Audit every detected cited study and quantitative prose claim in batches."""
     from . import crew_evidence as E, crew_claims as CLAIMS, crew_state as CS, workspace as WS
     from . import crew_report_contract as CONTRACT, crew_claim_batch as BATCH
-    candidates = CLAIMS.required_candidates(report, crew.task_kind)
+    candidates, verified_tables = CLAIMS.article_assignment(crew, report)
     payload = [{k: c[k] for k in ("claim_ref", "claim", "section")} for c in candidates]
     crew._write("08d_claim_assignment.json", json.dumps(payload, ensure_ascii=False, indent=2))
     identity = PROTOCOL.digest({"policy": ARTICLE_AUDIT_POLICY, "report": E._hash(report),
@@ -1737,6 +1737,7 @@ def _article_claim_audit(crew, report, ledger):
     audit["scope"] = ("All detected cited studies and quantitative prose claims; measured Results tables are "
                       "rendered and checked mechanically. Claim detection and semantic review remain fallible.")
     audit["policy_version"] = ARTICLE_AUDIT_POLICY
+    audit["verified_tables"] = verified_tables
     audit["batches"] = (len(candidates) + batch_size - 1) // batch_size
     audit["reference_issues"] = CLAIMS.reference_issues(report, CONTRACT.registry(crew), crew.task_kind)
     audit["contract_issues"] = CONTRACT.issues(crew, report) + CONTRACT.requirement_issues(crew, report)
@@ -1890,7 +1891,9 @@ def node_reviewer(crew, ctx: dict) -> dict:
                     content = path.read_bytes()
                     digest = E._hash(content.decode("utf8"))
                     WS.atomic_write(WS._jail(f"{folder}/prior_{digest}_{name}",base=crew.dir),content)
-            crew.article_audit = {"report_sha256":E._hash(rep),"claims":[],"assigned":len(CLAIMS.required_candidates(rep,kind)),
+            candidates, verified_tables = CLAIMS.article_assignment(crew, rep)
+            crew.article_audit = {"report_sha256":E._hash(rep),"claims":[],"assigned":len(candidates),
+                "verified_tables":verified_tables,
                 "assessed":0,"issues":sum(len(f["issues"]) for f in deterministic_fixes),"coverage_complete":False,
                 "status":"deferred","scope":"Full source audit required after correction of known run-bound report facts"}
             data = {"report_sha256":E._hash(rep),"verdict":"Revise","total":None,"scored":False,
@@ -2000,8 +2003,9 @@ def node_reviewer(crew, ctx: dict) -> dict:
         from . import crew_editorial as EDIT
         if not (quality and EDIT.is_explainer(crew)):
             raise
-        candidates = CLAIMS.required_candidates(rep, kind)
+        candidates, verified_tables = CLAIMS.article_assignment(crew, rep)
         partial = E.audit(crew, [], rep, assigned=candidates, persist=False)
+        partial["verified_tables"] = verified_tables
         partial.update(status="incomplete", coverage_complete=False, policy_version=ARTICLE_AUDIT_POLICY,
                        remaining=partial["assigned"], pause_reason="Budget exhausted before source audit")
         crew.article_audit = partial

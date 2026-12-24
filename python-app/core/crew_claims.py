@@ -138,6 +138,29 @@ def required_candidates(document, kind="research"):
     return sorted(required, key=lambda c: c["start"])
 
 
+def article_assignment(crew, document):
+    """Keep the full prose scope, separating only a regenerated, approved results block."""
+    candidates = required_candidates(document, crew.task_kind)
+    if ("<!-- labs-table:results:start" not in document
+            or getattr(crew, "research_mode", None) != "paper_from_existing_results"):
+        return candidates, []
+    from . import manuscript_contract as manuscript
+
+    registry = getattr(crew, "results_registry", None)
+    approval = getattr(crew, "research_approval", None)
+    if not registry or not approval:
+        return candidates, []
+    tables = manuscript.canonical_tables(registry, approval)
+    expected = manuscript.replace_bound_tables("<!-- labs-table:results -->", tables)
+    blocks = [m for m in manuscript.TABLE_BLOCK.finditer(document) if m[1] == "results"]
+    if len(blocks) != 1 or blocks[0][0] != expected:
+        return candidates, []
+    start, end = blocks[0].span()
+    prose = [c for c in candidates if not (start <= c["start"] and c["end"] <= end)]
+    return prose, [{"table": "results", "start": start, "end": end,
+                    "approval_sha256": approval["sha256"], "registry_sha256": registry["sha256"]}]
+
+
 def remove_stale_reference_notice(document, registry):
     """Remove only the standard code-owned notice when its claim is now false."""
     from .crew import coverage_gaps
