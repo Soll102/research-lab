@@ -381,6 +381,22 @@ def _relevant(crew, sec: dict, k: int = 4) -> str:
     return "\n\n".join(out)
 
 
+def _literature_scope(crew, sec):
+    """A results-only manuscript cannot synthesize an empty publication registry."""
+    if (sec.get("id") != "tai_lieu" or getattr(crew, "task_kind", "") != "paper"
+            or getattr(crew, "research_mode", "") != "paper_from_existing_results"
+            or not getattr(crew, "has_approved_results", False)):
+        return ""
+    from . import crew_report_contract as contract
+    if contract.registry(crew):
+        return ""
+    return (f"## {sec['title']}\n\n"
+            "This comparison draws on the supplied observations. No published studies are "
+            "included in the evidence set. The results can describe differences among the "
+            "reported trials, but they cannot establish how the methods compare with published "
+            "baselines or whether the findings extend to other settings.")
+
+
 def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = "") -> str:
     from . import crew_claims as CLAIMS
     from . import crew_report_contract as CONTRACT
@@ -1055,8 +1071,14 @@ def write(crew, rules: str = "") -> str:
             section_texts[idx] = _results(crew)
             parts = assembled()
             continue
+        scope = _literature_scope(crew, sec)
         chunks = max(1, (int(sec["words"]) + limit - 1) // limit) \
             if long or getattr(crew, "deep_report", False) else 1
+        first_part = manifest["parts"].get(f"08b_{idx:02d}_part_01.md")
+        if scope and (not first_part or first_part.get("scope_only")):
+            chunks = 1
+        else:
+            scope = ""
         section_parts = []
         for chunk in range(chunks):
             crew._check_stop()
@@ -1086,7 +1108,11 @@ def write(crew, rules: str = "") -> str:
                 if title.casefold() == "abstract" and (getattr(crew, "article_quality", False) or getattr(crew,'has_approved_results',False)):
                     piece["goal"] += ". Summarize the completed manuscript's actual findings."
                     piece["_completed_body"] = CC.continuity(parts + section_parts)
-                text = _section(crew, outline, piece, continuity, rules)
+                if scope:
+                    crew._section_coverage = {"scope": "no_registered_publications"}
+                    text = scope
+                else:
+                    text = _section(crew, outline, piece, continuity, rules)
                 if not text.strip():
                     raise CrewError(f"Empty writing part: {title}; prior parts are saved.")
                 if chunk:
@@ -1099,6 +1125,7 @@ def write(crew, rules: str = "") -> str:
                     "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                     "words": ARTICLE.word_count(text),
                     "retrieval": getattr(crew, "_section_coverage", None),
+                    **({"scope_only": True} if scope else {}),
                 }
             crew._write(name, text)
             section_parts.append(text)

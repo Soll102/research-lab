@@ -145,6 +145,23 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
 
 
+def test_empty_literature_scope_only_applies_to_approved_paper_without_publications(tmp_path):
+    from core import crew_deep, crew_article, crew_claims
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    section = {"id": "tai_lieu", "title": "2. Literature Overview"}
+    scope = crew_deep._literature_scope(crew, section)
+    assert "No published studies" in scope
+    assert not crew_article.section_issues(scope, section["title"], "paper")
+    assert not crew_claims.required_candidates(scope, "paper")
+    assert not crew_deep._literature_scope(crew, {"id": "phuong_phap"})
+    crew.papers = [{"title": "A registered study"}]
+    assert not crew_deep._literature_scope(crew, section)
+    crew.papers = []
+    crew.task_kind = "survey"
+    assert not crew_deep._literature_scope(crew, section)
+
+
 def test_observation_only_outline_constrains_support_and_retains_validation(tmp_path, monkeypatch):
     from core import crew_deep, crew_manuscript
     crew = approved_crew(tmp_path)
