@@ -1,5 +1,7 @@
 # Đánh giá Labs ngày 24/12/2026
 
+**[Tra cứu từng nút và chức năng](2026-12-24-labs-controls.md)** có 162 mục trong 14 nhóm, kèm quyết định giữ, phát triển hoặc bỏ cách hiển thị hiện tại. Lượt kiểm tra bổ sung phát hiện Copy lấy cả phần nguồn đã ẩn trong Evidence Ledger và BibTeX bị khóa sau khi mở lại bản sửa. Ưu tiên sửa Copy cùng L1 và L2.
+
 **Khuyến nghị giữ Labs ở giai đoạn thử nghiệm có người duyệt.** Ưu tiên bảo vệ bản gốc, sửa thông tin xác nhận gửi và khôi phục run. Về chất lượng AI, việc đáng làm nhất là phát hiện câu thiếu bằng chứng ngay sau khi viết. Ở bản thảo từ kết quả đã kiểm tra, 24 trong 32 nhận định được giao đánh giá không có đoạn nguồn nào mà bộ kiểm tra cho phép sử dụng.
 
 Phạm vi là Labs desktop trong `python-app`, từ thiết lập tới xuất bản thảo. Đã đối chiếu hai tài liệu cục bộ `2026-12-22-senior-review.md`, `2026-12-23-research-lab-plan.md` và [nhật ký chung](WORKFLOW_PROGRESS.md). Mốc mã được rà soát là `8d5f7cc`. Lần đo tiếp theo trên `8406d55` chỉ khác nhật ký. Các liên kết mã trỏ tới phiên bản đã đọc. Báo cáo này chưa sửa mã ứng dụng.

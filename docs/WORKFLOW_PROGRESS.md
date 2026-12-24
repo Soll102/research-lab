@@ -10,6 +10,8 @@
 
 ## Đang làm và bước tiếp theo
 
+**[Bảng quyết định cho từng chức năng Labs](2026-12-24-labs-controls.md)** gồm 93 mục giữ, 62 mục phát triển và 7 mục bỏ hoặc gộp cách hiển thị. Cần sửa Copy để không lấy phần nguồn bị ẩn, kiểm tra phiên bản xuất hội nghị và khôi phục định dạng xuất khi mở lại.
+
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
 
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
@@ -24,7 +26,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 ## Kế hoạch tiếp theo
 
-1. **Bảo vệ bản gốc và quyền gửi.** Thêm ca hồi quy từ nút tới worker cho Polish, Start và quyền dùng tiếp kết quả phân tích. Chặn ghi hoặc gửi khi quyền không khớp, không thể xác nhận hoặc người dùng hủy.
+1. **Bảo vệ bản gốc và quyền gửi.** Thêm ca hồi quy từ nút tới worker cho Polish, Start và quyền dùng tiếp kết quả phân tích. Chặn ghi hoặc gửi khi quyền không khớp, không thể xác nhận hoặc người dùng hủy. Giới hạn Copy đúng nội dung đang hiển thị.
 2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Mở lại nhánh Restore, đối chiếu dữ liệu ở đích và kiểm tra Resume khi chỉ còn duyệt mà quota bằng 0. Đo lại Saved runs.
 3. **Kiểm chứng chất lượng.** Tách số đo, phép tính, suy diễn và giới hạn nghiên cứu. Kiểm tra liên kết trước khi gửi. Hiện từng câu thiếu nguồn hoặc có bằng chứng mâu thuẫn ngay tại Review.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
@@ -121,3 +123,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | review-05 • `8406d55` | Khớp mã băm bản thảo và danh sách giao đánh giá ở 3 bộ hồ sơ, không gọi API | Survey4 có đoạn nguồn ứng viên cho 93/93, gồm 62 được hỗ trợ, 28 chưa chắc chắn, 3 bị đánh giá mâu thuẫn. Cùng bản thảo paper4 ở lần gốc và audit4e đều chỉ có 8/32 nhận định được cấp đoạn đối chiếu. 24 còn lại thiếu liên kết cục bộ, 2/8 nhóm trống hoàn toàn. Cần kiểm tra liên kết trước khi gọi model và tách phép tính khỏi quan sát. |
 | review-06 • `88cbc0a` và tài liệu review | Hoàn thành báo cáo, phân loại 7 nhóm phát hiện và kế hoạch 4 mốc | Đối chiếu review cũ, đường dẫn mã và kết quả kiểm thử. Chưa sửa ứng dụng, chưa dựng gói hoặc gọi model mới. Bắt đầu bằng ca hồi quy L1 và L2 rồi sửa quyền ghi và xác nhận gửi. |
 | review-07 • `e5f913d` | Qt offline, 9 mục đích trong More kể cả menu con ở bản thường, 24 bộ chọn vai trò, 2 phiên bản bài, 0 worker nghiên cứu | Tái hiện Copy lấy cả nội dung nguồn bị ẩn ở Evidence Ledger bằng clipboard giả. Với kết quả Polish mô phỏng có tệp hợp lệ, BibTeX bật trước khi mở lại và tắt sau khi chọn lại bản sửa dù tệp vẫn còn. Chưa kiểm tra trình xuất thực của mọi định dạng. Cần giới hạn Copy theo phần xem trước và khôi phục liên kết tệp xuất theo đúng phiên bản. |
+| review-08 • `ac16721` và bảng quyết định | Kiểm tra đủ 162 dòng đánh số, 14 nhóm và 76 liên kết tệp, 93 giữ, 62 phát triển, 7 bỏ hoặc gộp | Đã ghi chức năng, điều kiện và đề xuất cho từng mục, gồm 43 loại tài liệu kết quả và 24 vai trò có thể cấu hình. Chưa thay đổi mã, chưa chạy thủ công toàn bộ tổ hợp trên Windows. Mốc sửa đầu tiên gồm Polish, xác nhận gửi và Copy. |
