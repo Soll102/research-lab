@@ -21,7 +21,7 @@
 | **P1** | Restore tạo nhánh nhưng danh sách không hiện. Resume khi chỉ còn duyệt bị chặn bởi quota. Xem L3 và L4 | Chọn được nhánh sau khi mở lại app. Ghi quyết định cuối hợp lệ với 0 yêu cầu mạng |
 | **P1** | Với mẫu paper4, 24/32 câu kiểm tra không có đoạn nguồn hợp lệ. Ở survey4, cả 93 câu có nguồn ứng viên nhưng 3 câu bị đánh giá mâu thuẫn | Phân loại câu, kiểm tra trước khi gửi, bỏ lần gọi cho nhóm không có bằng chứng. Mỗi vấn đề phải mở được đúng vị trí hoặc nêu rõ đang thiếu nguồn |
 | **P1** | [Xuất hội nghị](../python-app/core/research_authoring_ui.py#L258) đọc bản gốc ngay cả khi màn Review đang hiển thị bản sửa. [Open xóa trạng thái Polish](../python-app/core/ui_main.py#L3687) mà [các nút định dạng cần](../python-app/core/ui_main.py#L5033). Đã tái hiện riêng BibTeX bị khóa sau khi mở lại bằng kết quả mô phỏng | Chọn rõ phiên bản đầu vào trước khi xuất. Mở lại đúng phiên bản phải dùng được tệp còn hợp lệ, tệp đã đổi phải bị chặn |
-| **P2** | Mở Saved runs trên 250 run tổng hợp trong 50 lượt từ mã nguồn có p95 1.631 ms | Đo lại trên gói chuẩn, hướng tới p95 ≤ 500 ms và tìm kiếm được phần cuối câu hỏi |
+| **P2** | Khi review, p95 mở Saved runs từ mã nguồn là 1.631 ms. Đã đo lại tại `00cb291`. | Đạt trên 250 run, p95 328,6 ms với gói thư mục và 348,9 ms với gói một tệp. Xem [phương pháp đo](WORKFLOW_PROGRESS.md#đo-lại-saved-runs). |
 
 ## Bảy mục nên bỏ hoặc gộp
 
@@ -186,19 +186,21 @@
 
 ## 7. Saved runs
 
+**Cập nhật sau review tại `00cb291`.** Cả hai gói Windows đã tìm được 250/250 câu hỏi theo phần sau nhãn rút gọn. Bảng vẫn giữ phân loại ban đầu để tiện theo dõi các đề xuất.
+
 [ui_main.py dòng 2365](../python-app/core/ui_main.py#L2365) · [ui_main.py dòng 3419](../python-app/core/ui_main.py#L3419) · [ui_main.py dòng 3490](../python-app/core/ui_main.py#L3490) · [ui_main.py dòng 3599](../python-app/core/ui_main.py#L3599) · [ui_main.py dòng 3756](../python-app/core/ui_main.py#L3756) · [workspace_branch.py dòng 370](../python-app/core/workspace_branch.py#L370)
 
 | Mục | Nút hoặc chức năng | Hành vi hiện tại | Quyết định | Việc cụ thể |
 |---:|---|---|---|---|
-| 72 | Search question or run name… | Lọc trong tên thư mục hoặc phần câu hỏi đã lưu trong header. | Phát triển | Tìm đủ câu hỏi theo chính sách lưu và giữ kết quả khi chuyển trang. |
+| 72 | Search question or run name… | Tìm theo tên thư mục hoặc toàn bộ câu hỏi đã lưu. Hồ sơ cũ có thể cần tải nền khi tìm. | Phát triển | Đã kiểm tra từ khóa cuối câu, Unicode và giữ bộ lọc khi phân trang. Tiếp tục kiểm tra hồ sơ cũ trên dữ liệu lớn. |
 | 73 | Bộ lọc dự án | Chọn dự án, tất cả hoặc nhóm không liên kết khi có. | Giữ | Giữ. |
 | 74 | Bộ lọc trạng thái | Lọc theo nhãn trạng thái tổng hợp. | Phát triển | Bổ sung lọc riêng chờ duyệt, hết ngân sách và cần đánh giá. |
 | 75 | Danh sách chọn run | Chọn một run để xem thông tin và thao tác. | Phát triển | Đổi thành bảng có tên, trạng thái chạy, trạng thái bài, thời điểm và quota còn lại. |
 | 76 | Previous / Next | Chuyển trang kết quả đã lọc. | Giữ | Giữ phân trang khi chuyển thành bảng. |
 | 77 | Open | Mở hồ sơ đã lưu, có thể chỉ đọc khi sai hoặc thiếu danh tính workspace. | Phát triển | Hiển thị chỉ đọc rõ ràng và khóa mọi đường ghi phụ thuộc. |
-| 78 | Resume dùng chung | Có thể quay lại cổng cuối hoặc tiếp tục hoạt động AI tùy checkpoint. | Bỏ / gộp | Bỏ một hành động chung chung. Tách Review pending decision, Resume research và Reassess draft theo trạng thái. |
-| 79 | Restore as new run | Tạo nhánh sau khi kiểm tra, không tự chuyển quyền. Nhánh mới hiện bị bỏ lọt. | Phát triển | Chọn ngay bản mới, dẫn đối chiếu tệp và quyền ở workspace đích. |
-| 80 | Refresh | Quét lại danh sách và header. | Phát triển | Chuyển sang nền. Chỉ đọc lại phần thay đổi theo L7. |
+| 78 | Resume dùng chung | Hiện Review draft, Reassess draft hoặc Resume tùy checkpoint. Có thể duyệt cổng cuối tại máy khi hết hạn mức. | Bỏ / gộp | Đã tách nhãn theo tác vụ. Cần kiểm tra thao tác ở nhiều trạng thái ngắt và khôi phục. |
+| 79 | Restore as new run | Tạo, hiển thị và chọn nhánh mới sau khi kiểm tra. Quyền chia sẻ không tự chuyển. | Phát triển | Cần hướng dẫn đối chiếu tệp và quyền ở workspace đích. |
+| 80 | Refresh | Quét danh sách và header, tải nền phần thiếu của bản ghi lớn. Bỏ kết quả đến muộn sau khi đổi danh sách. | Phát triển | Còn quét thư mục trên giao diện. Đánh giá thêm với workspace lớn hơn và chỉ đọc lại phần thay đổi. |
 
 <a id="labs-8"></a>
 
