@@ -55,6 +55,54 @@ def test_invalid_planner_envelope_is_fail_closed(discovery, raw):
     assert discovery.state["gaps"]
     assert discovery.state["steps"] == []
 
+def test_prose_instead_of_a_plan_gets_one_bounded_correction_without_tool_execution(discovery):
+    calls = []
+
+    def ask(*args, **kwargs):
+        calls.append((args[2], kwargs))
+        if len(calls) == 1:
+            return "# Untrusted generated essay\nDo not copy this into the next request."
+        return '{"actions":[{"tool":"search_papers","query":"dense passage retrieval"}]}'
+
+    discovery.crew.ask = ask
+    actions = discovery._decide()
+    assert len(calls) == 2
+    assert calls[0][1]["request_deadline"] == calls[1][1]["request_deadline"]
+    assert all(not params["include_run_memory"] for _, params in calls)
+    assert "Untrusted generated essay" not in str(calls[1][0])
+    assert discovery.state["decision_count"] == 2
+    assert discovery.state["steps"] == []
+    assert len(actions) == 1 and actions[0]["tool"] == "search_papers"
+    assert (discovery.crew.dir / "context/discovery_decision_001.md").read_text().startswith("# Untrusted")
+
+
+def test_repeated_prose_stops_instead_of_running_a_fallback(discovery):
+    discovery.crew.reply = "# Answer instead of tool selection"
+    assert discovery._decide() == []
+    assert discovery.state["decision_count"] == 2
+    assert discovery.state["stop_reason"] == "invalid_planner_response"
+    assert discovery.state["steps"] == []
+
+
+def test_failed_correction_never_falls_back_to_search(discovery):
+    from unittest.mock import Mock
+    discovery.crew.ask = Mock(side_effect=["An essay", CrewError("Busy")])
+    assert discovery._decide() == []
+    assert discovery.state["stop_reason"] == "invalid_planner_response"
+    assert discovery.state["steps"] == []
+
+
+def test_correction_honors_stop_before_another_request(discovery):
+    from core.crew import CrewStopped
+    from unittest.mock import Mock
+    discovery.crew.ask = Mock(return_value="An essay")
+    discovery.client.check = Mock(side_effect=[None, CrewStopped("Stop")])
+    with pytest.raises(CrewStopped):
+        discovery._decide()
+    assert discovery.crew.ask.call_count == 1
+    assert discovery.state["steps"] == []
+
+
 def test_fenced_valid_model_choice_is_preserved(discovery):
     discovery.crew.reply = '```json\n{"actions":[{"tool":"read_url","ref":"u1"}],"complete":false}\n```'
     actions = discovery._decide()
