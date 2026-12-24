@@ -151,6 +151,53 @@ def test_paper_retains_discussion_across_table_binding_and_revision(tmp_path):
         assert contract.check_numeric_bindings(report, crew.results_registry, crew.manuscript_contract)["passed"]
 
 
+def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tmp_path):
+    import hashlib
+    from core.crew import CrewError
+    from core import crew_graph, crew_revision, manuscript_contract
+
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    crew_graph.node_imported_analysis(crew, {})
+    original = crew._finalize_report(
+        "# Latency\n\n## 4. Results and Discussion\n\nInterpret the reported values.\n\n## References\n")
+    bound = manuscript_contract.TABLE_BLOCK.search(original).group()
+    crew.revision_request = {"section_fixes": [{"section": "ket_qua", "issues": ["Discuss scope."]}]}
+    response = ("## 4. Results and Discussion\n\nThe supplied observation describes a single trial "
+                "and only supports a statement about that trial. No information on independent "
+                "repetition is available in these records. It would be inappropriate to infer a "
+                "distribution, a causal effect or the behavior of other systems.")
+
+    def answer(role, stage, messages, **kwargs):
+        editable = messages[1]["content"].split("[REVIEWER FIXES", 1)[0]
+        assert "labs-table" not in editable
+        assert "Interpret the reported values." in editable
+        with pytest.raises(ValueError, match="table"):
+            kwargs["response_validator"](response + "\n\n" + bound.splitlines()[0])
+        kwargs["response_validator"](response)
+        return response
+
+    crew.ask = Mock(side_effect=answer)
+    first = crew_revision.revise(crew)
+    assert first["report"].count(bound) == 1
+    assert "single trial" in first["report"]
+    folder = crew.dir / "context/revisions" / first["fingerprint"]
+    checkpoint = folder / "checkpoint.json"
+    manifest = json.loads(checkpoint.read_text(encoding="utf8"))
+    path = folder / "ket_qua.md"
+    broken = response + "\n" + bound.splitlines()[0]
+    path.write_bytes(broken.encode())
+    with pytest.raises(CrewError, match="Saved revised section changed"):
+        crew_revision.revise(crew)
+    # A legacy run committed these malformed bytes before validating the table.
+    manifest["completed"]["ket_qua"]["sha256"] = hashlib.sha256(broken.encode()).hexdigest()
+    checkpoint.write_text(json.dumps(manifest), encoding="utf8")
+    assert crew_revision.revise(crew)["report"] == first["report"]
+    assert crew_revision.revise(crew)["report"] == first["report"]
+    assert crew.ask.call_count == 2
+    assert crew.report == original
+
+
 def test_revision_round_binds_feedback_and_reassembled_draft_before_next_send(
         tmp_path, offline_transport, monkeypatch):
     from core import crew_graph as graph, crew_state, crew_research

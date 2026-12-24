@@ -114,6 +114,30 @@ def select_targets(report: str, request: dict, kind: str = "research",
     return {k: list(dict.fromkeys(v)) for k, v in targets.items()}, list(dict.fromkeys(unmapped))
 
 
+def _protected_table(crew, section):
+    """Keep the approved results block outside the model's editable region."""
+    from . import manuscript_contract as M
+    from .crew import CrewError
+
+    contract = getattr(crew, "manuscript_contract", None) or {}
+    tables = contract.get("tables", {})
+    if section["id"] != "ket_qua" or "results" not in tables:
+        return ""
+    block = M.replace_bound_tables("<!-- labs-table:results -->", {"results": tables["results"]})
+    if not _has_exact_table(section["text"], block):
+        raise CrewError("Original results table differs from its approved binding. Draft retained.")
+    return block
+
+
+def _has_exact_table(text, block):
+    return text.count(block) == 1 and "labs-table:" not in text.replace(block, "")
+
+
+def _check_prose(text):
+    if "labs-table:" in text or re.search(r"(?im)^\s*\||<table\b|^\s*:?-{3,}:?\s*\|", text):
+        raise ValueError("Return discussion prose only. The application inserts the approved table.")
+
+
 def revise(crew) -> dict:
     from .crew import CrewError
     from . import crew_article as ARTICLE
@@ -152,14 +176,27 @@ def revise(crew) -> dict:
         crew._check_stop()
         text = sec["text"]
         if sec["id"] in targets and sec["title"] not in ("References", "Sources"):
+            block = _protected_table(crew, sec)
             rel = f"{folder}/{sec['id']}.md"
             saved = manifest["completed"].get(sec["id"])
             if saved:
                 text = WS.read_text(rel, base=crew.dir)
                 if hashlib.sha256(text.encode("utf-8")).hexdigest() != saved["sha256"]:
                     raise CrewError(f"Saved revised section changed: {rel}; not overwriting it.")
+                if block and not _has_exact_table(text, block):
+                    # Older writers checkpointed malformed model markers before
+                    # validating the whole article. Preserve the failed section.
+                    crew._write(f"{folder}/rejected-{saved['sha256']}.md", text)
+                    del manifest["completed"][sec["id"]]
+                    manifest["status"] = "revising"
+                    commit()
+                    saved = None
+                    text = sec["text"]
+            if saved:
                 crew._log("bao-cao", f"Reused revised section: {sec['title']}", ok=True)
             else:
+                if block:
+                    text = text.replace(block, "").strip()
                 words = max(200, len(re.findall(r"\w+", text)))
                 instructions = "\n".join(f"- {x}" for x in targets[sec["id"]])
                 user = (f"Question: {crew.question}\n\n[EXACT SECTION TO REVISE]\n{text}"
@@ -214,9 +251,17 @@ def revise(crew) -> dict:
                     "interpretations; do not attribute them to a paper that did not state them. Never add "
                     "every reference merely to silence a citation check.")
                 messages[0]["content"] += "\n" + MANUSCRIPT.EDITORIAL_POLICY
+                if block:
+                    messages[0]["content"] += (
+                        "\nRevise only the discussion prose under the requested heading. "
+                        "Do not output any table, table marker, HTML comment or JSON record. "
+                        "The application inserts the exact approved table before the discussion."
+                    )
                 messages[1]["content"] += L.prompt(crew)
                 def validate_revision(raw):
                     checked, _ = ARTICLE.clean_section(raw, sec["title"], crew.task_kind)
+                    if block:
+                        _check_prose(checked)
                     checked, _ = ARTICLE.remove_duplicate_paragraphs(checked)
                     problems = ARTICLE.section_issues(checked, sec["title"], crew.task_kind)
                     if sec["id"] == "tom_tat":
@@ -256,6 +301,10 @@ def revise(crew) -> dict:
                     raise CrewError(f"Revision did not preserve the section scope: {sec['title']}; original kept. "
                                     + "; ".join(issues))
                 trailing = re.search(r"\n*$", sec["text"]).group(0)
+                if block:
+                    _check_prose(text)
+                    heading, _, prose = text.partition("\n")
+                    text = f"{heading}\n\n{block}\n\n{prose.strip()}"
                 text = text.rstrip() + trailing
                 crew._write(rel, text)
                 manifest["completed"][sec["id"]] = {
