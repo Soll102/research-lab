@@ -28,7 +28,7 @@ def _populate(fixture):
         marker.write_bytes(run_history.serialize_manifest(manifest).encode("utf8"))
         header = run_history.build_header(path, manifest)
         (path / "run_header.json").write_bytes(header.encode("utf8"))
-        if run_history._current_header(path, marker) is None:
+        if "manifest_bytes" not in run_history.read_run_header(path):
             raise RuntimeError("Expected a current header for every synthetic run")
 
 

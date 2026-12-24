@@ -6,6 +6,7 @@ report, change the budget, or serve as the source for a repaired index.
 from __future__ import annotations
 
 import json
+import stat
 from pathlib import Path
 
 from .research_project import canonical, json_bytes, sha, unlinked
@@ -128,17 +129,29 @@ def _read_search_question(source, header):
     return None
 
 
-def _current_header(base: Path, marker: Path) -> dict | None:
+def _regular_file_stat(path):
+    """Only for fixed catalog filenames immediately inside a verified directory."""
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise PermissionError("Expected a regular, unlinked run file")
+    return info
+
+
+def _current_header(marker, marker_info) -> dict | None:
     try:
-        header = _small_record(unlinked(base, "run_header.json"), HEADER_LIMIT)
+        path = marker.with_name("run_header.json")
+        if _regular_file_stat(path).st_size > HEADER_LIMIT:
+            return None
+        header = _small_record(path, HEADER_LIMIT)
         digest = header.pop("sha256", None)
         if ("search_question" in header or digest != sha(header)
                 or type(header.get("schema")) is not int or header["schema"] != 1
                 or type(header.get("summary_version")) is not int or header["summary_version"] != SUMMARY_VERSION
                 or any(not isinstance(header.get(k), str) or not header[k] for k in IDENTITY_FIELDS)):
             return None
-        stat = marker.stat()
-        if stat.st_size != header.get("manifest_bytes") or stat.st_mtime_ns != header.get("manifest_mtime_ns"):
+        if (marker_info.st_size != header.get("manifest_bytes")
+                or marker_info.st_mtime_ns != header.get("manifest_mtime_ns")):
             return None
         identity = serialize_manifest({k: header[k] for k in IDENTITY_FIELDS})
         prefix = (identity.removesuffix("\n}") + ",").encode("utf-8")
@@ -177,16 +190,22 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
     """Return only display fields. Use allow_large or detail on a background worker."""
     base = Path(run_dir).absolute()
     try:
-        marker = unlinked(base, "run.json")
-        if not marker.exists():
+        # Resolve all ancestors once per run. Fixed leaf names cannot traverse
+        # directories, and lstat rejects links and Windows reparse points.
+        if base.resolve(strict=True) != base:
+            raise PermissionError("Linked run directory")
+        marker = base / "run.json"
+        try:
+            marker_info = _regular_file_stat(marker)
+        except FileNotFoundError:
             return _checkpoint_header(base, allow_large or detail, detail)
         if not detail:
-            header = _current_header(base, marker)
+            header = _current_header(marker, marker_info)
             # An older header may only have a shortened label. Resolve its
             # full search text on the worker, keeping the on-disk header intact.
             if header is not None and not (allow_large and needs_question(header)):
                 return header
-        size = marker.stat().st_size
+        size = marker_info.st_size
         if size > STATE_LIMIT:
             return {"problem": "run.json exceeds 32 MiB. Open the results folder to inspect it."}
         if size > INLINE_LIMIT and not (allow_large or detail):
@@ -200,7 +219,7 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
         if "commit_sequence" in manifest and not detail:
             projection["header_pending"] = True
         return projection
-    except READ_ERRORS as exc:
+    except (RuntimeError, *READ_ERRORS) as exc:
         return {"problem": f"Cannot read saved run: {exc}"}
 
 

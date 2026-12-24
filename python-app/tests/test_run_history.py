@@ -199,3 +199,47 @@ def test_oversized_or_unknown_primary_record_explains_why_it_is_unavailable(tmp_
     with marker.open("wb") as stream:
         stream.truncate(32 * 1024 * 1024 + 1)
     assert "32 MiB" in read_run_header(tmp_path, allow_large=True)["problem"]
+
+
+@pytest.mark.parametrize("leaf", ["run.json", "run_header.json"])
+def test_catalog_never_opens_a_reparse_point(tmp_path, save, monkeypatch, leaf):
+    from types import SimpleNamespace
+    from stat import FILE_ATTRIBUTE_REPARSE_POINT
+    from core.run_history import read_run_header
+
+    folder = tmp_path / "run-links"
+    save(folder)
+    original_stat, original_open = Path.lstat, Path.open
+
+    def lstat(path):
+        info = original_stat(path)
+        if path == folder / leaf:
+            return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=FILE_ATTRIBUTE_REPARSE_POINT)
+        return info
+
+    def checked_open(path, *args, **kwargs):
+        assert path != folder / leaf
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(Path, "open", checked_open)
+    result = read_run_header(folder)
+    if leaf == "run_header.json":
+        assert result.get("deferred")
+    else:
+        assert "problem" in result
+
+
+def test_catalog_rejects_a_link_in_the_parent_path(tmp_path, save):
+    import sys
+    from core.run_history import read_run_header
+
+    real = tmp_path / "workspace"
+    save(real / "run-a")
+    alias = tmp_path / "alias"
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(real), str(alias))
+    else:
+        alias.symlink_to(real, target_is_directory=True)
+    assert "problem" in read_run_header(alias / "run-a")
