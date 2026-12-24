@@ -182,6 +182,53 @@ def test_paper_retains_discussion_across_table_binding_and_revision(tmp_path):
         assert contract.check_numeric_bindings(report, crew.results_registry, crew.manuscript_contract)["passed"]
 
 
+def test_declined_revision_preserves_numeric_findings_for_the_retained_report(tmp_path):
+    from core import crew_graph, crew_protocol, crew_refinement, crew_state
+    from core.crew import CrewError
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    crew_graph.node_imported_analysis(crew, {})
+    source = "# Latency\n\n## 4. Results and Discussion\n\nThe trial took 0.125 s [observation:latency-1].\n\n## References\n"
+    original = crew._finalize_report(source)
+    findings = "research/numeric_findings.json"
+    initial = crew_state.read_json(crew.dir, findings)
+    assert initial["report_sha256"] == crew_protocol.digest(original)
+    with pytest.raises(CrewError, match="unbound numeric"):
+        crew._finalize_report(source.replace("0.125", "0.999"))
+    assert crew_state.read_json(crew.dir, findings) == initial
+    assert crew.report == original
+
+    context = {"verdict": "Revise", "review": {"must_fix": ["Clarify scope"]}}
+    crew_refinement.capture(crew, context)
+    candidate = crew._finalize_report(source.replace("The trial", "The recorded trial"))
+    context["review"]["must_fix"].append("More unresolved issues")
+    assert crew_refinement.select(crew, context)
+    assert crew.report == original and crew_state.read_json(crew.dir, findings) == initial
+    archived = f"context/refinement/rejected/{crew_protocol.digest(candidate)}/{findings}"
+    assert crew_state.read_json(crew.dir, archived)["report_sha256"] == crew_protocol.digest(candidate)
+
+
+@pytest.mark.parametrize("failure", ["missing", "wrong_report", "wrong_registry"])
+def test_imported_readiness_rejects_missing_or_stale_numeric_findings(tmp_path, failure):
+    from core import crew_graph, crew_protocol, crew_state
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    crew_graph.node_imported_analysis(crew, {})
+    crew._finalize_report("# Latency\n\n## 4. Results and Discussion\n\nOnly supplied values.\n\n## References\n")
+    name = "research/numeric_findings.json"
+    data = crew_state.read_json(crew.dir, name)
+    if failure == "missing":
+        (crew.dir / name).unlink()
+    else:
+        key = "report_sha256" if failure == "wrong_report" else "registry_sha256"
+        data.update(passed=True, unresolved=0)
+        data[key] = "0" * 64
+        crew._write(name, json.dumps(data))
+    result = crew_protocol.readiness(crew, {"verdict": "Accept"}, {"passed": True})
+    assert result["state"] == "needs_review"
+    assert any("Numeric" in reason for reason in result["reasons"])
+
+
 @pytest.mark.parametrize("failure", ["broken_table", "misplaced_marker"])
 def test_revision_keeps_table_out_of_editable_prose_and_recovers_broken_cache(tmp_path, failure):
     import hashlib

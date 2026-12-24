@@ -8,7 +8,8 @@ from . import crew_article as ARTICLE, crew_protocol as P, crew_report_contract 
 from . import workspace as WS
 
 FILES = ("08_report.md", "08f_validation.json", "08d_article_audit.json", "08d_claim_assignment.json",
-         "08g_article_review.json", "peer_review.json", "source_use.json", "readiness.json")
+         "08g_article_review.json", "peer_review.json", "source_use.json", "readiness.json",
+         "research/numeric_findings.json")
 SNAPSHOT = "context/refinement/before_revision.json"
 
 

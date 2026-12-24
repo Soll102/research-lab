@@ -181,12 +181,16 @@ def readiness(crew, ctx, checks) -> dict:
             if not view['has_approved_results']: reasons.append('No approved imported results')
         except (ValueError,PermissionError,OSError):
             reasons.append('Imported result integrity, approval or sharing no longer valid')
-        path=crew.dir/'research/numeric_findings.json'
-        if path.is_file():
-            from .crew_state import read_json
-            numeric=read_json(crew.dir,'research/numeric_findings.json')
-            if not numeric.get('passed') or numeric.get('unresolved',1):
-                reasons.append('Numeric/caption claims retain unresolved or adverse findings')
+        from .crew_state import read_json
+        try:
+            numeric = read_json(crew.dir, "research/numeric_findings.json")
+        except (OSError, ValueError):
+            numeric = {}
+        if (numeric.get("report_sha256") != digest(crew.report or "")
+                or numeric.get("registry_sha256") != crew.results_registry["sha256"]):
+            reasons.append("Numeric findings are missing or belong to a different draft or registry")
+        elif numeric.get("passed") is not True or numeric.get("unresolved") != 0:
+            reasons.append("Numeric/caption claims retain unresolved or adverse findings")
     if ctx.get("verdict") != "Accept" or review.get("must_fix"):
         reasons.append("Article review is incomplete or has unresolved findings")
     if ctx.get("revision_budget"):

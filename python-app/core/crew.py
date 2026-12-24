@@ -3057,9 +3057,11 @@ class Crew:
             from . import manuscript_contract as MC
             out=MC.replace_bound_tables(out,self.manuscript_contract['tables'])
             numeric=MC.check_numeric_bindings(out,self.results_registry,self.manuscript_contract)
-            self._write('research/numeric_findings.json',json.dumps(numeric,ensure_ascii=False,indent=2))
+            findings = json.dumps(numeric, ensure_ascii=False, indent=2)
             if not numeric['passed']:
+                self._write(f"context/rejected_numeric/{numeric['report_sha256']}.json", findings)
                 raise CrewError('Manuscript contains unbound numeric tables, values or figures; prior draft retained')
+            self._write("research/numeric_findings.json", findings)
         self.report = out
         if self.article_quality:
             from . import crew_evidence as E
