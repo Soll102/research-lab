@@ -134,6 +134,16 @@ def drip(handler, release):
 
 class RequestDeadlineTests(unittest.TestCase):
     def setUp(self):
+        from core import model_health, providers, storage
+
+        # Keep filesystem/keyring latency out of subsecond transport deadlines.
+        # Exercise the actual model admission checks against an empty profile.
+        profile = providers.ProviderConfig("openrouter", "offline", "Test",
+                                           services.config.OPENROUTER_ENDPOINT, "offline-dummy")
+        self.enterContext(mock.patch.object(providers, "current_config", return_value=profile))
+        self.enterContext(mock.patch.object(storage, "get_setting",
+                                           side_effect=lambda key, default=None, **kwargs: default))
+        self.enterContext(mock.patch.object(model_health, "record_runtime_failure"))
         self.real_post = services.requests.post
         patch = mock.patch.object(services.requests, "post",
                                   side_effect=AssertionError("External HTTP is disabled in these tests"))
