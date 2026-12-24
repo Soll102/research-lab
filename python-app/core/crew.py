@@ -1255,7 +1255,7 @@ class Crew:
                  production_budget=None, project_file: str | None = None,
                  research_mode: str | None = None, role_models: dict[str,list[str]] | None = None,
                  autonomous_web: bool = False, semi_autonomous: bool = False,
-                 editorial_profile: str = "default", retention: str = "minimal"):
+                 editorial_profile: str = "default", retention: str = ""):
         check_content((question, chat_context, seed_papers), api_key)
         self.question = (question or "").strip()
         self.api_key = api_key
@@ -1312,9 +1312,9 @@ class Crew:
         self.revision_request = {}
         self.long_run = bool(long_run)
         from . import privacy_retention as PR
-        if retention not in PR.RETENTION_MODES:
+        if retention and retention not in PR.RETENTION_MODES:
             raise ValueError("Unknown retention mode")
-        self.retention = retention
+        self.retention = retention or PR.DEFAULT_RETENTION_MODE
         self.deep_report = bool(deep_report or long_run or article_quality)
         if editorial_profile not in ("default", "explainer"):
             raise ValueError("Unknown editorial profile")
@@ -1419,7 +1419,9 @@ class Crew:
         self._write("context/provider.json", json.dumps({
             **self.provider_config.public(), "role_models": self.role_models,
         }, ensure_ascii=False, indent=2))
-        PR.write_retention_policy(self.dir, mode=self.retention)
+        policy = PR.write_retention_policy(self.dir, mode=self.retention)
+        if not policy.raw_prompt_allowed:
+            self.retention = PR.DEFAULT_RETENTION_MODE
 
     # ---------- internal utilities ----------
     def _log(self, stage: str, title: str, **kw):

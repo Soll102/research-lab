@@ -151,7 +151,7 @@ def retention_for(run_dir: str | Path) -> RetentionPolicy:
                         ttl_days=int(stored.get("ttl_days") or RETENTION_TTL_DAYS[stored["mode"]]),
                         expires_at=str(stored.get("expires_at") or ""),
                     )
-                except RetentionError:
+                except (TypeError, ValueError, OverflowError):
                     pass
     return RetentionPolicy()
 

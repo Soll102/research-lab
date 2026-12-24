@@ -113,6 +113,7 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
         "context": ctx, "progress": current,
         "article_quality": getattr(crew, "article_quality", False),
         "editorial_profile": getattr(crew, "editorial_profile", "default"),
+        "retention": getattr(crew, "retention", "minimal"),
         "requested_article_words": getattr(crew, "requested_article_words", crew.article_words),
         "autonomous_web": getattr(crew, "autonomous_web", False),
         "semi_autonomous": getattr(crew, "semi_autonomous", False),
@@ -224,6 +225,10 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     kwargs["article_quality"] = bool(record.get("article_quality", False))
     # Optional so checkpoints from before editorial profiles remain readable.
     kwargs["editorial_profile"] = record.get("editorial_profile", "default")
+    # A checkpoint alone must never switch on raw prompt logging.
+    from . import privacy_retention as PR
+    if record.get("retention") == "full_log" and PR.retention_for(base).raw_prompt_allowed:
+        kwargs["retention"] = "full_log"
     kwargs["article_words"] = record.get("requested_article_words", kwargs["article_words"])
     kwargs["autonomous_web"] = bool(record.get("autonomous_web", False))
     # A current preference can add human review, but cannot remove a saved

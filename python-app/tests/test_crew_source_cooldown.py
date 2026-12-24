@@ -37,7 +37,7 @@ def offline(tmp_path, monkeypatch):
     post = Mock(side_effect=AssertionError("Unexpected POST"))
     monkeypatch.setattr(services.requests, "post", post)
     c = crew.Crew("What variants were compared?", "offline-key", out_dir=tmp_path / "run",
-                  workspace_base=tmp_path, long_run=True, context_chars=30000,
+                  workspace_base=tmp_path, long_run=True, context_chars=30000, retention="full_log",
                   role_models={"writer": [MODEL], "synthesize": [MODEL]},
                   max_requests=10, production_budget=RunBudget(250000, 10))
     return c, post, waits

@@ -50,7 +50,7 @@ def test_dataset_rows_do_not_displace_complete_protocol(tmp_path):
 @pytest.mark.parametrize("role", ["planner", "critic", "synthesizer", "coder", "evidence", "writer"])
 @pytest.mark.parametrize("long_run", [False, True])
 def test_roles_receive_full_protocol_and_snapshot_paths(tmp_path, monkeypatch, role, long_run):
-    c = prepare(tmp_path, long_run=long_run)
+    c = prepare(tmp_path, long_run=long_run, retention="full_log")
     seen = []
     monkeypatch.setattr(services, "chat_complete", lambda msgs, *a, **kw: seen.append(msgs) or "Complete response")
     c.ask(role, "test", [{"role": "user", "content": "Perform the next step."}], want_tokens=1000)
@@ -61,6 +61,29 @@ def test_roles_receive_full_protocol_and_snapshot_paths(tmp_path, monkeypatch, r
     if long_run:
         request = json.loads(next((c.dir / "context").glob("request-*.json")).read_text(encoding="utf-8"))
         assert request["workspace_inputs"]["files"]
+
+
+@pytest.mark.parametrize("mode,stored,expected", [
+    ("", "full_log", "minimal"),
+    ("full_log", "full_log", "full_log"),
+    ("full_log", None, "minimal"),
+    ("full_log", "minimal", "minimal"),
+])
+def test_resume_requires_matching_opt_in_for_prompt_logs(tmp_path, monkeypatch, mode, stored, expected):
+    from core import crew_state
+    crew = make(tmp_path, long_run=True, retention=mode)
+    crew_state.checkpoint(crew, {}, phase="layers")
+    path = crew.dir / "context/checkpoint.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record.pop("retention") == (mode or "minimal")
+    if stored:
+        record["retention"] = stored
+    path.write_text(json.dumps(record), encoding="utf-8")
+    restored = crew_state.resume(crew.dir, "test-key")
+    assert restored.retention == expected
+    monkeypatch.setattr(services, "chat_complete", lambda *args, **kw: "Complete response")
+    restored.ask("writer", "test", [{"role": "user", "content": "Write a draft."}], want_tokens=1000)
+    assert any((crew.dir / "context").glob("request-*.json")) == (expected == "full_log")
 
 
 def test_tampered_input_fails_before_request(tmp_path, monkeypatch):

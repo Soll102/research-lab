@@ -34,6 +34,8 @@ Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử tr
 
 ## Nhật ký xác minh
 
+Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước xử lý. Chỉ ghi số liệu tổng hợp, không đưa khóa, nội dung yêu cầu riêng tư hay dữ liệu gốc vào Git.
+
 | Lượt | Kết quả | Kết luận |
 |---|---|---|
 | full24a | 2.540 đạt, 82 kiểm tra con đạt, 19 bỏ qua | Đạt tại `06112b7`. |
@@ -44,5 +46,4 @@ Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử tr
 | priv02a | 2.604 đạt, 7 lỗi, 19 bỏ qua | Kiểm tra phụ thuộc nội dung nhật ký chi tiết. |
 | data03-regression | 247 đạt, 1 lỗi | Run thiếu định danh workspace và hết lượt chưa hiện đủ lý do. |
 | data03a | Dừng giữa chừng | Không có kết luận toàn bộ. Gói Windows đã qua cả hai kiểu. |
-
-Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước xử lý. Chỉ ghi số liệu tổng hợp, không đưa khóa, nội dung yêu cầu riêng tư hay dữ liệu gốc vào Git.
+| progress01 | 53 đạt | PRIV-02, ngữ cảnh nguồn và tiếp tục run. Chỉ ghi prompt khi cả chính sách và checkpoint cho phép. |
