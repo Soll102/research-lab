@@ -18,6 +18,7 @@ ENTRY_INPUTS = (
     "core/backup.py", "core/profile_lock.py", "core/run_spec.py", "core/send_preview.py",
     "core/send_preview_ui.py", "core/sharing_store.py",
     "core/privacy_retention.py", "core/privacy_retention_ui.py", "core/workspace_branch.py",
+    "core/local_cache.py",
     "core/feed_http.py", "core/token_hud.py", "core/model_catalog.py", "core/model_health.py",
     "core/labs_presenter.py", "core/labs_ui.py", "core/bench_ui.py", "core/workspace_ui.py",
     "core/research_authoring_ui.py",

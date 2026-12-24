@@ -422,10 +422,16 @@ class BenchmarksPage(QWidget):
 
         def job():
             try:
-                payload = BD.fetch_aa(max_age_s=0 if force else 6 * 3600)
+                stale = False
+
+                def mark_stale():
+                    nonlocal stale
+                    stale = True
+
+                payload = BD.fetch_aa(max_age_s=0 if force else 6 * 3600, on_stale=mark_stale)
                 rows = BD.normalize_aa(payload)
                 if rows:
-                    return {"rows": rows}
+                    return {"rows": rows, "stale": stale}
                 if isinstance(payload, dict) and isinstance(payload.get("data"), list):
                     return {"empty": True}
                 return {"error": "No scores returned. Check the Artificial Analysis API key in Settings, then refresh."}
@@ -440,6 +446,8 @@ class BenchmarksPage(QWidget):
             self.refresh_button.setEnabled(True)
             if result.get("rows"):
                 self.show_rows(result["rows"])
+                if result.get("stale"):
+                    self._status("Refresh failed. Showing cached scores that may be outdated.", "error")
             elif result.get("empty") and not self.model.rowCount():
                 self._status("The leaderboard returned no scores.")
                 self.empty_title.setText("No model scores returned")

@@ -16,6 +16,7 @@ from . import config as _config  # noqa: F401 — import to make sure .env has b
 from .config import data_dir
 from .atomic_io import atomic_write
 from . import credentials as _credentials
+from . import local_cache as _local_cache
 
 import threading as _th
 
@@ -45,6 +46,34 @@ MAX_MSG_CHARS = 120_000 # truncate very long answers when saving (avoid bloating
 
 def _db_path() -> Path:
     return data_dir() / "store.json"
+
+def _cache_path() -> Path:
+    # Keep the bounded discovery cache beside store.json (and follow test _db_path overrides).
+    return _local_cache.cache_path_for(_db_path().parent)
+
+def _ensure_cache_migrated(*, before_eviction: bool = False) -> bool:
+    """Persist recoverable bookmarks before pruning. Drop originals only after success."""
+    with _LOCK:
+        legacy = _cached_all().get("cache")
+        if not legacy and not before_eviction:
+            return True
+        try:
+            data = _cached_all(strict=True)
+            if data.get("bookmarks"):
+                if not isinstance(data["bookmarks"], list) or not isinstance(data.get("bookmark_entries", {}), dict):
+                    return False
+                _bookmark_library(require_save=True)
+            if not legacy:
+                return True
+            if not isinstance(legacy, dict):
+                return False
+            _local_cache.migrate(_cache_path(), legacy)
+            updated = dict(_cached_all(strict=True))
+            updated.pop("cache", None)
+            _save_all(updated)
+            return True
+        except (OSError, OverflowError, ValueError):
+            return False
 
 def _cached_all(*, strict: bool = False) -> dict:
     """Private snapshot, only read while holding _LOCK; detect external writes."""
@@ -113,6 +142,7 @@ def set_setting(key: str, value: Any) -> None:
 
 def set_settings(values: dict) -> None:
     with _LOCK:
+        _ensure_cache_migrated()
         clean = deepcopy(values)
         secret_fields = set(clean).intersection(_SECRET_FIELDS)
         updates: dict[str, str | None] = {}
@@ -456,19 +486,26 @@ def get_model_max_output() -> int:
 def get_github_token() -> str:
     return _credential("github_token")
 
-# ---- cache (with TTL) ----
-def get_cache(key: str, max_age_s: int) -> Any | None:
+# ---- cache (separate bounded store with TTL; never part of store.json) ----
+def get_cache(key: str, max_age_s: int | None = None) -> Any | None:
     with _LOCK:
-        d = _cached_all().get("cache", {}).get(key)
-        if not d or time.time() - d.get("ts", 0) > max_age_s:
-            return None
-        return deepcopy(d.get("data"))
+        _ensure_cache_migrated()
+        return _local_cache.get(_cache_path(), key, max_age_s)
 
 def set_cache(key: str, data: Any) -> None:
     with _LOCK:
-        d = _load_all()
-        d.setdefault("cache", {})[key] = {"ts": time.time(), "data": data}
-        _save_all(d)
+        if not _ensure_cache_migrated(before_eviction=True):
+            return
+        try:
+            _local_cache.set(_cache_path(), key, data)
+        except OSError:
+            # Cache is disposable; a failed cache write must not break the app.
+            pass
+
+def get_cache_status() -> dict:
+    """Bounded-cache diagnostics (entry count, bytes, stale count)."""
+    with _LOCK:
+        return _local_cache.status(_cache_path())
 
 # ---- bookmarks ----
 def get_bookmarks() -> list:
@@ -478,6 +515,10 @@ def get_bookmarks() -> list:
 
 def get_bookmark_library(live_groups=()) -> tuple[list[str], list[dict]]:
     """Resolve saved IDs, but never substitute or fetch a different item."""
+    return _bookmark_library(live_groups)
+
+
+def _bookmark_library(live_groups=(), *, require_save=False):
     from . import bookmark_library as BL
     with _LOCK:
         data = _cached_all(strict=True)
@@ -506,8 +547,11 @@ def get_bookmark_library(live_groups=()) -> tuple[list[str], list[dict]]:
                 for item in items:
                     if isinstance(item, dict) and BL.bookmark_id(item.get("id")) in missing:
                         remember(kind, item)
-            for kind, item in BL.cached_rows(data.get("cache"), missing):
-                remember(kind, item)
+            if missing:
+                for kind, item in _local_cache.bookmark_rows(_cache_path(), missing):
+                    remember(kind, item)
+                for kind, item in BL.cached_rows(data.get("cache"), missing):
+                    remember(kind, item)
         if recovered:
             entries.update(recovered)
             # Backfill only known IDs. Raw historical IDs are never removed,
@@ -518,6 +562,8 @@ def get_bookmark_library(live_groups=()) -> tuple[list[str], list[dict]]:
                 try:
                     _save_all(updated)
                 except OSError:
+                    if require_save:
+                        raise
                     # Keep the recovered local card visible even if this copy
                     # cannot be persisted right now; no bookmark is removed.
                     pass

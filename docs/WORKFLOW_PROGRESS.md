@@ -12,7 +12,7 @@
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần kiểm tra lại sau DATA-03. |
 | DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
 | PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Đã kiểm tra quyền ghi prompt và chặn Resume với run chưa xác minh. Định danh workspace vẫn phụ thuộc đường dẫn. Cần kiểm tra toàn bộ. |
-| DATA-02b • Cache riêng | Đang làm | Kiểm tra chuyển bookmark trước khi dọn cache, lỗi ghi, TTL, giới hạn dung lượng và tốc độ lưu tùy chọn. |
+| DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Cần dựng lại gói. |
 | Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Kiểm tra tiếp từ mốc duyệt, kiểm soát chi phí sửa bài và đối chiếu trích dẫn. Bản thảo cần người đọc kiểm tra. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
@@ -55,3 +55,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | perf04 | Đạt ngưỡng lưu thiết lập | Windows 10 19045, i5-1135G7, RAM 8 GB, Python 3.11.9 từ source. Mỗi cỡ 5 lượt làm nóng + 50 mẫu. Cache 0 / 5 / 20 MiB có trung vị 3,443 / 3,422 / 3,399 ms và p95 4,054 / 4,305 / 4,136 ms. Mỗi lần ghi 49 byte vào store, không ghi cache. Mục tiêu p95 ≤ 25 ms tại 20 MiB. |
 | progress03 | 189 đạt, 1 lỗi | Cache, bookmark, khôi phục, discovery, danh sách đóng gói và UI. Mock của test bảng điểm vẫn ném ngoại lệ thay vì trả kết quả rỗng. Sửa fixture và chạy lại nhóm liên quan. |
 | progress05 | 95 đạt | Bài viết, ngân sách, tiếp tục và chế độ giải thích. Tái hiện bằng kiểm thử offline trường hợp paper3 đã dùng 22 yêu cầu cho vòng trước và còn 21. Đã hoãn vòng mới, không trừ thêm lượt. |
+| progress04 | 68 đạt | Kiểm tra lại bảng điểm, cache, backup, bookmark và hiệu năng. Hiển thị rõ dữ liệu cũ khi làm mới thất bại. Đã xử lý lỗi duy nhất của progress03. |

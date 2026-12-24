@@ -388,7 +388,7 @@ def _get(url: str, headers: dict, params: dict | None = None, timeout: int = 30)
         return None
 
 
-def _cached(cache_key: str, max_age_s: int, loader):
+def _cached(cache_key: str, max_age_s: int, loader, *, on_stale=None):
     hit = storage.get_cache(cache_key, max_age_s)
     if hit is not None:
         return hit
@@ -396,12 +396,16 @@ def _cached(cache_key: str, max_age_s: int, loader):
     if fresh is None:
         # Keep the stale copy rather than blanking the page: yesterday's
         # ranking is still a truthful thing to show.
-        return storage.get_cache(cache_key, 10 ** 9) or None
+        from .local_cache import STALE_GRACE_SECONDS
+        fallback = storage.get_cache(cache_key, STALE_GRACE_SECONDS)
+        if fallback and on_stale:
+            on_stale()
+        return fallback or None
     storage.set_cache(cache_key, fresh)
     return fresh
 
 
-def fetch_aa(max_age_s: int = 6 * 3600):
+def fetch_aa(max_age_s: int = 6 * 3600, *, on_stale=None):
     """Raw AA payload, cached 6h. AA allows 1,000 requests/day."""
     key = storage.get_aa_key()
     if not key:
@@ -435,7 +439,7 @@ def fetch_aa(max_age_s: int = 6 * 3600):
                 return result
         return None
 
-    return _cached(CACHE_AA, max_age_s, load)
+    return _cached(CACHE_AA, max_age_s, load, on_stale=on_stale)
 
 
 def fetch_or_bench(max_age_s: int = 12 * 3600):

@@ -120,7 +120,7 @@ def test_fetch_aa_failed_middle_page_falls_back_without_caching_partial(aa_cache
     request.side_effect = [aa_page(1), failed_page, aa_page(3), aa_page(4)]
     assert BD.fetch_aa(max_age_s=0) is stale
     assert request.call_count == 2
-    assert get_cache.call_args_list == [call(BD.CACHE_AA, 0), call(BD.CACHE_AA, 10 ** 9)]
+    assert get_cache.call_args_list == [call(BD.CACHE_AA, 0), call(BD.CACHE_AA, 30 * 86400)]
     set_cache.assert_not_called()
 
 
@@ -172,6 +172,22 @@ def test_openrouter_panel_and_fetch_are_removed(monkeypatch):
     paint(job())
     assert page.model.rowCount() == 1 and not page.loading
     assert all("OpenRouter" not in button.text() for button in page.findChildren(QPushButton))
+    page.deleteLater()
+
+
+def test_benchmark_fallback_is_labelled(aa_cache):
+    get_cache, _, request = aa_cache
+    get_cache.side_effect = [None, {"data": [{"name": "Offline", "evaluations": {
+        "artificial_analysis_intelligence_index": 70}}]}]
+    request.side_effect = [None]
+    win = Window()
+    page = build_benchmarks_page(win)
+    win._bench_refresh()
+    job, paint = win.jobs.pop()
+    paint(job())
+    assert page.model.rowCount() == 1
+    assert "outdated" in page.status.text()
+    assert not page.status.isHidden()
     page.deleteLater()
 
 
