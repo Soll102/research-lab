@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-import re
 import tempfile
 from types import SimpleNamespace
 
@@ -61,7 +60,7 @@ def _check_science(run, report):
 
 
 def _figure_hashes(run, report):
-    paths = sorted(set(re.findall(r"!\[[^\]]*\]\(([^)]+)\)", report)))
+    paths = crew_latex.figure_paths(report)
     if len(paths) > 64:
         raise ValueError("Too many figures for a local source project.")
     total = 0

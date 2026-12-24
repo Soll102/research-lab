@@ -63,15 +63,72 @@ def inline(text, keys):
     return "".join(out)
 
 
+_IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+_HEADING = re.compile(r"^(#{2,4})\s+(.*)")
+
+
+def _manuscript_lines(report):
+    """Share the same visible lines between citation lookup, figures and TeX."""
+    fence = None
+    references = comment = False
+    for line in report.splitlines():
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = None
+                if not references:
+                    yield "close", ""
+            elif not references:
+                yield "code", line
+            continue
+        opening = None if comment else re.match(r"`{3,}|~{3,}", stripped)
+        if opening:
+            fence = opening[0]
+            if not references:
+                yield "open", ""
+            continue
+        if comment or "<!--" in line:
+            parts = []
+            while line:
+                if comment:
+                    _, end, line = line.partition("-->")
+                    comment = not end
+                else:
+                    text, start, line = line.partition("<!--")
+                    parts.append(text)
+                    comment = bool(start)
+            line = "".join(parts)
+            if not line.strip():
+                continue
+        heading = _HEADING.match(line)
+        if heading:
+            label = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", heading[2]).strip()
+            references = label.casefold() in {"references", "sources", "bibliography"}
+        if not references and not line.startswith(">"):
+            yield "body", line
+    if comment:
+        raise ValueError("Unclosed Markdown comment")
+    if fence:
+        raise ValueError("Unclosed Markdown code fence")
+
+
+def figure_paths(report):
+    paths = set()
+    for kind, line in _manuscript_lines(report):
+        if kind != "body":
+            continue
+        image = _IMAGE.fullmatch(line.strip())
+        if image:
+            paths.add(image[2])
+        elif _IMAGE.search(re.sub(r"`[^`]+`", "", line)):
+            raise ValueError("Place each Markdown figure on its own line before export.")
+    return sorted(paths)
+
+
 def indices(report):
     """Use the claim audit grammar, excluding bibliography entries and code."""
     from .crew_claims import citation_records
-    from .crew_revision import split_sections
-    prefix, sections = split_sections(report)
-    text = prefix + "".join(section["text"] for section in sections
-                            if not re.fullmatch(r"(?:\d+(?:\.\d+)*\.?\s+)?(?:references|sources|bibliography)",
-                                                section["title"], re.I))
-    text = re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", "", text)
+    text = "\n".join(line for kind, line in _manuscript_lines(report) if kind == "body")
     cited = set()
     for record in citation_records(_MATH.sub("", text)):
         if record["invalid"]:
@@ -80,8 +137,7 @@ def indices(report):
     return sorted(cited)
 
 
-def document(report, papers, template="cvpr", authors=None):
-    report=re.sub(r'(?m)^<!-- labs-table:[^\n]* -->\s*\n?', '', report)
+def document(report, papers, template="cvpr", authors=None, *, figure_names=None):
     from .crew_polish import _bib_key
     cited = indices(report)
     if any(not 1 <= i <= len(papers) for i in cited):
@@ -101,44 +157,39 @@ def document(report, papers, template="cvpr", authors=None):
         raise ValueError("Choose plain, cvpr or iclr for a source project")
     head += "\n" + r"\usepackage[utf8]{inputenc}\usepackage[T1]{fontenc}" + "\n"
     head += r"\usepackage{amsmath,amssymb,graphicx,booktabs,tabularx,url,flafter}" + "\n" + r"\usepackage[hidelinks]{hyperref}" + "\n"
-    lines, body, title = report.splitlines(), [], "Research draft"
-    in_list, code, abstract, refs = False, False, False, False
+    lines, body, title = list(_manuscript_lines(report)), [], "Research draft"
+    in_list, abstract = False, False
     i = 0
     while i < len(lines):
-        line = lines[i]
-        if line.startswith("```"):
+        kind, line = lines[i]
+        if kind in ("open", "close"):
             if in_list:
                 body.append(r"\end{itemize}"); in_list = False
-            body.append(r"\end{verbatim}" if code else r"\begin{verbatim}")
-            code = not code; i += 1; continue
-        if code:
+            body.append(r"\end{verbatim}" if kind == "close" else r"\begin{verbatim}")
+            i += 1; continue
+        if kind == "code":
             if r"\end{verbatim}" in line:
                 raise ValueError("Code listing contains a verbatim terminator")
             body.append(line); i += 1; continue
         if line.startswith("# "):
             title = line[2:].strip(); i += 1; continue
-        heading = re.match(r"^(#{2,4})\s+(.*)", line)
+        heading = _HEADING.match(line)
         if heading:
             if in_list:
                 body.append(r"\end{itemize}"); in_list = False
             if abstract:
                 body.append(r"\end{abstract}"); abstract = False
             label = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", heading[2]).strip()
-            if label.casefold() in {"references", "sources", "bibliography"}:
-                refs = True; i += 1; continue
-            refs = False
             if label.casefold() == "abstract":
                 body.append(r"\begin{abstract}"); abstract = True
             else:
                 cmd = {2: "section", 3: "subsection", 4: "subsubsection"}[len(heading[1])]
                 body.append("\\" + cmd + "{" + inline(label, keys) + "}")
             i += 1; continue
-        if refs or line.startswith(">"):
-            i += 1; continue
         if line.strip().startswith("|"):
             table = []
-            while i < len(lines) and lines[i].strip().startswith("|"):
-                row = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+            while i < len(lines) and lines[i][0] == "body" and lines[i][1].strip().startswith("|"):
+                row = [c.strip() for c in lines[i][1].strip().strip("|").split("|")]
                 if not all(re.fullmatch(r":?-+:?", c) for c in row):
                     table.append(row)
                 i += 1
@@ -155,12 +206,13 @@ def document(report, papers, template="cvpr", authors=None):
                     body.append(r"\midrule")
             body += [r"\bottomrule\end{tabularx}", "\\end{" + environment + "}"]
             continue
-        image = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", line.strip())
+        image = _IMAGE.fullmatch(line.strip())
         if image:
-            path = Path(image[2])
-            if path.is_absolute() or ".." in path.parts or re.search(r"[{}\\]", image[2]):
+            name = image[2] if figure_names is None else figure_names[image[2]]
+            path = Path(name)
+            if path.is_absolute() or ".." in path.parts or re.search(r"[{}\\]", name):
                 raise ValueError("Unsafe figure path")
-            body += [r"\begin{figure}[t]\centering", r"\includegraphics[width=\linewidth]{" + image[2] + "}",
+            body += [r"\begin{figure}[t]\centering", r"\includegraphics[width=\linewidth]{" + name + "}",
                      r"\caption{" + inline(image[1], keys) + "}", r"\end{figure}"]
         elif re.match(r"^\s*[-*]\s+", line):
             if not in_list:
@@ -171,8 +223,6 @@ def document(report, papers, template="cvpr", authors=None):
                 body.append(r"\end{itemize}"); in_list = False
             body.append(inline(line, keys))
         i += 1
-    if code:
-        raise ValueError("Unclosed Markdown code fence")
     if in_list: body.append(r"\end{itemize}")
     if abstract: body.append(r"\end{abstract}")
     author = " \\and ".join(escape(a) for a in authors) if authors else "Anonymous authors"
@@ -210,21 +260,22 @@ def export_project(report, papers, output, template="cvpr", *, figure_base=None,
         save(item["file"], data)
     if template != "plain":
         save('STYLE_NOTICE.md',(assets/'NOTICE.md').read_bytes())
-    for match in list(re.finditer(r"!\[([^\]]*)\]\(([^)]+)\)", report)):
+    figure_names = {}
+    for filename in figure_paths(report):
         if figure_base is None:
             raise ValueError("Figure source folder is required")
         base = Path(figure_base).resolve()
-        source = unlinked(base,match[2])
+        source = unlinked(base, filename)
         if not source.is_relative_to(base) or not source.is_file() or source.is_symlink() or source.suffix.lower() not in {".png", ".jpg", ".jpeg", ".pdf"}:
             raise ValueError("Figure must be a regular supported file within the source folder")
         from .research_project import read_bytes
         data = read_bytes(source)
-        source_figures[match[2]]=hashlib.sha256(data).hexdigest()
-        target = "figures/" + hashlib.sha256(data).hexdigest()[:12] + source.suffix.lower()
+        source_figures[filename] = hashlib.sha256(data).hexdigest()
+        target = "figures/" + source_figures[filename][:12] + source.suffix.lower()
         (output / "figures").mkdir(exist_ok=True)
         save(target, data)
-        report = report.replace(match[0], "![" + match[1] + "](" + target + ")")
-    save("main.tex", document(report, papers, template, authors).encode("utf8"))
+        figure_names[filename] = target
+    save("main.tex", document(report, papers, template, authors, figure_names=figure_names).encode("utf8"))
     save("references.bib", to_bibtex(papers, indices(report)).encode("utf8"))
     manifest = {"template": name, "template_source": metadata, "files": generated,
                 'source_figure_hashes':source_figures,

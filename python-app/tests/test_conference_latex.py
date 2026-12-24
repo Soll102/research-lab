@@ -50,6 +50,17 @@ def test_export_references_share_audit_ranges_locators_and_preserve_appendices()
     assert r"Follow-up \cite{anon-n-d--4}" in tex
 
 
+def test_comments_hide_only_their_own_text_and_sources():
+    report = "Keep <!-- note [9]\n![Hidden](private.pdf)\n-->this [1].\n<!-- note -->Last line."
+    assert L.indices(report) == [1]
+    assert L.figure_paths(report) == []
+    tex = L.document(report, PAPERS)
+    assert "Keep " in tex and "this " in tex and "Last line." in tex
+    assert "Hidden" not in tex
+    with pytest.raises(ValueError, match="Unclosed"):
+        L.document("<!-- missing end\nText", [])
+
+
 def test_bibliography_fields_cannot_split_entries_or_inject_tex():
     papers = [{"title": "Study\nER  - \nTY  - JOUR", "authors": ["A\nAU  - B"],
                "doi": "10.1/x}", "url": r"https://example.org/}\input{private}", "year": 2023}]

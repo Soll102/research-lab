@@ -89,3 +89,30 @@ def test_no_contract_or_escaping_image_does_not_generate_silent_output(run):
         (run / "08_report.md").write_bytes(report.encode())
         with pytest.raises((ValueError, PermissionError)):
             formats.prepare(run, "original", report, "tex_path")
+
+
+def test_only_rendered_figures_are_included_in_project(run):
+    report = ("# Draft\n\n~~~md\n![Example](private.pdf)\n## References\n[98]\n~~~\n"
+              "`![Example](private.pdf)`\n> ![Example](private.pdf)\n"
+              "<!--\n![Example](private.pdf)\n-->\n"
+              "## 3. References\n![Example](private.pdf)\n[99]\n"
+              "## Appendix\n![Plot](plot.png)\nText [2].\n")
+    (run / "08_report.md").write_bytes(report.encode())
+    (run / "private.pdf").write_bytes(b"private file")
+    (run / "plot.png").write_bytes(b"displayed image")
+    plan = formats.prepare(run, "original", report, "tex_path")
+    assert [name for name, _ in plan.figures] == ["plot.png"]
+    assert plan.cited == (2,)
+    with zipfile.ZipFile(formats.save(plan, report, run.parents[1] / "draft.zip")) as archive:
+        assert [archive.read(p) for p in archive.namelist() if p.startswith("figures/")] == [b"displayed image"]
+        tex = archive.read("main.tex").decode()
+        assert tex.count(r"\includegraphics") == 1
+        assert r"\begin{verbatim}" in tex and "[98]" in tex and "[99]" not in tex
+
+
+def test_inline_figure_needs_its_own_line_before_export(run):
+    report = "Inline ![Plot](plot.png) within prose."
+    (run / "08_report.md").write_bytes(report.encode())
+    (run / "plot.png").write_bytes(b"demo")
+    with pytest.raises(ValueError, match="own line"):
+        formats.prepare(run, "original", report, "tex_path")
