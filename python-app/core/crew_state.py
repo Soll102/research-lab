@@ -257,6 +257,10 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
             setattr(crew, key, [T.normalize_paper(p) for p in state[key]])
         else:
             setattr(crew, key, state[key])
+    # Preserve the copied receipt until the first new save, then publish under
+    # the branch identity, never under the source run's history key.
+    if record.get("branch_id") == base.name and base.name.startswith("branch-"):
+        crew.run_id = base.name
     if usage:
         for key in USAGE:
             if key in usage:

@@ -3419,23 +3419,21 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_crew_open_seq"):
             self._crew_open_seq = 0
 
-    def _refresh_labs_runs(self):
+    def _refresh_labs_runs(self, *, select_run=None):
         """Read bounded headers once; search, filters and paging use memory only."""
         from . import workspace as WS
         from .run_presentation import status_label
         self._ensure_labs_runs_state()
-        previous = self.cbo_labs_runs.currentData()
+        previous = str(select_run) if select_run else self.cbo_labs_runs.currentData()
         paths = set()
         try:
             roots = [WS.active_base() / "runs", WS.legacy_runs_dir()]
             for root in roots:
-                if root.is_dir():
-                    paths.update(p for p in root.glob("run-*")
-                                 if p.is_dir() and not p.is_symlink())
+                paths.update(WS.saved_run_dirs(root))
         except (OSError, ValueError, RuntimeError) as e:
             self.statusBar().showMessage(f"Could not list runs: {e}", 5000)
         rows, headers = [], {}
-        for path in sorted(paths, key=lambda p: p.name, reverse=True):
+        for path in sorted(paths, key=lambda p: p.name.partition("-")[2], reverse=True):
             header = self._labs_run_header(path)
             headers[str(path)] = header
             question = " ".join(str(header.get("question") or "").split())
@@ -3451,6 +3449,10 @@ class MainWindow(QMainWindow):
         self._populate_labs_runs_filters()
         self._labs_runs_filter_updating = True
         try:
+            if select_run and all(row["path"] != previous for row in self._filtered_labs_runs()):
+                self.txt_labs_runs_search.clear()
+                self.cbo_labs_runs_project.setCurrentIndex(0)
+                self.cbo_labs_runs_status.setCurrentIndex(0)
             self._apply_labs_runs_filter(previous=previous)
         finally:
             self._labs_runs_filter_updating = False
@@ -3648,7 +3650,8 @@ class MainWindow(QMainWindow):
         self._ensure_labs_runs_state()
         run_dir = self.cbo_labs_runs.currentData()
         busy = self._workspace_busy() if busy is None else busy
-        blocker = self._labs_resume_blocker(run_dir, self._labs_resume_metadata(run_dir))
+        record = self._labs_resume_metadata(run_dir)
+        blocker = self._labs_resume_blocker(run_dir, record)
         resumable = not blocker
         self._labs_resume_available = resumable
         self.btn_labs_open_run.setEnabled(bool(run_dir) and not busy)
@@ -3660,6 +3663,9 @@ class MainWindow(QMainWindow):
             header = self._labs_run_headers.get(run_dir)
             status = status_label(header) if isinstance(header, dict) else "Status unavailable"
             note = blocker or "Checkpoint available."
+            if record and record.get("branch_id"):
+                note += (" Restored branch. Check the project files in this workspace and review "
+                         "sharing in Research materials before resuming. No permissions were copied.")
             self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{note}")
         else:
             self.lbl_labs_run.setText("No saved runs in this workspace yet.")
@@ -3797,12 +3803,12 @@ class MainWindow(QMainWindow):
                 QMessageBox.Ok if assessment["ok"] else QMessageBox.Cancel)
             if answer != QMessageBox.Ok or not assessment["ok"]:
                 return
-            result = WB.restore_as_new_run(run_dir, base)
+            result = WB.restore_as_new_run(run_dir, base, expected_source_id=assessment["source_workspace_id"])
             if not result["ok"]:
                 QMessageBox.warning(
                     self, "Restore as new run", "\n".join(result["assessment"]["reasons"]))
                 return
-            self._refresh_labs_runs()
+            self._refresh_labs_runs(select_run=result["branch_dir"])
             self.statusBar().showMessage(
                 "Created branch " + result["branch_id"] + " without changing the original.", 6000)
         except (OSError, ValueError, PermissionError) as exc:
@@ -5028,7 +5034,7 @@ class MainWindow(QMainWindow):
             return
         base = WS.results_base()
         legacy = WS.legacy_runs_dir()
-        if not any(base.glob("run-*")) and legacy.is_dir():
+        if not any(WS.saved_run_dirs(base)) and legacy.is_dir():
             base = legacy
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(base)))
 

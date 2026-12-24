@@ -1631,6 +1631,34 @@ class LabsUiTests(unittest.TestCase):
                 self.assertTrue(panel.feedback.isVisible())
         self.assertEqual(FakeCrewWorker.instances, [])
 
+    def test_restore_selects_the_new_branch_and_both_lists_rediscover_it(self):
+        import shutil
+        from test_workspace_branch import _make_source
+        from core.privacy_retention_ui import RetentionDialog
+        source = self.base / "original"
+        source.mkdir()
+        original = _make_source(source)
+        base = workspace.ensure_layout()
+        copied = shutil.copytree(original, base / "runs/run-copy")
+        win = self.window()
+        win._refresh_labs_runs()
+        win.txt_labs_runs_search.setText("run-copy")
+        self.assertEqual(win.cbo_labs_runs.currentData(), str(copied))
+        with patch.object(ui_main.QMessageBox, "question", return_value=ui_main.QMessageBox.Ok):
+            win.btn_labs_restore.click()
+        selected = win.cbo_labs_runs.currentData()
+        self.assertTrue(Path(selected).name.startswith("branch-"))
+        self.assertIn("Restored branch", win.lbl_labs_run.text())
+        win._refresh_labs_runs()
+        self.assertEqual(win.cbo_labs_runs.currentData(), selected)
+        other = self.window()
+        other._refresh_labs_runs()
+        self.assertGreaterEqual(other.cbo_labs_runs.findData(selected), 0)
+        dialog = RetentionDialog(workspace_base=base)
+        self.assertGreaterEqual(dialog.run_selector.findData(selected), 0)
+        dialog.close()
+        self.assertEqual((original / "run.json").read_bytes(), (Path(selected) / "run.json").read_bytes())
+
     def test_read_only_polish_is_blocked_and_run_selection_resets_on_workspace_change(self):
         saved = self.saved_run("run-foreign", {"schema": 1, "status": "paused", "workspace_id": "other"})
         win = self.window()

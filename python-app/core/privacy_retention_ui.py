@@ -156,13 +156,13 @@ class RetentionDialog(QDialog):
         options = []
         if run_dir:
             options.append(("Current run: " + Path(run_dir).name, str(Path(run_dir).resolve())))
+        from . import workspace as WS
         if self.workspace_base is None:
-            from . import workspace as WS
             self.workspace_base = WS.active_base()
         runs = self.workspace_base / "runs"
         if runs.is_dir():
-            for path in sorted((p for p in runs.iterdir() if p.is_dir() and p.name.startswith("run-")),
-                               key=lambda p: p.name, reverse=True)[:50]:
+            for path in sorted(WS.saved_run_dirs(runs), key=lambda p: p.name.partition("-")[2],
+                               reverse=True)[:50]:
                 if str(path) not in [value for _, value in options]:
                     options.append((path.name, str(path)))
         for label, value in options:

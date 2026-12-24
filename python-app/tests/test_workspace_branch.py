@@ -107,6 +107,25 @@ def test_inspect_run_blocks_foreign_and_legacy_workspaces_without_writes(tmp_pat
     assert _snapshot(a) == before
 
 
+def test_restored_topic_uses_a_new_history_identity_on_first_save(tmp_path):
+    from core import crew_state as CS, workspace_branch as WB
+    from core.crew import Crew
+    base = tmp_path / "workspace"
+    base.mkdir()
+    branch = base / "runs/branch-test"
+    crew = Crew("Review a topic", "offline", workspace_base=base, out_dir=branch,
+                long_run=True, task_kind="survey", run_experiments=False, allow_run=False)
+    CS.checkpoint(crew, {}, phase="layers")
+    path = branch / WB.CHECKPOINT_FILE
+    record = json.loads(path.read_text(encoding="utf8"))
+    record.update(branch_id=branch.name, source_run="run-source")
+    path.write_text(json.dumps(record), encoding="utf8")
+    restored = CS.resume(branch, "offline", expected_workspace_id=WB.workspace_id_for(base))
+    assert restored.run_id == branch.name != crew.run_id
+    CS.checkpoint(restored, {}, phase="layers")
+    assert json.loads(path.read_text(encoding="utf8"))["state"]["run_id"] == branch.name
+
+
 def test_restore_as_new_run_preserves_budget_receipts_and_keeps_A_immutable(tmp_path, monkeypatch):
     from core import run_spec as RS, workspace as WS, workspace_branch as WB
     from core import research_sharing as S, sharing_store as SS

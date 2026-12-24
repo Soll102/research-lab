@@ -231,5 +231,14 @@ def new_run_dir(ts: str | None = None, *, base: Path | None = None) -> Path:
     raise FileExistsError("Could not allocate a unique run folder")
 
 
+def saved_run_dirs(root: Path):
+    """Discover both original runs and restored branches, excluding linked folders."""
+    if root.is_dir():
+        for path in root.iterdir():
+            if (path.name.startswith(("run-", "branch-")) and not path.is_symlink()
+                    and not getattr(path, "is_junction", lambda: False)() and path.is_dir()):
+                yield path
+
+
 def legacy_runs_dir() -> Path:
     return config.data_dir() / "crew"
