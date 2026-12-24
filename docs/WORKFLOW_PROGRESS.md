@@ -2,7 +2,7 @@
 
 **Cập nhật ngày 24/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
-Đây là nơi theo dõi chung sau mỗi lượt chạy. [Kế hoạch ban đầu](2026-12-23-research-lab-plan.md) mô tả tiêu chí nghiệm thu. [Biên bản đối chiếu](2026-12-23-workflow-verification.md) ghi hiện trạng ban đầu.
+Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
 **Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Bản `56ce885` có 2.638 kiểm thử đạt, 19 bỏ qua, 0 lỗi và đã qua kiểm tra hai gói Windows. Sau các sửa đổi tiếp theo, bản `57fb098` có 529 kiểm thử theo nhóm đạt, 2 bỏ qua. Chưa dựng lại gói và chưa chạy lại toàn bộ trên bản này.
 
@@ -124,3 +124,9 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | review-06 • `88cbc0a` và tài liệu review | Hoàn thành báo cáo, phân loại 7 nhóm phát hiện và kế hoạch 4 mốc | Đối chiếu review cũ, đường dẫn mã và kết quả kiểm thử. Chưa sửa ứng dụng, chưa dựng gói hoặc gọi model mới. Bắt đầu bằng ca hồi quy L1 và L2 rồi sửa quyền ghi và xác nhận gửi. |
 | review-07 • `e5f913d` | Qt offline, 9 mục đích trong More kể cả menu con ở bản thường, 24 bộ chọn vai trò, 2 phiên bản bài, 0 worker nghiên cứu | Tái hiện Copy lấy cả nội dung nguồn bị ẩn ở Evidence Ledger bằng clipboard giả. Với kết quả Polish mô phỏng có tệp hợp lệ, BibTeX bật trước khi mở lại và tắt sau khi chọn lại bản sửa dù tệp vẫn còn. Chưa kiểm tra trình xuất thực của mọi định dạng. Cần giới hạn Copy theo phần xem trước và khôi phục liên kết tệp xuất theo đúng phiên bản. |
 | review-08 • `ac16721` và bảng quyết định | Kiểm tra đủ 162 dòng đánh số, 14 nhóm và 76 liên kết tệp, 93 giữ, 62 phát triển, 7 bỏ hoặc gộp | Đã ghi chức năng, điều kiện và đề xuất cho từng mục, gồm 43 loại tài liệu kết quả và 24 vai trò có thể cấu hình. Chưa thay đổi mã, chưa chạy thủ công toàn bộ tổ hợp trên Windows. Mốc sửa đầu tiên gồm Polish, xác nhận gửi và Copy. |
+
+## Triển khai sau review ngày 24/12/2026
+
+| Mốc và phiên bản | Kết quả | Đã làm, còn thiếu và bước tiếp theo |
+|---|---|---|
+| docs-01 • `f534a10` | Dọn 20 tài liệu cũ | 18 tệp có thể khôi phục từ Git. Hai tệp cục bộ có bản sao ngoài Git. Giữ kế hoạch nghiệm thu và tài liệu đang được tham chiếu. Bắt đầu với Copy, Polish và xác nhận gửi. |
