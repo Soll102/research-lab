@@ -198,12 +198,21 @@ def document(report, papers, template="cvpr", authors=None, *, figure_names=None
             if not columns or any(len(row) != columns for row in table):
                 raise ValueError("Malformed Markdown table")
             wide = template == "cvpr" and columns > 4
+            # Wide comparisons with only a few records fit better with field
+            # labels down the left. Preserve every cell and original row order.
+            transpose = columns >= 7 and 2 <= len(table) <= 4
+            if transpose:
+                columns = len(table)
+                table = list(zip(*table))
             environment = "table*" if wide else "table"
             body += ["\\begin{" + environment + "}[t]" if wide else r"\begin{table}[htbp]", r"\centering\small",
                      r"\begin{tabularx}{\linewidth}{" + "X" * columns + "}", r"\toprule"]
             for number, row in enumerate(table):
-                body.append(" & ".join(inline(cell, keys) for cell in row) + r" \\")
-                if number == 0:
+                cells = [inline(cell, keys) for cell in row]
+                if transpose:
+                    cells[0] = r"\textbf{" + cells[0] + "}"
+                body.append(" & ".join(cells) + r" \\")
+                if number == 0 and not transpose:
                     body.append(r"\midrule")
             body += [r"\bottomrule\end{tabularx}", "\\end{" + environment + "}"]
             continue

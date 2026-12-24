@@ -30,6 +30,23 @@ def test_export_never_overwrites_an_existing_user_document(tmp_path):
     assert (tmp_path / "main.tex").read_text() == "User document"
 
 
+@pytest.mark.parametrize("style", ["cvpr", "iclr", "plain"])
+def test_wide_short_comparison_preserves_every_field_and_value(style):
+    def row(values):
+        return "| " + " | ".join(values) + " |\n"
+
+    header = [f"Field {i}" for i in range(9)]
+    table = row(header) + row(["---"] * 9)
+    table += row([f"A{i}" for i in range(9)]) + row([f"B{i}" for i in range(9)])
+    tex = L.document(table, [], style)
+    assert r"\begin{tabularx}{\linewidth}{XXX}" in tex
+    assert (r"\begin{table*}" in tex) == (style == "cvpr")
+    for i in range(9):
+        assert tex.count(r"\textbf{" + header[i] + f"}} & A{i} & B{i}") == 1
+    tall = L.document(table + row(header) * 3, [], style)
+    assert r"\begin{tabularx}{\linewidth}{XXXXXXXXX}" in tall
+
+
 def test_unknown_citations_and_file_commands_fail_closed():
     with pytest.raises(ValueError, match="out-of-range"):
         L.document("# T\n\nText [99].", PAPERS)
