@@ -252,6 +252,9 @@ def test_backup_branch_requires_new_grants_and_resumes_after_reapproval(tmp_path
                           legacy_runs_dir=tmp_path / "legacy-b")
     copy = b / run.name
     original = SS.read_store(a)[0]
+    # A pre-existing grant store can contain the very same records as A.
+    # It must not make this new branch sendable without fresh consent.
+    SS.update_store(b, lambda _: original)
     archive = tmp_path / "moved"
     if not source_available:
         a.rename(archive)
@@ -266,10 +269,16 @@ def test_backup_branch_requires_new_grants_and_resumes_after_reapproval(tmp_path
     for grant in original["grants"]:
         fresh = S.grant(fresh, grant["artifact"], grant["scope"], grant["recipient"],
                         reviewer="Destination reviewer", granted_at="2026-12-24T12:00:00Z")
-    SS.update_store(b, lambda _: fresh)
+    def add_destination_grants(store):
+        store["grants"].extend(fresh["grants"])
+        return store
+    SS.update_store(b, add_destination_grants)
     resumed = CS.resume(branch, "offline", expected_workspace_id=identity)
     assert resumed.run_id == branch.name and not resumed.allow_run
     assert {item["id"] for item in resumed.research_grants["grants"]} == {item["id"] for item in fresh["grants"]}
+    CS.checkpoint(resumed, resumed._resume_checkpoint["context"], phase="layers")
+    reloaded = CS.resume(branch, "offline", expected_workspace_id=identity)
+    assert {item["id"] for item in reloaded.research_grants["grants"]} == {item["id"] for item in fresh["grants"]}
     assert _snapshot(a if source_available else archive) == before
     material = b / "data/trials.jsonl"
     original_bytes = material.read_bytes()

@@ -99,12 +99,13 @@ def refresh(crew):
         raise ValueError('Active research project changed; start a new attempt')
     approval=_optional(crew.workspace_base,'research_approval.json')
     if approval != crew.research_approval: raise ValueError('Research approval changed; start a new attempt')
-    live=_optional(crew.workspace_base,'research_sharing.json',S.empty_store()); S.validate_store(live)
+    excluded = getattr(crew, "_excluded_grant_ids", ())
+    live = S.branch_permissions(_optional(crew.workspace_base, 'research_sharing.json', S.empty_store()), excluded)
     old={g['id']:g for g in crew._research_original_grants['grants']}
     current={g['id']:g for g in live['grants']}
     if any(current.get(gid)!=g for gid,g in old.items()):
         raise PermissionError('Original sharing record removed or changed; explicit revocations must preserve history')
-    local=crew.research_grants
+    local = S.branch_permissions(crew.research_grants, excluded)
     merged=copy.deepcopy(live)
     merged['grants'] += [g for g in local['grants'] if g['id'] not in current]
     revoked={r['grant_id'] for r in merged['revocations']}

@@ -302,7 +302,8 @@ def validate_project_resume(run: Path, record: dict) -> dict | None:
             raise ValueError('Workspace material changed; start a new frozen attempt')
     from .crew_research import _optional
     if _optional(workspace,'research_approval.json')!=values['approval']: raise ValueError('Current approval changed')
-    live=_optional(workspace,'research_sharing.json',S.empty_store()); S.validate_store(live)
+    live = S.branch_permissions(_optional(workspace, 'research_sharing.json', S.empty_store()),
+                                record.get("excluded_grant_ids", []))
     old={g['id']:g for g in values['sharing']['grants']}; current={g['id']:g for g in live['grants']}
     if any(current.get(gid)!=grant for gid,grant in old.items()): raise PermissionError('Sharing provenance changed')
     S.provider_projection(project,{**inventory,'contents':contents},registry,values['approval'],live,

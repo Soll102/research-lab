@@ -15,6 +15,18 @@ SCOPES = ('provider', 'human_review', 'public_export')
 def empty_store(): return {'schema':1,'grants':[],'revocations':[]}
 
 
+def branch_permissions(store, excluded):
+    """Filter pre-restore permissions out of a branch without changing the live store."""
+    validate_store(store)
+    if not isinstance(excluded, (list, tuple)) or not all(isinstance(key, str) for key in excluded):
+        raise ValueError("Invalid restored permission history")
+    if not excluded:
+        return store
+    blocked = set(excluded)
+    return {**store, "grants": [g for g in store["grants"] if g["id"] not in blocked],
+            "revocations": [r for r in store["revocations"] if r["grant_id"] not in blocked]}
+
+
 def validate_store(store):
     if (not isinstance(store,dict) or not {'schema','grants','revocations'} <= set(store)
             or set(store) - {'schema','grants','revocations','rev'}

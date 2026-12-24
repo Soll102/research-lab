@@ -471,7 +471,7 @@ def _stage_branch(source: Path, target: Path, dest: Path, assessment: dict, reco
     new_checkpoint["source_workspace_id"] = assessment["source_workspace_id"]
     new_checkpoint["branch_id"] = target.name
     if record.get("research_project") is not None:
-        from . import research_project as RP, research_sharing as S
+        from . import research_project as RP, research_sharing as S, sharing_store as SS
         # Grant IDs belong to the source workspace. Keep its receipt there.
         # Resume still validates the destination's live grants for every input.
         project = record["research_project"]
@@ -480,8 +480,14 @@ def _stage_branch(source: Path, target: Path, dest: Path, assessment: dict, reco
         bindings = dict(project["artifacts"])
         prior = RP._read_binding(target, "sharing", bindings.get("sharing"))
         S.validate_store(prior)
+        stores = [prior, SS.read_store(dest)[0]]
         if "generated_sharing" in bindings:
-            S.validate_store(RP._read_binding(target, "generated_sharing", bindings.pop("generated_sharing")))
+            generated = RP._read_binding(target, "generated_sharing", bindings.pop("generated_sharing"))
+            S.validate_store(generated)
+            stores.append(generated)
+        excluded = set(record.get("excluded_grant_ids", []))
+        excluded.update(g["id"] for store in stores for g in store["grants"] if g["scope"] == "provider")
+        new_checkpoint["excluded_grant_ids"] = sorted(excluded)
         empty = RP.canonical(S.empty_store())
         sharing = "research/sharing.json"
         atomic_io.atomic_write(target / sharing, empty)

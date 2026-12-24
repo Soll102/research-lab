@@ -136,6 +136,8 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
     typed=project_checkpoint(crew)
     if typed is not None:
         record['research_project']=typed
+        if getattr(crew, "_excluded_grant_ids", ()):
+            record["excluded_grant_ids"] = list(crew._excluded_grant_ids)
         record['research_project']['state_sha256']=PROTOCOL.digest(record['state'])
         record['research_project']['context_sha256']=PROTOCOL.digest(record['context'])
     crew._write("context/checkpoint.json", json.dumps(record, ensure_ascii=False, indent=2))
@@ -299,6 +301,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew.revision_request = record.get("revision_request") or {}
     if typed is not None:
         crew.research_project=typed['project']; crew.material_inventory=typed['inventory']
+        crew._excluded_grant_ids = tuple(record.get("excluded_grant_ids", []))
         crew.results_registry=typed['registry']; crew.research_approval=typed['approval']
         crew._research_original_grants=typed['sharing']
         crew.research_grants=typed.get('generated_sharing',typed['sharing'])
