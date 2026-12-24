@@ -290,6 +290,43 @@ class RunsAndArtifactsTests(unittest.TestCase):
             callback({"attempt_id": "other", "question": "replacement"})
             self.assertEqual(win._crew_question, "original")
 
+    def test_runs_keyboard_navigation_and_actions_at_supported_sizes(self):
+        from PySide6.QtTest import QTest
+
+        first = self.make_run("run-first", question="Studies on weather", report="# Weather")
+        self.make_run("run-second", question="Studies on forecasting")
+        win = self.window()
+        for width, height in ((1000, 760), (1280, 720), (1440, 900)):
+            with self.subTest(size=(width, height)):
+                win.resize(width, height)
+                win.labs_more_actions["runs"].trigger()
+                APP.processEvents()
+                self.assertEqual((win.width(), win.height()), (width, height))
+                search = win.txt_labs_runs_search
+                search.setFocus()
+                QTest.keyClicks(search, "forecast")
+                self.assertEqual(win.cbo_labs_runs.count(), 1)
+                self.assertEqual(Path(win.cbo_labs_runs.currentData()).name, "run-second")
+                QTest.keyClick(search, Qt.Key_A, Qt.ControlModifier)
+                QTest.keyClick(search, Qt.Key_Backspace)
+                self.assertEqual(win.cbo_labs_runs.count(), 2)
+                for target in (win.cbo_labs_runs_project, win.cbo_labs_runs_status, win.cbo_labs_runs):
+                    QTest.keyClick(win.focusWidget(), Qt.Key_Tab)
+                    self.assertIs(win.focusWidget(), target)
+                QTest.keyClick(win.cbo_labs_runs, Qt.Key_End)
+                self.assertEqual(Path(win.cbo_labs_runs.currentData()).name, "run-first")
+                for control in (search, win.cbo_labs_runs, *win.labs_runs_page.findChildren(QPushButton)):
+                    self.assertTrue(control.isVisible())
+                    inner = control.rect().adjusted(2, 2, -2, -2)
+                    self.assertTrue(control.visibleRegion().boundingRect().contains(inner), repr(control))
+                QTest.keyClick(win.cbo_labs_runs, Qt.Key_Tab)
+                self.assertIs(win.focusWidget(), win.btn_labs_open_run)
+                QTest.keyClick(win.btn_labs_open_run, Qt.Key_Space)
+                self.assertEqual(win._crew_run_dir, str(first))
+                self.assertEqual(win._crew_question, "Studies on weather")
+                self.assertEqual(win._crew_report, "# Weather")
+                win._show_labs_tool(win.labs_setup_scroll)
+
     def test_250_runs_pagination_filter_and_search_find_1_101_250(self):
         for i in range(1, 251):
             values = {
