@@ -68,10 +68,33 @@ def install_fake(monkeypatch,process):
     return calls
 
 
+@pytest.mark.parametrize("stage", ["before", "during", "after"])
+def test_cancel_before_launch_never_dispatches_compiler(tmp_path, monkeypatch, stage):
+    from core import isolated_jobs as J
+    calls = []
+
+    def check(image):
+        calls.append("diagnostic")
+        return {"available": stage != "during", "image_digest": image}
+
+    monkeypatch.setattr(J, "runtime_diagnostic", check)
+    monkeypatch.setattr(J.subprocess, "Popen", lambda *a, **kw: pytest.fail("Dispatched after cancellation"))
+    stops = iter([stage == "before", stage == "during", True])
+    result = J.run_isolated(spec(tmp_path / "job"), should_stop=lambda: next(stops, True))
+    assert result["kind"] == "compile" and result["status"] == "cancelled"
+    assert result["dispatched"] is False and not result["artifacts"]
+    assert calls == ([] if stage == "before" else ["diagnostic"])
+
+
 def test_cancel_terminates_owned_container_and_cli(tmp_path,monkeypatch):
     from core import isolated_jobs as J
     process=Process(running=True);calls=install_fake(monkeypatch,process)
-    result=J.run_isolated(spec(tmp_path/'job'),should_stop=lambda:True)
+    launched = []
+    def launch(*args, **kwargs):
+        launched.append(True)
+        return process
+    monkeypatch.setattr(J.subprocess, "Popen", launch)
+    result=J.run_isolated(spec(tmp_path/'job'),should_stop=lambda:bool(launched))
     assert result['status']=='cancelled' and process.terminated
     assert any(args[:3]==['docker','rm','--force'] for args in calls)
 

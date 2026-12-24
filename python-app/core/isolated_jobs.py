@@ -295,14 +295,14 @@ def run_isolated(spec:dict,*,on_message=None,should_stop=None,approval_sha256=No
         argv=docker_argv(spec)
     argv=["--name="+container_name if arg.startswith("--name=") else arg for arg in argv]
     root=Path(job['job_root']); status='failed'; error=None; artifacts=[]; returncode=None
-    if is_experiment and should_stop and should_stop():
-        return {'schema':1,'job_id':job['job_id'],'kind':'experiment','status':'cancelled',
-                'artifacts':[],'network':'none','host_fallback':False,'dispatched':False}
+    result={'schema':1,'job_id':job['job_id'],'kind':job['kind'],'image_digest':job['image_digest'],
+            'status':'unavailable','artifacts':[],'network':'none','host_fallback':False}
+    if should_stop and should_stop():
+        return {**result,'status':'cancelled','dispatched':False}
     diagnostic=(runtime_diagnostic(job['image_digest'],runtime_backend=job['runtime_backend'],kind=job['kind'])
                 if job['kind']=='experiment' or job['runtime_backend']!='docker' else runtime_diagnostic(job['image_digest']))
-    result={'schema':1,'job_id':job['job_id'],'kind':job['kind'],'image_digest':job['image_digest'],
-            'status':'unavailable','artifacts':[],'runtime':diagnostic,'network':'none','host_fallback':False}
-    if is_experiment and should_stop and should_stop():
+    result['runtime'] = diagnostic
+    if should_stop and should_stop():
         return {**result,'status':'cancelled','dispatched':False}
     if not diagnostic.get('available'):
         WS.atomic_write(root/'job_result.json',json.dumps(result,indent=2).encode());return result
@@ -379,7 +379,7 @@ def run_isolated(spec:dict,*,on_message=None,should_stop=None,approval_sha256=No
     env=_env(); options=_options()
     # Last check after diagnostics and argv/process setup, immediately before the
     # only Docker dispatch. No cleanup command is needed if nothing was launched.
-    if is_experiment and should_stop and should_stop():
+    if should_stop and should_stop():
         return {**result,'status':'cancelled','dispatched':False}
     try:
         proc=subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
