@@ -108,6 +108,56 @@ def test_long_label_is_marked_and_detail_preserves_full_question(tmp_path, save)
     assert read_run_header(folder, detail=True)["question"] == question
 
 
+def test_long_search_reads_exact_question_without_steps_or_copying_text_to_header(tmp_path, save, monkeypatch):
+    from core.run_history import read_run_header
+
+    folder = tmp_path / "run-search"
+    question = 'Dữ liệu "A" \\ 🧪\n' * 1200 + "tail-match"
+    # Put steps before the question in the input to exercise the writer's ordering.
+    record = save(folder, question=question)
+    record["question"] = record.pop("question")
+    run_finalize.finalize_run(folder, record)
+    marker = folder / "run.json"
+    data = marker.read_bytes()
+    end = data.index(b'tail-match"') + len(b'tail-match"')
+    assert end < data.index(b'"steps"')
+    header_file = folder / "run_header.json"
+    assert b"tail-match" not in header_file.read_bytes()
+    assert header_file.stat().st_size <= 16384
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        stream = original(path, *args, **kwargs)
+        if path == marker:
+            read = stream.read
+
+            def bounded(n=-1):
+                assert 0 < n <= end - stream.tell()
+                return read(n)
+
+            stream.read = bounded
+        return stream
+
+    monkeypatch.setattr(Path, "open", track)
+    header = read_run_header(folder)
+    assert header["question_truncated"] and header["question"].endswith("…")
+    assert header["search_question"] == question
+
+
+def test_changed_question_tail_with_same_size_and_time_does_not_match_header(tmp_path, save):
+    import os
+    from core.run_history import read_run_header
+
+    folder = tmp_path / "run-replaced"
+    save(folder, question="prefix " * 70 + "old-tail")
+    marker = folder / "run.json"
+    before = marker.stat()
+    marker.write_bytes(marker.read_bytes().replace(b"old-tail", b"new-tail"))
+    os.utime(marker, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert read_run_header(folder) == {"deferred": True}
+    assert "problem" in read_run_header(folder, allow_large=True)
+
+
 def test_checkpoint_without_commit_cannot_reuse_an_old_header(tmp_path, save):
     from core.run_history import read_run_header
 
@@ -121,6 +171,9 @@ def test_checkpoint_without_commit_cannot_reuse_an_old_header(tmp_path, save):
     header = read_run_header(folder)
     assert header["question"] == marker["question"] and header["task_kind"] == "paper"
     assert header["status"] == "awaiting_approval" and not header.get("commit_id")
+    marker["question"] = "Study " * 90 + "trailing term"
+    (folder / "context/resume.json").write_text(json.dumps(marker))
+    assert read_run_header(folder)["search_question"] == marker["question"]
 
 
 def test_oversized_or_unknown_primary_record_explains_why_it_is_unavailable(tmp_path):

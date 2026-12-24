@@ -213,6 +213,24 @@ class RunsAndArtifactsTests(unittest.TestCase):
         self.assertEqual(win.cbo_labs_runs.currentData(), str(paths["run-0002-failed"]))
         self.assertEqual(win.lbl_labs_runs_page.text(), "Page 1 of 1 · 1 matching run")
 
+    def test_search_includes_question_tail_and_keeps_the_run_label_compact(self):
+        from core import run_finalize
+        question = "Long question " * 40 + "Tín hiệu\n  cuối 🧪"
+        folder = self.make_run("run-search")
+        run_finalize.finalize_run(folder, {"id": folder.name, "question": question,
+                                         "steps": [{"output": "x" * 150000}]})
+        self.make_run("run-legacy", question=question)
+        self.make_run("run-unrelated", question="Long question " * 40)
+        win = self.window()
+        self.open_runs_tab(win)
+        with patch.object(ui_main.MainWindow, "_labs_run_header", side_effect=AssertionError):
+            win.txt_labs_runs_search.setText("TÍN HIỆU cuối 🧪")
+            self.assertEqual(win.cbo_labs_runs.count(), 2)
+            self.assertEqual({r["name"] for r in win._labs_runs_filtered}, {"run-search", "run-legacy"})
+            self.assertNotIn("cuối", win.cbo_labs_runs.currentText())
+            win.txt_labs_runs_search.clear()
+            self.assertEqual(win.cbo_labs_runs.count(), 3)
+
     def test_250_runs_pagination_filter_and_search_find_1_101_250(self):
         for i in range(1, 251):
             values = {

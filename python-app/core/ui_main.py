@@ -3443,7 +3443,7 @@ class MainWindow(QMainWindow):
         for path in sorted(paths, key=lambda p: p.name.partition("-")[2], reverse=True):
             header = self._labs_run_header(path)
             headers[str(path)] = header
-            question = " ".join(str(header.get("question") or "").split())
+            question = " ".join(str(header.get("search_question") or header.get("question") or "").split())
             status = status_label(header)
             label = f"{status} · {question[:74]} | {path.name}" if question else f"{status} · {path.name}"
             rows.append({
@@ -3498,7 +3498,7 @@ class MainWindow(QMainWindow):
         self._apply_labs_runs_filter(reset_page=True)
 
     def _filtered_labs_runs(self):
-        query = self.txt_labs_runs_search.text().strip().casefold()
+        query = " ".join(self.txt_labs_runs_search.text().split()).casefold()
         project = self.cbo_labs_runs_project.currentData() or ""
         status = self.cbo_labs_runs_status.currentData() or ""
         result = []

@@ -17,6 +17,9 @@ INLINE_LIMIT = 128 * 1024
 RESUME_LIMIT = 64 * 1024
 STATE_LIMIT = 32 * 1024 * 1024
 LABEL_LIMIT = 256
+# A 32,000 character project question can require six bytes per JSON escape.
+QUESTION_BYTES_LIMIT = 6 * 32000 + 2
+_QUESTION_FIELD = b'\n  "question": '
 READ_ERRORS = (OSError, ValueError, TypeError, RecursionError, OverflowError)
 
 
@@ -56,7 +59,7 @@ def _label(question: str) -> tuple[str, bool]:
     return text[:LABEL_LIMIT - 1] + "…", True
 
 
-def _project(manifest: dict, *, detail=False) -> dict:
+def _project(manifest: dict, *, detail=False, for_search=False) -> dict:
     summary = read_run_summary({"run.json": manifest}, document_sha256=manifest.get("report_sha256"))
     usage = summary.usage
     question = summary.question or ""
@@ -80,6 +83,8 @@ def _project(manifest: dict, *, detail=False) -> dict:
     if detail:
         result["dir"] = manifest.get("dir")
         result["report_sha256"] = manifest.get("report_sha256")
+    elif for_search and shortened:
+        result["search_question"] = question
     return result
 
 
@@ -87,11 +92,19 @@ def serialize_manifest(manifest: dict) -> str:
     # A bounded prefix lets the list reject a different attempt without loading
     # any steps. The content digest is independent of JSON key order.
     identity = {key: manifest[key] for key in IDENTITY_FIELDS}
+    if "question" in manifest:
+        identity["question"] = manifest["question"]
     return json.dumps({**identity, **manifest}, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 def build_header(base: Path, manifest: dict) -> str:
     header = _project(manifest)
+    if header["question_truncated"] and isinstance(manifest.get("question"), str):
+        # Keep the full text in run.json only. Store the exact JSON string extent
+        # so a catalog refresh never needs to scan for the end of the question.
+        encoded = json.dumps(manifest["question"], ensure_ascii=False).encode("utf8")
+        if len(encoded) <= QUESTION_BYTES_LIMIT:
+            header.update(question_bytes=len(encoded), question_sha256=sha(encoded))
     stat = (base / "run.json").stat()
     header.update(manifest_bytes=stat.st_size, manifest_mtime_ns=stat.st_mtime_ns)
     data = canonical({**header, "sha256": sha(header)})
@@ -100,11 +113,27 @@ def build_header(base: Path, manifest: dict) -> str:
     return data.decode("utf-8")
 
 
+def _read_search_question(source, header):
+    length = header.get("question_bytes")
+    if type(length) is not int or not 2 <= length <= QUESTION_BYTES_LIMIT:
+        return None
+    if source.read(len(_QUESTION_FIELD)) != _QUESTION_FIELD:
+        return None
+    data = source.read(length)
+    if len(data) != length or sha(data) != header.get("question_sha256"):
+        return None
+    question = json_bytes(data)
+    if isinstance(question, str) and _label(question) == (header.get("question"), True):
+        return question
+    return None
+
+
 def _current_header(base: Path, marker: Path) -> dict | None:
     try:
         header = _small_record(unlinked(base, "run_header.json"), HEADER_LIMIT)
         digest = header.pop("sha256", None)
-        if (digest != sha(header) or type(header.get("schema")) is not int or header["schema"] != 1
+        if ("search_question" in header or digest != sha(header)
+                or type(header.get("schema")) is not int or header["schema"] != 1
                 or type(header.get("summary_version")) is not int or header["summary_version"] != SUMMARY_VERSION
                 or any(not isinstance(header.get(k), str) or not header[k] for k in IDENTITY_FIELDS)):
             return None
@@ -115,9 +144,14 @@ def _current_header(base: Path, marker: Path) -> dict | None:
         prefix = (identity.removesuffix("\n}") + ",").encode("utf-8")
         if len(prefix) > 1024:
             return None
-        with marker.open("rb") as source:
+        with marker.open("rb", buffering=0) as source:
             if source.read(len(prefix)) != prefix:
                 return None
+            if header.get("question_truncated") and "question_bytes" in header:
+                question = _read_search_question(source, header)
+                if question is None:
+                    return None
+                header["search_question"] = question
         return header
     except READ_ERRORS:
         return None
@@ -135,7 +169,8 @@ def _checkpoint_header(base: Path, allow_large: bool, detail: bool) -> dict:
         return {"problem": "Invalid checkpoint metadata."}
     return _project({"question": record.get("question") or options.get("question"),
                      "task_kind": record.get("task_kind") or options.get("task_kind"),
-                     "status": record.get("status"), "pending_gates": progress.get("pending_gates")}, detail=detail)
+                     "status": record.get("status"), "pending_gates": progress.get("pending_gates")},
+                    detail=detail, for_search=True)
 
 
 def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
@@ -159,7 +194,7 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
         else:
             manifest = _small_record(marker, INLINE_LIMIT)
             validate_manifest(manifest)
-        projection = _project(manifest, detail=detail)
+        projection = _project(manifest, detail=detail, for_search=True)
         if "commit_sequence" in manifest and not detail:
             projection["header_pending"] = True
         return projection
