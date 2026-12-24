@@ -56,3 +56,6 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | progress03 | 189 đạt, 1 lỗi | Cache, bookmark, khôi phục, discovery, danh sách đóng gói và UI. Mock của test bảng điểm vẫn ném ngoại lệ thay vì trả kết quả rỗng. Sửa fixture và chạy lại nhóm liên quan. |
 | progress05 | 95 đạt | Bài viết, ngân sách, tiếp tục và chế độ giải thích. Tái hiện bằng kiểm thử offline trường hợp paper3 đã dùng 22 yêu cầu cho vòng trước và còn 21. Đã hoãn vòng mới, không trừ thêm lượt. |
 | progress04 | 68 đạt | Kiểm tra lại bảng điểm, cache, backup, bookmark và hiệu năng. Hiển thị rõ dữ liệu cũ khi làm mới thất bại. Đã xử lý lỗi duy nhất của progress03. |
+| progress06-pkg | Chưa chạy được | Chính sách PowerShell chặn khởi động script cục bộ. Thử lại bằng quy trình dựng gói của dự án trong phiên riêng. |
+| progress06 • collect / validate-labs / validate-research | Thu thập 2.657 ca, đã xác thực dữ liệu benchmark | Labs 10 ca, 8 nguồn. Research 12 ca thuộc 6 nhóm, 10 nguồn. Đây là kiểm tra dữ liệu đầu vào, không tính là điểm chất lượng của model. |
+| progress07 | 27 đạt | DATA-03 chặn tệp dự án khác nội dung tại B. Giả lập lỗi khi tạo bản sao, ghi dự án và công bố thư mục run. Không để lại nhánh dở hoặc thay byte của tệp ban đầu. |

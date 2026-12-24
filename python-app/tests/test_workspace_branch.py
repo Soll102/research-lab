@@ -190,6 +190,55 @@ def test_restore_refusals_change_nothing_and_send_nothing(tmp_path, monkeypatch)
     assert_refused(change_byte, "project, approval or grants")
 
 
+def test_destination_project_conflict_after_preview_refuses_without_writes(tmp_path, monkeypatch):
+    from core import workspace_branch as WB
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    run = _make_source(a)
+    assert WB.assess_restore(run, b)["ok"]
+    (b / "research_project.json").write_text('{"local": true}', encoding="utf-8")
+    before = _snapshot(tmp_path)
+    result = WB.restore_as_new_run(run, b)
+    assert not result["ok"]
+    assert "destination_project" in result["assessment"]["checks"]
+    assert _snapshot(tmp_path) == before
+    assert not (b / "runs").exists()
+
+
+@pytest.mark.parametrize("failure", ["stage", "project", "publish"])
+def test_restore_write_failure_leaves_no_partial_branch(tmp_path, monkeypatch, failure):
+    from core import workspace_branch as WB, atomic_io
+    _no_http(monkeypatch)
+    a, b = tmp_path / "A", tmp_path / "B"
+    a.mkdir()
+    b.mkdir()
+    run = _make_source(a)
+    before = _snapshot(tmp_path)
+    write = atomic_io.atomic_write
+    rename = Path.rename
+
+    def fault(path, data):
+        if ((failure == "stage" and path.name == "run.json")
+                or (failure == "project" and path.name == "research_sharing.json")):
+            raise OSError("Disk full")
+        return write(path, data)
+
+    def publish(path, target):
+        if failure == "publish" and target.parent == b / "runs":
+            raise OSError("Disk full")
+        return rename(path, target)
+
+    monkeypatch.setattr(atomic_io, "atomic_write", fault)
+    monkeypatch.setattr(Path, "rename", publish)
+    with pytest.raises(OSError, match="Disk full"):
+        WB.restore_as_new_run(run, b)
+    assert _snapshot(tmp_path) == before
+    assert not list(b.glob(".ws-restore-*"))
+    assert not list(b.glob("runs/branch-*"))
+
+
 def test_restore_when_A_is_missing_uses_frozen_snapshots(tmp_path, monkeypatch):
     import shutil
     from core import workspace_branch as WB

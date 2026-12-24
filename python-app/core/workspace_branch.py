@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 import time
@@ -36,7 +38,10 @@ class BranchError(ValueError):
 
 def _read_json(path: Path, *, limit: int = MAX_BRANCH_BYTES) -> dict | None:
     try:
-        data = path.read_bytes()
+        if path.stat().st_size > limit:
+            return None
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
     except OSError:
         return None
     if len(data) > limit:
@@ -53,9 +58,58 @@ def _safe_rel(path: Path, root: Path) -> str | None:
         rel = path.relative_to(root).as_posix()
     except ValueError:
         return None
-    if not rel or Path(rel).is_absolute() or ".." in Path(rel).parts:
+    if (not rel or Path(rel).is_absolute() or ".." in Path(rel).parts or ":" in rel
+            or path.resolve() != path):
         return None
     return rel
+
+
+def _project_additions(source_root: Path | None, dest: Path) -> dict[str, bytes]:
+    """Only install missing project files. Never merge different project states."""
+    from . import research_project as RP, research_sharing as S, sharing_store as SS
+    additions = {}
+    for rel in PROJECT_STATE_FILES if source_root else ():
+        origin = RP.unlinked(source_root, rel)
+        if not origin.is_file():
+            continue
+        target = RP.unlinked(dest, rel)
+        data = origin.read_bytes()
+        if target.exists():
+            if not target.is_file() or target.read_bytes() != data:
+                raise BranchError(f"Destination has conflicting project data: {rel}")
+        else:
+            additions[rel] = data
+    sharing = RP.unlinked(dest, SS.SHARING_FILE)
+    if not sharing.exists():
+        additions[SS.SHARING_FILE] = json.dumps(S.empty_store(), indent=2).encode("utf-8")
+    return additions
+
+
+def _publish_branch(staged: Path, target: Path, additions: dict[str, bytes]) -> None:
+    """Publish the complete run last. Refuse files created during restore."""
+    from . import atomic_io, research_project as RP
+    dest = target.parent.parent
+    created = []
+    try:
+        for rel, data in additions.items():
+            pending = staged.parent / "project" / rel
+            atomic_io.atomic_write(pending, data)
+            path = RP.unlinked(dest, rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # On Windows rename refuses an existing file. POSIX rename would
+            # replace it, so link the staged inode exclusively there.
+            if os.name == "nt":
+                pending.rename(path)
+            else:
+                os.link(pending, path)
+            created.append((path, data))
+        target.parent.mkdir(exist_ok=True)
+        staged.rename(target)
+    except OSError:
+        for path, data in reversed(created):
+            if path.is_file() and path.read_bytes() == data:
+                path.unlink()
+        raise
 
 
 def workspace_id_for(base: str | Path) -> str:
@@ -203,7 +257,17 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
         checks["destination_identity"] = dest_id
 
     source_root = Path(str(record.get("workspace_root") or "")).resolve()
-    source_available = source_root.is_dir()
+    source_available = bool(record.get("workspace_root")) and source_root.is_dir()
+    if not record.get("workspace_root"):
+        reject("source_workspace", "Checkpoint has no source workspace path")
+    if dest.is_relative_to(source) or (source_available and dest.is_relative_to(source_root)):
+        reject("destination", "Destination must be outside the source workspace")
+    try:
+        from . import research_project as RP
+        RP.unlinked(dest, "runs")
+        _project_additions(source_root if source_available else None, dest)
+    except (OSError, ValueError) as exc:
+        reject("destination_project", str(exc))
     if source_available:
         if workspace_id_for(source_root) != source_id:
             reject("source_workspace", "Source workspace A no longer matches the checkpoint identity")
@@ -241,7 +305,7 @@ def assess_restore(source_run: str | Path, destination_base: str | Path,
                 target = source / snap
                 if not _safe_rel(target, source) or not target.is_file():
                     bad.append(snap or "missing")
-                elif expected_sha and hashlib.sha256(target.read_bytes()).hexdigest() != expected_sha:
+                elif not expected_sha or hashlib.sha256(target.read_bytes()).hexdigest() != expected_sha:
                     bad.append(snap)
             if bad:
                 reject("inputs", "Frozen input snapshots are incomplete or changed: " + ", ".join(bad[:3]))
@@ -313,21 +377,25 @@ def restore_as_new_run(source_run: str | Path, destination_base: str | Path,
     record = _read_json(source / CHECKPOINT_FILE)
     if record is None:
         raise BranchError("Checkpoint vanished during restore")
-    from . import atomic_io
+    from . import sharing_store as SS
     branch_id = "branch-" + time.strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
-    runs_dir = dest / "runs"
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    target = None
-    for suffix in ("", *(f"-{n}" for n in range(1, 10000))):
-        candidate = runs_dir / (branch_id + suffix)
-        try:
-            candidate.mkdir(exist_ok=False)
-            target = candidate
-            break
-        except FileExistsError:
-            continue
-    if target is None:
-        raise BranchError("Could not allocate a fresh branch folder")
+    target = dest / "runs" / branch_id
+    source_root = Path(record["workspace_root"]).resolve() if assessment["source_workspace_available"] else None
+    additions = _project_additions(source_root, dest)
+    with tempfile.TemporaryDirectory(prefix=".ws-restore-", dir=dest) as temp:
+        staged = Path(temp) / branch_id
+        staged.mkdir()
+        copied = _stage_branch(source, staged, dest, assessment, record)
+        _publish_branch(staged, target, additions)
+    return {
+        "ok": True, "branch_dir": str(target), "branch_id": branch_id,
+        "assessment": assessment, "files_copied": copied,
+        "project_files_copied": [rel for rel in additions if rel != SS.SHARING_FILE],
+    }
+
+
+def _stage_branch(source: Path, target: Path, dest: Path, assessment: dict, record: dict) -> int:
+    from . import atomic_io
 
     copied = 0
     for path in sorted(source.rglob("*")):
@@ -341,24 +409,7 @@ def restore_as_new_run(source_run: str | Path, destination_base: str | Path,
         atomic_io.atomic_write(target / rel, data)
         copied += 1
 
-    # Copy only allowlisted project state from A; never copy grants or credentials.
-    source_root = Path(str(record.get("workspace_root") or "")).resolve()
     source_available = assessment["source_workspace_available"]
-    project_files = []
-    if source_available:
-        for rel in PROJECT_STATE_FILES:
-            origin = source_root / rel
-            if not origin.is_file() or _safe_rel(origin, source_root) is None:
-                continue
-            dest_file = dest / rel
-            if dest_file.is_file() and dest_file.read_bytes() == origin.read_bytes():
-                continue
-            atomic_io.atomic_write(dest_file, origin.read_bytes())
-            project_files.append(rel)
-    from . import sharing_store as SS, research_sharing as S
-    sharing = dest / SS.SHARING_FILE
-    if not sharing.is_file():
-        atomic_io.atomic_write(sharing, json.dumps(S.empty_store(), indent=2).encode("utf-8"))
 
     checkpoint_sha = hashlib.sha256((source / CHECKPOINT_FILE).read_bytes()).hexdigest()
     branch_meta = {
@@ -395,11 +446,4 @@ def restore_as_new_run(source_run: str | Path, destination_base: str | Path,
         resume["run_experiments"] = False
         atomic_io.atomic_write(target / RESUME_FILE,
                                json.dumps(resume, ensure_ascii=False, indent=2).encode("utf-8"))
-    return {
-        "ok": True,
-        "branch_dir": str(target),
-        "branch_id": target.name,
-        "assessment": assessment,
-        "files_copied": copied,
-        "project_files_copied": project_files,
-    }
+    return copied
