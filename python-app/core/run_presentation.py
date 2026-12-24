@@ -31,6 +31,43 @@ def usage_text(record: dict) -> str:
     return " · ".join(parts)
 
 
+_EXECUTION_LABELS = {
+    "running": "Running",
+    "paused": "Paused",
+    "interrupted": "Interrupted",
+    "stopped": "Stopped",
+    "timeout": "Timed out",
+    "cancelled": "Cancelled",
+    "canceled": "Cancelled",
+    "error": "Failed",
+    "failed": "Failed",
+    "save_failed": "Save failed",
+    "rejected": "Rejected",
+    "permission_denied": "Permission denied",
+    "unavailable": "Unavailable",
+}
+
+
+def status_label(record: dict) -> str:
+    """One text label shared by Runs list items, filters and selection details.
+
+    Execution state and manuscript review stay separate inside RunSummary; this
+    short label gives both without implying scientific approval or publication.
+    """
+    if not isinstance(record, dict) or not record or record.get("problem"):
+        return "Status unavailable"
+    execution, status = record.get("execution_status"), record.get("status")
+    gates = record.get("pending_gates") or []
+    if execution == "awaiting_approval" or status == "awaiting_approval" or gates:
+        return "Awaiting approval"
+    effective = execution or status
+    if effective == "complete" or effective in ("ok", "needs_review"):
+        return "Complete · reviewed" if status == "ok" and not gates else "Complete · needs review"
+    if not effective:
+        return "Status unknown"
+    return _EXECUTION_LABELS.get(str(effective), str(effective).replace("_", " ").capitalize())
+
+
 def _review_notes(record: dict) -> list[str]:
     notes = []
     if record.get("verdict"):

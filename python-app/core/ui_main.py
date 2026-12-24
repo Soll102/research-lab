@@ -14,6 +14,7 @@ import html
 import json
 import re
 import sys
+import threading
 import time
 import unicodedata
 import uuid
@@ -864,6 +865,33 @@ class AiAnswer:
             fn(self)
 
 
+ARTIFACT_READ_LIMIT = 2 * 1024 * 1024
+ARTIFACT_READ_CHUNK = 64 * 1024
+
+
+def _read_bounded_artifact(path_str: str, limit: int, cancel_event) -> dict:
+    """Worker-side bounded read; files above limit are reported, never truncated."""
+    path = Path(path_str)
+    size = path.stat().st_size
+    if cancel_event.is_set():
+        return {"cancelled": True}
+    if size > limit:
+        return {"oversize": True, "size": size}
+    chunks = []
+    read_bytes = 0
+    with path.open("rb") as source:
+        while read_bytes <= limit:
+            if cancel_event.is_set():
+                return {"cancelled": True}
+            chunk = source.read(min(ARTIFACT_READ_CHUNK, limit + 1 - read_bytes))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            read_bytes += len(chunk)
+    if read_bytes > limit:
+        return {"oversize": True, "size": max(size, read_bytes)}
+    text = b"".join(chunks).decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    return {"text": text, "size": read_bytes}
 
 
 class MainWindow(QMainWindow):
@@ -1076,6 +1104,8 @@ class MainWindow(QMainWindow):
         return side
 
     def _set_page(self, key: str):
+        if key != "crew" and hasattr(self, "_cancel_artifact_loads"):
+            self._cancel_artifact_loads()
         self.stack.setCurrentWidget(self.pages[key])
         # Hidden discovery pages must not impose their height on the Labs workspace.
         self.stack.setSizePolicy(QSizePolicy.Preferred,
@@ -2328,10 +2358,45 @@ class MainWindow(QMainWindow):
         runs_layout = QVBoxLayout(runs)
         runs_layout.setAlignment(Qt.AlignTop)
         runs_layout.addWidget(QLabel("Saved runs"))
+        self.txt_labs_runs_search = QLineEdit()
+        self.txt_labs_runs_search.setPlaceholderText("Search question or run name…")
+        self.txt_labs_runs_search.setAccessibleName("Search saved runs")
+        self.txt_labs_runs_search.setClearButtonEnabled(True)
+        self.txt_labs_runs_search.setMinimumWidth(0)
+        self.txt_labs_runs_search.textChanged.connect(self._labs_runs_filter_edited)
+        runs_layout.addWidget(self.txt_labs_runs_search)
+        run_filters = QHBoxLayout()
+        self.cbo_labs_runs_project = QComboBox()
+        self.cbo_labs_runs_project.setAccessibleName("Filter runs by project")
+        self.cbo_labs_runs_project.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.cbo_labs_runs_project.setMinimumWidth(0)
+        self.cbo_labs_runs_project.currentIndexChanged.connect(self._labs_runs_filter_edited)
+        run_filters.addWidget(self.cbo_labs_runs_project, 1)
+        self.cbo_labs_runs_status = QComboBox()
+        self.cbo_labs_runs_status.setAccessibleName("Filter runs by status")
+        self.cbo_labs_runs_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.cbo_labs_runs_status.setMinimumWidth(0)
+        self.cbo_labs_runs_status.currentIndexChanged.connect(self._labs_runs_filter_edited)
+        run_filters.addWidget(self.cbo_labs_runs_status, 1)
+        runs_layout.addLayout(run_filters)
         self.cbo_labs_runs = QComboBox()
         self.cbo_labs_runs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.cbo_labs_runs.setMinimumWidth(0)
         self.cbo_labs_runs.currentIndexChanged.connect(self._labs_run_selected)
         runs_layout.addWidget(self.cbo_labs_runs)
+        run_pages = QHBoxLayout()
+        self.btn_labs_runs_prev = QPushButton("Previous")
+        self.btn_labs_runs_prev.clicked.connect(lambda: self._labs_runs_step_page(-1))
+        run_pages.addWidget(self.btn_labs_runs_prev)
+        self.lbl_labs_runs_page = QLabel("Page 1 of 1")
+        self.lbl_labs_runs_page.setObjectName("hint")
+        self.lbl_labs_runs_page.setAlignment(Qt.AlignCenter)
+        self.lbl_labs_runs_page.setTextFormat(Qt.PlainText)
+        run_pages.addWidget(self.lbl_labs_runs_page, 1)
+        self.btn_labs_runs_next = QPushButton("Next")
+        self.btn_labs_runs_next.clicked.connect(lambda: self._labs_runs_step_page(1))
+        run_pages.addWidget(self.btn_labs_runs_next)
+        runs_layout.addLayout(run_pages)
         run_actions = QHBoxLayout()
         self.btn_labs_open_run = QPushButton("Open")
         self.btn_labs_open_run.clicked.connect(self._open_labs_run)
@@ -2586,6 +2651,11 @@ class MainWindow(QMainWindow):
         b_open.clicked.connect(self._open_crew_dir)
         artifact_head.addWidget(b_open)
         av.insertLayout(0, artifact_head)
+        self.lbl_crew_artifact_status = QLabel("Artifacts are read only when you open them (up to 2 MiB per file).")
+        self.lbl_crew_artifact_status.setObjectName("hint")
+        self.lbl_crew_artifact_status.setWordWrap(True)
+        self.lbl_crew_artifact_status.setTextFormat(Qt.PlainText)
+        av.insertWidget(1, self.lbl_crew_artifact_status)
 
         # These secondary controls replace the current result surface on demand.
         draft_tools = QScrollArea()
@@ -3310,9 +3380,27 @@ class MainWindow(QMainWindow):
         self._flush_labs_layout()
         super().closeEvent(event)
 
+    _LABS_RUNS_PAGE_SIZE = 50
+
+    def _ensure_labs_runs_state(self):
+        if not hasattr(self, "_labs_runs_all"):
+            self._labs_runs_all = []
+        if not hasattr(self, "_labs_run_headers"):
+            self._labs_run_headers = {}
+        if not hasattr(self, "_labs_runs_page"):
+            self._labs_runs_page = 1
+        if not hasattr(self, "_labs_runs_filtered"):
+            self._labs_runs_filtered = []
+        if not hasattr(self, "_labs_runs_filter_updating"):
+            self._labs_runs_filter_updating = False
+        if not hasattr(self, "_crew_open_seq"):
+            self._crew_open_seq = 0
+
     def _refresh_labs_runs(self):
-        """Discover recent runs without reading their input snapshots or reports."""
+        """Read bounded headers once; search, filters and paging use memory only."""
         from . import workspace as WS
+        from .run_presentation import status_label
+        self._ensure_labs_runs_state()
         previous = self.cbo_labs_runs.currentData()
         paths = set()
         try:
@@ -3323,18 +3411,121 @@ class MainWindow(QMainWindow):
                                  if p.is_dir() and not p.is_symlink())
         except (OSError, ValueError, RuntimeError) as e:
             self.statusBar().showMessage(f"Could not list runs: {e}", 5000)
-        self.cbo_labs_runs.blockSignals(True)
-        self.cbo_labs_runs.clear()
-        for path in sorted(paths, key=lambda p: p.name, reverse=True)[:100]:
+        rows, headers = [], {}
+        for path in sorted(paths, key=lambda p: p.name, reverse=True):
             header = self._labs_run_header(path)
+            headers[str(path)] = header
             question = " ".join(str(header.get("question") or "").split())
-            label = f"{question[:74]} | {path.name}" if question else path.name
-            self.cbo_labs_runs.addItem(label, str(path))
-            self.cbo_labs_runs.setItemData(self.cbo_labs_runs.count() - 1, str(path), Qt.ToolTipRole)
-        index = self.cbo_labs_runs.findData(previous)
-        self.cbo_labs_runs.setCurrentIndex(index if index >= 0 else 0)
-        self.cbo_labs_runs.blockSignals(False)
+            status = status_label(header)
+            label = f"{status} · {question[:74]} | {path.name}" if question else f"{status} · {path.name}"
+            rows.append({
+                "path": str(path), "name": path.name, "header": header,
+                "label": label, "status": status, "question": question,
+                "project_id": str(header.get("project_id") or ""),
+            })
+        self._labs_runs_all = rows
+        self._labs_run_headers = headers
+        self._populate_labs_runs_filters()
+        self._labs_runs_filter_updating = True
+        try:
+            self._apply_labs_runs_filter(previous=previous)
+        finally:
+            self._labs_runs_filter_updating = False
+
+    def _populate_labs_runs_filters(self):
+        current_project = self.cbo_labs_runs_project.currentData() or ""
+        current_status = self.cbo_labs_runs_status.currentData() or ""
+        projects = sorted({row["project_id"] for row in self._labs_runs_all if row["project_id"]})
+        has_unlinked = any(not row["project_id"] for row in self._labs_runs_all)
+        statuses = sorted({row["status"] for row in self._labs_runs_all})
+        self.cbo_labs_runs_project.blockSignals(True)
+        self.cbo_labs_runs_status.blockSignals(True)
+        try:
+            self.cbo_labs_runs_project.clear()
+            self.cbo_labs_runs_project.addItem("All projects", "")
+            for project_id in projects:
+                self.cbo_labs_runs_project.addItem(project_id, f"project:{project_id}")
+            if projects and has_unlinked:
+                self.cbo_labs_runs_project.addItem("No linked project", "__none__")
+            index = self.cbo_labs_runs_project.findData(current_project)
+            self.cbo_labs_runs_project.setCurrentIndex(index if index >= 0 else 0)
+            self.cbo_labs_runs_status.clear()
+            self.cbo_labs_runs_status.addItem("All statuses", "")
+            for status in statuses:
+                self.cbo_labs_runs_status.addItem(status, status)
+            index = self.cbo_labs_runs_status.findData(current_status)
+            self.cbo_labs_runs_status.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            self.cbo_labs_runs_project.blockSignals(False)
+            self.cbo_labs_runs_status.blockSignals(False)
+
+    def _labs_runs_filter_edited(self, *_args):
+        self._ensure_labs_runs_state()
+        if self._labs_runs_filter_updating:
+            return
+        self._apply_labs_runs_filter(reset_page=True)
+
+    def _filtered_labs_runs(self):
+        query = self.txt_labs_runs_search.text().strip().casefold()
+        project = self.cbo_labs_runs_project.currentData() or ""
+        status = self.cbo_labs_runs_status.currentData() or ""
+        result = []
+        for row in self._labs_runs_all:
+            if project == "__none__":
+                if row["project_id"]:
+                    continue
+            elif project.startswith("project:"):
+                if row["project_id"] != project.removeprefix("project:"):
+                    continue
+            if status and row["status"] != status:
+                continue
+            if query and query not in row["question"].casefold() and query not in row["name"].casefold():
+                continue
+            result.append(row)
+        return result
+
+    def _apply_labs_runs_filter(self, *, previous=None, reset_page=False):
+        self._ensure_labs_runs_state()
+        if previous is None:
+            previous = self.cbo_labs_runs.currentData()
+        rows = self._filtered_labs_runs()
+        self._labs_runs_filtered = rows
+        size = self._LABS_RUNS_PAGE_SIZE
+        pages = max(1, (len(rows) + size - 1) // size)
+        if reset_page:
+            self._labs_runs_page = 1
+        previous_index = next((i for i, row in enumerate(rows) if row["path"] == previous), None)
+        if previous_index is not None:
+            self._labs_runs_page = previous_index // size + 1
+        self._labs_runs_page = max(1, min(self._labs_runs_page, pages))
+        start = (self._labs_runs_page - 1) * size
+        page_rows = rows[start:start + size]
+        self.cbo_labs_runs.blockSignals(True)
+        try:
+            self.cbo_labs_runs.clear()
+            for row in page_rows:
+                self.cbo_labs_runs.addItem(row["label"], row["path"])
+                self.cbo_labs_runs.setItemData(
+                    self.cbo_labs_runs.count() - 1, row["path"], Qt.ToolTipRole)
+            index = self.cbo_labs_runs.findData(previous)
+            self.cbo_labs_runs.setCurrentIndex(index if index >= 0 else 0)
+        finally:
+            self.cbo_labs_runs.blockSignals(False)
+        self.btn_labs_runs_prev.setEnabled(self._labs_runs_page > 1)
+        self.btn_labs_runs_next.setEnabled(self._labs_runs_page < pages)
+        suffix = "matching run" if len(rows) == 1 else "matching runs"
+        self.lbl_labs_runs_page.setText(
+            f"Page {self._labs_runs_page} of {pages} · {len(rows)} {suffix}")
         self._labs_run_selected()
+
+    def _labs_runs_step_page(self, delta):
+        self._ensure_labs_runs_state()
+        pages = max(1, (len(self._labs_runs_filtered) + self._LABS_RUNS_PAGE_SIZE - 1) // self._LABS_RUNS_PAGE_SIZE)
+        target = max(1, min(self._labs_runs_page + delta, pages))
+        if target == self._labs_runs_page:
+            return
+        self._labs_runs_page = target
+        self._apply_labs_runs_filter(previous="")
 
     @staticmethod
     def _labs_run_header(run_dir):
@@ -3415,6 +3606,8 @@ class MainWindow(QMainWindow):
         return not cls._labs_resume_blocker(run_dir, cls._labs_resume_metadata(run_dir))
 
     def _labs_run_selected(self, _index=-1, *, busy=None):
+        from .run_presentation import status_label
+        self._ensure_labs_runs_state()
         run_dir = self.cbo_labs_runs.currentData()
         busy = self._workspace_busy() if busy is None else busy
         blocker = self._labs_resume_blocker(run_dir, self._labs_resume_metadata(run_dir))
@@ -3424,9 +3617,12 @@ class MainWindow(QMainWindow):
         self.btn_labs_resume.setEnabled(resumable and not busy)
         self.btn_labs_resume.setToolTip(
             blocker or "Continue the document workflow with the saved run limits.")
-        self.lbl_labs_run.setText(
-            f"{run_dir}\n" + (blocker or "Checkpoint available.")
-            if run_dir else "No saved runs in this workspace yet.")
+        if run_dir:
+            header = self._labs_run_headers.get(run_dir)
+            status = status_label(header) if isinstance(header, dict) else "Status unavailable"
+            self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{blocker or 'Checkpoint available.'}")
+        else:
+            self.lbl_labs_run.setText("No saved runs in this workspace yet.")
 
     def _open_labs_run(self):
         if self._workspace_busy():
@@ -3436,7 +3632,10 @@ class MainWindow(QMainWindow):
             return
         try:
             from .run_presentation import usage_text
+            self._ensure_labs_runs_state()
             info = self._labs_run_header(run_dir)
+            self._labs_run_headers[run_dir] = info
+            open_seq = self._crew_open_seq = self._crew_open_seq + 1
             self.save_notice.show_result(run_dir, info, reopened=True)
             self._crew_kind = info.get("task_kind") or "research"
             self._crew_question = str(info.get("question") or "")
@@ -3464,15 +3663,48 @@ class MainWindow(QMainWindow):
                 "Saved outputs are under Review → Report options → Run artifacts.")
             for button in (self.btn_bib, self.btn_ris, self.btn_tex):
                 button.setEnabled(False)
-            self._clear_layout(self.crew_artifacts_layout)
             self._read_crew_artifacts(run_dir)
             if hasattr(self,'_quality'):self._quality.offer_run(run_dir)
             self._render_crew_report()
             self.lbl_crew_dir.setText(f"Results: {run_dir}")
             self.lbl_crew_dir.setToolTip(run_dir)
             self._show_labs_result(1)
+            if info.get("question_truncated") or info.get("deferred") or info.get("header_pending"):
+                self._load_labs_run_detail(run_dir, open_seq)
         except (OSError, ValueError, TypeError, AttributeError) as e:
             QMessageBox.warning(self, "Open run", f"Could not open the saved run: {e}")
+
+    def _load_labs_run_detail(self, run_dir, open_seq):
+        """Fetch full question/kind from run.json on a worker for long or compact-only headers."""
+        from .run_history import read_run_header
+
+        def loaded(detail):
+            if self._crew_open_seq != open_seq or self._crew_run_dir != run_dir:
+                return
+            if not isinstance(detail, dict) or detail.get("problem"):
+                return
+            question = detail.get("question")
+            if isinstance(question, str) and question:
+                self._crew_question = question
+            kind = detail.get("task_kind")
+            if isinstance(kind, str) and kind:
+                self._crew_kind = kind
+            headers = self._labs_run_headers
+            if run_dir in headers:
+                headers[run_dir] = {**headers[run_dir], **detail}
+            identity = (str(detail.get("run_id") or Path(run_dir).name),
+                        str(detail.get("attempt_id") or ""))
+            current = getattr(self, "_crew_artifact_selection", None)
+            if (current is None or current[:2] != identity
+                    or getattr(self, "_crew_artifact_kind", None) != self._crew_kind):
+                self._read_crew_artifacts(run_dir)
+            if self.cbo_labs_runs.currentData() == run_dir:
+                self._labs_run_selected()
+
+        def failed(_reason):
+            return None
+
+        self._run(read_run_header, loaded, run_dir, detail=True, modal=False, on_error=failed)
 
     def _resume_labs_run(self):
         run_dir = self.cbo_labs_runs.currentData()
@@ -3654,7 +3886,7 @@ class MainWindow(QMainWindow):
             self.agent_progress.restore(record.get("progress") or {})
         self._clear_labs_step_details()
         self._clear_layout(self.crew_report_layout)
-        self._clear_layout(self.crew_artifacts_layout)
+        self._reset_crew_artifacts()
         self.gate_panel.setVisible(False)
         self._crew_timeline_lines = []
         self.crew_timeline.setText("Starting…")
@@ -3924,7 +4156,6 @@ class MainWindow(QMainWindow):
         state = "Polish stopped; saved drafts are kept" if outcome in ("cancelled", "stopped") else f"Polish: {clean}"
         used = f"{result.get('requests', 0)} model requests, {result.get('tokens', 0):,} tokens"
         self.lbl_qc.setText(f"{state}. {used}.")
-        self._clear_layout(self.crew_artifacts_layout)
         self._read_crew_artifacts(self._crew_run_dir)
         if isinstance(result.get("report"), str) and result["report"].strip():
             self._load_labs_report_versions(preferred="revised", revised=result["report"])
@@ -3968,7 +4199,6 @@ class MainWindow(QMainWindow):
         if run_dir:
             self._crew_run_dir = str(run_dir)
             self.lbl_crew_dir.setText(f"Results: {run_dir}")
-            self._clear_layout(self.crew_artifacts_layout)
             self._read_crew_artifacts(str(run_dir))
             self._load_labs_report_versions()
             self._render_crew_report()
@@ -4206,7 +4436,6 @@ class MainWindow(QMainWindow):
         self.save_notice.show_result(self._crew_run_dir, summary)
         self.crew_timeline.setText(
             f"{self.crew_timeline.text()}<br><b>{html.escape(result.timeline)}</b>")
-        self._clear_layout(self.crew_artifacts_layout)
         self._read_crew_artifacts(self._crew_run_dir)
         self._load_labs_report_versions()
         self._render_crew_report()
@@ -4299,25 +4528,218 @@ class MainWindow(QMainWindow):
                 l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 self.crew_report_layout.addWidget(l)
 
+    def _ensure_artifact_state(self):
+        if not hasattr(self, "_artifact_selection_seq"):
+            self._artifact_selection_seq = 0
+        if not hasattr(self, "_crew_artifact_selection"):
+            self._crew_artifact_selection = None
+        if not hasattr(self, "_artifact_sections"):
+            self._artifact_sections = {}
+        if not hasattr(self, "_artifact_cancel_event"):
+            self._artifact_cancel_event = threading.Event()
+        if not hasattr(self, "_artifact_stale_dropped"):
+            self._artifact_stale_dropped = 0
+
+    def _reset_crew_artifacts(self):
+        """Cancel pending reads, detach old sections and clear selection identity."""
+        self._ensure_artifact_state()
+        self._artifact_cancel_event.set()
+        self._artifact_cancel_event = threading.Event()
+        self._artifact_sections = {}
+        self._crew_artifact_selection = None
+        self._crew_artifact_kind = None
+        self._clear_layout(self.crew_artifacts_layout)
+
+    def _cancel_artifact_loads(self):
+        self._ensure_artifact_state()
+        self._artifact_cancel_event.set()
+        self._artifact_cancel_event = threading.Event()
+        for answer in list(self._artifact_sections.values()):
+            self._clear_artifact_loading(answer)
+        if hasattr(self, "lbl_crew_artifact_status"):
+            self.lbl_crew_artifact_status.setText("Loading cancelled. Open a section to read it again.")
+
+    @staticmethod
+    def _clear_artifact_loading(answer):
+        answer._artifact_loading = False
+        answer._artifact_request = None
+        try:
+            answer.set_thinking("")
+        except RuntimeError:
+            pass
+
+    @staticmethod
+    def _clear_artifact_notice(answer):
+        for widget in getattr(answer, "_artifact_notice_widgets", ()):
+            try:
+                widget.setParent(None)
+                widget.deleteLater()
+            except RuntimeError:
+                pass
+        answer._artifact_notice_widgets = []
+
+    def _show_artifact_notice(self, answer, message, folder):
+        self._clear_artifact_notice(answer)
+        answer.set_thinking(message)
+        if hasattr(self, "lbl_crew_artifact_status"):
+            self.lbl_crew_artifact_status.setText(message)
+        button = QPushButton("Open results folder")
+        button.setObjectName("chipbtn")
+        button.clicked.connect(
+            lambda _=False, path=folder: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
+        answer.body.addWidget(button)
+        answer._artifact_notice_widgets = [button]
+
+    def _ensure_artifact_answer_current(self, answer, name):
+        context = getattr(answer, "_artifact_context", None)
+        if context is None or getattr(self, "_crew_artifact_selection", None) != context:
+            return False
+        if getattr(self, "_artifact_sections", {}).get(name) is not answer:
+            return False
+        widget = answer.toggle_btn
+        try:
+            if widget.parentWidget() is None:
+                return False
+            props = (widget.property("run_id"), widget.property("attempt_id"),
+                     widget.property("selection_id"))
+        except RuntimeError:
+            return False
+        return props == context
+
     def _read_crew_artifacts(self, run_dir: str):
-        """Read the result files and show them on the page (reopening a past run also uses this)."""
+        """List artifact sections from metadata only; read bodies on expand in a worker."""
+        self._ensure_labs_runs_state()
+        self._ensure_artifact_state()
         if not run_dir:
+            self._reset_crew_artifacts()
             return
         from . import crew_graph as _G
+        self._reset_crew_artifacts()
         kind = getattr(self, "_crew_kind", "research")
         d = Path(run_dir)
+        header = self._labs_run_headers.get(str(run_dir))
+        if not isinstance(header, dict):
+            header = self._labs_run_header(run_dir)
+            self._labs_run_headers[str(run_dir)] = header
+        run_id = str(header.get("run_id") or d.name)
+        attempt_id = str(header.get("attempt_id") or "")
+        self._artifact_selection_seq += 1
+        selection_id = f"selection-{self._artifact_selection_seq}"
+        context = (run_id, attempt_id, selection_id)
+        self._crew_artifact_selection = context
+        self._crew_artifact_kind = kind
+        sections = {}
         for title, name in _G.artifacts_for_kind(kind):
             p = d / name
-            if not p.exists():
-                continue
-            text = p.read_text(encoding="utf-8", errors="replace")
-            if not text.strip():
+            try:
+                if not p.is_file() or p.is_symlink() or p.stat().st_size <= 0:
+                    continue
+            except OSError:
                 continue
             a = self._crew_section(title)
-            a.text = text
+            wrapper = a.frame.parentWidget()
+            a._artifact_rendered = False
+            a._artifact_loading = False
+            a._artifact_request = None
+            a._artifact_text = None
+            a._artifact_oversize = None
+            a._artifact_notice_widgets = []
+            a._artifact_context = context
+            a._artifact_path = str(p)
+            a._artifact_name = name
+            a._artifact_wrapper = wrapper
+            for widget in (a.toggle_btn, a.frame):
+                widget.setProperty("run_id", run_id)
+                widget.setProperty("attempt_id", attempt_id)
+                widget.setProperty("selection_id", selection_id)
             a.toggle_btn.toggled.connect(
-                lambda on, answer=a, name=name, text=text:
-                    self._populate_crew_artifact(answer, name, text) if on else None)
+                lambda on, answer=a, name=name:
+                    self._toggle_crew_artifact(answer, name, on))
+            sections[name] = a
+        self._artifact_sections = sections
+        listed = len(sections)
+        if hasattr(self, "lbl_crew_artifact_status"):
+            self.lbl_crew_artifact_status.setText(
+                f"{listed} artifact sections. Open one to read it (up to 2 MiB per file)."
+                if listed else "No artifact files in this run yet.")
+
+    def _toggle_crew_artifact(self, answer, name, on):
+        if not on or not self._ensure_artifact_answer_current(answer, name):
+            return
+        if answer._artifact_rendered:
+            return
+        oversize = getattr(answer, "_artifact_oversize", None)
+        if oversize:
+            if hasattr(self, "lbl_crew_artifact_status"):
+                self.lbl_crew_artifact_status.setText(oversize)
+            return
+        if answer._artifact_text is not None:
+            self._populate_crew_artifact(answer, name, answer._artifact_text)
+            return
+        if answer._artifact_loading:
+            return
+        token = object()
+        cancel_event = self._artifact_cancel_event
+        context = answer._artifact_context
+        path_str = answer._artifact_path
+        answer._artifact_request = token
+        answer._artifact_loading = True
+        self._clear_artifact_notice(answer)
+        answer.set_thinking("Reading artifact…")
+        limit = ARTIFACT_READ_LIMIT
+
+        def current():
+            if getattr(self, "_crew_artifact_selection", None) != context:
+                return False
+            if getattr(self, "_artifact_sections", {}).get(name) is not answer:
+                return False
+            if getattr(answer, "_artifact_request", None) is not token or not answer._artifact_loading:
+                return False
+            return self._ensure_artifact_answer_current(answer, name)
+
+        def stale():
+            self._artifact_stale_dropped = getattr(self, "_artifact_stale_dropped", 0) + 1
+
+        def loaded(result):
+            if not current():
+                stale()
+                return
+            if not isinstance(result, dict) or result.get("cancelled"):
+                self._clear_artifact_loading(answer)
+                return
+            if result.get("oversize"):
+                self._clear_artifact_loading(answer)
+                size = int(result.get("size") or 0)
+                message = (f"This artifact is {size:,} bytes, above the {limit:,}-byte preview limit. "
+                           "Open the results folder to read the full file.")
+                answer._artifact_oversize = message
+                self._show_artifact_notice(answer, message, str(Path(path_str).parent))
+                return
+            text = str(result.get("text") or "")
+            self._clear_artifact_loading(answer)
+            if not text.strip():
+                answer._artifact_text = None
+                answer.toggle_btn.hide()
+                answer._artifact_wrapper.setVisible(False)
+                return
+            answer._artifact_text = text
+            answer.text = text
+            self._populate_crew_artifact(answer, name, text)
+            if hasattr(self, "lbl_crew_artifact_status"):
+                self.lbl_crew_artifact_status.setText(
+                    f"Showing {name} ({int(result.get('size') or 0):,} bytes).")
+
+        def failed(reason):
+            if not current():
+                stale()
+                return
+            self._clear_artifact_loading(answer)
+            message = (f"Could not read this artifact: {str(reason)[:160]}. "
+                       "Open the results folder to inspect it.")
+            self._show_artifact_notice(answer, message, str(Path(path_str).parent))
+
+        self._run(_read_bounded_artifact, loaded, path_str, limit, cancel_event,
+                  modal=False, on_error=failed)
 
     def _populate_crew_artifact(self, answer, name, text):
         """Build long artifact widgets only when first expanded."""

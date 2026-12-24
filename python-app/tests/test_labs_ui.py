@@ -9,6 +9,7 @@ from pathlib import Path
 import socket
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -2004,6 +2005,10 @@ class LabsUiTests(unittest.TestCase):
         self.assertFalse(toggle.isChecked())
         self.assertFalse(wrapper.findChildren(QLabel, "msgtext"))
         toggle.click()
+        deadline = time.monotonic() + 5
+        while not wrapper.findChildren(QLabel, "msgtext") and time.monotonic() < deadline:
+            APP.processEvents()
+            time.sleep(0.01)
         self.assertTrue(wrapper.findChildren(QLabel, "msgtext"))
         count = len(wrapper.findChildren(QLabel))
         toggle.click()
