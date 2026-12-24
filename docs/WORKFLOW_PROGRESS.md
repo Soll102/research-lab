@@ -6,6 +6,8 @@
 
 **Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Tại `5a4bb8c`, lần đánh giá lại riêng paper4 dùng 6 yêu cầu miễn phí cho 8/32 câu. Còn 24 câu thiếu nguồn. Lần kiểm tra hai gói Windows gần nhất ở `56ce885`. Chưa dựng lại gói sau các thay đổi Labs.
 
+**Kiểm thử gần nhất.** Toàn bộ bộ kiểm thử ngoại tuyến trên `5a4bb8c` có 2.665 ca đạt, 19 bỏ qua, 0 lỗi. Sau hai thay đổi xuất tệp, 207 ca tích hợp trên mã `70ed561` đều đạt. Chưa chạy lại toàn bộ trên bản xuất tệp mới.
+
 **Sau [review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã sửa Copy (`117d70d`), Polish (`7d0cc6e`), xác nhận Start (`794bc55`) và hiển thị nhánh Restore (`f5501bb`). Chỉ còn cổng cuối thì có thể duyệt cục bộ khi hết quota (`1839593`, `5a4bb8c`). Đã lọc câu chưa có nguồn hợp lệ trước khi gọi model (`f07de77`) và thêm Claim evidence để xem trạng thái, dòng và đoạn trích theo bản thảo (`2ff375b`). Xem bảng cuối trang để đối chiếu từng lượt.
 
 ## Đang làm và bước tiếp theo
@@ -154,3 +156,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | export-02a • `90d8475` + biên nhận định dạng | 10 đạt | Đã mở lại 3 định dạng theo đúng bản, tạo ZIP nguồn ICLR, đổi phiên bản và chặn BibTeX bị đổi khi chọn đích. Chưa kiểm toàn bộ tương tác. Tiếp theo rà tệp thiếu, tệp cũ và chạy kiểm thử tích hợp. |
 | export-02b • `90d8475` + biên nhận định dạng | 207 đạt, 39 kiểm thử con đạt | Đã kiểm tra Labs, xuất hội nghị, tác vụ cũ và quyền workspace. Biên nhận mới lưu mã băm, bỏ riêng LaTeX nếu mất manifest. Thiếu biên nhận thì không tự kích hoạt nút. Chưa tạo định dạng độc lập với Polish. Tiếp theo đối chiếu hồi quy toàn repo. |
 | docs-02 • `70ed561` + kế hoạch chung | 246 đường dẫn tệp nội bộ hợp lệ, 0 thiếu | Đối chiếu 5 tài liệu chính và các tệp được quản lý trong Git, tính cả kế hoạch sắp ghi nhận. Chưa kiểm tra nội dung từng liên kết neo. Tiếp theo ghi trạng thái cuối của hai đợt kiểm thử. |
+| full-24E • `5a4bb8c` | Toàn bộ ngoại tuyến, 2.665 đạt, 85 kiểm thử con đạt, 19 bỏ qua, 0 lỗi trong 658,89 giây | 17 ca thiếu hồ sơ cục bộ, 2 ca máy không cho tạo liên kết tượng trưng. Lượt này bắt đầu trước hai thay đổi xuất tệp. Bản `70ed561` đã kiểm tra riêng 207 ca liên quan, không cộng vào kết quả toàn bộ. Tiếp theo kiểm thử đầy đủ và dựng lại hai gói Windows trên cùng bản ứng viên, kiểm tra hai workflow từ đầu đến cuối. |
