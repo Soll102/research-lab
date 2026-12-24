@@ -82,6 +82,12 @@ def test_section_tokens_render_only_approved_pair_before_numeric_validation():
     rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]
     evidence = {"imported_observations": rows, "difference_sentence": R.difference_sentence(rows)}
     slots = results.duration_slots(evidence, "4. Results and Discussion")
+    assert "{{difference}}" in results.duration_instructions(slots)
+    assert "{{difference}}" not in results.duration_instructions(results.duration_slots(evidence, "Abstract"))
+    same = "{{measurement:latency-1}} [observation:latency-1]"
+    assert results.render_duration_slots(same, slots) == "0.125 s [observation:latency-1]"
+    other = "{{measurement:latency-1}} [observation:latency-2]"
+    assert results.render_duration_slots(other, slots).endswith("[observation:latency-1] [observation:latency-2]")
     report = results.render_duration_slots(
         "Reported {{measurement:latency-1}} and {{measurement:latency-2}}.\n\n{{difference}}", slots)
     assert report.endswith(evidence["difference_sentence"])

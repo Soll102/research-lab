@@ -9,16 +9,23 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from research_fixtures import project_fixture
 
 
-def approved_crew(base, *, continuation=True, task_kind="research", **options):
+def approved_crew(base, *, continuation=True, task_kind="research", pair=False, **options):
     from core.crew import Crew
     from core import research_results as R, research_sharing as S, crew_research as CR
     project=project_fixture(base)
+    if pair:
+        from research_fixtures import observation
+        other = observation(id="latency-2", run_id="run-2", method="Synthetic candidate", value="0.100")
+        other.pop("binding")
+        with (base / "data/trials.jsonl").open("a", encoding="utf8") as handle:
+            handle.write(json.dumps(other) + "\n")
     (base/'idea.md').write_text('PRIVATE_CANARY_WITH_UNSHARED_FILENAME',encoding='utf8')
     crew=Crew(project['question'],'offline',workspace_base=base,out_dir=base/'run',
               project_file='research_project.json',research_mode='paper_from_existing_results',
               run_experiments=False,allow_run=False,task_kind=task_kind,long_run=True, **options)
     crew._prepare_research_project()
-    approval=R.approve_registry(crew.results_registry,['latency-1'],reviewer='Researcher',
+    selected = [r["id"] for r in crew.results_registry["observations"]]
+    approval=R.approve_registry(crew.results_registry,selected,reviewer='Researcher',
                  approved_at='2026-11-21T00:00:00Z',inventory_sha256=crew.material_inventory['sha256'])
     store=S.empty_store()
     for value,kind in [(crew.research_project,'project')]+[(r,'observation') for r in crew.results_registry['observations']]+[(c,'trial_context') for c in approval['trial_context']]:
@@ -316,6 +323,36 @@ def test_imported_readiness_rejects_missing_or_stale_numeric_findings(tmp_path, 
     result = crew_protocol.readiness(crew, {"verdict": "Accept"}, {"passed": True})
     assert result["state"] == "needs_review"
     assert any("Numeric" in reason for reason in result["reasons"])
+
+
+def test_revision_renders_approved_measurements_and_preserves_table(tmp_path):
+    from core import crew_graph, crew_revision, manuscript_contract, crew_results
+    crew = approved_crew(tmp_path, task_kind="paper", pair=True)
+    crew_graph.node_imported_analysis(crew, {})
+    original = crew._finalize_report(
+        "# Latency\n\n## 4. Results and Discussion\n\nInterpret the values.\n\n## References\n")
+    block = manuscript_contract.TABLE_BLOCK.search(original).group()
+    crew.revision_request = {"section_fixes": [{"section": "ket_qua", "issues": ["Explain the gap."]}]}
+    response = ("## 4. Results and Discussion\n\nThe reported latency was {{measurement:latency-1}} "
+                "[observation:latency-1] for the baseline and {{measurement:latency-2}} for the candidate. "
+                "These observations describe individual trials. With no independent repetitions supplied, "
+                "the magnitude of the gap cannot establish reproducibility or general performance across "
+                "different operating conditions.\n\n{{difference}}")
+
+    def answer(role, stage, messages, **kwargs):
+        assert "{{difference}}" in messages[1]["content"]
+        validate = kwargs["response_validator"]
+        with pytest.raises(ValueError):
+            validate(response.replace("{{difference}}", "{{measurement:unapproved}}"))
+        validate(response)
+        return response
+
+    crew.ask = answer
+    result = crew_revision.revise(crew)["report"]
+    assert result.count(block) == 1 and "{{" not in result
+    assert result.count(crew_results.packet(crew)["difference_sentence"]) == 1
+    assert not manuscript_contract.check_numeric_bindings(result, crew.results_registry,
+                                                          crew.manuscript_contract)["unresolved"]
 
 
 @pytest.mark.parametrize("failure", ["broken_table", "misplaced_marker"])

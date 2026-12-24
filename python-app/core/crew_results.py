@@ -261,10 +261,31 @@ def duration_slots(evidence, title):
     return slots
 
 
+def duration_instructions(slots):
+    """Share the same rules between the initial section and scoped revisions."""
+    if not slots:
+        return ""
+    measurements = [token for token in slots if token.startswith("{{measurement:")]
+    guidance = ("\n\n[OUTPUT FORMAT FOR THIS SECTION]\n"
+                "Measurement tokens are enabled. The application inserts the value, unit and "
+                "observation citation together. For each measured value copy one of these tokens: "
+                + ", ".join(measurements) + ". Example: The reported latency was " + measurements[0]
+                + ". Never append another unit or observation citation. Leave detailed settings, "
+                "run IDs and seeds in the table. Explain implications and limitations in words. ")
+    if "{{difference}}" in slots:
+        return guidance + "For a numerical gap use {{difference}} alone in a paragraph with no punctuation."
+    return guidance + "Leave numerical differences and equations to the Results section."
+
+
 def render_duration_slots(text, slots):
     if not slots:
         return text
     for token, value in slots.items():
+        if token.startswith("{{measurement:"):
+            marker = value.rsplit(" ", 1)[-1]
+            # Some writers append the identical citation even when the token
+            # already owns it. Retain conflicting markers for validation.
+            text = re.sub(re.escape(token) + r"[ \t]*" + re.escape(marker), lambda _: token, text)
         text = text.replace(token, value)
     if re.search(r"\{\{|\}\}|\[difference_sentence\]|\[measurement:", text):
         raise ValueError("Use only the provided measurement tokens for this section.")

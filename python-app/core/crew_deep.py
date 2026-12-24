@@ -548,21 +548,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
         if re.search(r"introduction|limitation|gap|conclusion", sec["title"], re.I):
             sys += ("\nFor this section omit numerical result lists and benchmark recaps. "
                     "Develop one distinct implication, constraint or decision instead.")
-    if slots:
-        sys += ("\nMeasurement tokens are enabled for this section. The application fills in "
-                "the exact value, unit and observation citation. Do not type any observation "
-                "markers, numerical values or run IDs yourself. Use plain language for scope, "
-                "settings and limitations. State only the supported comparison. "
-                "Leave the calculation to Results.")
-        measurements = [token for token in slots if token.startswith("{{measurement:")]
-        user += ("\n\n[OUTPUT FORMAT FOR THIS SECTION]\n"
-                 "If reporting measurements use these literal tokens in place of the entire value: "
-                 + ", ".join(measurements) + ". Example: The reported latency was " + measurements[0]
-                 + ". Do not add any unit or citation to a token. Do not repeat numbers from prior sections.")
-        if "{{difference}}" in slots:
-            user += " For the arithmetic comparison put {{difference}} alone on its own line, with no punctuation."
-        else:
-            user += " Do not include the arithmetic calculation here."
+    user += RESULTS.duration_instructions(slots)
     want = min(12000, int(words * 2.4) + 800)
     rejected = []
     def validate_response(raw):
