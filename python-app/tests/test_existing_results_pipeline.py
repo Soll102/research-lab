@@ -145,6 +145,38 @@ def test_real_writer_prompt_retains_approved_values_without_private_raw(tmp_path
     assert 'PRIVATE_CANARY' not in json.dumps(CC.research_record(crew))
 
 
+def test_observation_only_outline_constrains_support_and_retains_validation(tmp_path, monkeypatch):
+    from core import crew_deep, crew_manuscript
+    crew = approved_crew(tmp_path)
+    crew.task_kind = "paper"
+    crew.article_quality = True
+    titles = [title for title, _ in crew_deep._sections(crew)]
+    entry = {"id": "c1", "type": "empirical", "statement": "Reported latency.",
+             "observation_ids": ["latency-1"], "source_ids": [], "limitations": ["Single trial."]}
+    plan = {"title": "Reported latency", "thesis": "A bounded measurement.",
+            "sections": [{"title": title, "goal": "Describe the scope."} for title in titles],
+            "contributions": [entry]}
+
+    def ask(role, stage, messages, **options):
+        system = messages[0]["content"]
+        assert options["effort_override"] == "low" and "published_synthesis" not in system
+        assert "latency-1" in system and '"limitations": [' in system
+        assert "PRIVATE_CANARY" not in json.dumps(messages)
+        validate = options["response_validator"]
+        for bad in ([], [{**entry, "limitations": []}], [{**entry, "observation_ids": ["unknown"]}],
+                    [{**entry, "type": "published_synthesis"}]):
+            with pytest.raises(ValueError):
+                validate(json.dumps({**plan, "contributions": bad}))
+        with pytest.raises(ValueError, match="no papers"):
+            validate(json.dumps({**plan, "sections": [{"title": titles[0], "cites": [1]}]}))
+        validate(json.dumps(plan))
+        return json.dumps(plan)
+
+    monkeypatch.setattr(crew, "ask", ask)
+    outline = crew_deep._outline(crew)
+    assert crew_manuscript.bind_project_outline(crew, outline)["selected_ids"] == ["latency-1"]
+
+
 def test_excerpts_use_only_approved_observation_markers(tmp_path):
     from core import crew_results, manuscript_contract
 

@@ -213,6 +213,29 @@ def _normalize(data: dict | None, crew) -> dict:
     return normalized
 
 
+def _observation_outline_prompt(titles, approved_ids):
+    """Keep the response small when there is no publication registry to cite."""
+    example = {
+        "title": "Short descriptive title", "thesis": "One bounded answer",
+        "contributions": [{"id": "c1", "type": "empirical", "statement": "Descriptive result",
+                           "source_ids": [], "observation_ids": approved_ids[:2],
+                           "limitations": ["Collection was not independently verified."]}],
+        "sections": [{"title": titles[0], "goal": "One concise goal", "contribution_ids": ["c1"]}],
+        "research_story": {"motivation": "One sentence", "answer": "One sentence",
+                           "comparison_axes": [], "limitations": ["Describe the supplied scope."]},
+    }
+    return ("Plan an English manuscript using only approved user-reported observations. "
+            "Return one compact JSON object. No Markdown or manuscript prose. "
+            "Use this shape with actual content and the relevant approved IDs: " + json.dumps(example)
+            + ". Use every section title exactly once in this order: " + json.dumps(titles)
+            + ". Each section needs only title, goal and contribution_ids. Keep each goal under 18 words. "
+            "The application supplies the word budgets and results table. There are no published sources. "
+            "Leave source_ids, cites, claim_ids and figure_ids empty or omitted. "
+            "Use empirical contributions with nonempty observation_ids drawn from " + json.dumps(approved_ids)
+            + ". Every contribution needs a unique lowercase ID and its own nonempty limitations array "
+            "of strings. Distinguish observed values from calculations. State the constraints on interpretation.")
+
+
 def _outline(crew) -> dict:
     """1 request. Falls back to the static frame if the model returns junk."""
     titles = [t for t, _ in _sections(crew)]
@@ -246,6 +269,7 @@ def _outline(crew) -> dict:
                 f"[PLAN]\n{(crew.proposal or '')[:4000]}"))
     venue=MANUSCRIPT.venue(crew)
     if venue:user+='\n\n[PINNED VENUE — submission rules remain unverified]\n'+json.dumps(venue,ensure_ascii=False)
+    observations_only = False
     if getattr(crew,'has_approved_results',False):
         from . import crew_results as RESULTS
         user+=RESULTS.prompt(crew)
@@ -256,6 +280,7 @@ def _outline(crew) -> dict:
               'Unproven novelty remains a hypothesis. Missing scientific support is a limitation.')
         from . import crew_report_contract as CONTRACT
         ids=[p.get('id') or f'reference-{i}' for i,p in enumerate(CONTRACT.registry(crew),1)]
+        observations_only = not ids and getattr(crew, "research_mode", "") == "paper_from_existing_results"
         sys+=(' Every *_ids field must be an array of unique strings, never numbers, null or a string. '
               'Use cites:[1] for display citation numbers; source_ids contains exact source_id strings. '
               'Allowed source_ids: '+json.dumps(ids)+'. Allowed observation_ids: '+json.dumps(crew.research_approval['selected_ids'])+'. '
@@ -271,6 +296,8 @@ def _outline(crew) -> dict:
                 + EDIT.EVIDENCE_RULE + EDIT.survey_rule(crew))
     if getattr(crew, "editorial_profile", "") == "explainer":
         sys = sys.replace("Plan a LONG research report", "Plan a concise technical explainer")
+    if observations_only:
+        sys = _observation_outline_prompt(titles, crew.research_approval["selected_ids"])
     def validate(raw):
         from .crew import extract_json
         value = extract_json(raw)
@@ -278,17 +305,28 @@ def _outline(crew) -> dict:
                 or not value['title'].strip() or not isinstance(value.get('sections'), list)
                 or not value['sections']):
             raise ValueError('A complete outline JSON object with title and sections is required')
+        if observations_only:
+            contributions = value.get("contributions")
+            if not isinstance(contributions, list) or not any(
+                    isinstance(c, dict) and c.get("type") == "empirical" for c in contributions):
+                raise ValueError("Include an empirical contribution linked to approved observation_ids.")
+            if any(isinstance(s, dict) and (s.get("cites") or s.get("source_ids")) for s in value["sections"]):
+                raise ValueError("This project has no papers. Leave cites and source_ids empty.")
         MANUSCRIPT.bind_project_outline(crew,_normalize(value,crew),persist=False)
     approved=bool(getattr(crew,'has_approved_results',False))
     try:
         raw = crew.ask("writer", "bao-cao",
                        [{"role": "system", "content": sys},
                         {"role": "user", "content": user}], want_tokens=4000 if quality or approved else 2200,
+                       **({"effort_override": "low"} if observations_only else {}),
                        **({'response_validator':validate,'validation_feedback':
                            'Return the complete original outline JSON object, not a Markdown section or abstract. '
                            'Preserve its title, thesis, section array and contribution schema. Correct support IDs using '
                            'the explicit source_id/observation registries; every *_ids field is an array of unique strings. '
-                           'cites is an array of one-based integers only; put claim IDs in claim_ids. Close every array and object.'}
+                           + ('Use empirical contributions with nonempty observation_ids and limitations arrays. '
+                              'No papers are supplied. Leave cites and source_ids empty. Close every array and object.'
+                              if observations_only else
+                              'cites is an array of one-based integers only; put claim IDs in claim_ids. Close every array and object.')}
                            if approved or quality else {}))
         crew._write('08a_outline_raw.md',raw)
         from .crew import extract_json
