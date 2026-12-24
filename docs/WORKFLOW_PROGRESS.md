@@ -1,0 +1,48 @@
+# Research Lab — kế hoạch và nhật ký chạy
+
+**Cập nhật ngày 24/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
+
+Đây là nơi theo dõi chung sau mỗi lượt chạy. [Kế hoạch ban đầu](2026-12-23-research-lab-plan.md) mô tả tiêu chí nghiệm thu. [Biên bản đối chiếu](2026-12-23-workflow-verification.md) ghi hiện trạng ban đầu.
+
+## Đang làm và bước tiếp theo
+
+| Mốc | Trạng thái | Bằng chứng và việc còn lại |
+|---|---|---|
+| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` đã qua kiểm tra khởi động và thoát. Cần dựng lại sau khi đổi cache. |
+| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần kiểm tra lại sau DATA-03. |
+| DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
+| PRIV-02, DATA-03 | Còn lỗi | Xử lý 7 lỗi kiểm tra nhật ký yêu cầu và xung đột thông báo khi run cũ hết ngân sách. Giữ chế độ chỉ đọc với run chưa xác minh. |
+| DATA-02b • Cache riêng | Đang làm | Kiểm tra chuyển bookmark trước khi dọn cache, lỗi ghi, TTL, giới hạn dung lượng và tốc độ lưu tùy chọn. |
+| Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Kiểm tra tiếp từ mốc duyệt, kiểm soát chi phí sửa bài và đối chiếu trích dẫn. Bản thảo cần người đọc kiểm tra. |
+| M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
+
+## Lượt dùng API thật
+
+Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemotron-3.5-lightning:free` với mức giá tối đa bằng 0. Dữ liệu thử gồm hai phép đo tổng hợp và bài báo công khai. Người vận hành kiểm thử xác nhận các mốc để kiểm tra luồng. Không có phê duyệt khoa học hay công bố. Số yêu cầu và token là lũy kế từng run, kể cả khi tiếp tục. Không cộng lại các hàng cùng mã.
+
+| Run | Yêu cầu | Token đã ghi nhận | Kết quả | Việc tiếp theo |
+|---|---:|---:|---|---|
+| paper1 | 72 | 417.514 | Đã lưu sau khi phục hồi. 34/34 nhận định đã đánh giá, còn 34 vấn đề. | Rà soát diễn giải, trích dẫn và đơn vị. |
+| survey1 | 80 | 460.528 | Hết lượt khi kiểm tra 71/85 nhận định. | Giữ bản nháp, không tăng hạn mức. |
+| survey2 | 3 | 7.163 | Dừng tại duyệt nguồn vì JSON sai và không có bài hợp lệ. | Đã sửa việc yêu cầu lại kế hoạch một lần. |
+| survey3 | 60 | 446.628 một phần | Đã lưu. 77/77 đã đánh giá, còn 33 vấn đề. Còn 129.249 token dự phòng cho lượt thiếu dữ liệu. | Xem phạm vi tóm tắt và cảnh báo nguồn. |
+| paper2 | 77 | 405.124 | Đã lưu sau hai vòng sửa. 25/25 đã đánh giá, còn 25 vấn đề. | Đã sửa nhận diện giá trị và đơn vị tách riêng trong JSON. |
+| paper3 | 80 | 436.001 | Hết lượt ở 18/24 nhận định của bản sửa. | Tính cả chi phí gọi lại khi dự trù vòng sửa tiếp theo. |
+| survey4 | 22 | 122.140 | Hết thời gian chờ duyệt kế hoạch. Chưa tạo bài. | Kiểm tra và tiếp tục từ checkpoint. |
+
+Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
+
+## Nhật ký xác minh
+
+| Lượt | Kết quả | Kết luận |
+|---|---|---|
+| full24a | 2.540 đạt, 82 kiểm tra con đạt, 19 bỏ qua | Đạt tại `06112b7`. |
+| full24b | 2.554 đạt, 5 lỗi, 19 bỏ qua | Lỗi hợp đồng tóm tắt. Đã khắc phục ở `4e3a370`. |
+| m2a / m2b | 2.559 / 2.567 đạt | Mỗi lượt bỏ qua 19 ca. |
+| data01a / ui01a | 2.576 / 2.588 đạt | Mỗi lượt bỏ qua 19 ca. |
+| priv01a / data02a | 2.597 / 2.602 đạt | Mỗi lượt bỏ qua 19 ca. |
+| priv02a | 2.604 đạt, 7 lỗi, 19 bỏ qua | Kiểm tra phụ thuộc nội dung nhật ký chi tiết. |
+| data03-regression | 247 đạt, 1 lỗi | Run thiếu định danh workspace và hết lượt chưa hiện đủ lý do. |
+| data03a | Dừng giữa chừng | Không có kết luận toàn bộ. Gói Windows đã qua cả hai kiểu. |
+
+Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước xử lý. Chỉ ghi số liệu tổng hợp, không đưa khóa, nội dung yêu cầu riêng tư hay dữ liệu gốc vào Git.
