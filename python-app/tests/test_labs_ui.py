@@ -1835,6 +1835,53 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(result["report"], original)
         self.assertEqual((run / "08_report.md").read_text(encoding="utf8"), original)
 
+    def test_reopen_formats_checks_version_and_rechecks_file_after_dialog(self):
+        from core import crew_polish as P, crew_citations
+        from core.crew import Crew
+        run = self.saved_run("run-formats", {"schema": 1, "status": "needs_review"})
+        report = "# Example\n\n## Abstract\n\nA reported finding [1]."
+        (run / "08_report.md").write_text(report, encoding="utf8")
+        (run / "08_report_polished.md").write_text("Other version", encoding="utf8")
+        (run / "01_papers.json").write_text(json.dumps([{"title": "Demo source"}]), encoding="utf8")
+        crew = Crew("Example", "offline", workspace_base=run.parent.parent, out_dir=run)
+        with patch.object(crew_citations, "audit", return_value={"unverified": [], "cited_unverified": []}), \
+                patch.object(P, "ref_verify", return_value=([], "offline")):
+            P.run_polish("Example", "offline", run, crew=crew, max_rounds=0, template="iclr")
+        win = self.window()
+        win._refresh_labs_runs()
+        win.btn_labs_open_run.click()
+        buttons = (win.btn_bib, win.btn_ris, win.btn_tex)
+        self.assertTrue(all(b.isEnabled() for b in buttons))
+        win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("revised"))
+        self.assertFalse(any(b.isEnabled() for b in buttons))
+        win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("original"))
+        self.assertTrue(all(b.isEnabled() for b in buttons))
+        package = self.base / "source.zip"
+        with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(package), "")), \
+                patch.object(ui_main.QMessageBox, "warning") as warning:
+            win.btn_tex.click()
+            warning.assert_not_called()
+        self.assertTrue(package.is_file())
+        target = self.base / "output.bib"
+        def change_file(*args):
+            (run / "09_bibliography.bib").write_bytes(b"changed")
+            return str(target), ""
+        with patch.object(ui_main.QFileDialog, "getSaveFileName", side_effect=change_file), \
+                patch.object(ui_main.QMessageBox, "warning") as warning:
+            win.btn_bib.click()
+            warning.assert_called_once()
+        self.assertFalse(target.exists())
+        win.btn_labs_open_run.click()
+        self.assertFalse(win.btn_bib.isEnabled())
+        self.assertTrue(win.btn_ris.isEnabled())
+        (Path(win._polish_result["latex_project"]) / "manifest.json").unlink()
+        win.btn_labs_open_run.click()
+        self.assertFalse(win.btn_tex.isEnabled())
+        self.assertTrue(win.btn_ris.isEnabled())
+        (run / P.FORMAT_RECEIPT).unlink()
+        win.btn_labs_open_run.click()
+        self.assertFalse(any(b.isEnabled() for b in buttons))
+
     def test_final_gate_pins_original_preview_and_export(self):
         run = self.saved_run("run-final-version", {"schema": 1, "status": "needs_review"})
         original = (run / "08_report.md").read_text(encoding="utf8")

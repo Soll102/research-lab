@@ -4549,6 +4549,9 @@ class MainWindow(QMainWindow):
         self.lbl_qc.setToolTip("\n".join(lines) if lines else "No issues")
 
     def _export_polish_file(self, key: str, label: str, pattern: str):
+        from .crew_polish import verified_format
+        selected = (self._crew_run_dir, self._report_version_key, self._crew_report)
+        result = self._polish_result
         src = (self._polish_result or {}).get(key)
         project = (self._polish_result or {}).get("latex_project") if key == "tex_path" else None
         if project:
@@ -4562,11 +4565,14 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
+            if selected != (self._crew_run_dir, self._report_version_key, self._crew_report):
+                raise ValueError("The selected draft changed. Choose the destination again.")
+            verified = verified_format(*selected, result, key)
             if project:
                 from . import crew_latex as LATEX
-                LATEX.package_project(src, path)
+                LATEX.package_project(verified, path)
             else:
-                Path(path).write_text(Path(src).read_text(encoding="utf-8"), encoding="utf-8")
+                Path(path).write_bytes(verified)
             self.statusBar().showMessage(f"Exported {label}: {path}", 6000)
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "Export error", str(e))
@@ -4755,6 +4761,9 @@ class MainWindow(QMainWindow):
         if versions.get("original") == versions.get("revised"):
             versions.pop("revised", None)
         self._report_versions = versions
+        from .crew_polish import saved_formats
+        formats = saved_formats(self._crew_run_dir, versions) if versions else {}
+        self._polish_result = {"qc_path": self._polish_result.get("qc_path"), **formats}
         self._report_version_key = preferred if preferred in versions else next(iter(versions), "original")
         self._crew_report = versions.get(self._report_version_key, "")
         combo = self.cbo_report_version

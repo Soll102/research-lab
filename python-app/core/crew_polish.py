@@ -481,6 +481,76 @@ def check_saved_draft(run_dir: Path, recipient: str, expected_report_sha256: str
         S.require_grant(live, material["sha256"], "provider", recipient)
 
 
+FORMAT_FILES = {"bib_path": "09_bibliography.bib", "ris_path": "09_bibliography.ris",
+                "tex_path": "09_paper.tex"}
+FORMAT_RECEIPT = "09_polish_formats.json"
+
+
+def saved_formats(run_dir, versions):
+    """Recover only fixed output names bound to an available draft and their saved bytes."""
+    from .research_project import unlinked, read_bytes, sha
+    from .crew_protocol import digest
+    run = Path(run_dir).absolute()
+    try:
+        receipt = json.loads(read_bytes(unlinked(run, FORMAT_RECEIPT)))
+        if (not isinstance(receipt, dict) or receipt.get("schema") != 1
+                or not isinstance(receipt.get("files"), dict)):
+            return {}
+        report = next((v for v in versions.values() if v and digest(v) == receipt.get("report_sha256")), None)
+        if not report:
+            return {}
+        result = {"report": report, "receipt": receipt}
+        for key, name in FORMAT_FILES.items():
+            if key not in receipt["files"]:
+                continue
+            try:
+                path = unlinked(run, name)
+                if sha(read_bytes(path)) == receipt["files"][key]:
+                    result[key] = str(path)
+            except (OSError, ValueError):
+                continue
+        if "tex_path" in result and receipt.get("template") in ("cvpr", "iclr"):
+            template = receipt.get("template")
+            project = receipt.get("project")
+            try:
+                if not isinstance(project, str) or not re.fullmatch("[0-9a-f]{12}", project):
+                    raise ValueError("Missing project identity")
+                folder = unlinked(run, f"latex/{template}/{project}")
+                manifest = read_bytes(unlinked(folder, "manifest.json"))
+                if sha(manifest) != receipt.get("manifest_sha256"):
+                    raise ValueError("Project manifest changed")
+                result["latex_project"] = str(folder)
+            except (OSError, ValueError):
+                result.pop("tex_path")
+        return result
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def verified_format(run_dir, version, report, result, key):
+    """Recheck after the file dialog and return the bytes or validated project to export."""
+    from .research_project import unlinked, read_bytes, sha
+    run = Path(run_dir).absolute()
+    name = {"original": "08_report.md", "revised": "08_report_polished.md"}[version]
+    current = read_bytes(unlinked(run, name)).decode("utf8").replace("\r\n", "\n").replace("\r", "\n")
+    fresh = saved_formats(run, {version: current})
+    if (current != report or not fresh.get(key) or fresh.get("receipt") != result.get("receipt")):
+        raise ValueError("Draft or export changed. Reopen the saved run.")
+    if key == "tex_path" and fresh.get("latex_project"):
+        from .research_export import _sources
+        from .venue_profiles import resolve_profile
+        folder = Path(fresh["latex_project"])
+        manifest, fingerprint, _ = _sources(folder, resolve_profile("generic"))
+        if (fingerprint != fresh["receipt"]["manifest_sha256"]
+                or manifest.get("source_report_sha256") != fresh["receipt"]["report_sha256"]):
+            raise ValueError("LaTeX project changed. Recreate the export.")
+        return folder
+    data = read_bytes(unlinked(run, FORMAT_FILES[key]))
+    if sha(data) != fresh["receipt"]["files"][key]:
+        raise ValueError("Export changed. Reopen the saved run.")
+    return data
+
+
 def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
                lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
                crew=None, template: str = "plain", expected_report_sha256: str | None = None) -> dict:
@@ -624,8 +694,16 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
             crew._write("08_report_polished.md", report)
 
     clean = len(findings) == 0
-    crew._write("09_bibliography.bib", to_bibtex(papers, cited))
-    crew._write("09_bibliography.ris", to_ris(papers, cited))
+    from .crew_protocol import digest
+    from .research_project import read_bytes, sha, unlinked
+    from .crew import coverage_gaps
+    cited = sorted({int(x) for x in (coverage_gaps(report, papers).get("cited") or [])})
+    receipt = {"schema": 1, "report_sha256": digest(report), "files": {}, "template": template}
+    for key, render in (("bib_path", to_bibtex), ("ris_path", to_ris)):
+        content = render(papers, cited)
+        crew._write(FORMAT_FILES[key], content)
+        if content.strip():
+            receipt["files"][key] = digest(content)
     words = word_count(report)
     slop = anti_slop(report)
     if task_kind == "paper" and (words < 2500 or words > 9000):
@@ -635,15 +713,20 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
         crew._write("09_slop.txt", "\n".join(slop) + "\n")
     if cited or template in {"cvpr", "iclr"}:
         try:
-            crew._write("09_paper.tex", to_latex(report, papers, cited, template=template))
+            tex = to_latex(report, papers, cited, template=template)
+            crew._write("09_paper.tex", tex)
             if template in {"cvpr", "iclr"}:
                 from . import crew_latex as LATEX, crew_protocol as P
-                folder = run_dir / "latex" / template / P.digest({"report": report, "papers": papers})[:12]
+                folder = unlinked(run_dir.absolute(), f"latex/{template}/" + P.digest({"report": report, "papers": papers})[:12])
                 if not (folder / "manifest.json").exists():
                     LATEX.export_project(report, papers, folder, template, figure_base=run_dir)
+                receipt["project"] = folder.name
+                receipt["manifest_sha256"] = sha(read_bytes(unlinked(folder, "manifest.json")))
                 latex_project = str(folder)
+            receipt["files"]["tex_path"] = digest(tex)
         except Exception as exc:
             warnings.append("LaTeX export failed: " + str(exc))
+    crew._write(FORMAT_RECEIPT, json.dumps(receipt, sort_keys=True))
     return {"status": "cancelled" if stop is not None and stop() else "ok", "clean": clean, "rounds": rounds,
             "stop_reason": "clean" if clean else "max_rounds",
             "findings_left": len(findings), "report": report,
@@ -653,7 +736,7 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
             "audit": audit_res,
             "bib_path": str(run_dir / "09_bibliography.bib"),
             "ris_path": str(run_dir / "09_bibliography.ris"),
-            "tex_path": str(run_dir / "09_paper.tex"),
+            "tex_path": str(run_dir / "09_paper.tex") if "tex_path" in receipt["files"] else None,
             "latex_project": latex_project,
             "words": words, "template": template,
             "warnings": warnings}
