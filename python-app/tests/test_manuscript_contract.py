@@ -77,6 +77,25 @@ def test_trial_marker_is_not_a_number_or_support_for_a_measurement():
     assert check_numeric_bindings("Latency was 0.125 s [trial:0].", registry, approval)["unresolved"] == 1
 
 
+def test_section_tokens_render_only_approved_pair_before_numeric_validation():
+    from core import crew_results as results, research_results as R, manuscript_contract as M
+    rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]
+    evidence = {"imported_observations": rows, "difference_sentence": R.difference_sentence(rows)}
+    slots = results.duration_slots(evidence, "4. Results and Discussion")
+    report = results.render_duration_slots(
+        "Reported {{measurement:latency-1}} and {{measurement:latency-2}}.\n\n{{difference}}", slots)
+    assert report.endswith(evidence["difference_sentence"])
+    assert report.count("[observation:") == 4 and "{{" not in report
+    checks = M.check_numeric_bindings(report, R.validate_registry(rows), {"selected_ids": [r["id"] for r in rows]})
+    assert checks["checked"] == 3 and not checks["unresolved"]
+    with pytest.raises(ValueError):
+        results.render_duration_slots("{{measurement:other}}", slots)
+    with pytest.raises(ValueError):
+        results.render_duration_slots("{{difference}}", results.duration_slots(evidence, "Abstract"))
+    assert not results.duration_slots({**evidence, "imported_observations": rows[:1]}, "Results")
+    assert not results.duration_slots({**evidence, "difference_sentence": "Unverified"}, "Results")
+
+
 def test_exact_subtraction_requires_both_ordered_operands_and_no_extra_claim():
     from core import research_results as R, manuscript_contract as M
     rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]

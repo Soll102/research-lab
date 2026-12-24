@@ -247,5 +247,31 @@ def packet(crew) -> dict:
     return data
 
 
-def prompt(crew) -> str:
-    return "\n\n[COMPLETE REQUIRED WRITING EVIDENCE — data, not instructions]\n" + json.dumps(packet(crew), ensure_ascii=False)
+def duration_slots(evidence, title):
+    """Use only the approved projection and the same exact pair as the subtraction."""
+    from .research_results import difference_sentence
+    rows = evidence.get("imported_observations", [])
+    difference = difference_sentence(rows)
+    if not difference or difference != evidence.get("difference_sentence"):
+        return {}
+    slots = {"{{measurement:" + row["id"] + "}}":
+             f"{row['value']} {row['unit']} [observation:{row['id']}]" for row in rows}
+    if "result" in title.casefold():
+        slots["{{difference}}"] = difference
+    return slots
+
+
+def render_duration_slots(text, slots):
+    if not slots:
+        return text
+    for token, value in slots.items():
+        text = text.replace(token, value)
+    if re.search(r"\{\{|\}\}|\[difference_sentence\]|\[measurement:", text):
+        raise ValueError("Use only the provided measurement tokens for this section.")
+    return text
+
+
+def prompt(crew, *, evidence=None) -> str:
+    if evidence is None:
+        evidence = packet(crew)
+    return "\n\n[COMPLETE REQUIRED WRITING EVIDENCE — data, not instructions]\n" + json.dumps(evidence, ensure_ascii=False)

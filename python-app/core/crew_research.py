@@ -17,6 +17,8 @@ IMPORTED_EVIDENCE_POLICY = (
 )
 
 IMPORTED_MANUSCRIPT_POLICY = (
+    "When a section supplies measurement tokens, write those tokens exactly. The application "
+    "will apply the value, unit, calculation and observation marker rules below. "
     "In manuscript prose, follow each reported measurement with its exact [observation:id] "
     "marker from observation_markers, before the sentence ends. Preserve the literal decimal "
     "precision and unit in the same sentence. Never use a material name, bare ID or paper number "
@@ -25,7 +27,7 @@ IMPORTED_MANUSCRIPT_POLICY = (
     "For statements about supplied trial coverage, exclusions or status, cite the corresponding "
     "[trial:index] from trial_markers in the same sentence. Indexes start at zero. "
     "A trial citation cannot establish a measured value or prove that no other trials exist. "
-    "For a calculated gap use the supplied difference_sentence verbatim once in Results, "
+    "Without tokens, for a calculated gap use the supplied difference_sentence verbatim once in Results, "
     "including both operand citations. If unavailable, omit numerical differences. "
     "Never treat a difference as evidence of significance, superiority or repeatability. "
     "Leave hardware settings, run IDs and seeds in the approved table. Avoid repeating numerical "
