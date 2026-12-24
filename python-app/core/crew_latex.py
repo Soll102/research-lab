@@ -21,42 +21,63 @@ def escape(text):
     return "".join(ESCAPE.get(c, c) for c in str(text))
 
 
+def _citation_text(text, keys):
+    from .crew_claims import citation_records
+
+    def prose(s):
+        s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+        return escape(re.sub(r"\*\*(.*?)\*\*", r"\1", s))
+
+    parts, end = [], 0
+    for record in citation_records(text):
+        ids, locators = record["indices"], record["locators"]
+        if record["invalid"] or any(n not in keys for n in ids):
+            raise ValueError("Citation absent from exported bibliography or invalid locator")
+        parts.append(prose(text[end:record["start"]]))
+        if locators:
+            for n in ids:
+                note = ", ".join(locators.get(n, []))
+                option = "[" + escape(note) + "]" if note else ""
+                parts.append(r"\cite" + option + "{" + keys[n] + "}")
+        else:
+            parts.append(r"\cite{" + ",".join(keys[n] for n in ids) + "}")
+        end = record["end"]
+    return "".join(parts) + prose(text[end:])
+
+
+_MATH = re.compile(r"\$\$.*?\$\$|(?<!\\)\$[^$\n]+\$")
+
+
 def inline(text, keys):
-    # Preserve math and generated citations without permitting file/process TeX commands.
-    tokens = re.split(r"(\$\$.*?\$\$|(?<!\\)\$[^$\n]+\$|`[^`]+`|\[\d+(?:\s*,\s*\d+)*\])", text)
+    tokens = re.split("(" + _MATH.pattern + r"|`[^`]+`)", text)
     out = []
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        index += 1
-        if token.startswith("$") and token.endswith("$"):
+    for token in tokens:
+        if _MATH.fullmatch(token):
             if re.search(r"\\(?:input|include|write|openin|openout|read|catcode|csname|usepackage|documentclass)\b", token):
                 raise ValueError("Unsafe TeX command in supplied math")
             out.append(token)
         elif token.startswith("`") and token.endswith("`"):
             out.append(r"\texttt{" + escape(token[1:-1]) + "}")
-        elif re.fullmatch(r"\[\d+(?:\s*,\s*\d+)*\]", token):
-            indices = [int(n) for n in re.findall(r"\d+", token)]
-            while index + 1 < len(tokens) and not tokens[index].strip() and re.fullmatch(r"\[\d+(?:\s*,\s*\d+)*\]", tokens[index + 1]):
-                indices += [int(n) for n in re.findall(r"\d+", tokens[index + 1])]
-                index += 2
-            indices = list(dict.fromkeys(indices))
-            if any(n not in keys for n in indices):
-                raise ValueError("Citation absent from exported bibliography")
-            out.append(r"\cite{" + ",".join(keys[n] for n in indices) + "}")
         else:
-            token = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", token)
-            token = re.sub(r"\*\*(.*?)\*\*", r"\1", token)
-            out.append(escape(token))
+            out.append(_citation_text(token, keys))
     return "".join(out)
 
 
 def indices(report):
+    """Use the claim audit grammar, excluding bibliography entries and code."""
+    from .crew_claims import citation_records
     from .crew_revision import split_sections
-    _, sections = split_sections(report)
-    text = "\n".join(s["text"] for s in sections if s["title"].casefold() not in {"references", "sources"}) if sections else report
-    text = re.sub(r"```.*?```|`[^`]*`", "", text, flags=re.S)
-    return sorted({int(n) for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", text) for n in group.split(",")})
+    prefix, sections = split_sections(report)
+    text = prefix + "".join(section["text"] for section in sections
+                            if not re.fullmatch(r"(?:\d+(?:\.\d+)*\.?\s+)?(?:references|sources|bibliography)",
+                                                section["title"], re.I))
+    text = re.sub(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", "", text)
+    cited = set()
+    for record in citation_records(_MATH.sub("", text)):
+        if record["invalid"]:
+            raise ValueError("Invalid numbered citation or locator in the selected draft")
+        cited.update(record["indices"])
+    return sorted(cited)
 
 
 def document(report, papers, template="cvpr", authors=None):
@@ -99,13 +120,14 @@ def document(report, papers, template="cvpr", authors=None):
             if abstract:
                 body.append(r"\end{abstract}"); abstract = False
             label = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", heading[2]).strip()
-            if label.casefold() in {"references", "sources"}:
+            if label.casefold() in {"references", "sources", "bibliography"}:
                 refs = True; i += 1; continue
+            refs = False
             if label.casefold() == "abstract":
                 body.append(r"\begin{abstract}"); abstract = True
             else:
                 cmd = {2: "section", 3: "subsection", 4: "subsubsection"}[len(heading[1])]
-                body.append("\\" + cmd + "{" + escape(label) + "}")
+                body.append("\\" + cmd + "{" + inline(label, keys) + "}")
             i += 1; continue
         if refs or line.startswith(">"):
             i += 1; continue
@@ -135,7 +157,7 @@ def document(report, papers, template="cvpr", authors=None):
             if path.is_absolute() or ".." in path.parts or re.search(r"[{}\\]", image[2]):
                 raise ValueError("Unsafe figure path")
             body += [r"\begin{figure}[t]\centering", r"\includegraphics[width=\linewidth]{" + image[2] + "}",
-                     r"\caption{" + escape(image[1]) + "}", r"\end{figure}"]
+                     r"\caption{" + inline(image[1], keys) + "}", r"\end{figure}"]
         elif re.match(r"^\s*[-*]\s+", line):
             if not in_list:
                 body.append(r"\begin{itemize}"); in_list = True
@@ -150,7 +172,7 @@ def document(report, papers, template="cvpr", authors=None):
     if in_list: body.append(r"\end{itemize}")
     if abstract: body.append(r"\end{abstract}")
     author = " \\and ".join(escape(a) for a in authors) if authors else "Anonymous authors"
-    head += r"\title{" + escape(title) + "}\n" + r"\author{" + author + "}\n"
+    head += r"\title{" + inline(title, keys) + "}\n" + r"\author{" + author + "}\n"
     bibliography = r"\bibliographystyle{" + bst + "}\n" + r"\bibliography{references}" + "\n" if keys else ""
     tail = "\n" + bibliography + r"\end{document}" + "\n"
     return head + "\\begin{document}\n\\maketitle\n" + "\n".join(body) + tail

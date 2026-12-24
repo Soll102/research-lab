@@ -37,6 +37,19 @@ def test_unknown_citations_and_file_commands_fail_closed():
         L.document("# T\n\n$\\input{secret}$", [])
 
 
+def test_export_references_share_audit_ranges_locators_and_preserve_appendices():
+    papers = [{"title": f"Source {i}"} for i in range(1, 6)]
+    report = ("# Sample\n\nPreface [1].\n\n## Methods\n\nFindings [2–3] and [3, Table 1].\n"
+              "Use `array[99]` as code.\n\n## 5. References\n\n[5] Not cited.\n\n"
+              "## Appendix\n\nFollow-up [4].")
+    assert L.indices(report) == [1, 2, 3, 4]
+    tex = L.document(report, papers)
+    assert "Not cited" not in tex
+    assert r"\cite{anon-n-d--2,anon-n-d--3}" in tex
+    assert r"\cite[Table 1]{anon-n-d--3}" in tex
+    assert r"Follow-up \cite{anon-n-d--4}" in tex
+
+
 def test_bibliography_fields_cannot_split_entries_or_inject_tex():
     papers = [{"title": "Study\nER  - \nTY  - JOUR", "authors": ["A\nAU  - B"],
                "doi": "10.1/x}", "url": r"https://example.org/}\input{private}", "year": 2023}]
