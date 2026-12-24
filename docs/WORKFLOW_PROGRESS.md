@@ -4,19 +4,27 @@
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. [Kế hoạch ban đầu](2026-12-23-research-lab-plan.md) mô tả tiêu chí nghiệm thu. [Biên bản đối chiếu](2026-12-23-workflow-verification.md) ghi hiện trạng ban đầu.
 
+**Tổng kết 24/12.** Cả hai workflow đã tạo và lưu bản thảo qua API miễn phí. Cả hai bản đều cần duyệt. Bản `56ce885` có 2.638 kiểm thử đạt, 19 bỏ qua, 0 lỗi và đã qua kiểm tra hai gói Windows. Sau các sửa đổi tiếp theo, bản `57fb098` có 529 kiểm thử theo nhóm đạt, 2 bỏ qua. Chưa dựng lại gói và chưa chạy lại toàn bộ trên bản này.
+
 ## Đang làm và bước tiếp theo
 
-Ưu tiên hiện tại là xác nhận cả hai workflow trên dữ liệu thử, đối chiếu ngân sách khi khôi phục và chạy lại bộ kiểm tra phát hành. Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng.
+Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
 
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
-| M1 • Đóng gói và kiểm tra Windows | Đang xác minh | Hai kiểu gói ở `3cdc31e` đã qua kiểm tra khởi động và thoát. Đang dựng lại tại `56ce885`. |
-| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần kiểm tra lại sau DATA-03. |
-| DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
+| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` và `56ce885` đã qua kiểm tra khởi động và thoát. Cần dựng lại bản ứng viên khi chốt mã. |
+| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai và kiểm tra | Có RunSummary, lịch sử tải theo nhu cầu, RunSpec và sửa chỉ mục. Cần đo thời gian hiển thị với 250 run. |
+| DATA-01, PRIV-01, DATA-02a | Đạt kiểm tra cục bộ | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Bộ đầy đủ trên `56ce885` không có ca lỗi. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
-| DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Cần dựng lại gói. |
-| Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Đã tính chi phí vòng sửa trước tại `6602b8a`. Cần cải thiện cách model gắn trích dẫn với từng nhận định. |
+| DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
+| Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Dự trù chi phí theo vòng sửa trước tại `6602b8a`. Đã sửa hướng dẫn dẫn chứng tại `57fb098`. Xem kiểm thử riêng ở dưới. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
+
+## Kế hoạch tiếp theo
+
+1. **Chốt M3.** Tách định danh workspace khỏi đường dẫn. Thử đổi tên, di chuyển và tạo lại thư mục cũ. Khi thiếu định danh, tiếp tục chặn Resume cho tới khi đối chiếu xong.
+2. **Kiểm chứng chất lượng.** Đối chiếu từng nhận định có số liệu với đúng quan sát hoặc nguồn trích dẫn. Kiểm tra riêng các kết luận suy diễn và bất định. Đánh giá đủ số câu chưa đồng nghĩa với chứng minh nội dung.
+3. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Lượt dùng API thật
 
@@ -37,6 +45,18 @@ Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemot
 Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
 
 Lượt tiếp tục survey4 dùng đúng phiên bản tạo checkpoint để kiểm tra phục hồi qua CrewWorker. Paper4 dùng cùng worker với dữ liệu tổng hợp và hai phép đo đơn lẻ. Tệp `08_report.md` và `08d_article_audit.json` ở `tmp/live24-state/<mã>/runs/run-<mã>/` là dữ liệu QA cục bộ, ngoài Git.
+
+### Đánh giá lại riêng bước kiểm chứng của paper4
+
+Dùng `57fb098` và một ngân sách kiểm thử riêng tối đa 16 yêu cầu cho chuỗi audit4d → audit4e. Chuỗi này dùng đúng bản thảo, nguồn và quyền của paper4. Mã băm bản thảo và địa chỉ bằng chứng của tám nhóm khớp với bản gốc. Kết quả nằm ở `tmp/live24-state/audit4e/audit/08d_article_audit.json`. Không sửa kết quả hoặc hạn mức 80 yêu cầu của paper4.
+
+| Lượt | Đã đánh giá | Được hỗ trợ | Vấn đề | Kết luận |
+|---|---:|---:|---:|---|
+| paper4, kiểm tra cuối | 28/32 | 8 | 27 | Thiếu bốn quyết định hợp lệ. |
+| audit4d, gọi lại model thật | 31/32 | 8 | 25 | Một câu vẫn thiếu ID trích dẫn. |
+| audit4e, tiếp tục từ kết quả đã lưu | 32/32 | 8 | 24 | Chỉ yêu cầu lại câu thiếu, 24 câu vẫn chưa chắc chắn. |
+
+Độ bao phủ tăng trong lượt thử này. Tám câu có bằng chứng không thay đổi. Chưa thể kết luận chất lượng nghiên cứu tăng hoặc kết quả sẽ lặp lại với model khác. Hai lần hết thời gian chờ khiến số token thực tế chưa xác định đầy đủ.
 
 ## Biên nhận QA từ run đã lưu
 
@@ -75,5 +95,14 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | progress08 | 122 đạt | Xem trước và Resume dùng chung cách đối chiếu ngân sách. Nhận đủ 3 yêu cầu gồm 2 đang chờ, dùng 275 giây thay vì mốc 420 cũ. Chặn biên nhận hỏng hoặc mất lượt. |
 | progress09 | Chưa chạy ca nào | Chọn sai tên tệp test RunSummary. Chạy lại với test_run_summary_contract.py. |
 | progress09b | 26 đạt | Không lộ trường tự do của dữ liệu thử. Chặn bản thảo bị thay đổi, ghi lặp không tạo dòng trùng. Đã đọc lại biên nhận survey4. |
-| progress06b • onedir | Đạt tại `56ce885` | Đầu vào, 13 kiểm tra Windows, 29 kiểm tra review, inventory, boundaries, CLI, bản thư mục và kiểm tra khởi động/thoát đã qua. Gói một tệp đang dựng. |
+| progress06b • onedir | Đạt tại `56ce885` | Đầu vào, 13 kiểm tra Windows, 29 kiểm tra review, inventory, boundaries, CLI, bản thư mục và kiểm tra khởi động/thoát đã qua. |
 | progress10 | 191 đạt, 2 bỏ qua | Kiểm tra chỉ dẫn chọn trích dẫn và trường hợp không có bằng chứng. Hai ca tùy chọn cần biên nhận lưu trữ ngoài bộ test. |
+| progress06b • onefile | Đạt tại `56ce885` | Dựng gói một tệp, xác minh module, selftest và smoke-test đều qua. Gói chưa chứa những thay đổi từ `0500f31` trở đi. |
+| progress11 • `57fb098` | 529 đạt, 2 bỏ qua | Kiểm tra đầu vào đóng gói đạt. Chạy lại nhóm bị ảnh hưởng sau `56ce885`, gồm khôi phục, ngân sách, bài viết, bằng chứng, báo cáo, bookmark và cache. Hai ca cần dữ liệu lưu trữ tùy chọn. |
+| progress06 • toàn bộ `56ce885` | 2.638 đạt, 85 kiểm tra con đạt, 19 bỏ qua, 0 lỗi | 962,07 giây. Đã chạy đủ bộ 2.657 ca. Các lượt sau ở `57fb098` là kiểm tra theo nhóm, không cộng gộp. |
+| audit4a • `57fb098` | 15 yêu cầu thật, 24.522 token đã biết, 1 timeout | Trùng mã băm bản thảo và địa chỉ 8/8 nhóm paper4. Model trả quyết định cho 32/32. Bộ kiểm tra cục bộ thiếu registry quan sát nên 32/32 bị chuyển thành chưa chắc chắn. Chưa dùng để kết luận chất lượng. Cần đối chiếu lại với registry gốc. |
+| replay4a • `57fb098` | Offline, 32/32 được đánh giá | Nạp lại đúng registry, trùng bản thảo, nguồn và địa chỉ 8/8 nhóm. Phát lại phản hồi thật đầu tiên đã lưu ở từng nhóm, không gọi thêm API. 8 nhận định có bằng chứng như ban đầu, 24 chưa chắc chắn, 24 vấn đề. Giữ nguyên paper4. |
+| audit4b • `57fb098` | Dừng trước khi gọi model, 0 yêu cầu suy luận | Hồ sơ thử mới có hai phép đo nhưng thiếu quyền của bản thảo đã tạo. Cơ chế bảo vệ chặn gửi. Kiểm tra quyền đã cấp gắn với checkpoint gốc. |
+| audit4c • `57fb098` | Dừng trước khi gửi nội dung | Script QA so sánh JSON thô với dự án đã chuẩn hóa trường định dạng. Chuyển sang đối chiếu hai dự án sau cùng một bước chuẩn hóa. |
+| audit4d • `57fb098` | 9 yêu cầu, 14.315 token đã biết, 1 timeout | Xác minh lại đúng quyền, nguồn, bản thảo và địa chỉ 8/8 nhóm. API trực tiếp đánh giá 31/32, 8 có bằng chứng, 25 vấn đề. Còn C3 nhóm 1 thiếu mã trích dẫn. Dùng lại ngân sách cũ và chỉ hỏi lại phần thiếu. |
+| audit4e • tiếp tục audit4d | 11/16 yêu cầu lũy kế, 15.288 token đã biết, 2 timeout | Chỉ gửi C3. Thêm hai lần gọi gồm một timeout và một lần thành công. Bảy nhóm có kết quả vẫn giữ nguyên từng byte. Đã đánh giá 32/32, có 8 nhận định được hỗ trợ như cũ, 24 chưa chắc chắn. Chưa đủ để công bố. |
