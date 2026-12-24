@@ -28,9 +28,12 @@ Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemot
 | survey3 | 60 | 446.628 một phần | Đã lưu. 77/77 đã đánh giá, còn 33 vấn đề. Còn 129.249 token dự phòng cho lượt thiếu dữ liệu. | Xem phạm vi tóm tắt và cảnh báo nguồn. |
 | paper2 | 77 | 405.124 | Đã lưu sau hai vòng sửa. 25/25 đã đánh giá, còn 25 vấn đề. | Đã sửa nhận diện giá trị và đơn vị tách riêng trong JSON. |
 | paper3 | 80 | 436.001 | Hết lượt ở 18/24 nhận định của bản sửa. | Tính cả chi phí gọi lại khi dự trù vòng sửa tiếp theo. |
-| survey4 | 22 | 122.140 | Hết thời gian chờ duyệt kế hoạch. Chưa tạo bài. | Kiểm tra và tiếp tục từ checkpoint. |
+| survey4 | 22 | 122.140 | Hết thời gian chờ duyệt kế hoạch. Chưa tạo bài. | Đã tiếp tục từ checkpoint bên dưới. |
+| survey4 tiếp tục • `a1506a9` | 71 | 428.939 | Thêm 49/49 phản hồi HTTP 200. Đã lưu bản nháp, `execution_status=complete`, `needs_review`. Đánh giá 93/93 nhận định, còn 34 cần xem lại. | Xem 7 cảnh báo trích dẫn và giới hạn nguồn. Đã hoãn vòng sửa cần ít nhất 33 yêu cầu vì chỉ còn 9. |
 
 Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
+
+Lượt tiếp tục survey4 dùng đúng phiên bản tạo checkpoint để kiểm tra phục hồi qua CrewWorker. Các thay đổi mới về quyền riêng tư, giao diện và cache được kiểm tra riêng. Dữ liệu QA cục bộ nằm tại `tmp/live24-state/survey4/runs/run-survey4/`, ngoài Git.
 
 ## Nhật ký xác minh
 
