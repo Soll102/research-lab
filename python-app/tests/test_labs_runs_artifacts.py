@@ -231,6 +231,65 @@ class RunsAndArtifactsTests(unittest.TestCase):
             win.txt_labs_runs_search.clear()
             self.assertEqual(win.cbo_labs_runs.count(), 3)
 
+    def test_legacy_shortened_header_loads_on_search_without_rewriting_history(self):
+        from core import run_finalize, research_project
+        folder = self.make_run("run-old")
+        run_finalize.finalize_run(folder, {"id": folder.name, "question": "Topic " * 100 + "needle",
+                                         "steps": [{"output": "x" * 150000}]})
+        path = folder / "run_header.json"
+        header = json.loads(path.read_bytes())
+        for key in ("question_bytes", "question_sha256", "sha256"):
+            header.pop(key)
+        header["sha256"] = research_project.sha(header)
+        before = json.dumps(header).encode()
+        path.write_bytes(before)
+        win = self.window()
+        self.open_runs_tab(win)
+        self.assertNotIn("needle", win._labs_runs_all[0]["question"])
+        self.assertIsNone(getattr(win, "_catalog_cancel", None))
+        win.txt_labs_runs_search.setText("needle")
+        self.assertTrue(wait_until(lambda: win.cbo_labs_runs.currentData() == str(folder)))
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIn("needle", win._labs_runs_all[0]["question"])
+
+    def test_deferred_catalog_refresh_drops_previous_selection_and_uses_current_filter(self):
+        folder = self.make_run("run-large", question="Legacy " * 20000 + "latest")
+        win = self.window()
+        with patch.object(win, "_run") as start:
+            self.open_runs_tab(win)
+            fn, first, pending, cancel = start.call_args.args
+            self.assertIn("Loading older runs", win.lbl_labs_runs_page.text())
+            old = fn(pending, cancel)
+            self.make_run("run-large", question="Legacy " * 20000 + "new-tail")
+            win._refresh_labs_runs()
+            self.assertTrue(cancel.is_set())
+            win.txt_labs_runs_search.setText("new-tail")
+            self.assertEqual(start.call_count, 2)
+            fn, second, pending, cancel = start.call_args.args
+            second(fn(pending, cancel))
+            first(old)
+            self.assertEqual(win.cbo_labs_runs.currentData(), str(folder))
+            self.assertTrue(win._labs_runs_all[0]["question"].endswith("new-tail"))
+            self.assertNotIn("Loading older runs", win.lbl_labs_runs_page.text())
+
+    def test_leaving_runs_cancels_metadata_and_replaced_attempt_cannot_update_detail(self):
+        folder = self.make_run("run-late", question="Large question " * 12000)
+        win = self.window()
+        with patch.object(win, "_run") as start:
+            self.open_runs_tab(win)
+            _, loaded, _, cancel = start.call_args.args
+            win.labs_tools.setCurrentIndex(0 if win.labs_tools.currentIndex() else 1)
+            self.assertTrue(cancel.is_set())
+            loaded({str(folder): {"question": "late result"}})
+            self.assertNotIn("late result", win._labs_runs_all[0]["question"])
+            win._crew_run_dir = str(folder)
+            win._crew_question = "original"
+            win._labs_run_headers[str(folder)] = {"attempt_id": "original"}
+            win._load_labs_run_detail(str(folder), win._crew_open_seq)
+            callback = start.call_args.args[1]
+            callback({"attempt_id": "other", "question": "replacement"})
+            self.assertEqual(win._crew_question, "original")
+
     def test_250_runs_pagination_filter_and_search_find_1_101_250(self):
         for i in range(1, 251):
             values = {

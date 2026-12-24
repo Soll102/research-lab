@@ -3095,6 +3095,8 @@ class MainWindow(QMainWindow):
 
     def _labs_tools_changed(self, index):
         page = self.labs_tools.widget(index)
+        if page is not getattr(self, "labs_runs_page", None):
+            self._cancel_run_catalog()
         if page is None:
             return
         if page is self.workspace_panel:
@@ -3354,6 +3356,7 @@ class MainWindow(QMainWindow):
             self._pending_layout = {}
 
     def closeEvent(self, event):
+        self._cancel_run_catalog()
         # Keep QThreads alive until cancellation has saved their current work.
         # In particular a semi-autonomous run can be waiting at a review gate.
         for name in ("_stop_flag", "_crew_stop_flag"):
@@ -3426,10 +3429,54 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_crew_open_seq"):
             self._crew_open_seq = 0
 
-    def _refresh_labs_runs(self, *, select_run=None):
-        """Read bounded headers once; search, filters and paging use memory only."""
-        from . import workspace as WS
+    @staticmethod
+    def _catalog_row(path, header):
         from .run_presentation import status_label
+        question = " ".join(str(header.get("search_question") or header.get("question") or "").split())
+        status = status_label(header)
+        label = f"{status} · {question[:74]} | {path.name}" if question else f"{status} · {path.name}"
+        return {"path": str(path), "name": path.name, "header": header, "label": label,
+                "status": status, "question": question, "project_id": str(header.get("project_id") or "")}
+
+    def _cancel_run_catalog(self):
+        cancel = getattr(self, "_catalog_cancel", None)
+        if cancel is not None:
+            cancel.set()
+            self._catalog_cancel = None
+
+    def _complete_run_catalog(self):
+        from . import run_history
+        if getattr(self, "_catalog_cancel", None) is not None:
+            return
+        searching = bool(self.txt_labs_runs_search.text().strip())
+        headers = self._labs_run_headers
+        pending = {path: h for path, h in headers.items()
+                   if h.get("deferred") or (searching and run_history.needs_question(h))}
+        if not pending:
+            return
+        cancel = self._catalog_cancel = threading.Event()
+
+        def loaded(results):
+            if cancel.is_set() or self._labs_run_headers is not headers:
+                return
+            self._catalog_cancel = None
+            for index, row in enumerate(self._labs_runs_all):
+                path = row["path"]
+                if path in results and headers.get(path) is pending[path]:
+                    headers[path] = results[path]
+                    self._labs_runs_all[index] = self._catalog_row(Path(path), results[path])
+            self._populate_labs_runs_filters()
+            self._apply_labs_runs_filter()
+
+        def failed(reason):
+            loaded({path: {"problem": f"Cannot load run metadata: {reason}"} for path in pending})
+
+        self._run(run_history.complete_catalog, loaded, pending, cancel, modal=False, on_error=failed)
+
+    def _refresh_labs_runs(self, *, select_run=None):
+        """Keep the first page usable while older runs load in the background."""
+        from . import workspace as WS
+        self._cancel_run_catalog()
         self._ensure_labs_runs_state()
         previous = str(select_run) if select_run else self.cbo_labs_runs.currentData()
         paths = set()
@@ -3443,14 +3490,7 @@ class MainWindow(QMainWindow):
         for path in sorted(paths, key=lambda p: p.name.partition("-")[2], reverse=True):
             header = self._labs_run_header(path)
             headers[str(path)] = header
-            question = " ".join(str(header.get("search_question") or header.get("question") or "").split())
-            status = status_label(header)
-            label = f"{status} · {question[:74]} | {path.name}" if question else f"{status} · {path.name}"
-            rows.append({
-                "path": str(path), "name": path.name, "header": header,
-                "label": label, "status": status, "question": question,
-                "project_id": str(header.get("project_id") or ""),
-            })
+            rows.append(self._catalog_row(path, header))
         self._labs_runs_all = rows
         self._labs_run_headers = headers
         self._populate_labs_runs_filters()
@@ -3546,6 +3586,9 @@ class MainWindow(QMainWindow):
         self.btn_labs_runs_prev.setEnabled(self._labs_runs_page > 1)
         self.btn_labs_runs_next.setEnabled(self._labs_runs_page < pages)
         suffix = "matching run" if len(rows) == 1 else "matching runs"
+        self._complete_run_catalog()
+        if getattr(self, "_catalog_cancel", None) is not None:
+            suffix += " · Loading older runs…"
         self.lbl_labs_runs_page.setText(
             f"Page {self._labs_runs_page} of {pages} · {len(rows)} {suffix}")
         self._labs_run_selected()
@@ -3673,13 +3716,14 @@ class MainWindow(QMainWindow):
         if run_dir:
             header = self._labs_run_headers.get(run_dir)
             status = status_label(header) if isinstance(header, dict) else "Status unavailable"
-            note = blocker or "Checkpoint available."
+            note = (header or {}).get("problem") or blocker or "Checkpoint available."
             if record and record.get("branch_id"):
                 note += (" Restored branch. Check the project files in this workspace and review "
                          "sharing in Research materials before resuming. No permissions were copied.")
             self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{note}")
         else:
-            self.lbl_labs_run.setText("No saved runs in this workspace yet.")
+            self.lbl_labs_run.setText("No matching runs." if self._labs_runs_all
+                                      else "No saved runs in this workspace yet.")
 
     def _bind_labs_run(self, run_dir):
         """Keep the write permission and the version being viewed on the same run."""
@@ -3751,12 +3795,17 @@ class MainWindow(QMainWindow):
 
     def _load_labs_run_detail(self, run_dir, open_seq):
         """Fetch full question/kind from run.json on a worker for long or compact-only headers."""
-        from .run_history import read_run_header
+        from .run_history import read_run_header, same_attempt
+        expected = self._labs_run_headers.get(run_dir, {})
 
         def loaded(detail):
             if self._crew_open_seq != open_seq or self._crew_run_dir != run_dir:
                 return
             if not isinstance(detail, dict) or detail.get("problem"):
+                return
+            headers = self._labs_run_headers
+            if not same_attempt(expected, detail) or not same_attempt(headers.get(run_dir, {}), detail):
+                self.statusBar().showMessage("Saved run changed. Refresh and open it again.", 5000)
                 return
             question = detail.get("question")
             if isinstance(question, str) and question:
@@ -3764,9 +3813,14 @@ class MainWindow(QMainWindow):
             kind = detail.get("task_kind")
             if isinstance(kind, str) and kind:
                 self._crew_kind = kind
-            headers = self._labs_run_headers
             if run_dir in headers:
-                headers[run_dir] = {**headers[run_dir], **detail}
+                headers[run_dir] = detail
+                for index, row in enumerate(self._labs_runs_all):
+                    if row["path"] == run_dir:
+                        self._labs_runs_all[index] = self._catalog_row(Path(run_dir), detail)
+                        self._populate_labs_runs_filters()
+                        self._apply_labs_runs_filter()
+                        break
             identity = (str(detail.get("run_id") or Path(run_dir).name),
                         str(detail.get("attempt_id") or ""))
             current = getattr(self, "_crew_artifact_selection", None)

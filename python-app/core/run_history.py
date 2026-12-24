@@ -182,7 +182,9 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
             return _checkpoint_header(base, allow_large or detail, detail)
         if not detail:
             header = _current_header(base, marker)
-            if header is not None:
+            # An older header may only have a shortened label. Resolve its
+            # full search text on the worker, keeping the on-disk header intact.
+            if header is not None and not (allow_large and needs_question(header)):
                 return header
         size = marker.stat().st_size
         if size > STATE_LIMIT:
@@ -200,3 +202,24 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
         return projection
     except READ_ERRORS as exc:
         return {"problem": f"Cannot read saved run: {exc}"}
+
+
+def needs_question(header):
+    return header.get("question_truncated") and not header.get("search_question")
+
+
+def same_attempt(expected, actual):
+    return all(not expected.get(key) or actual.get(key) == expected[key] for key in IDENTITY_FIELDS)
+
+
+def complete_catalog(pending, cancel):
+    """Read legacy or missing projections off the UI thread, one manifest at a time."""
+    results = {}
+    for path, expected in pending.items():
+        if cancel.is_set():
+            break
+        header = read_run_header(path, allow_large=True)
+        if not header.get("problem") and not same_attempt(expected, header):
+            header = {"problem": "Saved run changed. Refresh the list."}
+        results[path] = header
+    return results

@@ -176,6 +176,20 @@ def test_checkpoint_without_commit_cannot_reuse_an_old_header(tmp_path, save):
     assert read_run_header(folder)["search_question"] == marker["question"]
 
 
+def test_catalog_rejects_a_replaced_attempt_and_honors_cancellation(tmp_path, save):
+    from threading import Event
+    from core.run_history import complete_catalog, read_run_header
+
+    folder = tmp_path / "run-retry"
+    save(folder)
+    pending = {str(folder): read_run_header(folder)}
+    save(folder, question="Replacement attempt")
+    cancel = Event()
+    assert "changed" in complete_catalog(pending, cancel)[str(folder)]["problem"]
+    cancel.set()
+    assert not complete_catalog(pending, cancel)
+
+
 def test_oversized_or_unknown_primary_record_explains_why_it_is_unavailable(tmp_path):
     from core.run_history import read_run_header
 
