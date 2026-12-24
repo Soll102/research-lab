@@ -470,6 +470,25 @@ def _stage_branch(source: Path, target: Path, dest: Path, assessment: dict, reco
     new_checkpoint["source_run"] = source.name
     new_checkpoint["source_workspace_id"] = assessment["source_workspace_id"]
     new_checkpoint["branch_id"] = target.name
+    if record.get("research_project") is not None:
+        from . import research_project as RP, research_sharing as S
+        # Grant IDs belong to the source workspace. Keep its receipt there.
+        # Resume still validates the destination's live grants for every input.
+        project = record["research_project"]
+        if not isinstance(project, dict) or not isinstance(project.get("artifacts"), dict):
+            raise BranchError("Invalid research project checkpoint")
+        bindings = dict(project["artifacts"])
+        prior = RP._read_binding(target, "sharing", bindings.get("sharing"))
+        S.validate_store(prior)
+        if "generated_sharing" in bindings:
+            S.validate_store(RP._read_binding(target, "generated_sharing", bindings.pop("generated_sharing")))
+        empty = RP.canonical(S.empty_store())
+        sharing = "research/sharing.json"
+        atomic_io.atomic_write(target / sharing, empty)
+        bindings["sharing"] = {"path": sharing, "sha256": RP.sha(empty)}
+        new_checkpoint["research_project"] = {**project, "artifacts": bindings}
+    if "options" in new_checkpoint:
+        new_checkpoint["options"] = {**record["options"], "run_experiments": False}
     atomic_io.atomic_write(target / CHECKPOINT_FILE,
                            json.dumps(new_checkpoint, ensure_ascii=False, indent=2).encode("utf-8"))
     resume = _read_json(target / RESUME_FILE)

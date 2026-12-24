@@ -236,6 +236,53 @@ def test_restore_as_new_run_preserves_budget_receipts_and_keeps_A_immutable(tmp_
     assert (branch / "inputs/idea.md").read_bytes() == (run / "inputs/idea.md").read_bytes()
 
 
+@pytest.mark.parametrize("source_available", [True, False])
+def test_backup_branch_requires_new_grants_and_resumes_after_reapproval(tmp_path, monkeypatch, source_available):
+    from core import backup, crew_state as CS, workspace_branch as WB
+    from core import research_sharing as S, sharing_store as SS
+
+    _no_http(monkeypatch)
+    a, b, package = tmp_path / "A", tmp_path / "B", tmp_path / "package"
+    a.mkdir()
+    run = _make_source(a)
+    before = _snapshot(a)
+    backup.create_backup(package, profile_dir=tmp_path / "profile-a", workspace_dir=a,
+                         legacy_runs_dir=tmp_path / "legacy-a")
+    backup.restore_backup(package, profile_dir=tmp_path / "profile-b", workspace_dir=b,
+                          legacy_runs_dir=tmp_path / "legacy-b")
+    copy = b / run.name
+    original = SS.read_store(a)[0]
+    archive = tmp_path / "moved"
+    if not source_available:
+        a.rename(archive)
+    assert WB.inspect_run(copy, active_workspace=b)["read_only"]
+    result = WB.restore_as_new_run(copy, b)
+    assert result["ok"], result["assessment"]["reasons"]
+    branch = Path(result["branch_dir"])
+    identity = WB.workspace_id_for(b)
+    with pytest.raises(PermissionError):
+        CS.resume(branch, "offline", expected_workspace_id=identity)
+    fresh = S.empty_store()
+    for grant in original["grants"]:
+        fresh = S.grant(fresh, grant["artifact"], grant["scope"], grant["recipient"],
+                        reviewer="Destination reviewer", granted_at="2026-12-24T12:00:00Z")
+    SS.update_store(b, lambda _: fresh)
+    resumed = CS.resume(branch, "offline", expected_workspace_id=identity)
+    assert resumed.run_id == branch.name and not resumed.allow_run
+    assert {item["id"] for item in resumed.research_grants["grants"]} == {item["id"] for item in fresh["grants"]}
+    assert _snapshot(a if source_available else archive) == before
+    material = b / "data/trials.jsonl"
+    original_bytes = material.read_bytes()
+    material.write_bytes(original_bytes + b" ")
+    with pytest.raises(ValueError, match="material changed"):
+        CS.resume(branch, "offline", expected_workspace_id=identity)
+    material.write_bytes(original_bytes)
+    SS.update_store(b, lambda store: S.revoke(store, fresh["grants"][0]["id"],
+                                               revoked_at="2026-12-24T12:01:00Z"))
+    with pytest.raises(PermissionError):
+        CS.resume(branch, "offline", expected_workspace_id=identity)
+
+
 def test_restore_refusals_change_nothing_and_send_nothing(tmp_path, monkeypatch):
     from core import workspace_branch as WB, research_sharing as S
     _no_http(monkeypatch)
