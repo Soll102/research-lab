@@ -108,6 +108,24 @@ def test_default_compiler_does_not_fall_back_to_host(tmp_path,monkeypatch):
     assert result['status']=='unavailable' and result['pdf'] is None
 
 
+def test_wsl_compile_checks_the_compiler_instead_of_the_experiment_image(tmp_path, monkeypatch):
+    from core import research_export as E, isolated_jobs as J
+    root, profile = project(tmp_path / "project")
+    image = "sha256:" + "1" * 64
+    checks = []
+
+    def diagnostic(digest, *, runtime_backend, kind):
+        checks.append((digest, runtime_backend, kind))
+        return {"available": False, "status": "not_prepared"}
+
+    monkeypatch.setattr(J, "runtime_diagnostic", diagnostic)
+    monkeypatch.setattr(J, "_mount_path", lambda path, backend: path)
+    result = E.compile_draft(root, profile, image,
+                             runner=lambda spec: J.run_isolated(dict(spec, runtime_backend="wsl-docker")))
+    assert checks == [(image, "wsl-docker", "compile")]
+    assert result["status"] == "unavailable" and result["pdf"] is None
+
+
 def test_page_accounting_is_explicit_and_reference_boundary_is_not_guessed():
     from core.research_export import _page_compliance
     profile={'rules_status':'rules_verified','page_rule':{'counting':'total','max_pages':2}}

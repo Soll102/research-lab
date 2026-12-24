@@ -298,7 +298,7 @@ def run_isolated(spec:dict,*,on_message=None,should_stop=None,approval_sha256=No
     if is_experiment and should_stop and should_stop():
         return {'schema':1,'job_id':job['job_id'],'kind':'experiment','status':'cancelled',
                 'artifacts':[],'network':'none','host_fallback':False,'dispatched':False}
-    diagnostic=(runtime_diagnostic(job['image_digest'],runtime_backend=job['runtime_backend'],kind='experiment')
+    diagnostic=(runtime_diagnostic(job['image_digest'],runtime_backend=job['runtime_backend'],kind=job['kind'])
                 if job['kind']=='experiment' or job['runtime_backend']!='docker' else runtime_diagnostic(job['image_digest']))
     result={'schema':1,'job_id':job['job_id'],'kind':job['kind'],'image_digest':job['image_digest'],
             'status':'unavailable','artifacts':[],'runtime':diagnostic,'network':'none','host_fallback':False}
