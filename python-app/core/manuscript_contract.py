@@ -180,6 +180,24 @@ def _fixed_prose(paragraph, clean, fixed, in_results, add):
     return True
 
 
+def _measurement_spans(text: str):
+    """An observation may cite only the preceding claim, even within a paragraph."""
+    for paragraph in text.split('\n\n'):
+        if '[observation:' not in paragraph:
+            yield paragraph
+            continue
+        # Keep a group of adjacent markers together for joint comparisons.
+        # Separating prose after a marker prevents a second measurement from
+        # satisfying an earlier, incorrect citation (and vice versa).
+        for sentence in re.split(r'(?<=[.!?;])\s+(?=[A-Za-z0-9(])', paragraph):
+            start = 0
+            for group in re.finditer(r'\[observation:[a-z0-9-]+\](?:[ \t]*\[observation:[a-z0-9-]+\])*', sentence):
+                yield sentence[start:group.end()]
+                start = group.end()
+            if start < len(sentence):
+                yield sentence[start:]
+
+
 def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
     R.verify_registry(registry)
     allowed=set(contract.get('selected_ids',[])); bank={r['id']:r for r in registry['observations'] if r['id'] in allowed}
@@ -209,7 +227,7 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
         blocks=re.split(r'\n\s*\n|\n(?=#+\s)',text)
     else:
         text=re.sub(r'```[\s\S]*?```|(?m:^#+[^\n]*)','',text)
-        blocks=text.split('\n\n')
+        blocks = _measurement_spans(text)
     # Track results headings before removing them. For fixed runs, do not
     # silently accept a new number anywhere in the Results section.
     scope=''

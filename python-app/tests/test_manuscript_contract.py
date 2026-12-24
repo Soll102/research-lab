@@ -54,3 +54,24 @@ def test_numeric_labels_tables_and_caption_findings_stay_scoped():
     assert result['checked']==1 and result['unresolved']>=1 and not result['exhaustive']
     wrong=check_numeric_bindings('Latency was 0.126 s [observation:latency-1].\n\n| Metric | Value |\n|---|---|\n| latency | 9 |\n\n![Observed 9 s](unknown.png)',r,contract)
     assert {'numeric_mismatch','unbound_numeric_table','unbound_figure'} <= {i['code'] for i in wrong['issues']}
+
+
+@pytest.mark.parametrize("separator", [". Candidate", "; candidate", ", and candidate"])
+def test_adjacent_observations_cannot_borrow_each_others_values(separator):
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    registry = validate_registry([observation(), observation(id="latency-2", run_id="run-2", value="0.100")])
+    contract = {"selected_ids": ["latency-1", "latency-2"]}
+    def check(first, second):
+        text = (f"Baseline took {first} s [observation:latency-1]{separator} "
+                f"took {second} s [observation:latency-2].")
+        return check_numeric_bindings(text, registry, contract)
+    assert check("0.125", "0.100")["passed"]
+    swapped = check("0.100", "0.125")
+    assert not swapped["passed"]
+    errors = [issue["code"] for issue in swapped["issues"] if issue["severity"] == "error"]
+    assert errors == ["numeric_mismatch", "numeric_mismatch"]
+    setup = "Latency was 0.125 s. Batch size was 1 [observation:latency-1]."
+    assert not check_numeric_bindings(setup, registry, contract)["passed"]
+    grouped = "The two latencies were 0.125 s and 0.100 s [observation:latency-1] [observation:latency-2]."
+    assert check_numeric_bindings(grouped, registry, contract)["passed"]
