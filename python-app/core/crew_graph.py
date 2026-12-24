@@ -2059,6 +2059,42 @@ def _execute_node(crew, node, context):
     return result
 
 
+def _defer_revision(crew, ctx, request, *, pending=False):
+    """Estimate one rewrite and a fresh audit of the current draft's size."""
+    budget = getattr(crew, "production_budget", None)
+    audit = getattr(crew, "article_audit", None) or {}
+    review = ctx.get("review") or {}
+    if (not budget or not crew.article_quality or not crew.report
+            or review.get("verdict") != "Revise"
+            or review.get("report_sha256") != PROTOCOL.digest(crew.report)
+            or audit.get("report_sha256") != review["report_sha256"]
+            or audit.get("policy_version") != ARTICLE_AUDIT_POLICY
+            or type(audit.get("assigned")) is not int or audit["assigned"] < 0):
+        return False
+    # The writer may already have cached every requested section on Resume.
+    # Never defer a pending reviewer or skip review of an already changed draft.
+    sections = 0
+    if not pending:
+        from . import crew_revision as revision, crew_report_contract as contract
+        targets, _ = revision.select_targets(crew.report, request, crew.task_kind, contract.registry(crew))
+        sections = len(targets)
+    batches = (audit["assigned"] + ARTICLE_AUDIT_BATCH_SIZE - 1) // ARTICLE_AUDIT_BATCH_SIZE
+    estimate = sections + 1 + batches
+    snapshot = budget.snapshot()
+    remaining = snapshot["max_requests"] - snapshot["requests"]
+    if remaining >= estimate:
+        return False
+    _check_reviewed_draft(crew, "quality")
+    writing = "excluding unfinished writing" if pending else f"including {sections} section rewrites"
+    note = (f"Automatic revision deferred by request budget. {remaining} requests left. "
+            f"Peer review and {batches} audit batches bring the estimate to {estimate} requests, {writing}. "
+            "The existing draft and unresolved findings are preserved.")
+    ctx["revision_budget"] = {"remaining": remaining, "estimated_requests": estimate,
+                              "audit_batches": batches, "pending_writer": pending, "reason": note}
+    crew._log("phan-bien", "Deferred automatic revision", ok=False, note=note)
+    return True
+
+
 def _revision_node(crew, ctx, name):
     node = Node(name, "bao-cao" if name == "writer" else "phan-bien",
                 "Research Writer" if name == "writer" else "Peer Reviewer", [],
@@ -2474,6 +2510,7 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     if restored.get("status") == "needs_review" and progress.get("phase") == "complete":
         # A previous revision may have completed even though its review was
         # blocked. Re-assess the current paper before requesting more changes.
+        ctx.pop("revision_budget", None)
         CS.checkpoint(crew, ctx, phase="review_retry", revision_pending="reviewer")
         ctx.update(_revision_node(crew, ctx, "reviewer"))
         CS.checkpoint(crew, ctx, phase="revise", revision_pending="")
@@ -2481,6 +2518,10 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     verdict = (ctx.get("verdict") or "Revise")
     prev_sig: str | None = progress.get("prev_sig")
     revision_pending = progress.get("revision_pending", "")
+    if (revision_pending == "writer" and progress.get("phase") == "revise"
+            and _defer_revision(crew, ctx, crew.revision_request, pending=True)):
+        revision_pending = ""
+        CS.checkpoint(crew, ctx, revision_pending="")
     if revision_pending:
         if revision_pending == "writer":
             ctx.update(_revision_node(crew, ctx, "writer"))
@@ -2498,22 +2539,23 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     # Compact length/format correction belongs to the single writer pass.
     # Do not trigger an automatic, uncapped section rewrite after the audit.
     while (verdict == "Revise" and rounds < max_revise and not ctx.get("revision_blocked")
+           and not ctx.get("revision_budget")
            and not EDIT.is_explainer(crew)
            and not ctx.get("refinement_stopped")
            and any(n.name == "reviewer" for n in nodes)):
         must = ((ctx.get("review") or {}).get("must_fix") or [])[: 5]
-        sig = json.dumps({"must_fix": [str(m) for m in must],
-                          "section_fixes": ((ctx.get("review") or {}).get("section_fixes") or [])},
-                         ensure_ascii=False, sort_keys=True)
+        request = {"must_fix": must, "section_fixes": (ctx.get("review") or {}).get("section_fixes") or []}
+        sig = json.dumps({**request, "must_fix": [str(m) for m in must]}, ensure_ascii=False, sort_keys=True)
         if prev_sig is not None and sig == prev_sig:
             crew._log("phan-bien", "Stop revise: reviewer repeated the old request", ok=True,
                       note="no progress after 1 round → keep the current draft")
             break
+        if _defer_revision(crew, ctx, request):
+            break
         prev_sig = sig
         rounds += 1
         crew._check_stop()
-        crew.revision_request = {"must_fix": must,
-                                 "section_fixes": ((ctx.get("review") or {}).get("section_fixes") or [])}
+        crew.revision_request = request
         crew.reviewer_feedback = (
             "Reviewer requests revisions (round %d):\n%s" % (rounds, "\n".join(
                 f"- {m}" for m in must) or "- re-review the known weak points yourself"))

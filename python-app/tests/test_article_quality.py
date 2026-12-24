@@ -515,6 +515,57 @@ def test_fresh_review_cannot_accept_a_draft_with_unresolved_revision_scope(tmp_p
     assert "Resolve scope explicitly." in result["review"]["must_fix"]
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_optional_rewrite_defers_when_new_claim_review_will_not_fit(tmp_path, monkeypatch, interrupted):
+    from core.run_budget import RunBudget
+    c = make(tmp_path, long_run=True)
+    c.production_budget = RunBudget(max_requests=5)
+    c.report = article()
+    c._write("08_report.md", c.report)
+    digest = G.PROTOCOL.digest(c.report)
+    c.article_audit = {"report_sha256": digest, "assigned": 9, "assessed": 9, "issues": 1,
+                       "coverage_complete": True, "policy_version": G.ARTICLE_AUDIT_POLICY}
+    review = {"verdict": "Revise", "report_sha256": digest, "must_fix": ["Expand Limitations"]}
+    monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **k: [
+        G.Node("reviewer", "review", "review", [], lambda *_: {"verdict": "Revise", "review": review})])
+    attempts = []
+    def writer(*_):
+        attempts.append("writer")
+        raise CrewStopped("Interrupted during writing")
+    monkeypatch.setattr(G, "node_writer", writer)
+    if interrupted:
+        with pytest.raises(CrewStopped):
+            G.run_graph(c, max_revise=1)  # 1 section + 1 reviewer + 3 batches fit exactly.
+        assert attempts == ["writer"]
+        c._resume_checkpoint = CS.read_json(c.dir, "context/checkpoint.json")
+        c.production_budget.reserve("writer", 10, 20)
+    c.production_budget.reserve("attempt", 10, 20)
+    before = c.production_budget.snapshot()
+    monkeypatch.setattr(G, "node_writer", lambda *_: pytest.fail("No budget for another full review"))
+    result = G.run_graph(c, max_revise=1)
+    assert result["verdict"] == "Revise" and result["review"] == review
+    assert result["readiness"]["state"] == "needs_review"
+    assert any("request budget" in reason for reason in result["readiness"]["reasons"])
+    assert result["revision_budget"]["audit_batches"] == 3
+    assert c.production_budget.snapshot() == before
+    assert c.report == article() and CS.read_json(c.dir, "context/checkpoint.json")["progress"]["phase"] == "complete"
+
+
+def test_revision_estimate_never_uses_a_stale_audit_or_review(tmp_path):
+    from core.run_budget import RunBudget
+    c = make(tmp_path)
+    c.production_budget = RunBudget(max_requests=1)
+    c.report = article()
+    current = G.PROTOCOL.digest(c.report)
+    c.article_audit = {"report_sha256": "prior", "assigned": 77, "policy_version": G.ARTICLE_AUDIT_POLICY}
+    ctx = {"review": {"verdict": "Revise", "report_sha256": current}}
+    assert not G._defer_revision(c, ctx, {}, pending=True)
+    c.article_audit["report_sha256"] = current
+    ctx["review"]["report_sha256"] = "prior"
+    assert not G._defer_revision(c, ctx, {}, pending=True)
+    assert "revision_budget" not in ctx
+
+
 def test_changed_partial_revision_is_audited_even_when_scope_remains_open(tmp_path, monkeypatch):
     c = make(tmp_path, long_run=True)
     c.report = article()

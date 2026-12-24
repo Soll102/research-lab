@@ -189,6 +189,8 @@ def readiness(crew, ctx, checks) -> dict:
                 reasons.append('Numeric/caption claims retain unresolved or adverse findings')
     if ctx.get("verdict") != "Accept" or review.get("must_fix"):
         reasons.append("Article review is incomplete or has unresolved findings")
+    if ctx.get("revision_budget"):
+        reasons.append(ctx["revision_budget"]["reason"])
     if not checks.get("passed"):
         reasons.append("Article validation or assigned claim checks have not passed")
     for issue in (ctx.get("task_validation") or {}).get("issues", []):
