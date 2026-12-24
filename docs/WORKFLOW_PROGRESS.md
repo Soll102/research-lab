@@ -76,3 +76,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | progress09 | Chưa chạy ca nào | Chọn sai tên tệp test RunSummary. Chạy lại với test_run_summary_contract.py. |
 | progress09b | 26 đạt | Không lộ trường tự do của dữ liệu thử. Chặn bản thảo bị thay đổi, ghi lặp không tạo dòng trùng. Đã đọc lại biên nhận survey4. |
 | progress06b • onedir | Đạt tại `56ce885` | Đầu vào, 13 kiểm tra Windows, 29 kiểm tra review, inventory, boundaries, CLI, bản thư mục và kiểm tra khởi động/thoát đã qua. Gói một tệp đang dựng. |
+| progress10 | 191 đạt, 2 bỏ qua | Kiểm tra chỉ dẫn chọn trích dẫn và trường hợp không có bằng chứng. Hai ca tùy chọn cần biên nhận lưu trữ ngoài bộ test. |

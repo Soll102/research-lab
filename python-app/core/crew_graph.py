@@ -1557,7 +1557,9 @@ def _article_claim_audit(crew, report, ledger):
             local_options = {source: [qa for qa, address in quote_addresses.items()
                                       if address in allowed[ref] and quote_sources[address] == source]
                              for source in sorted(local[ref])}
+            can_quote = bool(allowed[ref]) and all(options.values()) and all(local_options.values())
             shown_claims.append({"claim_ref": alias, "claim": claim["claim"], "section": claim["section"],
+                                 "support_possible": can_quote,
                                  "required_citations": requirements[ref], "quote_options_by_citation": options,
                                  "quote_options_by_local_source": local_options,
                                  "allowed_quote_refs": [qa for qa, address in quote_addresses.items()
@@ -1595,13 +1597,16 @@ def _article_claim_audit(crew, report, ledger):
                 repair_requested = True
                 raise ValueError("; ".join(schema_errors + binding_errors) +
                     ". One repair only. Add a separate explicit verdict to every requested row, "
-                    "use only allowed quoted IDs; keep valid adverse decisions.")
+                    "use only allowed quoted IDs; keep valid adverse decisions. "
+                    'When no quotation is available, use "verdict":"uncertain","quote_refs":[].')
 
         messages = [
             {"role": "system", "content":
              "Assess source support for EVERY supplied article claim candidate. Return JSON only: "
-             '{"checks":[{"claim_ref":"exact supplied ID","quote_refs":["Q1","Q2"],'
-             '"verdict":"supported"}]}. '
+             '{"checks":[{"claim_ref":"exact supplied ID","quote_refs":[],"verdict":"uncertain"}]}. '
+             "This is the format for missing evidence. For supported, quote_refs must contain at least "
+             "one actual ID from that claim's allowed_quote_refs. If support_possible is false, "
+             "supported is invalid. If true, evaluate the evidence before deciding. "
              "Each row needs its own verdict: supported, contradicted or uncertain. "
              "Never put a verdict at the top level. Double-quote every ID. "
              "Return exactly one check per assigned claim_ref, without duplicates or invented IDs. "
@@ -1622,7 +1627,7 @@ def _article_claim_audit(crew, report, ledger):
              "Published findings need a quotation from the matching cited paper. Our measured results "
              "need the corresponding measured cell or execution record, not a paper quote that merely "
              "defines a benchmark. Verification facts need the process record. Separate interpretation "
-             "from reported measurements. Use null/uncertain for unsupported claims. A matching quote "
+             "from reported measurements. Use an empty array for missing quotes, never null. A matching quote "
              "is provenance, not proof of every interpretation. Do not score or rewrite the article."},
             {"role": "user", "content":
              "[CLAIM CANDIDATES]\n" + json.dumps(shown_claims, ensure_ascii=False)
@@ -1632,7 +1637,8 @@ def _article_claim_audit(crew, report, ledger):
             request = [dict(m) for m in messages]
             if attempt:
                 request[-1]["content"] += ("\n\nCorrect missing/duplicate IDs or invalid quotation anchors. "
-                                            "Preserve adverse findings. Use null/uncertain when support is unavailable.")
+                                            'Preserve adverse findings. When evidence is missing use '
+                                            '"verdict":"uncertain","quote_refs":[].')
             try:
                 raw = crew.ask("evidence", "phan-bien", request, want_tokens=3200,
                                response_validator=validate_batch, include_workspace_context=False,

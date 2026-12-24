@@ -51,6 +51,37 @@ def test_invalid_json_cannot_use_nested_valid_looking_rows():
     assert not checks and errors and not binding
 
 
+def test_audit_distinguishes_missing_evidence_from_quotable_claims(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
+    crew = Crew("Compare retrieval approaches", "offline-test-key", workspace_base=tmp_path,
+                out_dir=tmp_path / "runs/missing", task_kind="survey", article_quality=True)
+    report = ("# Study\n\n## 1. Introduction\n\nSparse retrieval uses inverted indexing [1]. "
+              "The method achieves a 90% speedup [2].")
+    crew.report = report
+    crew.papers = [{"title": "Sparse retrieval", "abstract": "Sparse retrieval uses inverted indexing.",
+                    "url": "https://example.test/sparse"}]
+    ledger = E.ensure(crew)
+    seen = []
+
+    def ask(role, stage, messages, response_validator=None, **kwargs):
+        prompt = messages[0]["content"]
+        assert "null/uncertain" not in prompt
+        assert '"quote_refs":[],"verdict":"uncertain"' in prompt
+        rows = json.JSONDecoder().raw_decode(messages[-1]["content"].split("[CLAIM CANDIDATES]\n")[1])[0]
+        seen.extend(c["support_possible"] for c in rows)
+        checks = [{"claim_ref": c["claim_ref"], "quote_refs": c["allowed_quote_refs"][:1],
+                   "verdict": "supported" if c["support_possible"] else "uncertain"} for c in rows]
+        raw = json.dumps({"checks": checks})
+        response_validator(raw)
+        return raw
+
+    crew.ask = ask
+    audit = G._article_claim_audit(crew, report, ledger)
+    assert seen == [True, False]
+    assert audit["assessed"] == 2 and audit["issues"] >= 1
+    assert audit["claims"][1]["verdict"] == "uncertain"
+
+
 def test_spurious_unknown_extra_id_keeps_review_incomplete_even_with_all_assigned_rows(tmp_path, monkeypatch):
     import requests
     monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
