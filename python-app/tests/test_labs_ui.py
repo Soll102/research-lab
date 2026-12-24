@@ -1942,7 +1942,9 @@ class LabsUiTests(unittest.TestCase):
         self.assertFalse(win.btn_bib.isEnabled() or win.btn_ris.isEnabled())
         self.assertTrue(win.btn_tex.isEnabled())
         self.assertIn("revised draft locally", win.btn_tex.toolTip())
+        self.assertTrue(win.chk_regenerate_formats.isHidden())
         win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("original"))
+        self.assertFalse(win.chk_regenerate_formats.isHidden())
         self.assertTrue(all(b.isEnabled() for b in buttons))
         package = self.base / "source.zip"
         with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(package), "")), \
@@ -1966,8 +1968,17 @@ class LabsUiTests(unittest.TestCase):
         win.btn_labs_open_run.click()
         self.assertFalse(win.btn_tex.isEnabled())
         self.assertTrue(win.btn_ris.isEnabled())
+        win.chk_regenerate_formats.click()
+        self.assertTrue(all(b.isEnabled() and "locally" in b.toolTip() for b in buttons))
+        with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            win.btn_bib.click()
+        self.assertIn("Demo source", target.read_text(encoding="utf8"))
+        self.assertEqual((run / "09_bibliography.bib").read_bytes(), b"changed")
+        target.unlink()
         (run / P.FORMAT_RECEIPT).unlink()
         win.btn_labs_open_run.click()
+        self.assertTrue(win.chk_regenerate_formats.isHidden())
+        self.assertFalse(win.chk_regenerate_formats.isChecked())
         self.assertTrue(all(b.isEnabled() and "locally" in b.toolTip() for b in buttons))
         with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
             win.btn_bib.click()

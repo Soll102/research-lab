@@ -2703,11 +2703,12 @@ class MainWindow(QMainWindow):
         qc_row.addWidget(self.spn_polish_rounds)
         self.cbo_latex_tpl = QComboBox()
         self.cbo_latex_tpl.addItem("LaTeX: plain", "plain")
-        self.cbo_latex_tpl.addItem("NeurIPS", "neurips")
-        self.cbo_latex_tpl.addItem("ICLR", "iclr")
-        self.cbo_latex_tpl.addItem("ICML", "icml")
+        self.cbo_latex_tpl.addItem("NeurIPS (plain)", "neurips")
+        self.cbo_latex_tpl.addItem("ICLR 2026", "iclr")
+        self.cbo_latex_tpl.addItem("ICML (plain)", "icml")
         self.cbo_latex_tpl.addItem("CVPR 2027", "cvpr")
-        self.cbo_latex_tpl.setFixedWidth(120)
+        self.cbo_latex_tpl.setAccessibleName("LaTeX template")
+        self.cbo_latex_tpl.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.cbo_latex_tpl.setToolTip("Local LaTeX projects include references and figures. "
                                       "CVPR and ICLR include bundled styles. NeurIPS and ICML use plain "
                                       "article layout and require separate official styles.")
@@ -2733,6 +2734,12 @@ class MainWindow(QMainWindow):
         self.btn_tex.clicked.connect(lambda: self._export_draft_format("tex_path", "LaTeX"))
         self.cbo_latex_tpl.currentIndexChanged.connect(self._update_draft_formats)
         export_row.addWidget(self.btn_tex)
+        self.chk_regenerate_formats = QCheckBox("Regenerate locally")
+        self.chk_regenerate_formats.setToolTip(
+            "Create new copies from this draft and its sources. Saved files stay unchanged. No AI requests.")
+        self.chk_regenerate_formats.hide()
+        self.chk_regenerate_formats.toggled.connect(self._update_draft_formats)
+        export_row.addWidget(self.chk_regenerate_formats)
         qc_row.addStretch(1)
         draft_layout.addLayout(qc_row)
         draft_layout.addWidget(self.lbl_qc)
@@ -4609,12 +4616,15 @@ class MainWindow(QMainWindow):
         if key != "tex_path" and not self._draft_has_citations.get(self._report_version_key):
             return "uncited"
         receipt = result.get("receipt") or {}
-        if result.get("report") == self._crew_report and key in receipt.get("files", {}):
+        if (not self.chk_regenerate_formats.isChecked() and result.get("report") == self._crew_report
+                and key in receipt.get("files", {})):
             if key != "tex_path" or self.cbo_latex_tpl.currentData() == receipt.get("template"):
                 return "saved" if result.get(key) and Path(result[key]).is_file() else "stale"
         return "local"
 
     def _update_draft_formats(self, *_args):
+        self.chk_regenerate_formats.setVisible(
+            bool(self._polish_result.get("receipt")) and self._polish_result.get("report") == self._crew_report)
         version = "revised" if self._report_version_key == "revised" else "original"
         for button, key in ((self.btn_bib, "bib_path"), (self.btn_ris, "ris_path"), (self.btn_tex, "tex_path")):
             mode = self._format_source(key)
@@ -4625,7 +4635,7 @@ class MainWindow(QMainWindow):
             tip = {
                 "none": "Open a saved draft to export.",
                 "uncited": "No numbered publication citations in this draft.",
-                "stale": "The saved format changed or is missing. Check the original files.",
+                "stale": "The saved format changed or is missing. Select Regenerate locally to make a new copy.",
                 "saved": f"Copy the verified {label} for the {version} draft.",
                 "local": f"Create {label} from the {version} draft locally. No AI or web requests.",
             }
@@ -4667,6 +4677,7 @@ class MainWindow(QMainWindow):
             if not path:
                 return
             if (selected != (self._crew_run_dir, self._report_version_key, self._crew_report)
+                    or mode != self._format_source(key)
                     or (key == "tex_path" and template != self.cbo_latex_tpl.currentData())):
                 raise ValueError("The selected draft changed. Choose the destination again.")
             if mode == "local":
@@ -4880,6 +4891,7 @@ class MainWindow(QMainWindow):
         self._polish_result = {"qc_path": self._polish_result.get("qc_path"), **formats}
         self._report_version_key = preferred if preferred in versions else next(iter(versions), "original")
         self._crew_report = versions.get(self._report_version_key, "")
+        self.chk_regenerate_formats.setChecked(False)
         template = (formats.get("receipt") or {}).get("template")
         if template and self.cbo_latex_tpl.findData(template) >= 0:
             self.cbo_latex_tpl.setCurrentIndex(self.cbo_latex_tpl.findData(template))
