@@ -20,7 +20,7 @@ ENGLISH_POLICY = (
 )
 
 ABSTRACT_GUIDE = (
-    "Write one 150-220-word paragraph under '## Abstract'. Aim for about 180 words. "
+    "Write one 150-220-word paragraph under '## Abstract'. Target 180 words. "
     "Plan roughly 25 words for the question, 45 for the evidence and method, "
     "60 for one or two findings and their interpretation, and 50 for limits and implications. "
     "Check the length silently. Omit labels, lists, tables and the word count."
