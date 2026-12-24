@@ -4,9 +4,13 @@
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
-**Tổng kết 24/12.** Hai workflow đều tạo được bản thảo bằng API miễn phí, vẫn cần duyệt. Paper5 đã chạy xong và lưu sau nhiều lần tiếp tục, lũy kế 67/80 yêu cầu và 374.181 token được ghi nhận. Hai yêu cầu hết thời gian không có số token thực tế. Bản cuối có 26/38 câu được model đánh giá có nguồn ủng hộ, 6 chưa chắc chắn và 6 thiếu nguồn. Kiểm tra số liệu riêng còn 20/30 mục chưa xác minh. Hai phép kiểm tra có thể trùng nội dung. Chưa đủ điều kiện nghiệm thu chất lượng.
+**Tổng kết 24/12.** Hai workflow đều tạo được bản thảo bằng API miễn phí, vẫn cần duyệt. Paper5 đã chạy xong và lưu sau nhiều lần tiếp tục, lũy kế 67/80 yêu cầu và 374.181 token được ghi nhận. Hai yêu cầu hết thời gian không có số token thực tế. Bản cuối có 26/38 câu được model đánh giá có nguồn ủng hộ, 6 chưa chắc chắn và 6 thiếu nguồn. Cửa sổ Claim evidence lọc và tô sáng đúng 38/38 câu.
 
-**Kiểm thử gần nhất.** Tại `275634a`, hai gói Windows qua kiểm tra khởi động và thoát. Bộ ngoại tuyến có 2.725 ca đạt, 19 bỏ qua và 1 lỗi kiểm tra dàn trang. Đã sửa cách chờ Qt ở `b8df94a` và kiểm tra Resume ở `622def4`. Cần chạy lại toàn bộ và dựng lại trên bản ứng viên.
+**Kiểm tra số liệu.** Hồ sơ gốc của Paper5 còn 20/30 mục chưa xác minh. Khi đọc lại cùng bản thảo bằng `554deb4`, còn 16/30 mục gồm 15 mục thiếu liên kết và 1 mục có số dư ngoài giá trị đã dẫn. Đã loại 4 cảnh báo giả do mã phép đo. Giữ nguyên hồ sơ đã lưu. Kiểm tra số liệu và đánh giá từng câu có thể trùng nội dung, không cộng hai nhóm lỗi.
+
+**Kiểm thử gần nhất.** Mã ứng dụng `554deb4` có 2.733 ca đạt, 85 kiểm tra con đạt, 0 lỗi và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Cả hai gói Windows cùng phiên bản đã qua kiểm tra tài nguyên, khởi động, thoát và mã băm. Sau đó chỉ thêm công cụ đo ngoại tuyến tại `1724790` và cập nhật tài liệu.
+
+**Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
 **Sau [review Labs ngày 24/12](2026-12-24-labs-senior-review.md)** đã sửa Copy (`117d70d`), Polish (`7d0cc6e`), xác nhận Start (`794bc55`) và hiển thị nhánh Restore (`f5501bb`). Chỉ còn cổng cuối thì có thể duyệt cục bộ khi hết quota (`1839593`, `5a4bb8c`). Đã lọc câu chưa có nguồn hợp lệ trước khi gọi model (`f07de77`) và thêm Claim evidence để xem trạng thái, dòng và đoạn trích theo bản thảo (`2ff375b`). Xem bảng cuối trang để đối chiếu từng lượt.
 
@@ -18,6 +22,8 @@
 |---|---|---|
 | Review draft, Review later | Chỉ duyệt cổng cuối thì không cần khóa hay quota. Duyệt sau giữ quyết định ở trạng thái chờ. | Phê duyệt bản thảo không đồng nghĩa với chấp thuận công bố. |
 | Claim evidence | Trong Review, lọc theo nội dung hoặc trạng thái. Xem số dòng, lý do và đoạn trích khớp vị trí trong nguồn. | Cần hồ sơ đánh giá khớp bản đang xem. Chưa sửa từng câu trong cửa sổ này. |
+| Resume | Từ `622def4`, khôi phục hợp đồng do dàn ý đã lưu tạo ra và dùng lại phần viết khớp đầu vào. Đổi hợp đồng sẽ phải kiểm tra lại. | Đã kiểm tra phục hồi ngoại tuyến. Kiểm tra API mới chỉ xác nhận dùng lại phần sửa Results. |
+| Write from results | Với hồ sơ chỉ có số đo, ghi rõ phạm vi thay cho tổng quan tài liệu khi không có công bố. Dùng cùng quy tắc chèn giá trị, đơn vị và dẫn chứng khi viết và sửa. | Chỉ tự chèn phép trừ cho đúng hai số đo thời gian đủ điều kiện so sánh. Cấu hình ghi ngoài bảng vẫn có thể gây cảnh báo. |
 | Export source project | Từ `90d8475`, chọn Original draft và hồ sơ CVPR hoặc ICLR để tạo dự án nguồn tại máy. | Chưa hỗ trợ dùng bản sửa làm nguồn hội nghị. |
 | Export public ZIP | Tách khỏi xuất nguồn. Cần biên dịch hợp lệ và quyền xuất từng tài sản. Kiểm tra lại khi chọn xong đích. | Chỉ lưu tệp tại máy. Chưa gửi đi và chưa thử biên dịch thật trong lượt này. |
 | BibTeX, RIS, LaTeX | Từ `70ed561`, mở lại run có biên nhận mới và chọn đúng phiên bản sẽ khôi phục định dạng đã lưu. Kiểm tra lại khi xuất. | Run cũ thiếu biên nhận không tự bật các nút. Không tự động gọi Polish. |
@@ -26,20 +32,20 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
-| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `3cdc31e` và `56ce885` đã qua kiểm tra khởi động và thoát. Cần dựng lại bản ứng viên khi chốt mã. |
-| M2 • Lưu kết quả, lịch sử, câu hỏi | Đã triển khai, còn chậm | Có RunSummary, RunSpec và sửa chỉ mục. Với 250 run và 50 lần mở từ mã nguồn, p95 là 1.631 ms. Cần tối ưu, kiểm tra tìm cuối câu và đo lại trên gói Windows. |
+| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `554deb4` đã qua kiểm tra tài nguyên, khởi động, thoát và đối chiếu toàn bộ tệp với manifest. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
+| M2 • Lưu kết quả, lịch sử, câu hỏi | Chưa đạt | `1724790`, 250 run, 50 lần làm mới từ mã nguồn. Trung vị 509,4 ms, p95 678,7 ms so với mục tiêu 500 ms. Tìm đúng 3/3 theo mã, 0/250 khi từ khóa nằm sau phần nhãn rút gọn. Chưa đo trên gói Windows. |
 | DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Đã kiểm tra chặn Polish, hủy xác nhận Start, thay đổi tệp và mở lại nhánh Restore. Chưa hoàn tất chuyển dự án kết quả sang workspace mới với đầy đủ tệp và quyền. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
-| Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Dự trù chi phí theo vòng sửa trước tại `6602b8a`. Đã sửa hướng dẫn dẫn chứng tại `57fb098`. Xem kiểm thử riêng ở dưới. |
+| Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4, paper4 và paper5 đã lưu, đều cần rà soát. Đã thử riêng sửa phần Results của bài giả lập tại `554deb4`. Chưa chạy lại toàn bài trên phiên bản này. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
 ## Kế hoạch tiếp theo
 
 1. **Xuất bản thảo.** Cho tạo định dạng cục bộ từ phiên bản được chọn mà không cần gọi Polish. Thử biên dịch trong môi trường cách ly đã chuẩn bị và kiểm tra lại quyền từng tệp.
-2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, kiểm tra khi di chuyển hoặc tạo lại thư mục. Đối chiếu dữ liệu và quyền ở đích. Đo lại Saved runs.
-3. **Kiểm chứng chất lượng.** Đã đối chiếu 24 mục thiếu nguồn của paper4 gồm 2 mục từ bảng tự sinh và 22 câu văn. Tiếp tục giảm lỗi gắn nguồn khi sửa bài, tách số đo khỏi phép tính và giải thích 20 mục định lượng còn thiếu ở paper5. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
-4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Chạy lại toàn bộ kiểm thử và hai kiểu gói trên cùng commit ứng viên. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
+2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, đối chiếu dữ liệu và quyền khi di chuyển hoặc tạo lại thư mục. Trong Saved runs, tách nội dung tìm kiếm khỏi nhãn 256 ký tự. Giảm số lần kiểm tra đường dẫn lặp lại mà vẫn chặn liên kết và giữ giới hạn đọc. Đo bằng `python -I -B -X utf8 python-app/tests/run_offline.py measure-runs` ở thư mục gốc, sau đó đo riêng trên gói Windows.
+3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
+4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Lượt dùng API thật
 
@@ -56,6 +62,9 @@ Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemot
 | survey4 | 22 | 122.140 | Hết thời gian chờ duyệt kế hoạch. Chưa tạo bài. | Đã tiếp tục từ checkpoint bên dưới. |
 | survey4 tiếp tục • `a1506a9` | 71 | 428.939 | Thêm 49/49 phản hồi HTTP 200. Đã lưu bản nháp, `execution_status=complete`, `needs_review`. Đánh giá 93/93 nhận định, còn 34 cần xem lại. | Xem 7 cảnh báo trích dẫn và giới hạn nguồn. Đã hoãn vòng sửa cần ít nhất 33 yêu cầu vì chỉ còn 9. |
 | paper4 • `56ce885` | 77 | 380.271 | 77/77 HTTP 200, 2 vòng sửa lần lượt dùng 25 và 24 yêu cầu. Lưu và cập nhật chỉ mục thành công, chưa đạt validation. Đã đánh giá 28/32 nhận định, 27 vấn đề. | 4 nhận định chưa được đánh giá. Rà lại cách chọn ID trích dẫn. Không lưu tệp request chứa prompt trong chế độ tối thiểu. |
+| paper5 sau khi tiếp tục • kết thúc tại `f266034` | 67 | 374.181 một phần | Đã lưu bản thử nghiệm, `needs_review`. Đánh giá 32/38 câu, 12 câu cần xem lại. Hoãn vòng sửa dự trù 17 yêu cầu khi còn 13. | Rà dẫn chứng, số liệu và chạy lại từ đầu sau khi sửa Resume. |
+| rev24e3 • `554deb4` | 1 | 5.306 | Sửa riêng Results trên dữ liệu giả lập. 4/5 mục định lượng khớp. Còn cấu hình trong văn xuôi. | Đã thử lại bằng yêu cầu cụ thể hơn ở lượt sau. |
+| rev24e4 • `554deb4` | 1 | 5.268 | Cùng dữ liệu giả lập, 4/4 mục khớp. Giữ bảng, phép trừ và dùng lại checkpoint mà không gọi API thêm. | Hai lượt độc lập với Paper5. Cần đánh giá trên toàn bài. |
 
 Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
 
@@ -210,3 +219,7 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | manifest24e • `554deb4` | Xác minh hai gói Windows đạt | Mã nguồn sạch và cùng phiên bản. Đọc lại nội dung, danh sách và mã băm khớp 1.164 tệp gói thư mục cùng 1 tệp EXE độc lập. Chưa ký hay phát hành. Tiếp theo thử nâng cấp và quay lui ở môi trường riêng. |
 | run250f • `bbd85fd` + `measure-runs` | Đo và dọn hồ sơ thành công, chưa đạt chỉ tiêu | Qt từ mã nguồn, 250 run, 50 lần làm mới, trung vị 574,2 ms và p95 761,7 ms khi có kiểm thử khác chạy đồng thời. Tìm bằng mã đúng 3/3, từ khóa cuối câu dài khớp 0/250. Thời gian tính đến khi trang đầu có thể chọn. Tiếp theo đo riêng khi máy hết tải kiểm thử, giữ nguyên kiểm tra đường dẫn. |
 | measureQA • `bbd85fd` + lệnh đo Saved runs | 27 đạt, 3 kiểm tra con đạt | Xác nhận trình chạy ngoại tuyến, danh sách, bộ lọc, phân trang và đọc theo yêu cầu. Chưa đạt mục tiêu tốc độ và tìm cuối câu. Tiếp theo đo lại độc lập với kiểm tra lựa chọn thực trong danh sách. |
+| validate-labs-24h • `1724790` | 10 ca và 8 nguồn hợp lệ | Lệnh kiểm tra Labs vẫn hoạt động sau khi thêm chế độ đo. Chưa chấm đầu ra. Tiếp theo xác nhận bộ Research. |
+| validate-research-24h • `1724790` | 12 ca thuộc 6 nhóm và 10 nguồn hợp lệ | 0 yêu cầu. Bộ Research vẫn hợp lệ sau thay đổi lệnh đo. Còn bước chấm đầu ra và kiểm tra thực tế từng nhóm. |
+| full24H • `554deb4` | 2.733 đạt, 19 bỏ qua, 85 kiểm tra con đạt, 0 lỗi | Kiểm tra toàn bộ trong 685,18 giây trên cùng mã dùng dựng hai gói. 17 ca thiếu dữ liệu cục bộ và 2 ca thiếu quyền tạo liên kết tượng trưng. Tiếp theo đo độc lập Saved runs và cập nhật tổng kết. |
+| run250g • `1724790`, Core i5-1135G7, RAM 8 GiB | Hoàn tất 50 lần làm mới, chưa đạt ngưỡng 500 ms | Chỉ đo Qt từ mã nguồn khi không có bộ kiểm thử hay dựng gói khác. Với 250 run, trung vị 509,4 ms và p95 678,7 ms. Chọn đúng bằng mã tại vị trí 1, 101, 250. Từ khóa cuối câu dài khớp 0/250. Tiếp theo sửa tìm kiếm và giảm thời gian đọc header, sau đó đo lại trên Windows. |
