@@ -84,6 +84,11 @@ class FakeCrewWorker(QObject):
 
 
 class LabsWindow(ui_main.MainWindow):
+    def _confirm_send_preview(self, summary, *, title="Confirm data to send"):
+        # Offscreen harness: no blocking modal dialog; tests opt into explicit
+        # preview assertions by patching this method.
+        return True
+
     def __init__(self, benchmark_tools=None):
         self.benchmark_tools = benchmark_tools
         # Deliberately bypass MainWindow startup (feeds, model refresh, settings).
@@ -2142,6 +2147,44 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(spec.question, worker.question)
         self.assertNotEqual(spec.question, "How does heat affect city blocks?")
         self.assertTrue(win._verify_run_preview(spec, resume_from=str(run)))
+
+
+    def test_pre_send_confirmation_blocks_start_and_pins_payload_digest(self):
+        from core import research_sharing as S, sharing_store as SS
+        win = self.window()
+        self.fill_topic(win)
+        self.load_results(win, approve=True)
+        panel = win.workspace_panel.research_panel
+        base = workspace.ensure_layout()
+        recipient = panel.recipient.text()
+        SS.update_store(base, lambda s: S.grant(
+            s, S.artifact("project", panel.project["project_id"], panel.project),
+            "provider", recipient, reviewer="Researcher",
+            granted_at="2026-11-21T00:00:00Z"))
+        preview = win._build_run_preview()
+        self.assertTrue(preview.payload_sha256)
+
+        seen = []
+        refuse = lambda summary, **kw: (seen.append(summary), False)[1]
+        win._confirm_send_preview = refuse
+        panel.confirm_send_preview = refuse
+        before = len(FakeCrewWorker.instances)
+        win._on_crew_start()
+        self.assertEqual(len(FakeCrewWorker.instances), before)
+        self.assertTrue(seen)
+        summary = seen[-1]
+        self.assertEqual(summary["recipient"], recipient)
+        self.assertEqual(summary["payload_sha256"], preview.payload_sha256)
+        self.assertNotIn("Compare the supplied latency results", str(summary))
+        self.assertNotIn("PRIVATE_CANARY", str(summary))
+
+        win._confirm_send_preview = lambda summary, **kw: True
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        self.assertEqual(worker.options["run_spec"].payload_sha256, preview.payload_sha256)
+        worker.running = False
+        worker.done.emit({"status": "ok", "question": worker.question})
+        worker.finished.emit()
 
 
 if __name__ == "__main__":

@@ -265,6 +265,9 @@ class CrewWorker(QThread):
                     from .run_budget import RunBudget
                     options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
                 crew = Crew(log=lambda s: self.step.emit(s), **options)
+            pinned = getattr(getattr(self, "run_spec", None), "payload_sha256", "")
+            if pinned:
+                crew.expected_payload_sha256 = pinned
             result = crew.run()
             if not isinstance(result, dict):
                 raise ValueError("Crew returned no result")

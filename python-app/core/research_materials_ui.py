@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import research_project as P, research_results as R, research_sharing as S, crew_research as CR, workspace as WS
+from . import research_project as P, research_results as R, research_sharing as S, crew_research as CR, sharing_store as SS, workspace as WS
 
 
 class ResearchMaterialsPanel(QWidget):
@@ -25,7 +25,8 @@ class ResearchMaterialsPanel(QWidget):
         super().__init__(parent)
         self.base=Path(base) if base else None
         self.relative=''; self.project=None; self.inventory=None; self.registry=None; self.preview=None
-        self.project_state={'sharing':S.empty_store(),'approval':None}
+        self.confirm_send_preview=None
+        self.project_state={'sharing':S.empty_store(),'sharing_stamp':(0,None),'approval':None}
         root=QVBoxLayout(self)
         root.setContentsMargins(16,14,16,14); root.setSpacing(10)
         title=QLabel('Research project'); title.setObjectName('researchTitle'); root.addWidget(title)
@@ -256,7 +257,7 @@ class ResearchMaterialsPanel(QWidget):
         self.project = None
         self.project_path.setText('research_project.json')
         self._reset_review()
-        self.project_state={'sharing':S.empty_store(),'approval':None}
+        self.project_state={'sharing':S.empty_store(),'sharing_stamp':(0,None),'approval':None}
         self.grants.clear(); self.materials.setRowCount(0)
         self.project_id.clear(); self.question.clear()
         self._load_mapping_editor(-1); self.steps.setCurrentIndex(0); self._set_feedback('')
@@ -268,9 +269,9 @@ class ResearchMaterialsPanel(QWidget):
     def load_project(self,relative:str)->None:
         p=P.load_project(self._base(),relative)
         if p is None:raise ValueError('Project file is missing; enter project fields and save a new project')
-        state = {'sharing': CR._optional(self.base, 'research_sharing.json', S.empty_store()),
+        store, stamp = SS.read_store(self._base())
+        state = {'sharing': store, 'sharing_stamp': stamp,
                  'approval': CR._optional(self.base, 'research_approval.json')}
-        S.validate_store(state['sharing'])
         self._reset_review()
         self.relative=relative; self.project_path.setText(relative); self.project=p
         self.project_id.setText(p['project_id']); self.question.setText(p['question']); self.mode.setCurrentIndex(self.mode.findData(p['mode']))
@@ -376,12 +377,30 @@ class ResearchMaterialsPanel(QWidget):
         if not items:raise ValueError('Select the exact artifacts to share')
         if any(item.data(0,Qt.UserRole+1) is True for item in items):
             raise PermissionError('Fixed-regression bundles include the full CSV and stay local. Select approved observations and required trial context instead.')
-        store=self.project_state['sharing']
-        for item in items:
-            store=S.grant(store,item.data(0,Qt.UserRole),self.scope.currentText(),self.recipient.text(),
-                reviewer=self.reviewer.text(),granted_at=datetime.now(timezone.utc).isoformat(),
-                allow_run_derivations=self.derivations.isChecked())
-        self._persist('research_sharing',store); self.project_state['sharing']=store
+        selected=[item.data(0,Qt.UserRole) for item in items]
+        scope=self.scope.currentText(); recipient=self.recipient.text()
+        reviewer=self.reviewer.text(); derivations=self.derivations.isChecked()
+        if self.confirm_send_preview is not None:
+            from . import send_preview as SP
+            stamp=SS.store_stamp(self._base())
+            prospective=SS.require_stamp(self._base(),stamp) if stamp[1] else S.empty_store()
+            for art in selected:
+                prospective=S.grant(prospective,art,scope,recipient,reviewer=reviewer,
+                                    granted_at=datetime.now(timezone.utc).isoformat(),
+                                    allow_run_derivations=derivations)
+            summary=SP.build_send_preview(project=self.project,inventory=self.inventory,
+                                          registry=self.registry,approval=self.project_state.get('approval'),
+                                          base=self._base(),recipient=recipient,grants=prospective,
+                                          sharing_stamp=stamp,scope=scope)
+            if not self.confirm_send_preview(summary,title='Confirm grant data selection'):
+                return
+        def mutate(store):
+            for art in selected:
+                store=S.grant(store,art,scope,recipient,reviewer=reviewer,
+                    granted_at=datetime.now(timezone.utc).isoformat(),allow_run_derivations=derivations)
+            return store
+        store,stamp=SS.update_store(self._base(),mutate,expected=self.project_state['sharing_stamp'])
+        self.project_state['sharing']=store; self.project_state['sharing_stamp']=stamp
         self.artifacts.clearSelection(); self._show_grants()
         self._set_feedback('Sharing grant saved for the selected artifacts.','success')
 
@@ -395,8 +414,12 @@ class ResearchMaterialsPanel(QWidget):
     def revoke_selected(self):
         item=self.grants.currentItem()
         if item is None:raise ValueError('Select the grant to revoke')
-        store=S.revoke(self.project_state['sharing'],item.data(0,Qt.UserRole),revoked_at=datetime.now(timezone.utc).isoformat())
-        self._persist('research_sharing',store); self.project_state['sharing']=store; self._show_grants()
+        grant_id=item.data(0,Qt.UserRole)
+        store,stamp=SS.update_store(
+            self._base(),
+            lambda current: S.revoke(current,grant_id,revoked_at=datetime.now(timezone.utc).isoformat()),
+            expected=self.project_state['sharing_stamp'])
+        self.project_state['sharing']=store; self.project_state['sharing_stamp']=stamp; self._show_grants()
         self._set_feedback('Grant revoked. Previously transmitted data cannot be recalled.','info')
 
     def start_options(self):

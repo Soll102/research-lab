@@ -16,9 +16,13 @@ def empty_store(): return {'schema':1,'grants':[],'revocations':[]}
 
 
 def validate_store(store):
-    if (not isinstance(store,dict) or set(store) != {'schema','grants','revocations'} or store['schema'] != 1
-            or not isinstance(store['grants'],list) or not isinstance(store['revocations'],list)):
+    if (not isinstance(store,dict) or not {'schema','grants','revocations'} <= set(store)
+            or set(store) - {'schema','grants','revocations','rev'}
+            or store['schema'] != 1 or not isinstance(store['grants'],list)
+            or not isinstance(store['revocations'],list)):
         raise ValueError('Invalid sharing store')
+    if 'rev' in store and (type(store['rev']) is not int or store['rev'] < 0):
+        raise ValueError('Invalid sharing store revision')
     ids = set()
     for record in store['grants']:
         if (not isinstance(record,dict) or record.get('id') in ids or not isinstance(record.get('id'),str)

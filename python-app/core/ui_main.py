@@ -2340,6 +2340,7 @@ class MainWindow(QMainWindow):
         from .research_authoring_ui import ConferenceAuthoringPanel,AuthoringController
         self.authoring_panel=ConferenceAuthoringPanel(lambda:self._authoring.plot(),lambda:self._authoring.compile())
         self._authoring=AuthoringController(self,self.authoring_panel)
+        self.workspace_panel.research_panel.confirm_send_preview = self._confirm_send_preview
         self.workspace_panel.research_panel.projectChanged.connect(
             lambda record:self.authoring_panel.venue.setCurrentText(record.get('venue_profile','generic')))
         from .orchestra_ui import OrchestraControls,OrchestraController
@@ -3833,7 +3834,8 @@ class MainWindow(QMainWindow):
                 raise RS.RunSpecError(str(exc)) from exc
         project = None
         material_paths = []
-        approval_sha256 = sharing_sha256 = project_version = ""
+        approval_sha256 = sharing_sha256 = project_version = payload_sha256 = ""
+        self._crew_preview_summary = None
         if project_options:
             project_file = project_options.get("project_file", "")
             project = RP.load_project(base, project_file)
@@ -3849,6 +3851,24 @@ class MainWindow(QMainWindow):
                         approval_sha256 = digest
                     else:
                         sharing_sha256 = digest
+            from . import send_preview as SP
+            from .providers import current_config
+            panel = self.workspace_panel.research_panel
+            if (panel.inventory is not None and panel.registry is not None
+                    and panel.project == project):
+                try:
+                    preview = SP.build_send_preview(
+                        project=project, inventory=panel.inventory, registry=panel.registry,
+                        approval=panel.project_state.get("approval"), base=base,
+                        recipient=current_config().recipient,
+                        call_cap=self.labs_setup.requests.value(),
+                        external_search=False, storage=str(base / "runs"),
+                        task_kind=self.labs_setup.workflow())
+                    payload_sha256 = preview["payload_sha256"]
+                    self._crew_preview_summary = preview
+                except (ValueError, PermissionError, OSError):
+                    # The start preflight and worker surface the concrete sharing blocker.
+                    payload_sha256 = ""
         use_context = not project_options
         return RS.build_run_spec(
             workspace_base=base,
@@ -3863,10 +3883,16 @@ class MainWindow(QMainWindow):
             material_paths=material_paths,
             approval_sha256=approval_sha256,
             sharing_sha256=sharing_sha256,
+            payload_sha256=payload_sha256,
             chat_context=self._crew_pending_ctx if use_context else "",
             seed_papers=deepcopy(self._crew_pending_seeds) if use_context else [],
             role_models=self._labs_role_model_plan(),
         )
+
+    def _confirm_send_preview(self, summary, *, title="Confirm data to send"):
+        """Explicit pre-send confirmation; no worker or key is touched if refused."""
+        from . import send_preview_ui
+        return send_preview_ui.confirm_send_preview(self, summary, title=title)
 
     def _verify_run_preview(self, spec, *, resume_from=None, record=None):
         """Block Start when setup, project, permissions or pinned inputs changed."""
@@ -3967,6 +3993,10 @@ class MainWindow(QMainWindow):
         try:
             if not self._verify_run_preview(spec, resume_from=resume_from, record=record):
                 return
+            summary = getattr(self, "_crew_preview_summary", None)
+            if spec.payload_sha256 and summary is not None:
+                if not self._confirm_send_preview(summary):
+                    return
         except (RS.RunSpecError, ValueError, OSError) as exc:
             self.labs_setup.show_error(str(exc))
             return

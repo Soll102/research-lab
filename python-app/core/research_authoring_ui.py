@@ -305,12 +305,18 @@ class AuthoringController:
         selected=[self.panel.assets.topLevelItem(i) for i in range(self.panel.assets.topLevelItemCount())
                   if self.panel.assets.topLevelItem(i).checkState(0)==Qt.Checked]
         if not selected:raise ValueError('Check the exact generated assets to share')
-        store=self._grants()
-        for item in selected:
-            store=S.grant(store,item.data(0,Qt.UserRole),self.panel.grant_scope.currentText(),self.panel.recipient.text(),
-                          reviewer=self.panel.reviewer.text(),granted_at=datetime.now(timezone.utc).isoformat())
-        from .workspace import atomic_write
-        atomic_write(unlinked(base,'research_sharing.json'),canonical(store))
+        from . import sharing_store as SS
+        chosen=[item.data(0,Qt.UserRole) for item in selected]
+        scope=self.panel.grant_scope.currentText(); recipient=self.panel.recipient.text()
+        reviewer=self.panel.reviewer.text()
+        def mutate(store):
+            for art in chosen:
+                store=S.grant(store,art,scope,recipient,reviewer=reviewer,
+                              granted_at=datetime.now(timezone.utc).isoformat())
+            return store
+        # Authoring has no cached panel stamp; the lock serializes the read/modify/write
+        # and the monotonic rev still detects later stale checks.
+        SS.update_store(base,mutate)
         for item in selected:item.setCheckState(0,Qt.Unchecked)
         self.panel.status.append('Explicit generated-asset grants saved. Provider consent was not inherited.')
 

@@ -255,9 +255,8 @@ class ResearchQualityController(QObject):
                    lambda event:self.panel.status.setText('Saved human decision '+event['decision']+' for exact packet '+event['packet_sha256'][:16]+'; previous decisions retained.'))
     def sharing(self):
         from .workspace import active_base
-        from .crew_research import _optional
-        from .research_sharing import empty_store
-        base=active_base();return base,_optional(base,'research_sharing.json',empty_store())
+        from . import sharing_store as SS
+        base=active_base();store,stamp=SS.read_store(base);return base,store,stamp
     def share(self):
         from .research_reviews import freeze_packet
         packet=self.choose_packet()
@@ -276,9 +275,15 @@ class ResearchQualityController(QObject):
         if not ok:return
         reviewer,ok=QInputDialog.getText(self.panel,'Named sharing decision','Granting researcher name:')
         if not ok:return
-        base,store=self.sharing()
-        for name,h in chosen:store=S.grant(store,{'id':name,'kind':'review_asset','sha256':h},'human_review',recipient,reviewer=reviewer,granted_at=datetime.now(timezone.utc).isoformat())
-        WS.atomic_write(base/'research_sharing.json',canonical(store));self.panel.status.setText('Recorded only the checked exact human-review asset grants.')
+        from . import sharing_store as SS
+        base,store,stamp=self.sharing()
+        def mutate(current):
+            for name,h in chosen:
+                current=S.grant(current,{'id':name,'kind':'review_asset','sha256':h},'human_review',recipient,
+                                reviewer=reviewer,granted_at=datetime.now(timezone.utc).isoformat())
+            return current
+        SS.update_store(base,mutate,expected=stamp)
+        self.panel.status.setText('Recorded only the checked exact human-review asset grants.')
     def export(self):
         from .research_reviews import export_review
         packet=self.choose_packet()

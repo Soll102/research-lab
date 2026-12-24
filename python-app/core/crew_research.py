@@ -104,6 +104,9 @@ def refresh(crew):
     inventory['contents']={m['sha256']:P.read_bytes(P.unlinked(crew.dir,m['snapshot'])).decode('utf-8-sig')
                            for m in inventory['materials'] if m['role']!='figure'}
     view=S.provider_projection(crew.research_project,inventory,crew.results_registry,approval,merged,recipient=crew.provider_recipient)
+    expected=getattr(crew,'expected_payload_sha256','')
+    if expected and P.sha(view)!=expected:
+        raise PermissionError('Payload differs from the reviewed preview; confirm the new selection before sending')
     crew.provider_view=view
     crew.has_approved_results=view['has_approved_results']
     if crew.research_mode=='new_experiment':
