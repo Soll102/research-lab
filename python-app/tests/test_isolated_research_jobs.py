@@ -86,6 +86,32 @@ def test_cancel_before_launch_never_dispatches_compiler(tmp_path, monkeypatch, s
     assert calls == ([] if stage == "before" else ["diagnostic"])
 
 
+@pytest.mark.parametrize("outcome", ["ready", "cancelled", "unavailable"])
+def test_cold_wsl_compiler_uses_one_interruptible_inspection(tmp_path, monkeypatch, outcome):
+    from core import isolated_jobs as J
+    from unittest.mock import MagicMock
+
+    job = dict(spec(tmp_path / "job"), runtime_backend="wsl-docker")
+    process = MagicMock()
+    process.returncode = 0
+    process.poll.return_value = 0 if outcome == "ready" else None
+    data = json.dumps({"Id": job["image_digest"], "Os": "linux"})
+    process.communicate.side_effect = [J.subprocess.TimeoutExpired("wsl", 0.25), (data, None)]
+    launcher = MagicMock()
+    launcher.return_value.__enter__.return_value = process
+    monkeypatch.setattr(J.subprocess, "Popen", launcher)
+    monkeypatch.setattr(J.shutil, "which", lambda _: "wsl")
+    clock = iter([0, 0.1, 12 if outcome == "ready" else 31])
+    monkeypatch.setattr(J, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    check = J.runtime_diagnostic(job["image_digest"], runtime_backend="wsl-docker", kind="compile",
+                                 should_stop=lambda: outcome == "cancelled" and process.communicate.called)
+    assert check["status"] == outcome
+    assert launcher.call_count == 1 and "inspect" in launcher.call_args.args[0]
+    assert process.kill.called == (outcome != "ready")
+    if outcome == "unavailable":
+        assert "30 seconds" in check["error"]
+
+
 def test_cancel_terminates_owned_container_and_cli(tmp_path,monkeypatch):
     from core import isolated_jobs as J
     process=Process(running=True);calls=install_fake(monkeypatch,process)

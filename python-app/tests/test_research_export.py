@@ -114,7 +114,8 @@ def test_wsl_compile_checks_the_compiler_instead_of_the_experiment_image(tmp_pat
     image = "sha256:" + "1" * 64
     checks = []
 
-    def diagnostic(digest, *, runtime_backend, kind):
+    def diagnostic(digest, *, runtime_backend, kind, should_stop):
+        assert should_stop is None
         checks.append((digest, runtime_backend, kind))
         return {"available": False, "status": "not_prepared"}
 

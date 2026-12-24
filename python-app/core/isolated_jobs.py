@@ -160,15 +160,42 @@ def docker_argv(spec:dict,*,container_name=None,_fixed_batch_wire=None,_manual_s
                  '-I','/worker/runner.py',job['kind'],'/inputs/job.json']
 
 
-def runtime_diagnostic(image_digest:str,*,runtime_backend='docker',kind=None)->dict:
+def _inspect_wsl_compiler(command, should_stop):
+    """Allow a cold Ubuntu start while keeping cancellation responsive."""
+    deadline = time.monotonic() + 30
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, env=_env(), **_options()) as process:
+        try:
+            while True:
+                if should_stop and should_stop():
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, 30)
+                try:
+                    output, _ = process.communicate(timeout=min(remaining, 0.25))
+                    return subprocess.CompletedProcess(command, process.returncode, output)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+
+
+def runtime_diagnostic(image_digest:str,*,runtime_backend='docker',kind=None,should_stop=None)->dict:
     if not isinstance(image_digest,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',image_digest):
         return {'available':False,'status':'not_prepared','error':'Select an explicitly prepared immutable research runtime image.'}
     if runtime_backend not in RUNTIMES or not shutil.which('wsl' if runtime_backend=='wsl-docker' else 'docker'):
         return {'available':False,'status':'unavailable','error':'Local container runtime is unavailable. No host/WSL Python fallback.'}
     try:
-        command=_docker_command(runtime_backend)
-        result=subprocess.run(command+['image','inspect',image_digest,'--format','{{json .}}'],
-            capture_output=True,text=True,timeout=8,env=_env(),**_options())
+        command=_docker_command(runtime_backend)+['image','inspect',image_digest,'--format','{{json .}}']
+        if runtime_backend == "wsl-docker" and kind == "compile":
+            result = _inspect_wsl_compiler(command, should_stop)
+            if result is None:
+                return {"available": False, "status": "cancelled", "backend": runtime_backend}
+        else:
+            result=subprocess.run(command,capture_output=True,text=True,timeout=8,env=_env(),**_options())
         info=json.loads(result.stdout) if result.returncode==0 else {}
         available=info.get('Id')==image_digest and info.get('Os')=='linux'
         if kind=='experiment':
@@ -176,7 +203,11 @@ def runtime_diagnostic(image_digest:str,*,runtime_backend='docker',kind=None)->d
         return {'available':bool(available),'status':'ready' if available else 'not_prepared',
                 'image_digest':image_digest,'backend':runtime_backend,
                 'error':None if available else 'Prepared Linux image/worker contract is absent or engine unavailable. No pull/build was attempted.'}
-    except (OSError,subprocess.TimeoutExpired,ValueError,TypeError,AttributeError):
+    except subprocess.TimeoutExpired as exc:
+        return {"available": False, "status": "unavailable", "image_digest": image_digest,
+                "error": f"The {runtime_backend} image check timed out after {exc.timeout} seconds. "
+                         "Start the selected Docker engine and retry."}
+    except (OSError,ValueError,TypeError,AttributeError):
         return {'available':False,'status':'unavailable','image_digest':image_digest,'error':'Local runtime diagnostic failed; no setup attempted.'}
 
 
@@ -299,12 +330,17 @@ def run_isolated(spec:dict,*,on_message=None,should_stop=None,approval_sha256=No
             'status':'unavailable','artifacts':[],'network':'none','host_fallback':False}
     if should_stop and should_stop():
         return {**result,'status':'cancelled','dispatched':False}
-    diagnostic=(runtime_diagnostic(job['image_digest'],runtime_backend=job['runtime_backend'],kind=job['kind'])
-                if job['kind']=='experiment' or job['runtime_backend']!='docker' else runtime_diagnostic(job['image_digest']))
+    options = {}
+    if is_experiment or job["runtime_backend"] != "docker":
+        options.update(runtime_backend=job["runtime_backend"], kind=job["kind"])
+    if job["kind"] == "compile" and job["runtime_backend"] == "wsl-docker":
+        options["should_stop"] = should_stop
+    diagnostic = runtime_diagnostic(job["image_digest"], **options)
     result['runtime'] = diagnostic
-    if should_stop and should_stop():
+    if diagnostic.get("status") == "cancelled" or (should_stop and should_stop()):
         return {**result,'status':'cancelled','dispatched':False}
     if not diagnostic.get('available'):
+        result["error"] = diagnostic.get("error")
         WS.atomic_write(root/'job_result.json',json.dumps(result,indent=2).encode());return result
     messages=queue.Queue(maxsize=64); cancel=threading.Event(); proc=None; log=bytearray(); pending=[]; buffers={'stdout':bytearray()}
     pool=ThreadPoolExecutor(max_workers=3,thread_name_prefix='research-broker') if on_message else None

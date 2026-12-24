@@ -27,8 +27,9 @@
 | Resume | Từ `622def4`, khôi phục hợp đồng do dàn ý đã lưu tạo ra và dùng lại phần viết khớp đầu vào. Đổi hợp đồng sẽ phải kiểm tra lại. | Đã kiểm tra phục hồi ngoại tuyến. Kiểm tra API mới chỉ xác nhận dùng lại phần sửa Results. |
 | Write from results | Với hồ sơ chỉ có số đo, ghi rõ phạm vi thay cho tổng quan tài liệu khi không có công bố. Dùng cùng quy tắc chèn giá trị, đơn vị và dẫn chứng khi viết và sửa. | Chỉ tự chèn phép trừ cho đúng hai số đo thời gian đủ điều kiện so sánh. Cấu hình ghi ngoài bảng vẫn có thể gây cảnh báo. |
 | Export source project | Từ `90d8475`, chọn Original draft và hồ sơ CVPR hoặc ICLR để tạo dự án nguồn tại máy. | Chưa hỗ trợ dùng bản sửa làm nguồn hội nghị. |
-| Export public ZIP | Tách khỏi xuất nguồn. Cần biên dịch hợp lệ và quyền xuất từng tài sản. Kiểm tra lại khi chọn xong đích. | Chỉ lưu tệp tại máy. Chưa gửi đi và chưa thử biên dịch thật trong lượt này. |
-| BibTeX, RIS, LaTeX | Từ `70ed561`, mở lại run có biên nhận mới và chọn đúng phiên bản sẽ khôi phục định dạng đã lưu. Kiểm tra lại khi xuất. | Run cũ thiếu biên nhận không tự bật các nút. Không tự động gọi Polish. |
+| BibTeX, RIS, LaTeX | Từ `318713e`, tạo bản sao cục bộ theo Original hoặc Revised, kể cả run chỉ đọc. Có biên nhận thì dùng bản lưu đã kiểm tra hoặc chọn Regenerate locally. Không gọi AI. | BibTeX và RIS cần trích dẫn công bố. Khi tạo ZIP mới, NeurIPS và ICML dùng bố cục plain. Cần xác nhận tệp hình trước khi lưu. |
+| Compile isolated draft | Từ `33ab200`, chọn Local Docker hoặc WSL Docker (Ubuntu). Đã biên dịch thật bằng WSL trên cả ICLR và CVPR. Bản `8fb7894` hết cảnh báo tràn ở bảng 9 cột của Paper5. | Cần ảnh worker có sẵn. Chưa xác minh quy tắc nộp bài của hội nghị. Không tự duyệt. |
+| Export public ZIP | Hai mẫu đã qua kiểm tra Qt trên dữ liệu giả. Đủ 6 quyền thì ZIP đúng tệp và mã băm. Thu hồi 1 quyền chặn lần xuất tiếp theo. | Chỉ tạo tệp tại máy. Chưa cấp quyền công bố cho các bài thật hoặc gửi bài đi. |
 
 Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng số ca giữa các hàng. Mỗi kết luận chỉ áp dụng cho phiên bản ghi ở hàng tương ứng.
 
@@ -44,7 +45,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 ## Kế hoạch tiếp theo
 
-1. **Xuất bản thảo.** Cho tạo định dạng cục bộ từ phiên bản được chọn mà không cần gọi Polish. Thử biên dịch trong môi trường cách ly đã chuẩn bị và kiểm tra lại quyền từng tệp.
+1. **Xuất bản thảo.** Đã kiểm tra tạo tệp cục bộ, biên dịch và quyền trên hai mẫu. Tiếp tục kiểm tra hủy khi WSL khởi động chậm, đóng gói cùng phiên bản và xác nhận các nút trong bản Windows.
 2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, đối chiếu dữ liệu và quyền khi di chuyển hoặc tạo lại thư mục. Đo riêng thời gian Open bản thảo lớn. Xem xét chuyển phần quét thư mục còn lại sang nền khi mở workspace lớn.
 3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
@@ -300,3 +301,9 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | compile24l • `215c337` + ba ca hủy | 18 đạt, 3 lỗi tái hiện | Trước hoặc ngay sau kiểm tra runtime, thao tác hủy vẫn có thể khởi chạy trình biên dịch hay trả sai trạng thái. Hủy sau khi tác vụ thực sự bắt đầu vẫn đạt. Tiếp theo chặn khởi chạy tại cả ba điểm. |
 | pkg24h onedir • `8fb7894` | Gói thư mục đạt | Kiểm tra module nhúng, tự kiểm tài nguyên, mở và thoát đều đạt. Bản này đã có WSL và sửa bảng rộng nhưng chưa có thay đổi hủy trước khi chạy. Tiếp theo dựng lại cả hai gói từ cùng commit sau sửa. |
 | compile24m • `215c337` + chặn hủy trước khi chạy | 101 ca đạt | Ba thời điểm hủy đều dừng trước khi tạo tiến trình, trả cancelled và không có tệp đầu ra. Ca hủy sau khởi chạy vẫn kiểm tra dừng và dọn container. Đã rà thêm thí nghiệm, Orchestra và LaTeX. Tiếp theo kiểm tra từ commit sạch. |
+| compile24n • `6d06aa4` sạch | Hủy sớm ICLR đạt, chạy lại báo unavailable | Qt xử lý hủy trước khi kiểm tra môi trường, không tạo PDF. Sau đó biên dịch lại chưa thấy môi trường, chưa đến CVPR. Tiếp theo đo thời gian kiểm tra Docker trên WSL. |
+| compile24o • `6d06aa4` sạch | Hủy và chạy lại 2/2 mẫu Qt đạt | Hủy trước khi chẩn đoán, không tạo PDF hoặc cấp quyền. Kiểm tra ảnh WSL lần đầu 7.578 ms, lần sau 422 ms. Cả hai biên dịch được, cấp và thu hồi quyền đúng. Ngưỡng 8 giây sát thời gian khởi động. Tiếp theo xử lý WSL khởi động chậm và cho biết lý do chưa sẵn sàng. |
+| compile24p • `6d06aa4` + kiểm tra ảnh WSL có thể hủy | 177 ca đạt | Mô phỏng kiểm tra ảnh 12 giây, hủy trong lúc chờ và giới hạn 30 giây. Mỗi lượt gọi kiểm tra một lần. Đã chạy lại cả nhóm thí nghiệm và Orchestra. Tiếp theo thử hủy thực khi đang kiểm tra Docker rồi biên dịch lại. |
+| compile24q • `6d06aa4` + kiểm tra ảnh WSL có thể hủy | Hủy ICLR đạt trong 344 ms, chạy lại unavailable sau 30,38 giây | Chưa đến CVPR. Máy còn khoảng 592 MiB RAM trống trong lúc chạy toàn bộ kiểm thử và PyInstaller. Chưa đủ bằng chứng quy lỗi cho bộ nhớ. Tiếp theo đo lại khi giảm tải, không kéo dài thời gian chờ. |
+| pkg24i onefile • `6d06aa4` | EXE đơn đạt | Dựng, kiểm tra module được nhúng, tự kiểm tra tài nguyên, mở và thoát Qt đều thành công. Chưa có thay đổi kiểm tra Docker lúc khởi động chậm. Tiếp theo thử lại hủy và biên dịch khi đã đóng PyInstaller. |
+| compile24r • `6d06aa4` + kiểm tra ảnh WSL có thể hủy | Hai mẫu đạt sau khi PyInstaller kết thúc | Bấm hủy trong lúc kiểm tra Docker, Qt báo đã hủy sau 359 và 391 ms, không có PDF. Bấm chạy lại, hoàn tất ICLR 30,69 giây và CVPR 2,92 giây tính cả biên dịch. Cả hai qua kiểm tra thiếu, đủ, thu hồi quyền và mã băm ZIP. Chưa xác định nguyên nhân của lần chờ quá hạn trước đó. Tiếp theo dựng hai gói từ commit mới. |
