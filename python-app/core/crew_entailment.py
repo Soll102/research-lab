@@ -1,6 +1,7 @@
 """Conservative rejection checks for source support; never infer agreement from word overlap."""
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 
@@ -366,7 +367,41 @@ def _explicit_calculation(wanted, records):
         return False
 
 
-def quantity_grounding(claim, evidence):
+def _observation_quantities(quote, source_ref):
+    """Read the approved value and unit from one complete, addressed JSON row."""
+    if not source_ref:
+        return []
+    try:
+        row = json.loads(quote)
+    except ValueError:
+        return []
+    if (not isinstance(row, dict) or json.dumps(row, ensure_ascii=False) != quote
+            or row.get("origin") != "user_reported" or row.get("trial_status") != "succeeded"
+            or source_ref != f"M:{row.get('id')}"):
+        return []
+    value, unit = row.get("value"), row.get("unit")
+    if not isinstance(value, str) or not isinstance(unit, str) or not _QUANTITY.fullmatch(f"{value} {unit}"):
+        return []
+    # Bind offsets to the exact selected quote. A value in a note, nested
+    # object or another observation must never supply the measurement.
+    spans = []
+    for key, literal in (("value", value), ("unit", unit)):
+        prefix = f'"{key}": "'
+        field = prefix + literal + '"'
+        if quote.count(field) != 1:
+            return []
+        start = quote.index(field) + len(prefix)
+        spans.append((start, start + len(literal)))
+    start, end = min(a for a, _ in spans), max(b for _, b in spans)
+    canonical_unit, canonical = _unit(Decimal(value), unit)
+    fields, anchors = _bindings(quote, start, end)
+    return [{"text": quote[start:end], "value": value, "unit": unit,
+             "canonical_unit": canonical_unit, "canonical_value": str(canonical),
+             "start": start, "end": end, "clause": quote, "clause_start": 0, "clause_end": len(quote),
+             "fields": fields, "field_spans": anchors, "assertion": "direct"}]
+
+
+def quantity_grounding(claim, evidence, *, observation_refs=None):
     """Explain local quantity bindings without ever proving semantic support.
 
     Offsets are exact within claim/selected quotation, not guessed source text.
@@ -375,7 +410,11 @@ def quantity_grounding(claim, evidence):
     """
     sources = []
     for index, (paper_idx, quote) in enumerate(evidence):
-        for record in _quantity_records(quote):
+        if observation_refs and index in observation_refs:
+            records = _observation_quantities(quote, observation_refs[index])
+        else:
+            records = _quantity_records(quote)
+        for record in records:
             sources.append(dict(record, evidence_index=index, paper_idx=paper_idx))
     rows, issues = [], []
     for wanted in _quantity_records(claim):
@@ -414,9 +453,9 @@ def quantity_grounding(claim, evidence):
             "semantic_support": "not_determined", "quantities": rows, "issues": issues}
 
 
-def support_assessment(claim, evidence, paper_ids=()):
+def support_assessment(claim, evidence, paper_ids=(), *, observation_refs=None):
     evidence = list(evidence)
-    quantities = quantity_grounding(claim, evidence)
+    quantities = quantity_grounding(claim, evidence, observation_refs=observation_refs)
     issue = quantities["issues"][0] if quantities["issues"] else ""
     # Preserve the non-numeric explicit-year regression. Numeric dates are
     # checked per local fact above so unrelated years cannot donate support.

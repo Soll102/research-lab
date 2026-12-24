@@ -562,7 +562,17 @@ def normalize_checks(checks, sources: list[dict], document: str, *, strict=True,
                              if ((not cited and not local_refs and not _local_only_source(q))
                                  or q["paper_idx"] in cited or _local_quote_matches(q, local_refs))]
             evidence = [(q["paper_idx"], q["quote"]) for q in evidence_rows]
-            assessment = support_assessment(row["claim"], evidence, paper_ids)
+            # Use the bound source, never model-supplied metadata. Partial
+            # JSON excerpts cannot donate a quantity from a note or condition.
+            observation_refs = {}
+            for i, item in enumerate(evidence_rows):
+                origin = by_id.get(item.get("source_id"), {})
+                if (origin.get("kind") == "imported_observation"
+                        and origin.get("provenance") == "user_reported"
+                        and origin["text"].startswith("{")):
+                    observation_refs[i] = origin["source_ref"] if item["quote"] == origin["text"] else None
+            assessment = support_assessment(row["claim"], evidence, paper_ids,
+                                            observation_refs=observation_refs)
             row["quantity_grounding"] = assessment["quantity_grounding"]
             for quantity in row["quantity_grounding"]["quantities"]:
                 for candidate in quantity["evidence"]:

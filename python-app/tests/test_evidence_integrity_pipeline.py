@@ -103,6 +103,48 @@ def test_quote_retrieval_scopes_local_observation_trial_and_mixed_claims(claim, 
     assert set(allowed[c['claim_ref']]) == {q['quote_ref'] for q in quotes}
 
 
+@pytest.mark.parametrize("reported", ["0.125 s", "0.125 seconds", "125 ms"])
+def test_approved_json_measurement_keeps_its_unit_and_exact_source_offsets(reported):
+    from research_fixtures import observation
+    record = observation(origin="user_reported")
+    quote = json.dumps(record, ensure_ascii=False)
+    local = source(None, "M:latency-1", quote, "imported_observation")
+    claim = f"The user-reported baseline latency was {reported} [observation:latency-1]."
+    result = checked(claim, [local], [local])
+    assert result["verdict"] == "supported" and result["provenance"] == "user_reported"
+    binding, = result["quantity_grounding"]["quantities"][0]["evidence"]
+    assert binding["text"] == quote[binding["start"]:binding["end"]]
+    assert "0.125" in binding["text"] and "unit" in binding["text"]
+    assert binding["source_sha256"] == E._hash(quote)
+    assert EN.support_issue(claim, [(1, quote)])  # Arbitrary JSON in a paper has no typed authority.
+
+
+@pytest.mark.parametrize("changes", [
+    {"id": "another-trial"}, {"trial_status": "failed"}, {"origin": "unknown"},
+    {"value": "0.500", "reason": "0.125 s"}, {"unit": "ms"}, {"metric": "duration"},
+])
+def test_mismatched_json_measurement_cannot_support_a_latency_claim(changes):
+    from research_fixtures import observation
+    record = {**observation(origin="user_reported"), **changes}
+    local = source(None, "M:latency-1", json.dumps(record), "imported_observation")
+    claim = "The user-reported baseline latency was 0.125 s [observation:latency-1]."
+    assert checked(claim, [local], [local])["verdict"] == "uncertain"
+
+
+def test_partial_quote_from_an_observation_note_cannot_donate_its_value():
+    from research_fixtures import observation
+    note = "A prior run had latency of 0.125 s in the comparison."
+    quote = json.dumps(observation(origin="user_reported", value="0.500", reason=note))
+    local = source(None, "M:latency-1", quote, "imported_observation")
+    doc = document("The user-reported baseline latency was 0.125 s [observation:latency-1].")
+    claim, = E.document_candidates(doc, "survey")
+    result, = E.normalize_checks([{"claim_ref": claim["claim_ref"], "verdict": "supported",
+                                   "source_ref": "M:latency-1", "quote": note}],
+                                 [local], doc, kind="survey")
+    assert result["grounded"] and result["quote"] == note
+    assert result["verdict"] == "uncertain"
+
+
 def test_local_anchor_parsing_does_not_allow_same_value_or_paper_substitution():
     claim = 'Local measured MSE was 0.125 cm squared [observation:ols-mse].'
     row = checked(claim, [M], [A,M,OTHER,TRIAL], heading='Results')
