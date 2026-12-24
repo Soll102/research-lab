@@ -84,6 +84,19 @@ def test_repeated_prose_stops_instead_of_running_a_fallback(discovery):
     assert discovery.state["steps"] == []
 
 
+def test_trailing_tool_object_is_discarded_before_fresh_planner_decision(discovery):
+    from unittest.mock import Mock
+    invalid = ('{"actions":[{"tool":"read_url","ref":"u1"}],"complete":false},'
+               '{"tool":"search_web","query":"never execute me"}]')
+    discovery.crew.ask = Mock(side_effect=[
+        invalid, '{"actions":[{"tool":"search_papers","query":"grounded question"}]}'])
+    chosen = discovery._decide()
+    assert len(chosen) == 1 and chosen[0]["tool"] == "search_papers"
+    assert discovery.crew.ask.call_count == 2
+    assert "never execute me" not in str(discovery.crew.ask.call_args)
+    assert discovery.state["steps"] == []
+
+
 def test_failed_correction_never_falls_back_to_search(discovery):
     from unittest.mock import Mock
     discovery.crew.ask = Mock(side_effect=["An essay", CrewError("Busy")])

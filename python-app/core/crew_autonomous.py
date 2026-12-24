@@ -27,8 +27,8 @@ LIMITS = {
 TOOLS = WT.TOOLS
 _SYSTEM = """You control autonomous research discovery. Choose tools after observing their results.
 Return only a JSON object, even when coverage is complete. Never draft the article or answer the question here.
-Return JSON: {"actions":[{"tool":"tool name","query":"if needed","ref":"observed ref if needed",
-"url":"only when no ref is available","reason":"why this helps"}],
+Put all tools inside the actions array. Use only arguments for the selected tool.
+Example using a ref (replace with an observed ref): {"actions":[{"tool":"read_url","ref":"u1","reason":"why this helps"}],
 "gaps":["remaining evidence questions"],"complete":false,"reason":"coverage assessment"}.
 Rephrase failed queries; inspect useful results; follow references;
 look for primary sources, dates, counterevidence and independent corroboration. Any public site
@@ -414,8 +414,9 @@ class Discovery:
         instructions = _SYSTEM
         if correction:
             instructions += (
-                "\nThe previous output was prose. Choose only the next discovery actions. "
-                "Return one JSON object with actions, gaps, complete and reason. "
+                "\nThe previous output was invalid. Choose at most two discovery actions. "
+                "Return exactly one JSON object with actions, gaps, complete and reason. "
+                "Finish the actions array before closing the object. No trailing content. "
                 "If no more tools are useful, set actions to [] and complete to true."
             )
         self.state["decision_count"] += 1
@@ -426,47 +427,46 @@ class Discovery:
         self.crew._write(f"context/discovery_decision_{self.state['decision_count']:03}.md", raw)
         return raw.strip()
 
+    @staticmethod
+    def _parse_plan(text):
+        fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+        data = json.loads(fenced.group(1) if fenced else text)
+        if (not isinstance(data, dict)
+                or ("actions" in data and not isinstance(data["actions"], list))
+                or ("complete" in data and type(data["complete"]) is not bool)
+                or ("actions" not in data and data.get("complete") is not True)):
+            raise ValueError("Expected a discovery envelope with actions or complete=true")
+        return data
+
+    def _invalid_plan(self, message):
+        self.state["stop_reason"] = "invalid_planner_response"
+        self.state["tool_feedback"] = [message]
+        self.state["gaps"] = list(dict.fromkeys(self.state["gaps"] + [message]))
+        return []
+
     def _decide(self):
         from .crew import CrewError
         observed = WT.observation(self.state, self.crew.question, self.roadmap, self.plan)
-        correcting = False
-        try:
-            text = self._planner_reply(observed)
-            # Re-ask once for prose. Never mine a malformed envelope for tools,
-            # replay untrusted output, or give the correction a new deadline.
-            if text and not text.startswith(("{", "[", "```")) and "{" not in text:
-                correcting = True
-                self.crew._log("tim-paper", "Requesting a JSON discovery plan", ok=False,
-                               note="The planner returned prose. No actions were executed.")
-                text = self._planner_reply(observed, correction=True)
-            # Accept a whole JSON envelope (optionally fenced), never salvage
-            # a nested action from malformed outer JSON and silently fall back.
-            fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
-            if fenced:
-                text = fenced.group(1)
+        # Never extract tools from malformed JSON or replay the rejected text.
+        # The single fresh decision shares the original deadline and budget.
+        for correcting in (False, True):
             try:
-                data = json.loads(text)
-                if (not isinstance(data, dict)
-                        or ("actions" in data and not isinstance(data["actions"], list))
-                        or ("complete" in data and type(data["complete"]) is not bool)
-                        or ("actions" not in data and data.get("complete") is not True)):
-                    raise ValueError("Expected a discovery envelope with actions or complete=true")
+                text = self._planner_reply(observed, correction=correcting)
+            except CrewError as exc:
+                if correcting:
+                    return self._invalid_plan("Discovery plan correction failed; no tools executed.")
+                # Only initial transport failures may use a deterministic next step.
+                data = {"gaps": ["Planner unavailable: " + str(exc)[:160]]}
+                break
+            try:
+                data = self._parse_plan(text)
+                break
             except (ValueError, TypeError) as exc:
-                message = "Invalid discovery planner response; no tools executed: " + str(exc)[:160]
-                self.state["tool_feedback"] = [message]
-                self.state["gaps"] = list(dict.fromkeys(self.state["gaps"] + [message]))
-                self.state["stop_reason"] = "invalid_planner_response"
-                return []
-        except CrewError as exc:
-            if correcting:
-                message = "Discovery plan correction failed; no tools executed."
-                self.state["stop_reason"] = "invalid_planner_response"
-                self.state["tool_feedback"] = [message]
-                self.state["gaps"] = list(dict.fromkeys(self.state["gaps"] + [message]))
-                return []
-            # Transport errors can use a deterministic next step. Cancellation,
-            # daily quota and run-budget exceptions are never converted here.
-            data = {"gaps": ["Planner unavailable: " + str(exc)[:160]]}
+                if correcting:
+                    return self._invalid_plan("Invalid discovery planner response; no tools executed: "
+                                              + str(exc)[:160])
+                self.crew._log("tim-paper", "Requesting a JSON discovery plan", ok=False,
+                               note="The planner returned an invalid plan. No actions were executed.")
         self.state["gaps"] = _strings(data.get("gaps", self.state["gaps"]))
         proposed = data.get("actions") if isinstance(data.get("actions"), list) else []
         self.state["tool_feedback"] = [WT.dumps(error)[:400] for item in proposed[:3]
