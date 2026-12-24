@@ -15,7 +15,7 @@
 | DATA-01, PRIV-01, DATA-02a | Đã có kiểm thử | Khóa ghi, xem trước dữ liệu gửi, sao lưu và khôi phục. Cần xác nhận lại trong bộ kiểm tra cuối. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Cần dựng lại gói. |
-| Hai workflow dùng model miễn phí | Đã chạy thật, còn hạn chế | Đã tiếp tục survey4. Tính thêm số lượt thực tế của vòng sửa trước tại `6602b8a`. Cần kiểm tra tiếp paper4 và đối chiếu trích dẫn. |
+| Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4 và paper4 đã lưu, đều cần rà soát. Đã tính chi phí vòng sửa trước tại `6602b8a`. Cần cải thiện cách model gắn trích dẫn với từng nhận định. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
 ## Lượt dùng API thật
@@ -32,10 +32,11 @@ Dùng hai model OpenRouter `nvidia/nemotron-3.5-super-vl:free` và `nvidia/nemot
 | paper3 | 80 | 436.001 | Hết lượt ở 18/24 nhận định của bản sửa. | Tính cả chi phí gọi lại khi dự trù vòng sửa tiếp theo. |
 | survey4 | 22 | 122.140 | Hết thời gian chờ duyệt kế hoạch. Chưa tạo bài. | Đã tiếp tục từ checkpoint bên dưới. |
 | survey4 tiếp tục • `a1506a9` | 71 | 428.939 | Thêm 49/49 phản hồi HTTP 200. Đã lưu bản nháp, `execution_status=complete`, `needs_review`. Đánh giá 93/93 nhận định, còn 34 cần xem lại. | Xem 7 cảnh báo trích dẫn và giới hạn nguồn. Đã hoãn vòng sửa cần ít nhất 33 yêu cầu vì chỉ còn 9. |
+| paper4 • `56ce885` | 77 | 380.271 | 77/77 HTTP 200, 2 vòng sửa lần lượt dùng 25 và 24 yêu cầu. Lưu và cập nhật chỉ mục thành công, chưa đạt validation. Đã đánh giá 28/32 nhận định, 27 vấn đề. | 4 nhận định chưa được đánh giá. Rà lại cách chọn ID trích dẫn. Không lưu tệp request chứa prompt trong chế độ tối thiểu. |
 
 Ba run paper1, paper2 và survey3 đã được mở lại ở hồ sơ thử trống. Mỗi run đã sửa chỉ mục hai lần, chỉ còn một dòng, không kết nối mạng, giữ nguyên 1.140 tệp. Trạng thái chạy hoàn tất và trạng thái bản thảo cần duyệt được hiển thị riêng.
 
-Lượt tiếp tục survey4 dùng đúng phiên bản tạo checkpoint để kiểm tra phục hồi qua CrewWorker. Các thay đổi mới về quyền riêng tư, giao diện và cache được kiểm tra riêng. Dữ liệu QA cục bộ nằm tại `tmp/live24-state/survey4/runs/run-survey4/`, ngoài Git.
+Lượt tiếp tục survey4 dùng đúng phiên bản tạo checkpoint để kiểm tra phục hồi qua CrewWorker. Paper4 dùng cùng worker với dữ liệu tổng hợp và hai phép đo đơn lẻ. Tệp `08_report.md` và `08d_article_audit.json` ở `tmp/live24-state/<mã>/runs/run-<mã>/` là dữ liệu QA cục bộ, ngoài Git.
 
 ## Biên nhận QA từ run đã lưu
 
@@ -44,6 +45,7 @@ Chạy `python -I -B -X utf8 python-app/tests/record_workflow_progress.py <thư-
 | Mã QA | Commit | Trạng thái chạy | Bản thảo | Yêu cầu HTTP | Token đầy đủ | Số vấn đề |
 |---|---|---|---|---:|---:|---:|
 | survey4 | `a1506a9` | complete | needs_review | 71 | 428.939 | 34 | <!-- receipt-e256d32e782212656f5816a962176732d58406bb757e8ea219a0ff4ff477af05 -->
+| paper4 | `56ce885` | complete | needs_review | 77 | 380.271 | 27 | <!-- receipt-101e000a625eb4ba159970871adf4ec5600dff55d5232487ecfe77efafdad688 -->
 <!-- end-qa-receipts -->
 
 ## Nhật ký xác minh
