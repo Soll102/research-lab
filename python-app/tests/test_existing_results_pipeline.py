@@ -389,6 +389,12 @@ A follow-up could repeat the workload for each implementation while keeping the 
         response_validator(expected)
         response_validator(draft)
         response_validator(json.dumps(fields))
+        with pytest.raises(ValueError, match="editorial instructions"):
+            response_validator(json.dumps(dict(fields, approach="The citation is inserted below.")))
+        with pytest.raises(ValueError, match="editorial instructions"):
+            response_validator(expected + " Append the measurement citation here.")
+        with pytest.raises(ValueError, match="repeat abstract sentences"):
+            response_validator(json.dumps(dict(fields, approach=["An observation.", "An observation."])))
         with pytest.raises(ValueError, match="Add about .* across approach and limitations"):
             response_validator(json.dumps(dict(fields, limitations="Comparisons remain uncertain.")))
         with pytest.raises(ValueError, match="Cut about"):

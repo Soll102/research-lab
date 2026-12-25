@@ -303,18 +303,30 @@ DURATION_ABSTRACT_GUIDE = (
     "Each value is a JSON array of two strings. Each string is one English sentence "
     "of about fifteen words ending with a period. Target 180 words across all twelve sentences. "
     "Explain the research question, why the metric matters, then what the report examined "
-    "and the provenance of the record. The application inserts the exact user-reported duration "
-    "and its citation immediately after approach. Interpret the scope of that single result. "
+    "and the provenance of the record. Interpret the scope of the single user-reported result. "
     "End with limitations, a proposed follow-up and what it could resolve. "
     "Do not imply replication. Use no digits, "
-    "measurement values, citations, placeholders, Markdown, labels or headings in your text."
+    "measurement values, citations, placeholders, Markdown, labels or headings in your text. "
+    "Discuss only the research, never the writing or formatting process."
 )
+
+_ASSEMBLY_PROSE = re.compile(
+    r"\b(?:insert(?:s|ed|ing)?|append(?:s|ed|ing)?|place(?:s|d)?)\b[^.!?]{0,80}"
+    r"\b(?:citation|marker|placeholder|approach section)\b|"
+    r"\b(?:citation|marker|placeholder|duration|measurement)\b[^.!?]{0,60}"
+    r"\b(?:inserted|appended)\b", re.I)
+
+
+def _check_abstract_prose(text):
+    if _ASSEMBLY_PROSE.search(text):
+        raise ValueError("Remove editorial instructions about inserting measurements or citations.")
 
 
 def _abstract_fields(pairs):
     fields = dict(pairs)
     if len(pairs) != len(_ABSTRACT_KEYS) or set(fields) != set(_ABSTRACT_KEYS):
         raise ValueError("Return each of the six requested abstract fields exactly once.")
+    seen = set()
     for key in _ABSTRACT_KEYS:
         value = fields[key]
         if isinstance(value, list) and len(value) != 2:
@@ -324,6 +336,11 @@ def _abstract_fields(pairs):
             if (not isinstance(sentence, str) or not sentence.strip().endswith(".")
                     or re.search(r"[\d\[\]{}#|*_~\x60\r\n]|^\s*(?:[-+>]|[A-Za-z ]+:)", sentence)):
                 raise ValueError(f"Write {key} as complete plain sentences without labels, digits or citations.")
+            _check_abstract_prose(sentence)
+            normalized = " ".join(sentence.casefold().split())
+            if normalized in seen:
+                raise ValueError("Do not repeat abstract sentences.")
+            seen.add(normalized)
         fields[key] = " ".join(s.strip() for s in sentences)
     if len({" ".join(p.casefold().split()) for p in fields.values()}) != len(fields):
         raise ValueError("Do not repeat abstract fields.")
@@ -358,6 +375,7 @@ def render_duration_abstract(text, slots):
     if text.lstrip().startswith("{"):
         return _assemble_duration_abstract(text, slots[token])
     title, _, body = text.strip().partition("\n")
+    _check_abstract_prose(body)
     if title.strip() == "## Abstract":
         if re.search(r"(?im)^\s*(?:[#>*_\x60|!+\-]|\d+[.)]\s|(?:Question|Approach|Finding|Limits|Next):)", body):
             raise ValueError("Use only plain prose below ## Abstract, without labels or lists.")
