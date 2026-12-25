@@ -2,7 +2,7 @@
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
-**[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đề xuất thứ tự phát triển Workspace, Reviewer, Writing Assistant và Agent trên cùng dự án. Mốc thử đầu tiên là nhập bản thảo, kiểm tra bằng chứng và lưu quyết định phản biện. Xem mục 7 của lộ trình để bắt đầu sprint đầu tiên.
+**[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đang ở [Sprint 1, mốc R0](#r0-acceptance). Ưu tiên giữ đúng dự án, số liệu và bước đang chờ khi người dùng đóng rồi mở lại ứng dụng. R1 đã có thiết kế, chưa triển khai màn hình Projects mới.
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
@@ -20,9 +20,9 @@
 
 **Quản lý worker.** Từ `fb22c3d`, Labs nhả tham chiếu sau khi luồng nghiên cứu hoặc Polish kết thúc. Đã thử tín hiệu về muộn và duyệt bằng CrewWorker thật khi hết quota. Kết quả hoàn tất, 0 yêu cầu trong phiên, chưa đủ điều kiện công bố.
 
-**Kiểm thử gần nhất.** Lượt toàn bộ ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua, gồm 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Cả hai gói Windows mở đúng bản thảo. Tốc độ danh sách đạt mục tiêu khi đo riêng, vượt giới hạn khi chạy cùng bộ kiểm thử. Xem M2 bên dưới.
+**Kiểm thử gần nhất.** Trên `14852e1`, chạy hai lần cùng 19 tệp, mỗi lần đạt 372 ca và 45 kiểm tra con. EXE một tệp đạt ngưỡng mở Saved runs khi đo riêng và khi chạy cùng nhóm này. Chưa chạy lại toàn bộ repo. Lượt toàn bộ gần nhất ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua, gồm 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng.
 
-**Dữ liệu cục bộ.** `tmp` đã trống. Sau khi tính cả EXE mới trong `output/labs-da28d37`, bản đối chiếu trong `output/labs-35e446d` và dữ liệu trong `output/labs-archive-20261225`, dung lượng tệp giảm ròng khoảng 18,27 GiB so với trước khi dọn. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip`. Dùng tệp ZIP đã kiểm tra khi cần tra cứu. Thư mục `qa-legacy` chỉ còn một phần bản sao. Các tệp QA không đưa vào Git.
+**Dữ liệu cục bộ.** Bản thử mới trong `output/labs-14852e1`. Sau khi gỡ môi trường dựng, `tmp` còn 20 tệp tạm, khoảng 0,74 MiB. Mốc dọn trước đó ở `cleanup25b` đã giảm ròng khoảng 18,27 GiB trước khi dựng bản này. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip` tại `output/labs-archive-20261225`. Dùng tệp ZIP đã kiểm tra khi cần tra cứu. Thư mục `qa-legacy` chỉ còn một phần bản sao. Các tệp QA không đưa vào Git.
 
 **Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
@@ -34,7 +34,7 @@
 
 | Thao tác trong Labs | Hành vi đã kiểm tra | Giới hạn còn lại |
 |---|---|---|
-| More → Saved runs | Từ `6ead0bb`, tìm được cả cuối câu dài mà không lưu toàn văn vào header. Từ `d2bb0a9`, phần thiếu của hồ sơ cũ được tải nền, bỏ kết quả của lần đọc cũ khi đổi danh sách hoặc chuyển tab. | Hồ sơ cũ có thể cần chờ khi tìm lần đầu. Dữ liệu lỗi, thiếu hoặc quá giới hạn có thể không tìm được bằng nội dung. Thử tìm theo tên thư mục. |
+| More → Saved runs | Từ `14852e1`, danh sách trên 50 hồ sơ đọc thông tin nền bằng tối đa 4 luồng. Tìm được cuối câu dài, có thể gõ khi đang tải. Làm mới giữ bộ lọc, đổi workspace xóa bộ lọc và bỏ phản hồi cũ. | Open và Resume chờ danh sách sẵn sàng. Dữ liệu lỗi, thiếu hoặc quá giới hạn có thể không tìm được bằng nội dung. Thử tìm theo tên thư mục. |
 | Open và Writing evaluation | Qua hai tiến trình Qt, mở lại bản sao Survey4 và Paper5, đối chiếu đúng câu hỏi, trạng thái, mã băm bài, số yêu cầu và tình trạng ghi nhận token. | Không thể suy ra tổng token thực tế khi có yêu cầu thiếu số liệu. Thời gian mở danh sách chưa gồm thời gian hiển thị toàn văn. |
 | Restore as new run | Đối chiếu định danh, checkpoint, phiên bản, dữ liệu, phê duyệt, quyền và ngân sách trước khi chuyển. Tạo nhánh mới, giữ biên nhận lịch sử và không tự cấp quyền gửi. | Run thiếu định danh như Survey4 chỉ đọc. Với định danh kiểu cũ theo đường dẫn, chỉ cho khôi phục từ dự án có đủ bằng chứng. Để chuyển cả dữ liệu dự án, cần sao lưu đầy đủ các tệp vật liệu. |
 | Review draft, Review later | Chỉ duyệt cổng cuối thì không cần khóa hay quota. Duyệt sau giữ quyết định ở trạng thái chờ. | Phê duyệt bản thảo không đồng nghĩa với chấp thuận công bố. |
@@ -50,8 +50,8 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
-| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Cả hai gói ở `da28d37` qua tự kiểm, khởi động, thoát và đối chiếu manifest, tổng cộng 1.165 tệp. EXE một tệp và manifest được giữ tại `output/labs-da28d37` ngoài Git. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
-| M2 • Lưu kết quả, lịch sử, câu hỏi | Đạt khi đo riêng, chưa đạt khi máy bận | Ở `da28d37`, cả hai gói tìm đúng 250/250 câu và mở đúng bài khi chuyển Original → Revised → Original. P95 danh sách khi đo riêng là 370,3 ms cho gói một tệp và 246,6 ms cho gói thư mục. Khi chạy cùng bộ kiểm thử, p95 lần lượt là 1.428,6 và 838,1 ms, cao hơn mục tiêu 500 ms. Mỗi phép đo dùng 50 mẫu. |
+| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | EXE một tệp `14852e1` qua tự kiểm, mở, thoát, đối chiếu mã băm và commit. Giữ ngoài Git tại `output/labs-14852e1` cùng manifest. Gói thư mục gần nhất ở `da28d37`. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
+| M2 • Lưu kết quả, lịch sử, câu hỏi | Đạt khi đo riêng và cùng 19 tệp kiểm thử | EXE một tệp `14852e1` tìm đúng 250/250 câu và mở đúng bài khi chuyển Original → Revised → Original. P95 riêng 242,3 ms. Dưới tải đạt cả hai lượt, xem bảng Sprint 1. Cần đối chiếu với tải toàn bộ repo từng vượt 500 ms ở `da28d37`. |
 | DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Backup khôi phục hồ sơ sang B, không tự bật quyền cũ, không ghi về A. Đã thử khôi phục 2 lần và đối chiếu dữ liệu thay đổi, chưa kiểm tra mất điện trong lúc khôi phục. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | 3 tiến trình khởi tạo nhất quán 10 workspace. Nhánh khôi phục sau 4 quyền mới đã sửa Results qua API miễn phí, 1 yêu cầu và 5.362 token. Mở lại và phát lại không gửi thêm. Chưa chạy lại cả bài sau khôi phục. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
@@ -66,22 +66,40 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 | Ca | Trạng thái và bằng chứng hiện có | Việc cần làm để chốt |
 |---|---|---|
-| AT-01 · Cài và mở | Một phần. `full25b`, `smoke25a-onefile` và `smoke25a-onedir` trên `da28d37` đạt cục bộ. | Chạy hai job CI cùng commit và mở trên Windows sạch, không khóa, kiểm tra đọc bản cũ và hướng dẫn Settings. |
+| AT-01 · Cài và mở | Một phần. `smoke26` trên `14852e1` đạt cục bộ với EXE một tệp. Bản thư mục trước đã thử trên `da28d37`. | Chạy hai job CI cùng commit và mở trên Windows sạch, không khóa, kiểm tra đọc bản cũ và hướng dẫn Settings. |
 | AT-02 · Hai workflow | Một phần. `preview-01` kiểm tra xác nhận Start, đổi tệp, hủy và thiếu quyền. | Trên EXE thử đổi A → B → A, Enter và click, đối chiếu câu hỏi, tệp và hạn mức tới worker. Đổi nội dung ở từng cổng duyệt và thử hết giờ. |
 | AT-03 · Dừng và tiếp tục | Một phần. `thread25e` duyệt cuối bằng QThread thật khi hết quota, 0 yêu cầu mới. | Dừng ở cả bốn cổng, đóng và mở EXE, kiểm tra đúng bước, biên nhận và số gửi lũy kế. |
 | AT-04 · Chi phí | Một phần. `reopen24b` khớp 4/4 lượt mở. Đã tách token ghi nhận khỏi tổng chưa biết. | Chạy ba ca RUN-01, retry hai lần gửi và lỗi ghi chính/phụ trên cùng bản. Đối chiếu Worker, Quality, Runs và báo cáo. |
-| AT-05 · Lịch sử | Chưa đạt mục tiêu tốc độ dưới tải. `runs25b` đạt riêng, `runs25a` vượt 500 ms. `catalog26a` xác định chi phí đọc metadata trên UI. | Đo lại khi có tải, kiểm tra các vị trí 1, 101, 250, không đọc trước tệp đính kèm, loại phản hồi muộn và thử Stop trong lúc tải. |
+| AT-05 · Lịch sử | Một phần. `idle26`, `load26b`, `load26c` đạt dưới 500 ms. Qt kiểm tra 1, 101, 250, hủy phản hồi cũ, đổi A → B → A và Stop với worker giả. | Đo lại với tải toàn bộ repo và gói thư mục. Thử Stop khi chạy thật và kiểm tra truy cập tệp đính kèm trên EXE. |
 | AT-06 · Độ bền dữ liệu | Một phần. `identity24e` kiểm tra 3 tiến trình khởi tạo 10 workspace. | Thử hai tiến trình ghi cùng hồ sơ, hết dung lượng, đóng đột ngột và nâng cấp. So lại dữ liệu đã xác nhận và quota. |
 | AT-07 · Khôi phục | Một phần. `branch24e`, `live24branchC`, `trial25replay` kiểm tra cấp lại quyền, sửa Results và mở lại. | Thử đồng thời các tình huống A còn hoặc mất, B đổi dữ liệu và mở qua Authoring ở bản mới. Xác minh A không bị ghi. |
 | AT-08 · Phạm vi gửi | Một phần. `polish-01` và `compile24j` kiểm tra thu hồi quyền, xuất ZIP cục bộ và thiếu quyền. | Thu hồi giữa các lần gửi, đổi bên nhận, kiểm tra nội dung gói hỗ trợ và phân biệt quyền xuất cục bộ với công bố. |
 | AT-09 · Môi trường cách ly | Một phần. `compile24c` dừng khi thiếu runtime. | Trên EXE thử thiếu quyền ghi và phiên bản dữ liệu chưa hỗ trợ, kiểm tra thông báo, bản gốc và việc không tự chạy trên máy. |
 | AT-10 · Quay lui | Chưa thử bộ cài hiện tại. `compat24fa` đổi qua hai bản cũ dạng thư mục, 6/6 tệp run không đổi. | Tạo dữ liệu bằng bản ứng viên, quay về bản ổn định, kiểm tra mở lại hoặc chỉ đọc rồi trở lại bản mới mà không mất cập nhật. |
 
-**Việc nên làm trước** là tạo hai dự án tổng hợp dùng chung cho AT-02, AT-03 và AT-05. Cho hai tệp cùng tên nhưng khác nội dung để phát hiện lẫn dự án. Gắn một câu lặp và một phép đo sai đơn vị để tái sử dụng khi đánh giá Reviewer. Trước khi chạy, ghi rõ bản ứng dụng, môi trường và ngân sách của từng thử nghiệm.
+**Tiến độ Sprint 1**
+
+| Bước | Đã làm | Còn thiếu |
+|---|---|---|
+| 1. Kiểm kê | Đã đối chiếu 10 ca ở bảng trên. | Nghiệm thu từng ca trên cùng bản ứng viên. |
+| 2. Hai dự án mẫu | [Mẫu A và B](../python-app/tests/labs_sprint_fixtures.py) có tệp cùng tên, câu lặp, Unicode và đơn vị khác nhau. Đã thử A → B → A ở tầng dữ liệu và Qt. | Đưa cả hai qua luồng gửi và duyệt của EXE. |
+| 3. Lịch sử | `ab86648`, `4c1ca1f`, `14852e1` xử lý phản hồi muộn, tải nền và bộ lọc. Đúng các vị trí 1, 101 và 250. | Kiểm tra riêng việc dừng workflow thật khi lịch sử đang tải. |
+| 4. Đóng và tiếp tục | `index26` xác minh sửa chỉ mục cục bộ sau lỗi ghi. | Hai workflow từ EXE, dừng tại từng cổng duyệt rồi mở lại. So mã bước, lượt gửi và token lũy kế với biên nhận. |
+| 5. Chuẩn bị R1 và EVID-01 | Đã ghi sơ đồ, quy tắc nguồn và [10 ca có đáp án dự kiến](../python-app/tests/test_labs_evidence_reference.py). | Chưa có nhãn do người đánh giá độc lập xác nhận. Mục tiêu R2 tối thiểu 30 ca. |
+
+**Saved runs trên Windows** · 50 lần mở mỗi ô, cùng 250 hồ sơ tổng hợp, đơn vị ms. Đo đến khi có thể bấm Open. Thời gian mở nội dung bài được ghi riêng ở cuối nhật ký.
+
+| Thứ tự thực hiện | Bản cũ `da28d37` trung vị / p95 | Bản mới `14852e1` trung vị / p95 |
+|---|---:|---:|
+| Chạy cùng 19 tệp, cũ trước rồi mới | 262,9 / 318,1 | 175,9 / 452,4 |
+| Chạy cùng 19 tệp, mới trước rồi cũ | 242,0 / 285,1 | 173,6 / 280,6 |
+| Đo riêng, khác thời điểm | 241,2 / 370,3 | 138,9 / 242,3 |
+
+Trung vị giảm trong cả hai lượt có tải. P95 thay đổi theo lượt, chưa có bằng chứng cho thấy p95 luôn giảm. Mỗi lượt dùng cùng một tiến trình kiểm thử cho cả hai bản, tải thực tế thay đổi theo ca đang chạy. Chưa so với cùng tải của toàn bộ repo ở `runs25a`.
 
 ## Kế hoạch tiếp theo
 
-1. **Hoàn tất kiểm tra bản Windows.** Đã kiểm tra mã băm và mở bản thảo trên cả hai gói. Còn kiểm tra trọn workflow từ EXE và giảm thời gian mở danh sách khi máy bận. Phép thử duyệt bằng luồng thật hiện chạy từ Qt nguồn.
+1. **Hoàn tất kiểm tra bản Windows.** Chạy Research a topic và Write from results từ EXE với hai dự án mẫu. Đặt trần lượt gửi, token và thời gian trước khi thử model miễn phí. Tại từng cổng duyệt, đóng, mở lại và đối chiếu bước đã lưu, biên nhận và chi phí lũy kế. Thử riêng lỗi chỉ mục. Đo danh sách khi chạy toàn bộ kiểm thử của repo.
 2. **Chốt M3 và lịch sử.** Rà trường hợp mất điện và hết dung lượng. Đã kiểm tra nhánh được cấp lại quyền bằng model miễn phí và đo riêng thời gian Open bản thảo lớn. Tiếp tục đánh giá quét thư mục khi mở workspace lớn.
 3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
@@ -448,3 +466,14 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | filter26c • `4c1ca1f` + đặt lại bộ lọc | 119 đạt, 1 lỗi, 45 kiểm tra con đạt | Đã xóa tìm kiếm cũ, giữ bộ lọc khi làm mới cùng workspace. Hồi quy danh sách nhỏ không còn cập nhật ngay khi đổi workspace. Tiếp theo khôi phục cập nhật tức thì và kiểm tra Stop. |
 | filter26d • `4c1ca1f` + sửa phạm vi lọc | 4/4 đạt | Mở đúng danh sách nhỏ ngay sau đổi workspace, xóa từ khóa và bộ lọc, giữ lựa chọn khi làm mới trong cùng workspace. Stop truyền tín hiệu tới worker giả trong lúc chờ danh sách, chưa kiểm tra Stop trên EXE. Tiếp theo đo khi chạy đồng thời với bộ kiểm thử. |
 | design26 • `14852e1` + roadmap | Đã mô tả màn hình, liên kết nguồn và đáp án 10 ca EVID-01 | Mới là thiết kế R1 và ca tổng hợp. Chưa có nhãn độc lập, chưa đo độ chính xác model. Tiếp theo xác minh bản Windows và giữ R0 là điều kiện trước khi triển khai R1. |
+| index26 • `14852e1` sạch, nguồn | 1/1 đạt, 0 yêu cầu mạng | Mô phỏng lỗi ghi chỉ mục khi kết thúc, đọc lại từ đĩa, sửa chỉ mục rồi lặp lại. Không thay hồ sơ gốc, không lặp bước, không ghi thừa lần hai. Đây là kiểm tra mã nguồn, còn phải thử đóng và mở lại từ EXE. |
+| build26 • `14852e1` sạch | Dựng thành công EXE một tệp Windows x64 | Python 3.11.9, 35 gói khóa, môi trường riêng, đã kiểm tra mô-đun bắt buộc và sinh manifest. Chưa ký hoặc phát hành. Tiếp theo kiểm tra khởi động và mở lịch sử. |
+| smoke26 • `14852e1` EXE một tệp | 2/2 đạt | Tự kiểm và mở, thoát qua vòng lặp Qt trên hồ sơ mới, không gọi API. Chưa thử cổng duyệt. Tiếp theo đo 50 lần trên 250 hồ sơ ở hai bản EXE trong cùng lượt kiểm thử 19 tệp. |
+| load26a • `da28d37` EXE một tệp | 50 mẫu, trung vị 262,9 ms, p95 318,1 ms | Đối chiếu đúng mã băm. Tìm đúng 250/250, đổi bản 3/3, Open 269,3 ms. Chạy trong lúc 19 tệp kiểm thử trên `14852e1` còn hoạt động. Tải khác toàn bộ repo ở runs25a. Tiếp theo đo EXE mới trong cùng lượt. |
+| load26b • `14852e1` EXE một tệp | 50 mẫu, trung vị 175,9 ms, p95 452,4 ms | Đối chiếu đúng mã băm. Tìm đúng 250/250, đổi bản 3/3, Open 309,5 ms. Cùng lượt 19 tệp, đo sau bản cũ. Trung vị giảm, p95 tăng, cả hai dưới 500 ms. Tải không cố định theo thời gian. Chưa kết luận nhanh hơn dưới tải. Tiếp theo đo riêng. |
+| suite26a • `14852e1` sạch | 372 đạt, 45 kiểm tra con đạt, 134,79 giây | 19 tệp gồm Labs, workspace, lịch sử, lưu giữ, ngân sách, tiếp tục và hoàn tất. Có chạy đồng thời hai phép đo EXE theo thứ tự cũ rồi mới. Không phải toàn bộ repo. Tiếp theo đảo thứ tự EXE và chạy lại cùng nhóm. |
+| load26c • `14852e1` EXE một tệp | 50 mẫu, trung vị 173,6 ms, p95 280,6 ms | Đảo thứ tự, đo bản mới trước, đồng thời với 19 tệp kiểm thử đang hoạt động. Tìm đúng 250/250, đổi bản 3/3, Open 265,8 ms. Chưa đo cùng toàn bộ repo. Tiếp theo đo bản cũ thứ hai. |
+| load26d • `da28d37` EXE một tệp | 50 mẫu, trung vị 242,0 ms, p95 285,1 ms | Đo thứ hai trong cùng lượt với load26c. Tìm đúng 250/250, đổi bản 3/3, Open 297,4 ms. Trung vị bản mới thấp hơn cả hai lượt, p95 không cải thiện nhất quán. Tiếp theo kiểm tra kết quả nhóm 19 tệp và đo riêng. |
+| suite26b • `14852e1` sạch | Chạy lại 372 đạt, 45 kiểm tra con đạt, 136,81 giây | Cùng nhóm 19 tệp, đảo thứ tự đo. Không cộng số ca với suite26a. Đã giữ EXE và manifest trong `output/labs-14852e1`, đối chiếu đúng commit sạch và mã băm. Tiếp theo đo riêng EXE mới. |
+| idle26 • `14852e1` EXE một tệp | 50 mẫu, trung vị 138,9 ms, p95 242,3 ms | Đo riêng, đúng 250/250 kết quả tìm kiếm, 3/3 lần chuyển phiên bản, Open 193,9 ms cho bài tổng hợp 1.000 đoạn. Không đánh giá chất lượng bài. Tiếp theo chạy cả bộ repo cùng EXE và thử quy trình từ cổng duyệt. |
+| cleanup26 • `14852e1` | Đã gỡ checkout tạm và 35 gói dựng, còn 20 tệp tạm, 773.867 byte | Hệ thống chặn lệnh xóa phần còn lại trong `tmp`. Đã giữ nguyên EXE đối chiếu. Cần phân biệt phần tạm với bản thử trong `output`. Bước kế tiếp của R0 là kiểm tra hai workflow ở các cổng duyệt. |
