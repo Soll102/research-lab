@@ -1547,20 +1547,60 @@ class LabsUiTests(unittest.TestCase):
             self.assertTrue(win.sidebar_scroll.isVisible())
             self.assertFalse(win.sidebar_reveal_rail.isVisible())
 
-            # Quick shortcut to Reviewer (R2) and Bounded Agent (R5) opens Labs Studio on exact tab
+            # Everyday tools are direct, experimental tools live in More.
             win._sidebar_quick_buttons["reviewer"].click()
             APP.processEvents()
             self.assertIs(win.stack.currentWidget(), win.pages["crew"])
             self.assertIs(win.labs_tools.currentWidget(), win.labs_studio_panel)
             self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 0)
 
-            win._sidebar_quick_buttons["agent"].click()
+            self.assertFalse(win.nav["news"].isVisible())
+            win.btn_discover.click()
+            self.assertTrue(win.nav["news"].isVisible())
+            self.assertNotIn("agent", win._sidebar_quick_buttons)
+            win.labs_more_actions["agent"].trigger()
             APP.processEvents()
             self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 3)
 
             win._sidebar_quick_buttons["projects"].click()
             APP.processEvents()
             self.assertIs(win.labs_tools.currentWidget(), win.labs_projects_panel)
+
+    def test_guide_uses_context_and_only_navigates_on_request(self):
+        from PySide6.QtTest import QTest
+        with (patch.object(ui_main.MainWindow, "_start_background_work"),
+              patch.object(ui_main, "enable_dark_title_bar"),
+              patch.object(ui_main.MainWindow, "_on_crew_start") as start):
+            win = ui_main.MainWindow()
+            self.windows.append(win)
+            win.show()
+            win.activateWindow()
+            win._set_page("crew")
+            APP.processEvents()
+            win.txt_question.setPlainText("Compare the measured delays.")
+            QTest.keyClick(win, Qt.Key_F1)
+            APP.processEvents()
+            guide = win.labs_guide
+            self.assertTrue(guide.isVisible())
+            self.assertEqual(guide.topic.count(), 5)
+            guide.topic.setCurrentRow(1)
+            guide.language.click()
+            self.assertIn("Write from results", guide.lines[0].text())
+            self.assertEqual(win.labs_setup.choices.checkedId(), 0)
+            guide.go.click()
+            self.assertEqual(win.labs_setup.choices.checkedId(), 1)
+            win.labs_more_actions["guide"].trigger()
+            self.assertEqual(guide.topic.currentRow(), 1)
+            guide.topic.setCurrentRow(0)
+            guide.go.click()
+            self.assertEqual(win.txt_question.toPlainText(), "Compare the measured delays.")
+            win._open_labs_studio_tab(0)
+            win.btn_sidebar_guide.click()
+            self.assertEqual(guide.topic.currentRow(), 2)
+            guide.topic.setCurrentRow(3)
+            guide.go.click()
+            self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 1)
+            start.assert_not_called()
 
     def test_question_stays_inside_narrow_setup_viewport(self):
         from PySide6.QtCore import QPoint

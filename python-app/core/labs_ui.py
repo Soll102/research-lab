@@ -8,15 +8,221 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QFormLayout, QFrame, QHBoxLayout,
+    QButtonGroup, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QMenu,
+    QListWidget, QScrollArea, QWidgetAction,
     QLabel, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from . import storage, workspace as WS
 from .content_safety import check_content, web_link
+from .ui_icons import icon
+
+
+class LabsMenu(QMenu):
+    """Keep QMenu keyboard/submenu handling and give each destination a short purpose."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("labsMenu")
+        self._highlight = None
+        self.hovered.connect(self._select_row)
+        self.aboutToHide.connect(lambda: self._select_row(None))
+
+    def heading(self, text):
+        label = QLabel(text)
+        label.setObjectName("menuHeading")
+        label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        action = QWidgetAction(self)
+        action.setEnabled(False)
+        action.setDefaultWidget(label)
+        self.addAction(action)
+
+    def destination(self, title, symbol, hint):
+        action = QWidgetAction(self)
+        action.setText(title)
+        action.setStatusTip(hint)
+        action.setIcon(icon(symbol, "accent"))
+        row = QFrame()
+        row.setObjectName("menuDestination")
+        row.setAttribute(Qt.WA_TransparentForMouseEvents)
+        row.setAccessibleName(title.replace("&&", "&"))
+        row.setAccessibleDescription(hint)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(10, 5, 14, 5)
+        layout.setSpacing(11)
+        mark = QLabel()
+        mark.setObjectName("menuMark")
+        mark.setPixmap(action.icon().pixmap(QSize(18, 18), self.devicePixelRatioF()))
+        layout.addWidget(mark)
+        lines = QVBoxLayout()
+        lines.setSpacing(0)
+        name = QLabel(row.accessibleName())
+        name.setObjectName("menuName")
+        lines.addWidget(name)
+        desc = QLabel(hint)
+        desc.setObjectName("hint")
+        lines.addWidget(desc)
+        layout.addLayout(lines, 1)
+        action.setDefaultWidget(row)
+        self.addAction(action)
+        return action
+
+    def _select_row(self, action):
+        row = action.defaultWidget() if isinstance(action, QWidgetAction) else None
+        if row is self._highlight:
+            return
+        for widget in (self._highlight, row):
+            if widget is not None:
+                widget.setProperty("selected", widget is row)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
+        self._highlight = row
+
+
+# Button names stay in English in both languages so they match the actual controls.
+_GUIDE = (
+    ("setup", "Research a topic", "Bắt đầu nghiên cứu", "Research a topic", (
+        ("Chọn Research a topic. Nhập câu hỏi, phạm vi và kết quả bạn muốn so sánh.",
+         "Select Research a topic. Enter your question, scope and the outcomes to compare."),
+        ("Vào Settings để chọn nhà cung cấp và mô hình. Xem Limits và kiểm tra tệp đính kèm trước khi gửi.",
+         "Choose a provider and model in Settings. Check Limits and any attached files before sending."),
+        ("Nhấn Start research. Xem Progress và phản hồi khi Review required xuất hiện. Bài viết vẫn là bản nháp.",
+         "Select Start research. Follow Progress and respond to Review required. The result is still a draft."),
+    )),
+    ("materials", "Write from results", "Viết từ kết quả có sẵn", "Write from results", (
+        ("Trong Setup, chọn Write from results. Nhập câu hỏi rồi mở Review materials.",
+         "In Setup, select Write from results. Enter your question and open Review materials."),
+        ("Thêm tệp kết quả, kiểm tra và duyệt từng quan sát. Lưu dự án và kiểm tra quyền chia sẻ với nhà cung cấp.",
+         "Add your results, inspect and approve the observations. Save the project and check provider permissions."),
+        ("Chọn Use this project và quay lại Setup. Kiểm tra tên dự án trước khi bấm Start writing.",
+         "Choose Use this project and return to Setup. Confirm the project name before selecting Start writing."),
+    )),
+    ("reviewer", "Reviewer", "Kiểm tra bài có sẵn", "Check a manuscript", (
+        ("Chọn bản thảo Markdown hoặc văn bản. Kiểm tra phiên bản cần đọc trước khi chạy.",
+         "Choose a Markdown or plain text manuscript and confirm which version you want to check."),
+        ("Thêm tệp vào Evidence theo thứ tự trích dẫn. Tệp đầu tiên ứng với [1]. Thiếu nguồn thì chưa thể đối chiếu.",
+         "Add Evidence files in citation order. The first file corresponds to [1]. Missing sources limit verification."),
+        ("Bấm Check locally rồi chọn một phát hiện để xem câu và bằng chứng. Bước này không gọi mô hình.",
+         "Select Check locally, then choose a finding to inspect the claim and evidence. This step uses no model."),
+    )),
+    ("writer", "Writing", "Sửa và kiểm tra lại", "Revise a draft", (
+        ("Từ Reviewer, mở đoạn cần sửa trong Writing. Kiểm tra đường dẫn và phiên bản.",
+         "Open a passage from Reviewer in Writing. Check the manuscript path and version."),
+        ("Nhập nội dung mới, so sánh thay đổi rồi lưu thành phiên bản mới. Tệp gốc được giữ nguyên.",
+         "Enter your edit, compare the changes and save a new version. The original file stays intact."),
+        ("Chạy lại kiểm tra trên phiên bản mới. Kết quả đánh giá cũ chỉ áp dụng cho phiên bản đã đọc.",
+         "Recheck the new version. Earlier decisions apply only to the version you reviewed."),
+    )),
+    ("runs", "Saved runs", "Tiếp tục công việc", "Resume your work", (
+        ("Tìm theo dự án trong Saved runs. Chọn lượt chạy và xem trạng thái trước khi mở.",
+         "Filter Saved runs by project. Select a run and read its status before opening it."),
+        ("Mở kết quả để đọc bài. Chỉ dùng Resume nếu muốn tiếp tục một lượt đang dở và có thể phát sinh yêu cầu mới.",
+         "Open the results to read the report. Use Resume only to continue unfinished work that may send new requests."),
+        ("Để tìm bản đã sửa, vào Writing và chọn đúng tệp bản thảo. Báo cáo trong lượt chạy được lưu riêng.",
+         "For edits, open Writing and select the matching manuscript file. Run reports are kept separately."),
+    )),
+)
+
+
+class LabsGuide(QDialog):
+    navigate = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Research Lab · Hướng dẫn / Quick guide")
+        self.resize(744, 395)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
+        header = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setObjectName("studyTitle")
+        header.addWidget(self.title, 1)
+        self.language = QPushButton("English")
+        self.language.setCheckable(True)
+        self.language.setAccessibleName("Ngôn ngữ / Language")
+        header.addWidget(self.language)
+        layout.addLayout(header)
+        content = QHBoxLayout()
+        content.setSpacing(14)
+        self.topic = QListWidget()
+        self.topic.setObjectName("guideTopics")
+        self.topic.setAccessibleName("Công việc / Task")
+        self.topic.setFixedWidth(224)
+        self.topic.setWordWrap(True)
+        content.addWidget(self.topic)
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        steps = QVBoxLayout(body)
+        steps.setContentsMargins(0, 0, 0, 0)
+        steps.setSpacing(8)
+        self.lines = []
+        for index in range(3):
+            card = QFrame()
+            card.setObjectName("card")
+            row = QHBoxLayout(card)
+            row.setContentsMargins(12, 10, 12, 10)
+            row.setSpacing(14)
+            number = QLabel(f"0{index+1}")
+            number.setObjectName("guideNumber")
+            row.addWidget(number, 0, Qt.AlignTop)
+            line = QLabel()
+            line.setObjectName("guideStep")
+            line.setWordWrap(True)
+            row.addWidget(line, 1)
+            self.lines.append(line)
+            steps.addWidget(card, 1)
+        scroll.setWidget(body)
+        content.addWidget(scroll, 1)
+        layout.addLayout(content, 1)
+        footer = QHBoxLayout()
+        self.close_button = QPushButton()
+        self.close_button.clicked.connect(self.reject)
+        footer.addWidget(self.close_button)
+        footer.addStretch()
+        self.go = QPushButton()
+        self.go.setObjectName("primary")
+        self.go.clicked.connect(self._go)
+        footer.addWidget(self.go)
+        layout.addLayout(footer)
+        self.topic.currentRowChanged.connect(self._render)
+        self.language.toggled.connect(self._translate)
+        self._translate()
+
+    def show_topic(self, key):
+        self.topic.setCurrentRow(next((i for i, task in enumerate(_GUIDE) if task[0] == key), 0))
+        self.open()
+
+    def _translate(self):
+        lang = int(self.language.isChecked())
+        self.language.setText(("English", "Tiếng Việt")[lang])
+        self.title.setText(("Hướng dẫn sử dụng", "Quick guide")[lang])
+        self.close_button.setText(("Đóng", "Close")[lang])
+        current = max(0, self.topic.currentRow())
+        self.topic.blockSignals(True)
+        self.topic.clear()
+        for _, _, vi, en, _steps in _GUIDE:
+            self.topic.addItem((vi, en)[lang])
+        self.topic.setCurrentRow(current)
+        self.topic.blockSignals(False)
+        self._render()
+
+    def _render(self):
+        lang = int(self.language.isChecked())
+        _, label, _, _, steps = _GUIDE[self.topic.currentRow()]
+        for line, pair in zip(self.lines, steps):
+            line.setText(pair[lang])
+        self.go.setText(("Mở " if lang == 0 else "Open ") + label)
+
+    def _go(self):
+        self.accept()
+        self.navigate.emit(_GUIDE[self.topic.currentRow()][0])
 
 
 class DraftReader(QTextBrowser):
@@ -212,9 +418,28 @@ class LabsSetup(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
+        intro = QHBoxLayout()
         title = QLabel("Start a study")
-        title.setObjectName("sectionhead")
-        layout.addWidget(title)
+        title.setObjectName("studyTitle")
+        intro.addWidget(title, 1)
+        self.guide = QPushButton("Hướng dẫn  /  Quick guide    F1")
+        self.guide.setObjectName("guideLink")
+        self.guide.setIcon(icon("book-open", "accent"))
+        intro.addWidget(self.guide)
+        layout.addLayout(intro)
+        self.model_hint = QFrame()
+        self.model_hint.setObjectName("setupNotice")
+        notice = QHBoxLayout(self.model_hint)
+        notice.setContentsMargins(14, 6, 8, 6)
+        info = QLabel("Choose an OpenRouter model before starting. Local review works offline.")
+        info.setObjectName("guideStep")
+        info.setWordWrap(True)
+        notice.addWidget(info, 1)
+        self.choose_model = QPushButton("Choose model")
+        self.choose_model.setObjectName("guideLink")
+        notice.addWidget(self.choose_model)
+        self.model_hint.hide()
+        layout.addWidget(self.model_hint)
         self.choices = QButtonGroup(self)
         self.radios = {}
         self.workflow_descriptions = {}
@@ -233,6 +458,7 @@ class LabsSetup(QFrame):
             self.workflow_descriptions[key] = description
             workflows.addWidget(radio, 1)
         self.review_existing = QPushButton("Review existing manuscript")
+        self.review_existing.setIcon(icon("check", "accent"))
         self.review_existing.setMinimumHeight(38)
         self.review_existing.setToolTip("Open a local draft in Reviewer without starting a research run.")
         workflows.addWidget(self.review_existing, 1)
@@ -246,6 +472,7 @@ class LabsSetup(QFrame):
         self.radios[selected].setChecked(True)
         self.choices.idToggled.connect(lambda _, checked: self._changed() if checked else None)
         self.question_label = QLabel("Research question or task")
+        self.question_label.setObjectName("menuName")
         self.question_label.setBuddy(question)
         layout.addWidget(self.question_label)
         self.question = question
@@ -260,6 +487,7 @@ class LabsSetup(QFrame):
         options = QHBoxLayout()
         options.setSpacing(8)
         self.attach = QPushButton("Attach files")
+        self.attach.setIcon(icon("plus"))
         self.attach.setMinimumHeight(34)
         self.attach.clicked.connect(self.attachRequested)
         options.addWidget(self.attach)
@@ -314,12 +542,15 @@ class LabsSetup(QFrame):
         self.projects = QPushButton("Projects && library")
         self.saved_runs = QPushButton("Saved runs")
         self.open_history = QPushButton("Draft history")
-        for button in (self.projects, self.saved_runs, self.open_history):
+        for button, symbol in ((self.projects, "folder-open"), (self.saved_runs, "refresh-cw"),
+                               (self.open_history, "pencil")):
+            button.setObjectName("resumeLink")
+            button.setIcon(icon(symbol, "accent"))
             button.setMinimumHeight(36)
             resume.addWidget(button, 1)
         resume_title = QLabel("Continue your work")
         resume_title.setObjectName("sectionhead")
-        layout.addSpacing(10)
+        layout.addSpacing(2)
         layout.addWidget(resume_title)
         layout.addLayout(resume)
         self.error = QLabel()
@@ -327,7 +558,7 @@ class LabsSetup(QFrame):
         self.error.setObjectName("labsSetupError")
         self.error.setWordWrap(True)
         self.error.setVisible(False)
-        layout.addWidget(self.error)
+        layout.insertWidget(1, self.error)
         layout.addStretch(1)
         self.words.currentIndexChanged.connect(self._limits_changed)
         self.requests.valueChanged.connect(self._limits_changed)
@@ -359,10 +590,12 @@ class LabsSetup(QFrame):
             self.question_note.setText("This saved project supplies the question. Uncheck “Use this project” in Materials to return to your draft.")
             self.attachment_note.setText(f"Project: {self._project_name} · Review inputs and sharing in Materials.")
             return
-        self.question_note.setText("The saved project supplies the writing question. Edit it in Materials."
+        self.question.setPlaceholderText("Example: How does batch size affect the measured response time?"
+                                         if existing else "Example: Compare two attention methods.")
+        self.question_note.setText("Enter a question, then open Review materials to add results and save your project."
                                    if existing else "State what you want to find out and define the scope. Reports are written in English.")
         self.attachment_note.setText(
-            "Add results, approve the observations, then review sharing before you start."
+            "Approve observations and confirm sharing before you start."
             if existing else "Optional. The selected files are sent to the model when you start.")
 
     def _toggle_limits(self, opened):

@@ -48,9 +48,9 @@ NAV_ITEMS = [
     ("trend", "Trending"),
     ("papers", "Papers"),
     ("bench", "Leaderboard"),
-    ("ai", "AI"),
+    ("ai", "AI Chat"),
     ("crew", "Labs"),
-    ("saved", "Saved"),
+    ("saved", "Bookmarks"),
     ("settings", "Settings"),
 ]
 
@@ -1145,7 +1145,18 @@ class MainWindow(QMainWindow):
             heading = QLabel(title)
             heading.setObjectName("navGroup")
             self._sidebar_group_labels.append(heading)
-            v.addWidget(heading)
+            if title == "DISCOVER":
+                row = QHBoxLayout()
+                row.addWidget(heading, 1)
+                toggle = self.btn_discover = QPushButton("Show")
+                toggle.setObjectName("sidebarCtrl")
+                toggle.setCheckable(True)
+                toggle.setAccessibleName("Show discovery feeds")
+                toggle.toggled.connect(self._sync_discover)
+                row.addWidget(toggle)
+                v.addLayout(row)
+            else:
+                v.addWidget(heading)
             for key in keys:
                 button = QPushButton(self._sidebar_labels[key])
                 button.setCheckable(True)
@@ -1178,8 +1189,6 @@ class MainWindow(QMainWindow):
             ("projects", "Projects & Library", "folder-open", lambda: self._open_labs_destination("projects")),
             ("reviewer", "Reviewer", "check", lambda: self._open_labs_studio_tab(0)),
             ("writer", "Writing", "pencil", lambda: self._open_labs_studio_tab(1)),
-            ("rerun", "Rerun preview", "play", lambda: self._open_labs_studio_tab(2)),
-            ("agent", "Agent pilot", "flask-conical", lambda: self._open_labs_studio_tab(3)),
             ("runs", "Saved runs", "book-open", lambda: self._open_labs_destination("runs")),
         ):
             btn = QPushButton(qlabel.replace("&", "&&"))
@@ -1194,11 +1203,28 @@ class MainWindow(QMainWindow):
             qv.addWidget(btn)
         v.addWidget(self._sidebar_quick_box)
 
-        add_group("DISCOVER", ("news", "trend", "papers", "bench"))
+        add_group("DISCOVER", ("papers", "news", "trend", "bench"))
+        self._sync_discover()
         v.addStretch(1)
+        self.btn_sidebar_guide = QPushButton("Quick guide    F1")
+        self.btn_sidebar_guide.setObjectName("sidebarSubNav")
+        self.btn_sidebar_guide.setIcon(icon("book-open", "accent"))
+        self.btn_sidebar_guide.setAccessibleName("Quick guide · F1")
+        self.btn_sidebar_guide.setToolTip("Hướng dẫn sử dụng / Quick guide (F1)")
+        self.btn_sidebar_guide.clicked.connect(self._show_labs_guide)
+        v.addWidget(self.btn_sidebar_guide)
         add_group("PREFERENCES", ("settings",))
 
         return side
+
+    def _sync_discover(self):
+        compact = getattr(self, "_sidebar_mode", "expanded") == "compact"
+        expanded = self.btn_discover.isChecked()
+        self.btn_discover.setVisible(not compact)
+        self.btn_discover.setText("Hide" if expanded else "Show")
+        self.btn_discover.setAccessibleName("Hide discovery feeds" if expanded else "Show discovery feeds")
+        for key in ("news", "trend", "bench"):
+            self.nav[key].setVisible(compact or expanded or getattr(self, "_active_page", None) == key)
 
     def _open_labs_destination(self, key: str) -> None:
         self._set_page("crew")
@@ -1253,6 +1279,8 @@ class MainWindow(QMainWindow):
             self.btn_sidebar_hide.setVisible(not compact)
         for lbl in getattr(self, "_sidebar_group_labels", []):
             lbl.setVisible(not compact)
+        self._sync_discover()
+        self.btn_sidebar_guide.setText("" if compact else "Quick guide    F1")
         if hasattr(self, "_sidebar_quick_box"):
             self._sidebar_quick_box.setVisible(not compact)
 
@@ -1323,6 +1351,10 @@ class MainWindow(QMainWindow):
             b.setObjectName("nav_active" if active else "nav")
             b.style().unpolish(b)
             b.style().polish(b)
+        if hasattr(self, "btn_discover"):
+            self._sync_discover()
+        if key == "crew":
+            self._sync_setup_model_hint()
         self._sync_studio_shortcuts()
 
     def _sync_studio_shortcuts(self):
@@ -2408,7 +2440,12 @@ class MainWindow(QMainWindow):
         self.btn_labs_more = QPushButton("More")
         self.btn_labs_more.setMinimumHeight(34)
         self.btn_labs_more.setAccessibleName("More Labs pages")
-        self.labs_more_menu = QMenu(self.btn_labs_more)
+        from .labs_ui import LabsMenu
+        from PySide6.QtGui import QShortcut, QKeySequence
+        self._guide_shortcut = QShortcut(QKeySequence("F1"), self)
+        self._guide_shortcut.activated.connect(self._show_labs_guide)
+        self.btn_labs_more.setIcon(icon("ellipsis"))
+        self.labs_more_menu = LabsMenu(self.btn_labs_more)
         self.btn_labs_more.setMenu(self.labs_more_menu)
         self.labs_more_actions = {}
         head.addWidget(self.btn_labs_more)
@@ -2480,6 +2517,8 @@ class MainWindow(QMainWindow):
         self.txt_question.sendRequested.connect(self._on_crew_start)
         setup = self.labs_setup = LabsSetup(self.txt_question)
         sv = setup.layout()
+        setup.guide.clicked.connect(self._show_labs_guide)
+        setup.choose_model.clicked.connect(self._show_model_pool_settings)
         setup.review_existing.clicked.connect(lambda: self._open_labs_studio_tab(0))
         setup.projects.clicked.connect(lambda: self._open_labs_destination("projects"))
         setup.saved_runs.clicked.connect(lambda: self._open_labs_destination("runs"))
@@ -2701,23 +2740,48 @@ class MainWindow(QMainWindow):
         self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
         self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
 
-        def more(key, label, callback, menu=None):
-            action = (menu if menu is not None else self.labs_more_menu).addAction(label)
+        menu = self.labs_more_menu
+
+        def more(key, label, symbol, hint, callback):
+            action = menu.destination(label, symbol, hint)
             action.triggered.connect(callback)
             self.labs_more_actions[key] = action
 
-        more("projects", "Projects && Library", lambda: self._show_labs_tool(self.labs_projects_panel))
-        more("studio", "Research Studio", lambda: self._show_labs_tool(self.labs_studio_panel))
-        more("files", "Workspace files", lambda: self._show_labs_tool(self.workspace_panel))
-        more("materials", "Research materials", self._labs_open_materials)
-        more("runs", "Saved runs", lambda: self._show_labs_tool(self.labs_runs_page))
-        self.labs_more_menu.addSeparator()
-        more("experiments", "Experiments", self._labs_show_experiments)
-        advanced = self.labs_more_menu.addMenu("Advanced tools")
+        menu.heading("WORKSPACE")
+        more("projects", "Projects && Library", "folder-open", "Browse projects and linked sources",
+             lambda: self._show_labs_tool(self.labs_projects_panel))
+        more("materials", "Research materials", "plus", "Prepare inputs and sharing permissions",
+             self._labs_open_materials)
+        more("files", "Workspace files", "copy", "Manage files in the workspace",
+             lambda: self._show_labs_tool(self.workspace_panel))
+        more("runs", "Saved runs", "refresh-cw", "Read reports or resume a study",
+             lambda: self._show_labs_tool(self.labs_runs_page))
+        menu.heading("RESEARCH TOOLS")
+        more("studio", "Research Studio", "pencil", "Check evidence and revise drafts",
+             lambda: self._show_labs_tool(self.labs_studio_panel))
+        more("experiments", "Experiments", "flask-conical", "Configure experiments and sandbox",
+             self._labs_show_experiments)
+        advanced = menu.addMenu(icon("settings-2", "accent"), "Advanced tools")
+        advanced.setObjectName("labsMenu")
+        symbols = {"authoring": "download", "roles": "settings-2", "quality": "check",
+                   "benchmark": "leaderboard", "engine": "flask-conical"}
         for key, (_, label) in self.labs_utility_pages.items():
             if key != "experiments":
-                more(key, label, lambda _=False, k=key: self._show_labs_utility(k), advanced)
-        more("usage", "Request usage", lambda: self._show_labs_tool(self.labs_usage_page), advanced)
+                action = advanced.addAction(icon(symbols[key]), label)
+                action.triggered.connect(lambda _=False, k=key: self._show_labs_utility(k))
+                self.labs_more_actions[key] = action
+        usage = advanced.addAction(icon("chart-no-axes-combined"), "Request usage")
+        usage.triggered.connect(lambda: self._show_labs_tool(self.labs_usage_page))
+        self.labs_more_actions["usage"] = usage
+        advanced.addSeparator()
+        for key, label, symbol, tab in (("rerun", "Rerun preview", "play", 2),
+                                        ("agent", "Agent pilot", "flask-conical", 3)):
+            action = advanced.addAction(icon(symbol), label)
+            action.triggered.connect(lambda _=False, i=tab: self._open_labs_studio_tab(i))
+            self.labs_more_actions[key] = action
+        menu.addSeparator()
+        more("guide", "Quick guide   ·   F1", "book-open", "Hướng dẫn sử dụng  /  English",
+             self._show_labs_guide)
         self.labs_tools.currentChanged.connect(self._labs_tools_changed)
 
         # ---- HITL gate panel (hidden until a gate fires) ----
@@ -3299,6 +3363,40 @@ class MainWindow(QMainWindow):
     def _valid_labs_sizes(sizes, count):
         return (isinstance(sizes, list) and len(sizes) == count
                 and all(type(n) is int and 0 < n < 100000 for n in sizes))
+
+    def _sync_setup_model_hint(self):
+        if hasattr(self, "labs_setup") and hasattr(self, "model_pool_panel"):
+            self.labs_setup.model_hint.setVisible(self._openrouter_pool_empty())
+
+    def _show_labs_guide(self):
+        from .labs_ui import LabsGuide
+        if not hasattr(self, "labs_guide"):
+            self.labs_guide = LabsGuide(self)
+            self.labs_guide.navigate.connect(self._guide_destination)
+        page = self.labs_tools.currentWidget()
+        key = "setup"
+        if self.labs_work_area.currentWidget() is self.labs_results_panel or page is self.labs_runs_page:
+            key = "runs"
+        elif page is self.labs_studio_panel:
+            key = "writer" if page.tabs.currentIndex() == 1 else "reviewer"
+        elif (page in (self.workspace_panel.research_panel, self.labs_projects_panel)
+              or (page is self.labs_setup_scroll and self.labs_setup.choices.checkedId() == 1)):
+            key = "materials"
+        self.labs_guide.show_topic(key)
+
+    def _guide_destination(self, key):
+        self._set_page("crew")
+        if key in ("setup", "materials"):
+            self._show_labs_tool(self.labs_setup_scroll)
+            choice = self.labs_setup.choices.button(int(key == "materials"))
+            if not choice.isChecked():
+                choice.click()
+            self.txt_question.setFocus()
+            self.labs_setup_scroll.verticalScrollBar().setValue(0)
+        elif key in ("reviewer", "writer"):
+            self._open_labs_studio_tab(int(key == "writer"))
+        elif key == "runs":
+            self._show_labs_tool(self.labs_runs_page)
 
     def _show_labs_tool(self, page):
         if self.labs_tools.indexOf(page) >= 0:
@@ -7005,6 +7103,7 @@ class MainWindow(QMainWindow):
         catalog, pool = model_catalog.catalog_rows(), model_catalog.pool_rows()
         panel.set_scan_allowed(storage.get_api_provider() == "openrouter")
         panel.update_rows(catalog, pool)
+        self._sync_setup_model_hint()
         panel.set_busy(getattr(self, "_model_scan_worker", None) is not None)
         if initial:
             record = storage.get_setting(model_catalog.CATALOG_KEY, {})
