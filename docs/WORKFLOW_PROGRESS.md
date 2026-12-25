@@ -58,6 +58,27 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 | Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4, paper4 và paper5 đã lưu, đều cần rà soát. Đã thử riêng sửa phần Results của bài giả lập tại `554deb4`. Chưa chạy lại toàn bài trên phiên bản này. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
+<a id="r0-acceptance"></a>
+
+## Sprint 1 — Đối chiếu nghiệm thu R0
+
+Đối chiếu ngày 25/12/2026 với [tiêu chí gốc](2026-12-23-research-lab-plan.md) và các lượt đã ghi bên dưới. Tên lượt trong bảng dùng để tra cứu bằng chứng. **Chưa có ca nào được xác nhận trọn vẹn trên bản ứng viên hiện tại.** Kết quả từng phần vẫn có giá trị để chọn việc cần kiểm tra tiếp theo.
+
+| Ca | Trạng thái và bằng chứng hiện có | Việc cần làm để chốt |
+|---|---|---|
+| AT-01 · Cài và mở | Một phần. `full25b`, `smoke25a-onefile` và `smoke25a-onedir` trên `da28d37` đạt cục bộ. | Chạy hai job CI cùng commit và mở trên Windows sạch, không khóa, kiểm tra đọc bản cũ và hướng dẫn Settings. |
+| AT-02 · Hai workflow | Một phần. `preview-01` kiểm tra xác nhận Start, đổi tệp, hủy và thiếu quyền. | Trên EXE thử đổi A → B → A, Enter và click, đối chiếu câu hỏi, tệp và hạn mức tới worker. Đổi nội dung ở từng cổng duyệt và thử hết giờ. |
+| AT-03 · Dừng và tiếp tục | Một phần. `thread25e` duyệt cuối bằng QThread thật khi hết quota, 0 yêu cầu mới. | Dừng ở cả bốn cổng, đóng và mở EXE, kiểm tra đúng bước, biên nhận và số gửi lũy kế. |
+| AT-04 · Chi phí | Một phần. `reopen24b` khớp 4/4 lượt mở. Đã tách token ghi nhận khỏi tổng chưa biết. | Chạy ba ca RUN-01, retry hai lần gửi và lỗi ghi chính/phụ trên cùng bản. Đối chiếu Worker, Quality, Runs và báo cáo. |
+| AT-05 · Lịch sử | Chưa đạt mục tiêu tốc độ dưới tải. `runs25b` đạt riêng, `runs25a` vượt 500 ms. `catalog26a` xác định chi phí đọc metadata trên UI. | Đo lại khi có tải, kiểm tra các vị trí 1, 101, 250, không đọc trước tệp đính kèm, loại phản hồi muộn và thử Stop trong lúc tải. |
+| AT-06 · Độ bền dữ liệu | Một phần. `identity24e` kiểm tra 3 tiến trình khởi tạo 10 workspace. | Thử hai tiến trình ghi cùng hồ sơ, hết dung lượng, đóng đột ngột và nâng cấp. So lại dữ liệu đã xác nhận và quota. |
+| AT-07 · Khôi phục | Một phần. `branch24e`, `live24branchC`, `trial25replay` kiểm tra cấp lại quyền, sửa Results và mở lại. | Thử đồng thời các tình huống A còn hoặc mất, B đổi dữ liệu và mở qua Authoring ở bản mới. Xác minh A không bị ghi. |
+| AT-08 · Phạm vi gửi | Một phần. `polish-01` và `compile24j` kiểm tra thu hồi quyền, xuất ZIP cục bộ và thiếu quyền. | Thu hồi giữa các lần gửi, đổi bên nhận, kiểm tra nội dung gói hỗ trợ và phân biệt quyền xuất cục bộ với công bố. |
+| AT-09 · Môi trường cách ly | Một phần. `compile24c` dừng khi thiếu runtime. | Trên EXE thử thiếu quyền ghi và phiên bản dữ liệu chưa hỗ trợ, kiểm tra thông báo, bản gốc và việc không tự chạy trên máy. |
+| AT-10 · Quay lui | Chưa thử bộ cài hiện tại. `compat24fa` đổi qua hai bản cũ dạng thư mục, 6/6 tệp run không đổi. | Tạo dữ liệu bằng bản ứng viên, quay về bản ổn định, kiểm tra mở lại hoặc chỉ đọc rồi trở lại bản mới mà không mất cập nhật. |
+
+**Việc nên làm trước** là tạo hai dự án tổng hợp dùng chung cho AT-02, AT-03 và AT-05. Cho hai tệp cùng tên nhưng khác nội dung để phát hiện lẫn dự án. Gắn một câu lặp và một phép đo sai đơn vị để tái sử dụng khi đánh giá Reviewer. Trước khi chạy, ghi rõ bản ứng dụng, môi trường và ngân sách của từng thử nghiệm.
+
 ## Kế hoạch tiếp theo
 
 1. **Hoàn tất kiểm tra bản Windows.** Đã kiểm tra mã băm và mở bản thảo trên cả hai gói. Còn kiểm tra trọn workflow từ EXE và giảm thời gian mở danh sách khi máy bận. Phép thử duyệt bằng luồng thật hiện chạy từ Qt nguồn.
@@ -410,3 +431,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | cleanup25b • `da28d37` | `tmp` trống, còn 0 checkout trong dự án ngoài repo chính | Đã dọn 2 checkout và 2 môi trường của lượt mới. EXE còn lại khớp mã băm và commit trong manifest. Tính lại lũy kế từ mốc trước cleanup25, giảm 19.615.335.638 byte sau khi giữ thêm bản mới 137.278.472 byte. Không cộng hai mốc. Còn kiểm tra quy trình đầy đủ từ EXE và độ trễ danh sách dưới tải. |
 | catalog26a • `e9cf78e` nguồn | 250 hồ sơ, 12 mẫu không đo từng hàm, trung vị 181,9 ms, tối đa 238,4 ms | Đo riêng 3 lần làm mới ghi nhận đọc metadata 717/829 ms trên luồng giao diện. Không có tải song song. Tiếp theo giảm đọc lặp, kiểm tra đổi lần thử và chuyển thư mục. |
 | roadmap25 • nền ứng dụng `da28d37` | Đã viết đề xuất R0–R5 và kiểm tra 20 liên kết, 0 liên kết nội bộ bị thiếu | Đã nối lộ trình với kế hoạch kỹ thuật và nhật ký. Các ước tính và ngưỡng pilot là đề xuất. Chưa chạy workflow hay model mới. Tiếp theo đối chiếu AT-01–10. |
+| r0-audit25 • lộ trình `6d61fd5` + bảng nghiệm thu | Đã đối chiếu đúng 10/10 mã ca và kiểm tra 21 liên kết kể cả mục neo | Hoàn thành bước 1 về rà soát bằng chứng. Chưa chạy lại các ca AT hay xác nhận qua R0. Tiếp theo tạo hai dự án mẫu dùng chung cho AT-02, AT-03 và AT-05. |

@@ -172,6 +172,8 @@ Dự án cũ chưa thể xác minh được mở chỉ đọc. Tạo bản sao t
 
 ## 7. Sprint đầu tiên có thể bắt đầu ngay
 
+Xem [bảng đối chiếu AT-01–10 trong nhật ký chung](WORKFLOW_PROGRESS.md#r0-acceptance) để biết bằng chứng hiện có và những ca cần chạy. Cập nhật trạng thái ở đó để tránh hai bản báo cáo khác nhau.
+
 | Thứ tự | Việc làm | Đầu ra có thể kiểm tra |
 |---|---|---|
 | 1 | Đối chiếu M1–M3 và AT-01–10 với bằng chứng hiện có | Bảng từng ca đạt, chưa đạt hoặc chưa thử, gắn phiên bản và lý do |
