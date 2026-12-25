@@ -96,6 +96,63 @@ def test_retry_preserves_success_and_waits_for_whole_layer(tmp_path, monkeypatch
     assert events.index("recovered") < events.index("gate:literature") < events.index("gate:quality")
 
 
+@pytest.mark.parametrize("task_kind", ["paper", "survey"])
+def test_stop_and_resume_every_gate_preserves_receipts_and_completed_nodes(tmp_path, monkeypatch, task_kind):
+    from core.run_budget import RunBudget
+
+    stages = ("research_plan", "literature", "plan", "quality")
+    nodes = ("manager", "literature", "critic", "writer")
+    executed, seen = [], []
+
+    def operation(name):
+        def execute(crew, ctx):
+            executed.append(name)
+            budget = crew.production_budget
+            budget.reserve(name, 100, 50)
+            budget.settle(name, {"usage_complete": True, "prompt": 15, "total": 5, "reasoning": 2})
+            crew.calls += 1
+            crew.tokens += 20
+            if name == "writer":
+                return writer(crew, ctx)
+            if name == "manager":
+                return {"roadmap": {"title": "Initial plan"}}
+            if name == "critic":
+                return {"roadmap": {"title": "Revised plan"}}
+            return {"papers": [], "literature": "No publications selected"}
+        return execute
+
+    install(monkeypatch, *(G.Node(name, name, name, list(nodes[i-1:i]), operation(name))
+                           for i, name in enumerate(nodes)))
+
+    def gate(stage, payload):
+        seen.append((stage, payload["subject_sha256"], payload["cost_so_far"]))
+        if stage == stop_at:
+            raise CrewStopped("Stop while waiting for review")
+        return True
+
+    crew = make(tmp_path, task_kind=task_kind, gate=gate, max_requests=20,
+                production_budget=RunBudget(10000, 20))
+    for index, stop_at in enumerate(stages, start=1):
+        result = crew.run(max_revise=0)
+        assert result["status"] == "stopped", result.get("error")
+        record = CS.read_json(crew.dir, "context/checkpoint.json")
+        assert record["progress"]["pending_gates"] == [stop_at]
+        assert executed == list(nodes[:index])
+        assert record["production_budget"]["actual_tokens"] == 20 * index
+        assert [r["request_id"] for r in record["production_budget"]["receipts"]] == list(nodes[:index])
+        assert seen[-1][0] == stop_at
+        assert seen[-1][2] == {"calls": index, "tokens": 20 * index}
+        crew = CS.resume(crew.dir, "offline", max_requests=20, gate=gate)
+
+    stop_at = None
+    assert crew.run(max_revise=0)["execution_status"] == "complete"
+    assert executed == list(nodes)
+    assert [s for s, _, _ in seen] == [stage for stage in stages for _ in range(2)]
+    assert seen[::2] == seen[1::2]
+    decisions = CS.read_json(crew.dir, "human_decisions.json")["decisions"]
+    assert [(d["stage"], d["decision"]) for d in decisions] == [(s, "approved") for s in stages]
+
+
 def test_pending_final_draft_is_idempotent(tmp_path, monkeypatch):
     seen = []
 
