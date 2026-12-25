@@ -147,9 +147,26 @@ def _smoke_saved_runs(win, app):
             raise RuntimeError("Saved runs page is not ready")
         timings.append((time.perf_counter() - start) * 1000)
     win.txt_labs_runs_search.setText("unique-tail-marker")
+    if Path(win.cbo_labs_runs.currentData()).name != "run-0249":
+        raise RuntimeError("Unexpected saved run selection")
+    start = time.perf_counter()
+    win.btn_labs_open_run.click()
+    app.processEvents()
+    open_ms = (time.perf_counter() - start) * 1000
+    checked = 0
+    for version in ("original", "revised", "original"):
+        win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData(version))
+        app.processEvents()
+        text = win.crew_rep_scroll.toPlainText()
+        if (not win.crew_rep_scroll.isVisible() or win.cbo_report_version.currentData() != version
+                or not text.startswith(version.title() + " paragraph 0.")
+                or len(text.splitlines()) != 1000 or text.split() != win._crew_report.split()):
+            raise RuntimeError("Saved draft view does not match the selected version")
+        checked += 1
     # Frozen GUI executables do not have stdout. Record only counts and timings.
     with (profile / "runs-smoke.json").open("x", encoding="utf8") as output:
         json.dump({"elapsed_ms": timings, "runs": len(win._labs_runs_all),
+                   "open_ms": open_ms, "versions_checked": checked,
                    "tail_matches": len(win._labs_runs_filtered)}, output)
 
 

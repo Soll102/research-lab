@@ -22,7 +22,13 @@ def _seed_runs(folder: Path) -> Path:
     for index in range(250):
         path = workspace / "runs" / f"run-{index:04d}"
         path.mkdir(parents=True)
+        if index == 249:
+            for version, name in (("Original", "08_report.md"), ("Revised", "08_report_polished.md")):
+                draft = "\n\n".join(f"{version} paragraph {i}. " + "Synthetic evidence. " * 12
+                                    for i in range(1000))
+                (path / name).write_text(draft, encoding="utf8")
         record = dict(id=path.name, run_id=path.name, attempt_id="attempt-1", commit_sequence=1,
+                      has_report=index == 249,
                       summary_version=run_history.SUMMARY_VERSION, dir=str(path),
                       status="needs_review", execution_status="complete", task_kind="survey",
                       question="Synthetic question " * 18 + "unique-tail-marker",
@@ -40,7 +46,10 @@ def _check_runs(path):
             or not all(math.isfinite(x) and x > 0 for x in times)):
         raise RuntimeError("Incomplete Saved runs measurement or missing long question matches")
     p95 = sorted(times)[math.ceil(0.95 * len(times)) - 1]
+    if not math.isfinite(result["open_ms"]) or result["open_ms"] <= 0 or result["versions_checked"] != 3:
+        raise RuntimeError("The packaged draft reader did not complete the version round trip")
     print(json.dumps({"runs": result["runs"], "tail_matches": result["tail_matches"],
+                      "open_ms": round(result["open_ms"], 1), "versions_checked": result["versions_checked"],
                       "samples": len(times), "median_ms": round(statistics.median(times), 1),
                       "p95_ms": round(p95, 1), "p95_within_500_ms": p95 <= 500}), flush=True)
 
