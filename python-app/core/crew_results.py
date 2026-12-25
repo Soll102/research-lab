@@ -297,45 +297,33 @@ def duration_instructions(slots, title=""):
     return guidance + "Leave numerical differences and equations to the Results section."
 
 
-_ABSTRACT_PARTS = {
-    "Question": "What decision motivates the question and why does the metric matter?",
-    "Approach": "What did the report examine and how does a supplied record limit the analysis?",
-    "Finding": "State the user-reported measurement using the token once. Interpret it in context.",
-    "Limits": "Explain why a comparison and an estimate of variability require different evidence.",
-    "Next": "Describe a concrete follow-up as a proposal and explain what it would clarify.",
-}
-
-
 def duration_abstract_guide(slots):
     token, = slots
     return (
-        "Draft a 150-220-word abstract in five labeled lines. The application joins them "
-        "into one paragraph. Write TWO complete sentences of about twenty words EACH "
-        "per line. Copy the labels exactly. Use only plain prose, no lists or subheadings. "
-        "The only numeric result belongs on the Finding line. Copy " + token +
-        " literally there. The application adds the value, unit and citation. Do not add "
-        "any observation markers or settings yourself. Do not infer replication or a gap.\n"
-        + "\n".join(f"{label}: {goal}" for label, goal in _ABSTRACT_PARTS.items())
+        "Draft five short prose paragraphs, each with two complete sentences of about "
+        "twenty words each (150-220 words total). Leave a blank line between paragraphs. "
+        "The application joins them into one abstract. No labels, questions, lists or subtitles. "
+        "Open with the decision at stake and why the metric matters. Then explain the "
+        "scope and provenance of the supplied record. In the third paragraph report the "
+        "duration in a sentence using " + token + " exactly once and interpret it. The "
+        "application adds the value, unit and citation. Omit settings and all other numbers "
+        "or markers. Explain the limits on comparison and variability in the fourth paragraph. "
+        "End with a proposed follow-up and what it could clarify. Never imply replication."
     )
 
 
 def render_duration_abstract(text, slots):
-    """Join only a complete structured draft. Also allow an ordinary Markdown abstract."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    """Join plain prose only. Leave ordinary single paragraphs and section checks intact."""
     token, = slots
-    parts = []
-    for line in lines[1:]:
-        label, sep, body = line.partition(":")
-        if sep and label.strip("* ") in _ABSTRACT_PARTS:
-            parts.append((label, body.strip()))
-    if parts:
-        if (lines[0] != "## Abstract" or len(lines) != len(parts) + 1
-                or [label for label, _ in parts] != list(_ABSTRACT_PARTS)
-                or any(not body for _, body in parts)):
-            raise ValueError("Return all five plain labeled lines in order under ## Abstract.")
-        if token not in dict(parts)["Finding"]:
-            raise ValueError(f"Place {token} in Finding.")
-        text = "## Abstract\n\n" + " ".join(body for _, body in parts)
+    title, _, body = text.strip().partition("\n")
+    if title.strip() == "## Abstract":
+        if re.search(r"(?im)^\s*(?:[#>*_\x60|!+\-]|\d+[.)]\s|(?:Question|Approach|Finding|Limits|Next):)", body):
+            raise ValueError("Use only plain prose below ## Abstract, without labels or lists.")
+        parts = re.split(r"\n\s*\n", body.strip())
+        if len(parts) == 5:
+            if len({" ".join(p.casefold().split()) for p in parts}) != len(parts):
+                raise ValueError("Do not repeat an abstract paragraph.")
+            text = "## Abstract\n\n" + " ".join(p.strip() for p in parts)
     rendered = render_duration_slots(text, slots)
     if (not re.search(r"(?<![\w.+-])" + re.escape(slots[token]), rendered)
             or rendered.casefold().count("[observation:") != 1):
