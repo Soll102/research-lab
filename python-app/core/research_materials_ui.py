@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QHeaderView,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
+    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
     QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -123,12 +123,27 @@ class ResearchMaterialsPanel(QWidget):
         self.mapping_editor.textEdited.connect(self._store_mapping_editor); materials_card.addWidget(self.mapping_editor)
         self.materials.currentCellChanged.connect(self._load_mapping_editor)
         row=QHBoxLayout(); row.setSpacing(8)
+        self.import_role = QComboBox()
+        self.import_role.setAccessibleName("Imported material role")
+        self.import_role.addItem("Measurements", "measurements")
+        self.import_role.addItem("Reference", "reference")
+        self.import_role.addItem("Experiment log", "experiment_log")
+        self.import_role.addItem("Idea", "idea")
+        self.import_btn = QPushButton("Choose file…")
+        self.import_btn.clicked.connect(lambda: self._action(self._choose_file))
+        row.addWidget(self.import_role)
+        row.addWidget(self.import_btn)
         self.add_btn=QPushButton('Add material'); self.add_btn.setMinimumHeight(38); self.add_btn.clicked.connect(self._add_material)
         self.remove_btn=QPushButton('Remove selected'); self.remove_btn.setMinimumHeight(38); self.remove_btn.clicked.connect(self._remove_material)
         row.addWidget(self.add_btn); row.addWidget(self.remove_btn); row.addStretch(1); materials_card.addLayout(row)
         self.validate_btn=QPushButton('Validate / freeze inputs'); self.validate_btn.setObjectName('primary')
         self.validate_btn.setMinimumHeight(42); self.validate_btn.clicked.connect(lambda:self._action(self.validate_inputs))
-        validate_row=QHBoxLayout(); validate_row.addStretch(1); validate_row.addWidget(self.validate_btn)
+        validate_row=QHBoxLayout()
+        self.save_materials = QPushButton("Save materials")
+        self.save_materials.clicked.connect(lambda: self._action(self.save_project))
+        validate_row.addStretch(1)
+        validate_row.addWidget(self.save_materials)
+        validate_row.addWidget(self.validate_btn)
         materials_card.addLayout(validate_row); materials_layout.addStretch(1)
 
         review_layout=add_step('Review')
@@ -206,6 +221,47 @@ class ResearchMaterialsPanel(QWidget):
         self.feedback.setProperty('state',state)
         self.feedback.setVisible(bool(text))
         self.feedback.style().unpolish(self.feedback); self.feedback.style().polish(self.feedback)
+
+    def _choose_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose research material", str(self._base()),
+            "Data and references (*.json *.jsonl *.csv *.md *.txt *.log *.bib *.ris)")
+        if not path:
+            return
+        source = Path(path)
+        if not source.is_relative_to(self._base()):
+            answer = QMessageBox.question(self, "Copy into this workspace?",
+                "Store a local copy under notes/imports? Sharing requires a separate decision.",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Yes:
+                return
+        self.import_file(source, self.import_role.currentData())
+
+    def import_file(self, source, role):
+        base = self._base()
+        fmt = P.TEXT_FORMATS.get(source.suffix.lower())
+        if self.materials.rowCount() >= 8 or not fmt or role not in P.ROLES:
+            raise ValueError("Choose a supported text or data file. A project can have up to eight materials.")
+        if role == "measurements" and fmt not in ("json", "jsonl", "csv"):
+            raise ValueError("Measurements require JSON, JSONL or CSV. Choose Reference for a paper.")
+        local = source.is_relative_to(base)
+        relative = source.relative_to(base).as_posix() if local else ""
+        data = P.read_bytes(P.unlinked(base, relative) if local else source)
+        data.decode("utf-8-sig")
+        digest = P.sha(data)
+        if not local:
+            relative = f"notes/imports/{digest[:16]}-{source.name}"
+            with WS.metadata_update(base):
+                path = P.unlinked(base, relative)
+                if not path.exists():
+                    WS.atomic_write(path, data, base=base)
+                elif P.read_bytes(path) != data:
+                    raise ValueError("A different local copy exists. Choose another name.")
+        row = self.materials.rowCount()
+        self.materials.insertRow(row)
+        for col, value in enumerate((f"input-{digest[:10]}", role, relative, fmt, "")):
+            self.materials.setItem(row, col, QTableWidgetItem(value))
+        self.materials.setCurrentCell(row, 0)
+        self._set_feedback("Review this row, save materials, then validate the inputs locally.")
 
     def _add_material(self):
         row=self.materials.rowCount(); self.materials.insertRow(row)

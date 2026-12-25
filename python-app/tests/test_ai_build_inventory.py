@@ -20,7 +20,7 @@ ENTRY_INPUTS = (
     "core/privacy_retention.py", "core/privacy_retention_ui.py", "core/workspace_branch.py",
     "core/local_cache.py",
     "core/feed_http.py", "core/token_hud.py", "core/model_catalog.py", "core/model_health.py",
-    "core/labs_presenter.py", "core/labs_ui.py", "core/bench_ui.py", "core/workspace_ui.py",
+    "core/labs_presenter.py", "core/labs_ui.py", "core/study_ui.py", "core/bench_ui.py", "core/workspace_ui.py",
     "core/research_authoring_ui.py",
     "core/orchestra_ui.py", "core/research_quality_ui.py", "core/research_resources.py",
     "core/bookmark_library.py", "core/crew_claim_batch.py", "core/crew_editorial.py",

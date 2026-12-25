@@ -1170,40 +1170,42 @@ class MainWindow(QMainWindow):
                 self.nav[key] = button
                 v.addWidget(button)
 
-        # Roadmap-first ordering: Research Workspace (Labs, AI Chat, Saved) at top,
-        # followed by quick Projects/Studio shortcuts, Discover feeds, and Preferences.
-        add_group("WORKSPACE", ("crew", "ai", "saved"))
+        from .study_ui import STAGES, button
+        self.btn_new_study = button("New research", lambda: self._new_study(), "plus", True)
+        v.addWidget(self.btn_new_study)
+        add_group("WORKSPACE", ("crew",))
 
-        # Codex-style Projects & Studio quick-access section inside sidebar
         self._sidebar_quick_box = QWidget()
         self._sidebar_quick_box.setObjectName("studioShortcuts")
         qv = QVBoxLayout(self._sidebar_quick_box)
         qv.setContentsMargins(0, 6, 0, 0)
         qv.setSpacing(2)
-        q_head = QLabel("PROJECTS & STUDIO")
+        self._sidebar_quick_buttons = {}
+        for key, title, symbol, target in (
+                ("projects", "Projects && Library", "folder-open", lambda: self._open_labs_destination("projects")),
+                ("runs", "Saved runs", "refresh-cw", lambda: self._open_labs_destination("runs"))):
+            link = button(title, target, symbol)
+            link.setObjectName("sidebarSubNav")
+            link.setCheckable(True)
+            self._sidebar_quick_buttons[key] = link
+            qv.addWidget(link)
+        qv.addSpacing(8)
+        q_head = QLabel("RESEARCH STEPS")
         q_head.setObjectName("navGroup")
         self._sidebar_group_labels.append(q_head)
         qv.addWidget(q_head)
-        self._sidebar_quick_buttons: dict[str, QPushButton] = {}
-        for qkey, qlabel, qicon, target_cb in (
-            ("projects", "Projects & Library", "folder-open", lambda: self._open_labs_destination("projects")),
-            ("reviewer", "Reviewer", "check", lambda: self._open_labs_studio_tab(0)),
-            ("writer", "Writing", "pencil", lambda: self._open_labs_studio_tab(1)),
-            ("runs", "Saved runs", "book-open", lambda: self._open_labs_destination("runs")),
-        ):
-            btn = QPushButton(qlabel.replace("&", "&&"))
+        for i, key in enumerate(("idea", "research", "experiment", "analysis", "writer", "reviewer")):
+            btn = QPushButton(f"  {i+1:02}     " + STAGES[i].replace("&", "&&"))
             btn.setCheckable(True)
-            btn.setObjectName("sidebarSubNav")
-            btn.setIcon(icon(qicon))
-            btn.setIconSize(QSize(15, 15))
-            btn.setToolTip(qlabel)
-            btn.setAccessibleName(qlabel)
-            btn.clicked.connect(target_cb)
-            self._sidebar_quick_buttons[qkey] = btn
+            btn.setObjectName("studyStep")
+            btn.setToolTip(STAGES[i])
+            btn.setAccessibleName(f"Step {i+1} · {STAGES[i]}")
+            btn.clicked.connect(lambda _=False, stage=i: self.study.go(stage))
+            self._sidebar_quick_buttons[key] = btn
             qv.addWidget(btn)
         v.addWidget(self._sidebar_quick_box)
 
-        add_group("DISCOVER", ("papers", "news", "trend", "bench"))
+        add_group("DISCOVER", ("ai", "papers", "saved", "news", "trend", "bench"))
         self._sync_discover()
         v.addStretch(1)
         self.btn_sidebar_guide = QPushButton("Quick guide    F1")
@@ -1223,8 +1225,12 @@ class MainWindow(QMainWindow):
         self.btn_discover.setVisible(not compact)
         self.btn_discover.setText("Hide" if expanded else "Show")
         self.btn_discover.setAccessibleName("Hide discovery feeds" if expanded else "Show discovery feeds")
-        for key in ("news", "trend", "bench"):
+        for key in ("papers", "saved", "news", "trend", "bench"):
             self.nav[key].setVisible(compact or expanded or getattr(self, "_active_page", None) == key)
+
+    def _new_study(self):
+        self._set_page("crew")
+        self.study.new()
 
     def _open_labs_destination(self, key: str) -> None:
         self._set_page("crew")
@@ -1280,6 +1286,8 @@ class MainWindow(QMainWindow):
         for lbl in getattr(self, "_sidebar_group_labels", []):
             lbl.setVisible(not compact)
         self._sync_discover()
+        self.btn_new_study.setText("" if compact else "New research")
+        self.btn_new_study.setAccessibleName("New research")
         self.btn_sidebar_guide.setText("" if compact else "Quick guide    F1")
         if hasattr(self, "_sidebar_quick_box"):
             self._sidebar_quick_box.setVisible(not compact)
@@ -1359,13 +1367,21 @@ class MainWindow(QMainWindow):
 
     def _sync_studio_shortcuts(self):
         buttons = getattr(self, "_sidebar_quick_buttons", {})
+        if hasattr(self, "study"):
+            self.study.sync_navigation()
         if not buttons:
             return
         active = None
         if (getattr(self, "_active_page", None) == "crew"
                 and self.labs_work_area.currentWidget() is self.labs_tools_host):
             page = self.labs_tools.currentWidget()
-            if page is self.labs_studio_panel:
+            if page is getattr(self, "study", None):
+                active = {-1: "overview", 1: "research", 2: "experiment", 3: "analysis"}.get(page.stage)
+            elif page is self.labs_setup_scroll:
+                active = "idea"
+            elif page is self.workspace_panel.research_panel:
+                active = "analysis" if page.steps.currentIndex() >= 2 else "research"
+            elif page is self.labs_studio_panel:
                 active = ("reviewer", "writer", "rerun", "agent")[page.tabs.currentIndex()]
             elif page is self.labs_projects_panel:
                 active = "projects"
@@ -2409,9 +2425,12 @@ class MainWindow(QMainWindow):
 
         head = QHBoxLayout()
         head.setSpacing(6)
-        title = QLabel("Labs")
-        title.setObjectName("pagehead")
-        head.addWidget(title)
+        self.btn_overview = QPushButton("Overview")
+        self.btn_overview.setObjectName("labsWorkspaceStep")
+        self.btn_overview.setCheckable(True)
+        self.btn_overview.setMinimumHeight(34)
+        self.btn_overview.clicked.connect(lambda: self.study.go(-1))
+        head.addWidget(self.btn_overview)
         for name, label, callback in (
             ("setup", "Setup", lambda: self._show_labs_tool(self.labs_setup_scroll)),
             ("progress", "Progress", lambda: self._show_labs_result(0)),
@@ -2518,6 +2537,8 @@ class MainWindow(QMainWindow):
         setup = self.labs_setup = LabsSetup(self.txt_question)
         sv = setup.layout()
         setup.guide.clicked.connect(self._show_labs_guide)
+        setup.plan.clicked.connect(lambda: self.study.go(1) if self.study.linked else
+                                   self.study.new(2 if setup.choices.checkedId() == 1 else 0, copy_question=True))
         setup.choose_model.clicked.connect(self._show_model_pool_settings)
         setup.review_existing.clicked.connect(lambda: self._open_labs_studio_tab(0))
         setup.projects.clicked.connect(lambda: self._open_labs_destination("projects"))
@@ -2740,6 +2761,15 @@ class MainWindow(QMainWindow):
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
         self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
         self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
+        from .study_ui import StudyDesk
+        self.study = StudyDesk(self)
+        self.labs_tools.addTab(self.study, "Project overview")
+        self.study.install_navigation(tool_layout)
+        self.workspace_panel.research_panel.steps.currentChanged.connect(self._sync_studio_shortcuts)
+        self.workspace_panel.research_panel.use_project.toggled.connect(self._sync_studio_shortcuts)
+        self.workspace_panel.research_panel.projectChanged.connect(self.study.project_changed)
+        self.workspace_panel.baseChanged.connect(self.study.project_changed)
+        setup.workflowChanged.connect(self.study.project_changed)
 
         menu = self.labs_more_menu
 
@@ -3446,7 +3476,7 @@ class MainWindow(QMainWindow):
             title = self.labs_tools.tabText(index)
         self.lbl_labs_tool_page.setText(title)
         self.lbl_labs_tool_page.setVisible(page not in (
-            self.labs_setup_scroll, self.labs_projects_panel, self.labs_studio_panel))
+            self.labs_setup_scroll, self.labs_projects_panel, self.labs_studio_panel, self.study))
         self.labs_work_area.setCurrentWidget(self.labs_tools_host)
         self._update_labs_navigation()
 
@@ -3764,6 +3794,12 @@ class MainWindow(QMainWindow):
             self._pending_layout = {}
 
     def closeEvent(self, event):
+        if hasattr(self, "study") and not self.study.flush():
+            if QMessageBox.question(self, "Unsaved research notes",
+                    "The notebook could not be saved. Close and discard unsaved edits?",
+                    QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Discard:
+                event.ignore()
+                return
         self._cancel_run_catalog()
         # Keep QThreads alive until cancellation has saved their current work.
         # In particular a semi-autonomous run can be waiting at a review gate.
@@ -3950,7 +3986,8 @@ class MainWindow(QMainWindow):
             self._labs_runs_filter_updating = False
 
     def _populate_labs_runs_filters(self):
-        current_project = self.cbo_labs_runs_project.currentData() or ""
+        current_project = getattr(self, "_requested_study_filter", "") or self.cbo_labs_runs_project.currentData() or ""
+        self._requested_study_filter = ""
         current_status = self.cbo_labs_runs_status.currentData() or ""
         projects = sorted({row["project_id"] for row in self._labs_runs_all if row["project_id"]})
         has_unlinked = any(not row["project_id"] for row in self._labs_runs_all)
@@ -4339,6 +4376,7 @@ class MainWindow(QMainWindow):
 
     def _set_workspace_busy(self, busy):
         self.labs_setup.set_busy(busy)
+        self.labs_setup.plan.setEnabled(not busy)
         self.btn_new_experiment.setEnabled(not busy)
         self._refresh_labs_sandbox(busy=busy)
         self.btn_run_optional_engine.setEnabled(not busy)

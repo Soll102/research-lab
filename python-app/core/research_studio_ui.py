@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QMessageBox,
+    QMenu,
     QScrollArea,
     QFormLayout,
     QHBoxLayout,
@@ -271,9 +272,16 @@ class ResearchStudioPanel(QWidget):
         self.rev_filter.currentTextChanged.connect(self._render_review_findings)
         bar.addWidget(self.rev_filter)
         bar.addStretch(1)
-        self.btn_export_review_md = QPushButton("Export Markdown")
+        self.btn_export_checked = QPushButton("Export draft")
+        menu = QMenu(self.btn_export_checked)
+        menu.addAction("Draft Markdown", lambda: self._export_checked("md"))
+        if self._render_pdf:
+            menu.addAction("Draft PDF · English", lambda: self._export_checked("pdf"))
+        self.btn_export_checked.setMenu(menu)
+        bar.addWidget(self.btn_export_checked)
+        self.btn_export_review_md = QPushButton("Findings .md")
         self.btn_export_review_md.clicked.connect(lambda: self._export_review("markdown"))
-        self.btn_export_review_json = QPushButton("Export JSON")
+        self.btn_export_review_json = QPushButton("Findings .json")
         self.btn_export_review_json.clicked.connect(lambda: self._export_review("json"))
         bar.addWidget(self.btn_export_review_md)
         bar.addWidget(self.btn_export_review_json)
@@ -344,7 +352,9 @@ class ResearchStudioPanel(QWidget):
     def _sync_review_actions(self):
         for button in (self.btn_rev_confirm, self.btn_rev_request, self.btn_rev_dismiss, self.btn_rev_edit):
             button.setEnabled(bool(self._review_report and self.rev_findings.currentItem()))
-        for button in (self.btn_export_review_md, self.btn_export_review_json):
+        version = self._review_report["version_id"] if self._review_report else ""
+        self.btn_export_checked.setText(f"Export draft {version}".strip())
+        for button in (self.btn_export_review_md, self.btn_export_review_json, self.btn_export_checked):
             button.setEnabled(bool(self._review_report))
 
     def add_library_source(self, path, digest):
@@ -470,6 +480,17 @@ class ResearchStudioPanel(QWidget):
         self._decisions.append(entry)
         self.rev_status.setText(f"Decision saved for line {f['line']}.")
         self._show_finding_detail(item, None)
+
+    def _export_checked(self, fmt):
+        if not self._review_current():
+            return
+        try:
+            path, text, version, _ = self._review_inputs()
+            if version != self._review_report["version_id"] or sha(text.encode()) != self._review_ms_sha:
+                raise ValueError("Manuscript changed. Check it again before export.")
+            self._save_draft(path, version, text, fmt, self.rev_status)
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, csv.Error) as exc:
+            self.rev_status.setText(f"Export failed · {exc}")
 
     def _export_review(self, fmt):
         if not self._review_current():
@@ -791,19 +812,22 @@ class ResearchStudioPanel(QWidget):
         if not item or not self._draft_store:
             return
         version = self._draft_store.get_version(item.data(Qt.UserRole))
-        stem = Path(self.w_ms_path.text().strip()).stem
+        self._save_draft(self.w_ms_path.text().strip(), version["version_id"], version["content"], fmt, self.w_status)
+
+    def _save_draft(self, path, version_id, text, fmt, status):
+        stem = Path(path).stem
         try:
-            data = version["content"].encode()
+            data = text.encode()
             if fmt == "pdf":
                 # Render privately before using the same no-overwrite workspace copy as Markdown.
                 with tempfile.TemporaryDirectory() as directory:
                     output = Path(directory) / "draft.pdf"
-                    self._render_pdf(version["content"], str(output))
+                    self._render_pdf(text, str(output))
                     data = output.read_bytes()
-            name = _save_copy(self._base, f"exports/{stem}-{version['version_id']}.{fmt}", data)
-            self.w_status.setText(f"Saved {name} in this workspace.")
+            name = _save_copy(self._base, f"exports/{stem}-{version_id}.{fmt}", data)
+            status.setText(f"Saved {name} in this workspace. Export does not approve a manuscript.")
         except (OSError, ValueError, RuntimeError) as exc:
-            self.w_status.setText(f"Export failed · {exc}")
+            status.setText(f"Export failed · {exc}")
 
     # ========================= R4: Selective Rerun Tab =========================
     def _build_rerun_tab(self) -> QWidget:

@@ -521,3 +521,21 @@ QListWidget#guideTopics { background: @surface@; border: 1px solid @rule@; paddi
 QListWidget#guideTopics::item { padding: 11px 8px; border-radius: 6px; }
 QListWidget#guideTopics::item:hover { background: @hover_fill@; }
 QListWidget#guideTopics::item:selected { background: @selected@; color: @primary@; font-weight: 600; }
+
+/* Project workflow */
+QPushButton#studyStep {
+  text-align: left; padding: 6px 6px; color: @secondary@; background: transparent;
+  font-size: 13px; min-height: 19px; border-radius: 6px; border: 1px solid transparent;
+}
+QPushButton#studyStep:checked { background: @surface@; color: @accent_hover@; font-weight: 600; border-color: @rule@; }
+QPushButton#studyStep:hover { background: @selected@; }
+QPushButton#studyStep:focus, QRadioButton#studyRoute:focus { border-color: @focus@; }
+QFrame#studyFooter { background: @well@; border-top: 1px solid @rule@; }
+QLabel#deskHeading { background: transparent; color: @strong@; font-size: 17px; font-weight: 600; }
+QLabel#deskEyebrow { color: @accent@; font-size: 14px; font-weight: 600; background: transparent; }
+QRadioButton#studyRoute { background: @surface@; border: 1px solid @rule@; border-radius: 8px; padding: 9px 14px; }
+QRadioButton#studyRoute:checked { background: @selected@; border-color: @accent@; font-weight: 600; }
+QPlainTextEdit#deskEdit { border: 1px solid @rule@; background: @canvas@; border-radius: 6px; padding: 8px; }
+QPlainTextEdit#deskEdit:focus { border-color: @accent@; background: @surface@; }
+QProgressBar#magnitude { background: @well@; max-height: 9px; border-radius: 4px; margin: 6px; }
+QProgressBar#magnitude::chunk { background: @accent@; border-radius: 4px; }

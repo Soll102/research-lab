@@ -236,6 +236,79 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(win._crew_report, original)
         self.assertEqual((folder / "08_report.md").read_text(), original)
 
+    def test_study_project_notebook_routes_and_workspace_isolation(self):
+        from core.study_ui import NewStudy, Notebook, create_project
+        win = self.window()
+        desk = win.study
+        panel = desk.panel
+        dialog = NewStudy(win, "Compare repeated trials and report the limitations.")
+        dialog.name.setText("study-one")
+        dialog.create.click()
+        self.assertIs(win.labs_tools.currentWidget(), desk)
+        self.assertEqual(desk.stage, 1)
+        desk.fields["method"].setPlainText("Repeat each trial twice.")
+        desk.forward.click()
+        self.assertEqual(desk.stage, 2)
+        first = panel.relative
+        book = Notebook(panel.base, first, panel.project)
+        self.assertEqual(book.state["method"], "Repeat each trial twice.")
+        with self.assertRaises(ValueError):
+            create_project(panel.base, "study-one", "Duplicate project", 1)
+        second = create_project(panel.base, "study-two", "Review the published findings.", 1)
+        panel.load_project(second)
+        desk.go(1)
+        self.assertTrue(desk.literature)
+        self.assertFalse(desk.fields["method"].toPlainText())
+        desk.fields["notes"].setPlainText("Literature review note")
+        desk.forward.click()
+        studio = win.labs_studio_panel
+        self.assertEqual(studio.tabs.currentIndex(), 1)
+        self.assertIn("Literature review note", studio.w_reader.toPlainText())
+        self.assertNotIn("Repeat each trial", studio.w_reader.toPlainText())
+        desk.forward.click()
+        self.assertEqual(studio.tabs.currentIndex(), 0)
+        self.assertEqual(studio.rev_ms_path.text(), desk.book.outline)
+        studio.w_proposed_text.setPlainText("Keep this change")
+        panel.load_project(first)
+        desk.go(1)
+        self.assertEqual(desk.fields["method"].toPlainText(), "Repeat each trial twice.")
+        with patch.object(ui_main.QMessageBox, "question", return_value=ui_main.QMessageBox.No):
+            desk.go(4)
+        self.assertEqual(studio.w_proposed_text.toPlainText(), "Keep this change")
+        with patch.object(ui_main.QMessageBox, "question", return_value=ui_main.QMessageBox.Yes):
+            desk.go(4)
+        self.assertIn("Repeat each trial twice.", studio.w_reader.toPlainText())
+        desk.go(-1)
+        self.assertEqual(desk.resume.text(), "Continue writing")
+        self.assertFalse(FakeCrewWorker.instances)
+
+    def test_study_analysis_groups_units_and_keeps_failed_trials(self):
+        from core.study_ui import create_project
+        win = self.window()
+        desk = win.study
+        panel = desk.panel
+        base = win.workspace_panel.base
+        rel = create_project(base, "measure", "How do the two groups compare?", 2)
+        records = [dict(id=f"obs-{i}", experiment_id="test", run_id=f"run-{i}", method="Trial",
+                   dataset="sample", split="test", metric="duration", value=n, unit=unit, direction="lower",
+                   trial_status="succeeded" if n else "failed", reason=None if n else "timeout",
+                   aggregation="raw") for i, (unit, n) in enumerate([("ms", 10), ("ms", None), ("s", 4)])]
+        (base / "results.json").write_text(json.dumps({"observations": records}))
+        panel.load_project(rel)
+        panel.import_file(base / "results.json", "measurements")
+        panel.save_project()
+        panel.validate_inputs()
+        desk.go(3)
+        self.assertEqual(desk.groups.count(), 2)
+        self.assertEqual(desk.table.topLevelItemCount(), 2)
+        self.assertEqual(desk.table.topLevelItem(0).text(4), "Not approved")
+        desk.table.setCurrentItem(desk.table.topLevelItem(1))
+        self.assertIn("timeout", desk.detail.text())
+        self.assertIsNone(desk.table.itemWidget(desk.table.currentItem(), 2))
+        desk.groups.setCurrentIndex(1)
+        self.assertEqual(desk.table.topLevelItemCount(), 1)
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_project_shortcut_loads_selected_materials_without_starting(self):
         win = self.window()
         base = win.workspace_panel.base
@@ -1536,7 +1609,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(
             {label.text() for label in sidebar.findChildren(QLabel)
              if label.objectName() == "navGroup"},
-            {"WORKSPACE", "PROJECTS & STUDIO", "DISCOVER", "PREFERENCES"},
+            {"WORKSPACE", "RESEARCH STEPS", "DISCOVER", "PREFERENCES"},
         )
 
     def test_codex_style_sidebar_compact_hide_reveal_and_studio_shortcuts(self):
