@@ -2683,14 +2683,9 @@ class MainWindow(QMainWindow):
         self.btn_check_draft.clicked.connect(self._on_local_report_check)
         qc_row.addWidget(self.btn_check_draft)
         self.btn_polish = QPushButton("Polish original with AI...")
-        self.btn_polish.setToolTip("With your confirmation, check references online and send original-draft excerpts to the configured model.")
+        self.btn_polish.setToolTip("With your confirmation, check references online and send original-draft excerpts to the configured model for editing in academic English.")
         self.btn_polish.clicked.connect(self._on_polish_start)
         qc_row.addWidget(self.btn_polish)
-        self.cbo_polish_lang = QComboBox()
-        self.cbo_polish_lang.addItem("English only", "en")
-        self.cbo_polish_lang.setEnabled(False)
-        self.cbo_polish_lang.setFixedWidth(160)
-        self.cbo_polish_lang.hide()
         self.spn_polish_rounds = QComboBox()
         self.spn_polish_rounds.addItems(["1", "2", "3", "4", "5"])
         self.spn_polish_rounds.setCurrentIndex(0)
@@ -4458,7 +4453,7 @@ class MainWindow(QMainWindow):
                 "(up to 20,000 characters per edit). After an edit, the reviewer may receive "
                 "the first 12,000 characters of the revised draft and the previous findings. "
                 f"Up to {rounds} round(s) and {2 * rounds} model requests. "
-                "The original stays unchanged; revisions need their own review.",
+                "Edits use academic English. The original stays unchanged. Revisions need their own review.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
         if run_dir != self._crew_run_dir or self._workspace_busy():
@@ -4476,10 +4471,9 @@ class MainWindow(QMainWindow):
                          self.txt_question.toPlainText().strip() or "QC",
                          key, self._crew_run_dir, {"stop": False},
                          task_kind=getattr(self, "_crew_kind", "research"),
-                          lang="en",
-                          max_rounds=rounds, expected_report_sha256=original_digest, expected_recipient=provider,
-                          template=self.cbo_latex_tpl.currentData() or "plain",
-                          role_models=self._labs_role_model_plan())
+                         max_rounds=rounds, expected_report_sha256=original_digest, expected_recipient=provider,
+                         template=self.cbo_latex_tpl.currentData() or "plain",
+                         role_models=self._labs_role_model_plan())
         w.step.connect(self._on_crew_step)
         w.done.connect(self._on_polish_done)
         self._polish_worker = w

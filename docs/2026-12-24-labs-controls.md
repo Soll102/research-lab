@@ -49,7 +49,7 @@ Các thao tác xuất ở Review không gọi model hoặc dịch vụ trực tu
 | Open results folder ở cảnh báo | Dùng chung hành động mở thư mục, giữ đích đúng theo cảnh báo |
 | Export manuscript / public package | Tách xuất nguồn và đóng gói ZIP công khai |
 | Labs (default) ở trang Experimental engine | Thay lựa chọn không thể chạy qua nút của engine bằng đường về Setup |
-| English only trong Polish | Dọn bộ chọn một giá trị đã ẩn khỏi mã. Hiện thông tin tiếng Anh ở mô tả |
+| English only trong Polish | Đã bỏ bộ chọn ẩn. Mô tả nút và hộp xác nhận cho biết AI chỉnh bài bằng tiếng Anh học thuật |
 
 **Chức năng nên bổ sung.** Ưu tiên bảng điều kiện trước Start, hành động duyệt sau ở cả bốn cổng, danh sách câu cần xử lý có liên kết nguồn, sửa từng câu và đánh giá lại phần phụ thuộc, so sánh các phiên bản, cùng lựa chọn phiên bản khi xuất. Mỗi thao tác có gọi model cần hiện dự trù và giới hạn còn lại. Không tự tăng hạn mức hay quyền truy cập.
 
@@ -232,7 +232,7 @@ Các thao tác xuất ở Review không gọi model hoặc dịch vụ trực tu
 | 84 | Check draft locally | Kiểm tra bản đang chọn, không gọi model hoặc mạng. | Giữ | Cho thấy lỗi theo dòng và điều chưa kiểm tra được. |
 | 85 | Polish original with AI… | Chạy từ bản gốc. Có thể tra cứu tài liệu trực tuyến, sửa đoạn rồi đánh giá bản sửa. | Phát triển | Chặn trên run chỉ đọc, xem trước đủ hai lượt và lưu phiên bản riêng. Xem L1. |
 | 86 | Rounds | Giới hạn 1–5 vòng, mặc định 1. Hộp thoại nêu tối đa hai yêu cầu model mỗi vòng. | Giữ | Giữ giới hạn, hiện số đã dùng thực tế. |
-| 87 | English only trong bộ chọn ngôn ngữ Polish | Bộ chọn đã ẩn, chỉ có một lựa chọn và worker dùng tiếng Anh cố định. | Bỏ / gộp | Loại widget thừa khỏi mã, giữ thông báo ngôn ngữ đầu ra. Không tính là nút đang hiển thị. |
+| 87 | English only trong bộ chọn ngôn ngữ Polish | Đã bỏ bộ chọn ẩn và tham số ngôn ngữ không có tác dụng. | Bỏ / gộp | Ngôn ngữ đầu ra hiển thị trong mô tả nút và hộp xác nhận. Không tính là nút đang hiển thị. |
 | 88 | LaTeX template | Chọn plain, NeurIPS, ICLR, ICML hoặc CVPR 2027 cho luồng định dạng qua Polish. | Phát triển | Gộp cấu hình mẫu với màn xuất, chỉ rõ mẫu nào hỗ trợ dự án đầy đủ. |
 | 89 | BibTeX | Xuất tệp .bib nếu kết quả Polish khớp bản đang xem và tệp tồn tại. Đã tái hiện nút bị tắt khi mở lại. | Phát triển | Khôi phục liên kết đã xác minh theo bản thảo. Cho tạo từ nguồn mà không cần Polish. |
 | 90 | RIS | Xuất tệp RIS với điều kiện giống BibTeX. | Phát triển | Cho xuất trực tiếp từ nguồn và mở lại được sau khi đóng app. |

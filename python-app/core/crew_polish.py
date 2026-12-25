@@ -361,7 +361,7 @@ _POLISH_SYS = (
 )
 
 
-def polish(crew, text: str, findings: list[dict], lang: str = "keep") -> str | None:
+def polish(crew, text: str, findings: list[dict]) -> str | None:
     """Ask the model to fix only the flagged blocks. Returns None on malformed reply."""
     blocks = build_blocks(text, findings)
     if not blocks:
@@ -564,11 +564,10 @@ def verified_format(run_dir, version, report, result, key):
 
 
 def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "research",
-               lang: str = "keep", max_rounds: int = 5, stop=None, log=None,
+               *, max_rounds: int = 5, stop=None, log=None,
                crew=None, template: str = "plain", expected_report_sha256: str | None = None) -> dict:
     """Run the whole QC -> polish -> export chain on an existing run folder."""
     from . import crew_qc as QC
-    lang = "en"  # Labs polishing cannot switch the paper to Vietnamese/bilingual.
 
     run_dir = Path(run_dir)
     report_path = run_dir / "08_report.md"
@@ -660,7 +659,7 @@ def run_polish(question: str, api_key: str, run_dir: Path, task_kind: str = "res
                 break
             rounds += 1
             prev_report = report
-            new_text = polish(crew, report, text_findings, lang=lang)
+            new_text = polish(crew, report, text_findings)
             if stop is not None and stop():
                 break
             if new_text is None:

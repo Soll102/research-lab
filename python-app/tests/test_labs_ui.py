@@ -1795,9 +1795,11 @@ class LabsUiTests(unittest.TestCase):
                 self.running = False
             def start(self): self.running = True
             def isRunning(self): return self.running
+        self.assertIn("academic English", win.btn_polish.toolTip())
         with patch.object(ui_main, "PolishWorker", DummyPolish), \
-                patch.object(ui_main.QMessageBox, "question", return_value=ui_main.QMessageBox.Yes):
+                patch.object(ui_main.QMessageBox, "question", return_value=ui_main.QMessageBox.Yes) as confirm:
             win.btn_polish.click()
+        self.assertIn("academic English", confirm.call_args.args[2])
         worker = win._polish_worker
         self.assertTrue(win.btn_crew_stop.isEnabled())
         self.assertEqual(worker.options["max_rounds"], 1)

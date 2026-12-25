@@ -346,13 +346,13 @@ class PolishWorker(QThread):
     done = Signal(object)
 
     def __init__(self, question: str, api_key: str, run_dir: str, stop_flag: dict,
-                 task_kind: str = "research", lang: str = "keep",
+                 task_kind: str = "research", *,
                  max_rounds: int = 5, template: str = "plain",
                  role_models: dict[str, list[str]] | None = None, expected_report_sha256: str | None = None,
                  expected_recipient: str = ""):
         super().__init__()
         self.args = dict(question=question, api_key=api_key, run_dir=run_dir,
-                         stop_flag=stop_flag, task_kind=task_kind, lang=lang,
+                         stop_flag=stop_flag, task_kind=task_kind,
                          max_rounds=max_rounds, template=template, expected_report_sha256=expected_report_sha256,
                          expected_recipient=expected_recipient,
                          role_models={role: list(pool) for role, pool in (role_models or {}).items()})
@@ -376,7 +376,7 @@ class PolishWorker(QThread):
                 raise PermissionError("The provider changed. Confirm AI polish again.")
             crew.before_provider_dispatch = check_access
             res = CP.run_polish(a["question"], a["api_key"], a["run_dir"],
-                                task_kind=a["task_kind"], lang=a["lang"],
+                                task_kind=a["task_kind"],
                                 max_rounds=a["max_rounds"],
                                 template=a.get("template", "plain"),
                                 stop=stop, crew=crew, expected_report_sha256=a["expected_report_sha256"])
