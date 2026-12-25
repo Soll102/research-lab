@@ -199,7 +199,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-app = QApplication([])
+app = QApplication.instance() or QApplication([])
 from core.ui_design import theme_stylesheet
 app.setStyleSheet(theme_stylesheet(True))
 win = ui_main.MainWindow()
