@@ -993,6 +993,7 @@ class MainWindow(QMainWindow):
         self.main_splitter.setHandleWidth(2)
 
         self.sidebar = self._build_sidebar()
+        self.sidebar.installEventFilter(self)
         self.sidebar_scroll = self._sidebar_area(self.sidebar)
         self.main_splitter.addWidget(self.sidebar_scroll)
 
@@ -1290,6 +1291,8 @@ class MainWindow(QMainWindow):
         if mode not in ("expanded", "compact", "hidden"):
             return
         self._sidebar_mode = mode
+        if hasattr(self, "study"):
+            self.study.sync_navigation()
         if mode == "hidden":
             self.sidebar_scroll.setVisible(False)
             self.sidebar_reveal_rail.setVisible(True)
@@ -1301,7 +1304,7 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "_sidebar_brand_lbl"):
             self._sidebar_brand_lbl.setVisible(not compact)
-        self._sidebar_mark.setVisible(not compact)
+        self._sidebar_mark.setVisible(not compact and self.sidebar.width() >= 200)
         self.btn_sidebar_compact.setAccessibleName("Expand sidebar" if compact else "Compact sidebar")
         if hasattr(self, "btn_sidebar_hide"):
             self.btn_sidebar_hide.setVisible(not compact)
@@ -2448,6 +2451,19 @@ class MainWindow(QMainWindow):
         self.study_path.setTextFormat(Qt.PlainText)
         self.study_path.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         head.addWidget(self.study_path, 1)
+        from .study_ui import STAGES
+        self.project_jump = QPushButton("Project")
+        self.project_jump.setAccessibleName("Navigate project steps")
+        self.project_jump.setIcon(icon("folder-open"))
+        self.project_jump.setMinimumHeight(34)
+        jump = QMenu(self.project_jump)
+        jump.setObjectName("labsMenu")
+        for i, title in enumerate(("Overview", *STAGES), -1):
+            action = jump.addAction(title.replace("&", "&&"))
+            action.triggered.connect(lambda _=False, stage=i: self.study.go(stage))
+        self.project_jump.setMenu(jump)
+        self.project_jump.hide()
+        head.addWidget(self.project_jump)
         self.btn_labs_setup = QPushButton("Configure AI run")
         self.btn_labs_setup.clicked.connect(lambda: self._show_labs_tool(self.labs_setup_scroll))
         self.btn_labs_progress = QPushButton("View progress")
@@ -6521,6 +6537,8 @@ class MainWindow(QMainWindow):
         scroll keeps the flag honest, so the next content growth does not yank
         the view back down (e.g. when the model combo popup closes).
         """
+        if ev.type() == QEvent.Resize and obj is getattr(self, "sidebar", None):
+            self._sidebar_mark.setVisible(self._sidebar_mode == "expanded" and ev.size().width() >= 200)
         if ev.type() == QEvent.MouseButtonPress:
             cid = obj.property("cid")
             if cid:

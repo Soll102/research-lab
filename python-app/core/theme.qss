@@ -543,7 +543,6 @@ QProgressBar#magnitude::chunk { background: @accent@; border-radius: 4px; }
 /* Unified project navigation */
 QWidget#projectNav { background: transparent; }
 QLabel#workspacePath { color: @secondary@; font-weight: 600; font-size: 15px; background: transparent; }
-QLabel#homeTitle { color: @strong@; background: transparent; font-size: 29px; font-weight: 600; }
 QLabel#introHint { color: @muted@; font-size: 14px; background: transparent; }
 QLabel#entryMark { padding: 12px; background: @selected@; border-radius: 12px; }
 QPushButton#entryTile, QPushButton#projectLink {
@@ -559,3 +558,32 @@ QPushButton#studyStep:checked, QPushButton#sidebarSubNav:checked {
 QPushButton#sidebarSubNav:checked { background: @selected@; color: @primary@; border-color: @rule@; }
 QFrame#sidebar, QScrollArea#sidebarScroll { background: @surface@; }
 QFrame#sidebar QPushButton#nav:hover, QFrame#sidebar QPushButton#studyStep:hover:!checked { background: @hover_fill@; }
+
+/* Operational tables and project summaries */
+QWidget#gridTools { background: transparent; }
+QFrame#metricStrip { background: @surface@; border: 1px solid @rule@; border-radius: 9px; }
+QFrame#metricDivider { background: @rule@; }
+QLabel#metricValue { background: transparent; color: @primary@; font-weight: 600; font-size: 24px; }
+QLineEdit#gridSearch { border-color: @rule@; padding: 6px 9px; }
+QLineEdit#gridSearch:focus { border-color: @focus@; }
+QTreeWidget#studyGrid, QListWidget#studyEvents {
+  background: @surface@; border: 1px solid @rule@; border-radius: 6px;
+  outline: 0; font-size: 13px;
+}
+QTreeWidget#studyGrid QHeaderView { background: @well@; }
+QTreeWidget#studyGrid QHeaderView::section {
+  background: @well@; border: 0; border-bottom: 1px solid @rule@;
+  padding: 6px 8px; font-weight: 600; font-size: 12px; color: @secondary@;
+}
+QTreeWidget#studyGrid::item, QListWidget#studyEvents::item {
+  height: 32px; padding: 0 6px; color: @ink@; border-bottom: 1px solid @well@;
+}
+QTreeWidget#studyGrid::item:hover, QListWidget#studyEvents::item:hover { background: @hover_fill@; }
+QTreeWidget#studyGrid::item:selected, QListWidget#studyEvents::item:selected {
+  background: @selected@; color: @primary@;
+}
+QTreeWidget#studyGrid:focus, QListWidget#studyEvents:focus { border-color: @focus@; }
+
+QComboBox#studyFilter { padding: 6px 23px 6px 9px; border-color: @rule@; }
+QComboBox#studyFilter::down-arrow { image: none; }
+QComboBox#studyFilter:focus, QComboBox#studyFilter:hover { border-color: @accent@; }

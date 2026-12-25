@@ -236,6 +236,39 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(win._crew_report, original)
         self.assertEqual((folder / "08_report.md").read_text(), original)
 
+    def test_dashboard_sort_keeps_project_and_run_selection(self):
+        from core.study_ui import create_project
+        win = self.window()
+        base = win.workspace_panel.base
+        create_project(base, "beta", "Compare durations", 2)
+        create_project(base, "alpha", "Survey of methods", 1)
+        win._show_home()
+        home = win.study_home
+        home.projects.sortItems(0, Qt.AscendingOrder)
+        home.projects.setCurrentItem(home.projects.topLevelItem(0))
+        self.assertEqual(home.projects.currentItem().text(0), "alpha")
+        home.projects.sortItems(0, Qt.DescendingOrder)
+        home.open_selected.click()
+        desk = win.study
+        self.assertEqual(desk.panel.project["project_id"], "alpha")
+
+        desk.runs = [
+            dict(run_id=key, project_matches_current=True, actual_tokens=count * 100,
+                 confirmed_http_attempts=count, execution_status="complete",
+                 readiness_state="needs_review", usage_complete=True, rel_dir=f"runs/{key}",
+                 pending_gates=[], open_issues=0, resumable=False, has_report=True)
+            for key, count in (("first", 10), ("second", 2))
+        ]
+        desk._run_data()
+        desk.history.sortItems(3, Qt.AscendingOrder)
+        self.assertEqual(desk.history.topLevelItem(0).text(0), "second")
+        desk.history.setCurrentItem(desk.history.topLevelItem(0))
+        desk.run_query.setText("first")
+        self.assertEqual(desk.history.currentItem().text(0), "first")
+        with patch.object(win, "_labs_open_run_path") as open_run:
+            desk.open_run.click()
+            open_run.assert_called_once_with(str(base / "runs" / "first"))
+
     def test_home_project_and_steps_share_a_single_active_location(self):
         from core.study_ui import NewStudy
         with (patch.object(ui_main.MainWindow, "_start_background_work"),
@@ -266,11 +299,31 @@ class LabsUiTests(unittest.TestCase):
                                   if control.isChecked()], [key])
                 self.assertFalse(win.nav["crew"].isChecked())
                 self.assertIn("sample-project", win.study_path.text())
+            win._set_sidebar_mode("compact")
+            self.assertTrue(win.project_jump.isVisible())
+            win.project_jump.menu().actions()[2].trigger()
+            self.assertEqual(win.study.stage, 1)
+            win._set_sidebar_mode("hidden")
+            self.assertTrue(win.project_jump.isVisible())
+            win.project_jump.menu().actions()[0].trigger()
+            self.assertEqual(win.study.stage, -1)
+            win._set_sidebar_mode("expanded")
+            self.assertFalse(win.project_jump.isVisible())
             win.nav["crew"].click()
             self.assertTrue(win.study_home.isVisible())
             self.assertTrue(win.nav["crew"].isChecked())
             self.assertFalse(any(b.isChecked() for b in win._sidebar_quick_buttons.values()))
-            win.study_home.listing.itemAt(0).widget().click()
+            home = win.study_home
+            self.assertEqual(home.projects.topLevelItemCount(), 1)
+            home.query.setText("does not exist")
+            self.assertFalse(home.open_selected.isVisible())
+            self.assertIn("No matches", home.info.text())
+            home.query.setText("sampling")
+            home.kind.setCurrentIndex(1)
+            self.assertFalse(home.open_selected.isVisible())
+            home.kind.setCurrentIndex(0)
+            self.assertTrue(home.open_selected.isVisible())
+            home.open_selected.click()
             self.assertTrue(win._sidebar_quick_buttons["overview"].isChecked())
             self.assertFalse(FakeCrewWorker.instances)
 
@@ -379,6 +432,13 @@ class LabsUiTests(unittest.TestCase):
         desk.table.setCurrentItem(desk.table.topLevelItem(1))
         self.assertIn("timeout", desk.detail.text())
         self.assertIsNone(desk.table.itemWidget(desk.table.currentItem(), 2))
+        self.assertIn("ms", desk.table.headerItem().text(1))
+        desk.obs_scope.setCurrentIndex(2)
+        self.assertTrue(desk.table.topLevelItem(0).isHidden())
+        desk.obs_query.setText("obs-0")
+        self.assertIn("No matches", desk.detail.text())
+        desk.obs_query.clear()
+        desk.obs_scope.setCurrentIndex(0)
         desk.groups.setCurrentIndex(1)
         self.assertEqual(desk.table.topLevelItemCount(), 1)
         self.assertFalse(FakeCrewWorker.instances)
