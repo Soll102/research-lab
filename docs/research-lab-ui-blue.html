@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Lab — Design review</title>
+<style>
+/* This review file opens directly from disk. The app fonts are optional. */
+@font-face {font-family:Plex;src:local("IBM Plex Sans"), url("../python-app/assets/fonts/IBMPlexSans-Regular.ttf")}
+@font-face {font-family:Plex;src:local("IBM Plex Sans Medium"), url("../python-app/assets/fonts/IBMPlexSans-Medium.ttf");font-weight:500}
+@font-face {font-family:Plex;src:local("IBM Plex Sans SemiBold"), url("../python-app/assets/fonts/IBMPlexSans-SemiBold.ttf");font-weight:600 800}
+@font-face {font-family:PlexMono;src:local("IBM Plex Mono"), url("../python-app/assets/fonts/IBMPlexMono-Regular.ttf")}
+* {box-sizing:border-box}
+body {font:15px/1.45 "Segoe UI",Arial,sans-serif;margin:0;background:#eeeef0;color:#18181a}
+h1,h2,h3,p,figure {margin:0}
+button,select,textarea {color:inherit;font:inherit;letter-spacing:inherit}
+button {padding:0;border:0;background:none;cursor:pointer;text-align:left}
+button:disabled {opacity:.48;cursor:default}
+button:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible {outline:2px solid var(--accent,#2163ba);outline-offset:2px}
+button,svg {flex-shrink:0}
+button svg {pointer-events:none}
+button:hover:not(:disabled) {color:var(--accent)}
+.viewer {min-height:58px;display:flex;align-items:center;justify-content:center;gap:18px;flex-wrap:wrap;padding:8px 10px;background:#fff;border-bottom:1px solid #dddde0;color:#53545b;font-size:14px}
+.viewer nav {display:flex;gap:4px}
+.viewer button {padding:8px 15px;border-radius:5px;white-space:nowrap;font-weight:600}
+.viewer button:hover {background:#f0f0f2;color:#191a1d}
+.viewer button[aria-pressed=true] {background:#242528;color:#fff}
+.viewer .zoom {border:1px solid #dbdcdf;font-weight:400;font-variant-numeric:tabular-nums;min-width:78px;text-align:center}
+.help {margin:11px auto 0;font-size:13px;line-height:1.5;text-align:center;color:#53545b;padding:0 12px 10px}
+#frame {margin:16px auto 0;overflow:hidden}
+body.alone {background:white}
+body.alone :is(.viewer,.help) {display:none}
+body.alone #frame {margin:0 auto}
+@media(max-width:950px){.viewer>span {display:none}.viewer button{padding:8px 10px}.viewer{gap:6px}}
+@media(max-width:660px){.viewer b{display:none}.viewer .zoom{min-width:58px}.help{font-size:12px}}
+/* Shared foundations for the five native-window studies. */
+#app {--paper:#fff;--ink:#1D2735;--muted:#576579;--line:#e3e4e6;--soft:#f6f7f8;--tint:#eef4ff;--accent:#185ABC;
+  --action:#185ABC;--on-action:white;--radius:6px;--mono:PlexMono,Consolas,monospace;
+  width:1320px;height:820px;transform-origin:0 0;background:var(--paper);color:var(--ink);
+  font-variant-numeric:tabular-nums;overflow:hidden;position:relative}
+.row,.brand,.btn,.link,.crumb,.flow-btn,.statline,.legend {display:flex;align-items:center;gap:10px}
+.spread {justify-content:space-between}
+.grow {flex:1;min-width:0}
+.muted {color:var(--muted)}
+.accent {color:var(--accent)}
+.fine {font-size:13px}
+.mono {font-family:var(--mono);font-size:.9em}
+.ic {width:18px;height:18px;display:block;stroke-width:1.7}
+.brand {gap:9px;letter-spacing:-.65px;font-size:19px;font-weight:650;line-height:1}
+.mark {width:26px;height:27px;display:block}
+.crumb {gap:13px;font-size:14px;font-weight:500}
+.crumb i {font-size:18px;font-style:normal;color:var(--muted);opacity:.56;font-weight:400}
+h1,h2,h3,strong,b {font-weight:600}
+h1 {font-size:30px;line-height:1.2;letter-spacing:-1.05px}
+h2 {font-size:20px;line-height:1.3;letter-spacing:-.45px}
+h3 {font-size:16px;line-height:1.4;letter-spacing:-.2px}
+.btn,.link,.flow-btn {font-size:14px;line-height:20px;font-weight:500;white-space:nowrap;gap:8px}
+.btn {height:37px;padding:0 14px;justify-content:center;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper)}
+.btn:hover:not(:disabled) {background:var(--soft);color:var(--ink);border-color:var(--muted)}
+.btn.primary {background:var(--action);border-color:transparent;color:var(--on-action);font-weight:600}
+.btn.primary:hover:not(:disabled) {background:var(--action);border-color:transparent;color:var(--on-action);opacity:.88}
+.btn .ic,.link .ic {width:16px;height:16px}
+.link {color:var(--accent);gap:6px}
+.link:hover:not(:disabled) {text-decoration:underline;text-underline-offset:3px}
+.minor {color:var(--muted)}
+.arrows {display:flex;gap:3px;align-items:center}
+.arrows button {display:grid;place-items:center;width:29px;height:29px;border-radius:var(--radius)}
+.arrows button:not(:disabled):hover {background:var(--soft)}
+.flow-btn {position:relative}
+.select {position:relative;display:inline-flex;align-items:center;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:var(--radius)}
+.select select {appearance:none;border:0;cursor:pointer;font-size:14px;line-height:20px;padding:7px 31px 7px 12px;background:none}
+.select .ic {width:15px;height:15px;position:absolute;right:9px;pointer-events:none}
+.select option {color:var(--ink);background:var(--paper)}
+.rule {height:1px;background:var(--line)}
+.layout {display:flex;min-height:0;flex:1}
+.col {display:flex;flex-direction:column}
+.panel {flex:1;min-width:0}
+.legend {font-size:13px;gap:7px;color:var(--muted)}
+.dot {width:8px;height:8px;border-radius:50%;background:currentColor;display:inline-block}
+.plot {width:100%;display:block;color:var(--ink);overflow:visible}
+.plot text {fill:var(--muted);font-size:13px;letter-spacing:0;pointer-events:none}
+.plot .number {fill:var(--ink);font-size:14px;font-weight:600;paint-order:stroke;stroke:var(--paper);stroke-width:5px;stroke-linejoin:round}
+.plot .picked {fill:var(--accent);font-weight:600}
+.plot .grid {stroke:var(--line);stroke-width:1}
+.plot .hit {fill:transparent;cursor:pointer;pointer-events:all}
+.plot .hit:focus-visible {outline-offset:-3px}
+table {border-spacing:0;border-collapse:collapse;width:100%;text-align:left}
+th {font-weight:500;color:var(--muted);font-size:13px}
+td,th {padding:0 14px;white-space:nowrap}
+tr[data-batch] {cursor:pointer}
+tr[data-batch]:hover,button[data-batch]:hover:not(:disabled) {background:var(--soft);color:inherit}
+tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {background:var(--tint)}
+.edit {width:100%;font:inherit;color:inherit;line-height:1.55;background:var(--paper);padding:9px 12px;border:1px solid var(--line);border-radius:var(--radius);resize:none;display:block}
+.preview-text {white-space:pre-line;overflow-wrap:anywhere;max-height:7.5em;overflow:auto}
+.bar-label {font-size:13px;color:var(--muted);font-weight:500}
+.bar-line {background:var(--soft);position:relative;min-width:50px;height:7px}
+.bar-line i {display:block;background:var(--accent);height:100%}
+.active {color:var(--accent)}
+#app{--accent:#006abd;--action:#006abd;--soft:#f1f7fc;--line:#d7e4ef;--ink:#102d49;--muted:#516c85;--tint:#e4f3ff;font-family:Plex,Arial,sans-serif}
+header,nav,.foot,.lineup{display:flex;align-items:center;gap:20px}
+header{height:68px;padding:0 40px;border-bottom:1px solid var(--line)}
+.brand{color:var(--accent);font-size:20px}
+header .mark{width:28px}
+header .study{border-left:1px solid var(--line);padding-left:20px;font-size:15px}
+h1{font-size:32px;letter-spacing:-1px}
+h2{font-size:21px}
+nav .active{font-weight:600}
+nav .flow-btn{height:48px}
+.foot{border-top:1px solid var(--line);padding-top:22px}
+.main{margin:36px 64px}
+.pager{display:flex;gap:6px}
+.pager button{padding:7px 15px;font-size:14px;border-radius:4px;color:var(--muted)}
+.pager button[aria-pressed=true]{background:var(--accent);color:white}
+.compare header,.log header{background:#005ca9;color:white;border:none}
+:is(.compare,.log) header .brand,:is(.compare,.log) header .link{color:white}
+:is(.compare,.log) header .study{border-color:#ffffff60}
+.compare header .select,.log header .select{background:#005ca9;color:white;border-color:#ffffff70}
+.compare .pair{display:grid;grid-template-columns:1fr 1fr;margin:30px 0;background:#f2f8fe}
+.pair article{padding:24px 34px 29px}
+.pair article+article{border-left:3px solid white;background:#e6f3ff}
+.pair .metric{font-size:38px;letter-spacing:-1.3px;font-weight:600;margin-top:15px}
+.pair .values{margin-top:24px}
+.pair .values .row{height:36px;gap:24px}
+.pair .bar-line{height:12px;background:#d6e6f4}
+.pair article:first-child i{background:#6e94b5}
+.pair .value{width:48px;text-align:right}
+.compare .main{margin:38px 84px}
+.compare .foot{margin-top:29px}
+.matrix .main{margin:36px 115px}
+.matrix nav{position:absolute;bottom:0;left:0;right:0;justify-content:center;gap:46px;border-top:1px solid var(--line);height:72px;background:#f4faff}
+.matrix nav .active{border-bottom:2px solid var(--accent)}
+.heat{display:grid;grid-template-columns:150px repeat(5,1fr) 112px;gap:4px;margin-top:24px}
+.heat>*{display:grid;place-items:center;height:62px;font-size:17px;font-weight:500}
+.heat .colname{height:36px;color:var(--muted);font-size:14px}
+.heat .name{justify-items:start;font-size:15px;padding-left:14px}
+.heat button[aria-pressed=true]{color:var(--accent)}
+.heat button:hover{outline:2px solid #005ca9;outline-offset:-2px}
+.heat .cell{border-radius:3px}
+.matrix .scale{display:flex;align-items:center;gap:3px}
+.matrix .scale i{width:28px;height:12px}
+.matrix .foot{margin-top:30px}
+.strip nav{margin:23px 55px;gap:0}
+.strip nav button{flex:1;justify-content:center;gap:10px;background:#eff6fc;border-right:3px solid white;height:51px}
+.strip nav button.active{background:#0068b8;color:white}
+.strip .main{margin:42px 55px}
+.strip .cards{display:flex;gap:0;margin:32px 0;border-block:1px solid var(--line)}
+.strip .cards button{flex:1;padding:22px 18px;min-width:0;border-right:1px solid var(--line)}
+.strip .cards button:last-child{border:none}
+.strip .cards .metric{font-size:26px;font-weight:600;margin:12px 0 0}
+.strip .cards button[aria-pressed=true]{background:#e7f4ff;outline:2px solid var(--accent);outline-offset:-2px}
+.strip .foot{margin-top:34px}
+.log .main{display:grid;grid-template-columns:1.5fr 1fr;gap:72px;margin:38px 80px}
+.log article{padding:31px;background:#f1f8fe;align-self:start}
+.log .event{display:block;position:relative;width:100%;padding:0 0 0 31px;min-height:90px;border-left:1px solid #bcd2e6}
+.log .event:before{content:"";position:absolute;left:-6px;top:39px;width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid #749cbd;box-sizing:border-box}
+.log .event[aria-pressed=true]{background:white;color:var(--accent)}
+.log .event[aria-pressed=true]:before{background:var(--accent);border-color:var(--accent)}
+.log .event>div{height:90px;border-bottom:1px solid var(--line)}
+.log .event small{display:block;margin-top:4px;font-size:14px;color:var(--muted)}
+.log article p{line-height:1.65;margin-top:12px}
+.log article .rule{margin:25px 0}
+.focus{display:flex}
+.focus nav{width:103px;flex-shrink:0;background:#005ba7;color:white;flex-direction:column;gap:3px;padding:27px 0}
+.focus nav button{color:#e4f1ff;flex-direction:column;justify-content:center;width:100%;height:82px;font-size:12px;white-space:normal;text-align:center;gap:5px}
+.focus nav button .ic{width:21px;height:21px}
+.focus nav .active,.focus nav button:hover{background:#004982;color:white}
+.focus nav .mark{width:32px;height:32px;margin-bottom:35px}
+.focus .main{margin:40px 57px}
+.focus .legend{gap:24px}
+.focus .foot{margin-top:25px}
+.focus .plot text{font-size:14px}
+.focus .plot .number{font-size:16px}
+/* Companion pages let a reviewer follow the project without leaving a study. */
+#app .companion {padding:39px 56px 30px;max-width:1060px;margin:auto}
+.companion .page-label {color:var(--muted);font-size:14px;margin-bottom:11px}
+.companion .lede {margin:14px 0 30px;max-width:730px;font-size:16px;line-height:1.6;color:var(--muted)}
+.companion .item {border-top:1px solid var(--line);padding:26px 0;display:grid;grid-template-columns:190px 1fr;gap:28px}
+.companion .item p {line-height:1.7;max-width:630px}
+.companion .next {display:flex;align-items:center;justify-content:space-between;margin-top:28px;border-top:1px solid var(--line);padding-top:20px}
+#app .companion td,#app .companion th {height:44px;text-align:right;border-bottom:1px solid var(--line);font-size:14px}
+#app .companion :is(td,th):first-child {text-align:left}
+.companion .edit {height:123px;padding:13px 16px;font-size:16px}
+.companion .draft-source {margin:15px 0 18px;max-height:152px;overflow-y:auto}
+.companion .draft-source summary {cursor:pointer;color:var(--accent);font-weight:500;font-size:14px;line-height:30px}
+.companion .draft-source p {font-size:14px;line-height:1.55;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere;margin:4px 0 12px}
+.companion .item .preview-text {display:block;max-height:110px}
+.companion .result {padding:24px 0;line-height:1.7}
+.companion .empty {background:var(--soft);padding:20px;font-size:15px}
+</style>
+</head>
+<body>
+<div class="viewer" lang="vi" aria-label="Chọn phương án thiết kế">
+  <span>Mẫu giao diện</span>
+  <nav aria-label="Năm mẫu giao diện"></nav>
+  <button class="zoom" type="button" aria-pressed="false">100%</button>
+</div>
+<div id="frame"><div id="app" lang="en"></div></div>
+<div class="help" lang="vi">Bản xem thử · Phím 1–5 để đổi mẫu · Có thể chọn lô dữ liệu và chuyển bước · Mọi thay đổi chỉ giữ đến khi tải lại trang.</div>
+<script>
+"use strict";
+// Synthetic measurements in milliseconds. All designs share this sample.
+const batches = [1, 4, 8, 12, 16];
+const trials = [
+  [21.2, 19.8, 20.0, 20.6, 19.2],
+  [17.0, 16.5, 18.3, 17.4, 16.7],
+  [17.7, 18.4, 18.0, 19.0, 17.1],
+  [15.5, 14.6, 15.0, 14.8, 16.1],
+  [12.3, 11.6, 13.1, 12.0, 11.8],
+];
+const median = xs => [...xs].sort((a,b) => a-b)[Math.floor(xs.length/2)];
+const rows = trials.map((values,i) => ({
+  id:i, batch:batches[i], values, med:median(values), min:Math.min(...values),
+  max:Math.max(...values), run:'run-0'+(i+1)
+}));
+const baseline = rows[0].med;
+const n = value => Number(value).toFixed(1);
+const delta = row => row.id ? '−'+Math.round((1-row.med/baseline)*100)+'%' : 'Baseline';
+const question = 'How does batch size affect response time?';
+const views = ['Compare','Heatmap','Profiles','Journal','Distribution'];
+const styles = ['compare','matrix','strip','log','focus'];
+const pages = ['Idea','Research plan','Experiment','Analysis','Writing','Review & export'];
+const pageIcons = ['idea','book','flask','line','pen','document'];
+const byId = id => document.getElementById(id);
+const app = byId('app');
+const state = {
+  view:0, page:3, chosen:4, sort:'batch', table:true, mode:'Median', trace:'All trials',
+  dock:'Measurements', review:['include','include','pending','include','pending'],
+  note:'The median rose by 1.0 ms between batches 4 and 8. Their ranges overlap, so repeat both settings to see whether the increase holds.',
+  batchNotes:rows.map(r => r.id ? 'The median for batch '+r.batch+' was '+n(r.med)+' ms, '+delta(r).slice(1)+' below the baseline. All five trials finished in less than 20.0 ms.' : 'The baseline median was 20.0 ms. Use this batch as the reference for the other four settings.'),
+  edit:false, zoom:false
+};
+const paths = {
+  idea:'M9 17v-2a7 7 0 1 1 6 0v2H9Zm1 4h4',
+  book:'M12 6Q8 3 2 5v14q5-2 10 1 5-3 10-1V5q-6-2-10 1v14',
+  flask:'M9 3h6M10 3v7L4 20q0 1 2 1h12q2 0 2-1l-6-10V3M8 14h8',
+  line:'M3 3v18h18M7 14l4-5 4 3 6-8',
+  pen:'M4 16L16 4q2-2 4 0t0 4L8 20l-5 1Zm10-10 4 4',
+  document:'M5 3h9l5 5v13H5zM14 3v5h5M8 14l3 3 5-6',
+  file:'M5 3h9l5 5v13H5zM14 3v5h5M9 12h6m-6 4h6',
+  folder:'M3 5h7l2 3h9v12H3z',
+  export:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  arrow:'M4 12h16m-6-6 6 6-6 6',
+  back:'M20 12H4m6-6-6 6 6 6',
+  left:'M15 6l-6 6 6 6',
+  right:'M9 6l6 6-6 6',
+  down:'M6 9l6 6 6-6',
+  table:'M3 4h18v16H3ZM3 9h18M3 14.5h18M9 9v11m6-11v11',
+  notes:'M4 3h16v13l-5 5H4ZM15 21v-5h5M8 8h8m-8 4h5',
+  open:'M13 4h7v7M20 4 10 14M9 5H4v15h15v-5',
+  check:'m5 12 4 4L19 6',
+  circle:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0',
+  ok:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M8 12l3 3 5-6',
+  no:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M8 12h8',
+  layers:'M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+  info:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M12 11v5m0-9v.4',
+  comment:'M4 4h16v13H9l-5 4ZM8 8h8m-8 4h5',
+  terminal:'M5 6l6 6-6 6m8 0h6',
+};
+const icon = key => key ? '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[key]+'"/></svg>' : '';
+const brand = '<div class="brand"><svg class="mark" aria-hidden="true" viewBox="0 0 28 28" fill="currentColor"><path d="M8 2h12v3h-2v5l3.2 5.1h-4.1L14.6 11V5h-1.2v6L6.3 22.6H11l3.5-5.4h8.1l3.4 5.6A2 2 0 0 1 24.2 26H3.8A2 2 0 0 1 2 22.8l8-12.9V5H8zm7 20.6h6.7l-1.5-2.4h-3.7z" fill-rule="evenodd"/></svg>Research Lab</div>';
+const escapeText = text => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const grow = '<div class="grow"></div>';
+const rule = '<div class="rule"></div>';
+const navButton = (step, text, extra='') => '<button class="flow-btn '+(state.page===step?'active':'')+'" data-step="'+step+'" '+(state.page===step?'aria-current="step"':'')+' '+extra+'>'+text+'</button>';
+const nav = (kind='icons') => pages.map((p,i) => navButton(i, (kind==='numbers'?'<span class="mono">0'+(i+1)+'</span>':kind==='icons'?icon(pageIcons[i]):'')+p)).join('');
+const action = (data, label, key='', cls='btn', end=false) => '<button class="'+cls+'" '+data+'>'+(end?label+icon(key):icon(key)+label)+'</button>';
+const next = (label='Go to writing') => action('data-step="4"',label,'arrow','btn primary',true);
+const download = () => action('data-csv','Export CSV','export');
+const source = (label='latency.csv') => action('data-step="2"',label,'table','link');
+const select = (label,key,options,selected) => '<label class="select"><select aria-label="'+label+'" data-field="'+key+'">'+options.map(([v,t])=>'<option value="'+v+'" '+(String(v)===String(selected)?'selected':'')+'>'+t+'</option>').join('')+'</select>'+icon('down')+'</label>';
+const pick = (label,key,opts) => select(label,key,opts.map(v=>[v,v]),state[key]);
+const arrows = () => '<div class="arrows">'+[-1,1].map(d=>action('aria-label="'+(d<0?'Previous':'Next')+' batch" data-batch="'+(state.chosen+d)+'" '+(rows[state.chosen+d]?'':'disabled'),'',d<0?'left':'right','')).join('')+'</div>';
+const tr = r => '<tr data-batch="'+r.id+'" aria-selected="'+(r.id===state.chosen)+'">';
+const hit = (r, x, y, w, h) => '<rect class="hit" role="button" tabindex="0" data-batch="'+r.id+'" aria-label="Batch '+r.batch+', median '+n(r.med)+' milliseconds" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'"/>';
+const plot = (title,w,h,content) => '<svg class="plot" role="group" aria-label="'+title+'" viewBox="0 0 '+w+' '+h+'">'+content+'</svg>';
+const txt = (x,y,text,cls='',anchor='middle') => '<text x="'+x+'" y="'+y+'" class="'+cls+'" text-anchor="'+anchor+'">'+text+'</text>';
+const stroke = (x,y,x2,y2,attrs='class="grid"')=>'<line x1="'+x+'" y1="'+y+'" x2="'+x2+'" y2="'+y2+'" '+attrs+'/>';
+const dot = (x,y,r,attrs='')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" '+attrs+'/>';
+const editToggle = () => state.edit ? action('data-edit','Done','check','link') : action('data-edit','Edit note','pen','link');
+const note = (cls='') => {
+  const content = escapeText(state.view===4?state.batchNotes[state.chosen]:state.note);
+  return state.edit ? '<textarea class="edit" id="editBox" aria-label="Interpretation" rows="2" maxlength="220">'+content+'</textarea>' : '<p class="preview-text '+cls+'">'+(content || 'Add an interpretation.')+'</p>';
+};
+const chosen = () => rows[state.chosen];
+const selected = () => rows.filter(r=>state.review[r.id]==='include');
+
+const pager=()=>'<div class="pager">'+rows.map(r=>`<button data-batch="${r.id}" aria-pressed="${state.chosen===r.id}">Batch ${r.batch}</button>`).join('')+'</div>';
+const topBar=(controls='')=>`<header>${brand}<strong class="study">Latency study</strong>${grow}${controls}</header>`;
+const menu=()=>select('Research step','page',pages.map((p,i)=>[i,p]),state.page);
+const block=(body)=>state.page===3?'<main class="main">'+body+'</main>':companion();
+const csv=()=>action('data-csv','Export CSV','export','link');
+function pairView(){
+ const r=chosen();
+ const side=(a,title)=>`<article><div class="row spread"><h2>Batch ${a.batch}</h2><span class="muted">${title}</span></div>
+ <div class="metric">${n(a.med)} ms</div><span class="muted">Median response time</span>
+ <div class="values">${a.values.map((v,i)=>`<div class="row"><span>Trial ${i+1}</span><div class="grow bar-line"><i style="width:${v/22*100}%"></i></div><span class="value">${n(v)}</span></div>`).join('')}</div></article>`;
+ return topBar(csv()+menu())+block(`<div class="row spread"><h1>Compare batches</h1>${pager()}</div>
+ <p class="muted" style="margin-top:9px">${question}</p><div class="pair">${side(rows[0],'Baseline')}${side(r,'Selected batch')}</div>
+ <div class="row spread"><h2>${r.id?n(20-r.med)+' ms faster than the baseline':'Baseline selected'}</h2>${source()}</div>
+ <div class="foot">${action('data-step="2"','Trial details','back','link')}${grow}${next()}</div>`);
+}
+function matrixView(){
+ const palette=['#e5f3ff','#c8e6fc','#96cdf6','#5ca9e2','#1c78c2','#00559c'];
+ const cell=(v,r)=>{const k=Math.max(0,Math.min(5,Math.floor((v-11)/2)));return `<button class="cell" data-batch="${r.id}" style="background:${palette[k]};color:${k>=4?'white':'#082d50'}">${n(v)}</button>`};
+ const a=chosen();
+ return topBar(csv()+next())+block(`<div class="row spread"><h1>Response time by trial</h1>
+ <div class="scale fine"><span style="margin-right:7px">11 ms</span>${palette.map(c=>'<i style="background:'+c+'"></i>').join('')}<span style="margin-left:7px">22 ms</span></div></div>
+ <p class="muted" style="margin-top:10px">Each cell represents one trial. Darker blue indicates a longer response time.</p>
+ <section class="heat">${['Batch size','Trial 1','Trial 2','Trial 3','Trial 4','Trial 5','Median'].map(h=>'<span class="colname">'+h+'</span>').join('')}
+ ${rows.map(r=>`<button class="name" data-batch="${r.id}" aria-pressed="${a.id===r.id}">Batch ${r.batch}</button>${r.values.map(v=>cell(v,r)).join('')}<strong>${n(r.med)}</strong>`).join('')}</section>
+ <div class="foot"><strong class="accent">Batch ${a.batch}</strong><span>Range &nbsp; ${n(a.min)} – ${n(a.max)} ms</span><span>Median &nbsp; ${n(a.med)} ms</span>${grow}${source()}</div>`)+'<nav>'+nav()+'</nav>';
+}
+function mini(r){
+ const y=v=>132-(v-10)*9, x=i=>11+i*41;
+ return plot('Trial trace',188,165,[10,15,20].map(v=>stroke(4,y(v),184,y(v))).join('')+'<polyline points="'+r.values.map((v,i)=>x(i)+','+y(v)).join(' ')+'" stroke="#006abd" stroke-width="2" fill="none"/>'+r.values.map((v,i)=>dot(x(i),y(v),3.5,'fill="#006abd"')+txt(x(i),151,i+1)).join(''));
+}
+function stripView(){
+ const r=chosen();
+ return topBar(csv())+'<nav>'+nav('numbers')+'</nav>'+block(`<div class="row spread"><h1>Trial profiles</h1>${source()}</div>
+ <p class="muted" style="margin-top:9px">Median response time and five trials per batch. All plots share the same scale, 10–22 ms.</p>
+ <div class="cards">${rows.map(t=>`<button data-batch="${t.id}" aria-pressed="${t.id===r.id}"><h3>Batch ${t.batch}</h3><div class="metric">${n(t.med)} ms</div>${mini(t)}<div class="fine muted">${delta(t)}${t.id?' vs. baseline':''}</div></button>`).join('')}</div>
+ <div class="row"><strong>Batch ${r.batch}</strong>${r.values.map((v,i)=>'<span style="margin-left:25px">Trial '+(i+1)+' &nbsp; <b>'+n(v)+' ms</b></span>').join('')}</div>
+ <div class="foot">${action('data-step="2"','Experiment','back','link')}${grow}${next()}</div>`);
+}
+function logView(){
+ const a=chosen();
+ return topBar(csv()+menu())+block(`<section><h1>Experiment journal</h1><p class="muted" style="margin:10px 0 23px">Five runs in execution order · Response time in milliseconds</p>
+ <div style="margin-left:8px">${rows.map(r=>`<button class="event" data-batch="${r.id}" aria-pressed="${a.id===r.id}"><div class="row spread"><span class="mono">${r.run}</span><span class="grow" style="padding-left:28px"><b>Batch size ${r.batch}</b><small>${n(r.min)} – ${n(r.max)} ms across 5 trials</small></span><strong style="font-size:19px">${n(r.med)} ms</strong></div></button>`).join('')}</div>
+ <div style="margin-top:26px">${source()}</div></section>
+ <article><div class="row spread"><h2>Batch ${a.batch}</h2>${arrows()}</div>
+ <p class="muted">${a.id?delta(a)+' median response time vs. batch 1':'Reference measurement'}</p>
+ <div style="width:214px;margin:auto">${mini(a)}</div>${rule}
+ <div class="row spread"><h3>Interpretation</h3>${editToggle()}</div>${note()}${rule}${next('Open draft')}</article>`);
+}
+function focusView(){
+ const r=chosen(), x=v=>155+(v-10)*68;
+ let graph='';
+ for(let i=10;i<=22;i+=2)graph+=stroke(x(i),30,x(i),381)+txt(x(i),19,i);
+ for(const t of rows){
+ const y=66+t.id*69;
+ if(t===r)graph+='<rect x="0" y="'+(y-31)+'" width="1090" height="62" fill="#e6f4ff"/>';
+ graph+=txt(16,y+5,'Batch '+t.batch,t===r?'picked':'number','start')+stroke(x(t.min),y,x(t.max),y,'stroke="#80b4d8" stroke-width="2"');
+ for(const v of t.values)graph+=dot(x(v),y,v===t.med?7:5,'fill="'+(v===t.med?'#006abd':'white')+'" stroke="#006abd" stroke-width="2"');
+ graph+=txt(1071,y+5,n(t.med)+' ms',t===r?'picked':'number','end')+hit(t,0,y-30,1090,60);
+ }
+ return '<nav>'+brand.match(/<svg.*svg>/)[0]+nav()+'</nav><div class="grow"><header><b>Research Lab</b><span class="study">Latency study</span>'+grow+csv()+next()+'</header>'+block(`<h1>Response time distribution</h1>
+ <div class="row spread" style="margin:16px 0 27px"><span class="muted">${question}</span><div class="legend"><span>○ &nbsp; Individual trial</span><span class="accent">● &nbsp; Median</span></div></div>
+ ${plot('Response time in milliseconds',1090,416,graph+txt(563,406,'Response time (ms)'))}
+ <div class="foot"><h3>Batch ${r.batch}</h3>${arrows()}<span>Range &nbsp; ${n(r.min)} – ${n(r.max)} ms</span>${grow}${source()}</div>`)+'</div>';
+}
+
+// The surrounding steps are deliberately shared so the same project can be
+// followed through every design. This page never reads the user's workspace.
+function measurements(data) {
+  return `<table aria-label="Trial data"><thead><tr><th>Batch size</th>
+    ${[1,2,3,4,5].map(i=>'<th>Trial '+i+'</th>').join('')}<th>Median (ms)</th></tr></thead>
+    <tbody>${data.map(t=>`${tr(t)}<td><button data-batch="${t.id}">Batch ${t.batch}</button></td>
+      ${t.values.map(v=>'<td>'+n(v)+'</td>').join('')}<td><strong>${n(t.med)}</strong></td></tr>`).join('')}</tbody></table>`;
+}
+function draft() {
+  return ['# '+question, '', '## Results', '', ...selected().flatMap(r=>['### Batch '+r.batch+' — '+n(r.med)+' ms', '', state.batchNotes[r.id], '']),
+    '## Interpretation', '', state.note, '', 'Source: latency.csv'].join('\n');
+}
+function companion() {
+  const i=state.page;
+  const item=(title,content)=>'<div class="item"><h3>'+title+'</h3><p>'+content+'</p></div>';
+  const headlines=[question, 'Research plan','Trial measurements','','Working draft','Review & export'];
+  const intro=[
+    'This study tests how many requests to process together when response time matters.',
+    'Compare five batch sizes on the same test set. Keep the model, input length and hardware fixed.',
+    'latency.csv · Five trials per batch, measured in milliseconds. Select a row to inspect it in Analysis.',
+    '',
+    'Preview the observations selected for this draft. Edit the interpretation below.',
+    'Check which observations support the interpretation before exporting the sample draft.'
+  ];
+  let content='';
+  if(i===0) content=item('Question',question)+item('Hypothesis','Higher batch sizes may reduce median response time per request.')+
+    item('Evidence needed','A set of repeated measurements for each batch size, including a single-request baseline.');
+  if(i===1) content=item('Conditions','Test batches of 1, 4, 8, 12 and 16. Run each condition five times.')+
+    item('Primary measure','Median response time in milliseconds per request. Lower is faster.')+
+    item('Comparison','Compare each batch with the median for batch 1. Check the range before interpreting small differences.');
+  if(i===2) content=measurements(rows)+'<div class="row spread" style="margin-top:19px">'+
+    action('data-step="3"','Inspect batch '+chosen().batch,'line','link')+download()+'</div>';
+  if(i===4) content=`<div class="row spread"><h2>${question}</h2>${action('data-step="3"','Edit selection','pen','link')}</div>
+    <div class="draft-source">${selected().length?selected().map(r=>
+        '<details><summary>Batch '+r.batch+' · '+n(r.med)+' ms</summary><p>'+escapeText(state.batchNotes[r.id])+'</p></details>'
+      ).join(''):'No observations selected.'}</div>
+    <h3 style="margin-bottom:12px">Interpretation</h3>
+    <textarea class="edit" id="interpretation" rows="4" maxlength="220" aria-label="Draft interpretation">${escapeText(state.note)}</textarea>`;
+  if(i===5) {
+    const count=state.review.filter(d=>d==='pending').length;
+    content=item('Source', 'latency.csv · '+selected().length+' of 5 batches included. '+(count?count+' still awaiting a decision.':'All decisions recorded.'))+
+      item('Selected batches',selected().map(r=>r.batch+' ('+n(r.med)+' ms)').join(' &nbsp; · &nbsp; ') || 'None selected')+
+      item('Interpretation','<span class="preview-text">'+escapeText(state.note)+'</span>')+
+      action('data-step="3"','Check observations','table','link');
+  }
+  return `<main class="panel companion"><div class="page-label">Latency study &nbsp; / &nbsp; ${pages[i]}</div>
+    <h1>${headlines[i]}</h1><p class="lede">${intro[i]}</p>${content}
+    <div class="next">${i?action('data-step="'+(i-1)+'"',pages[i-1],'back','link minor'):grow}
+    ${i<5?action('data-step="'+(i+1)+'"',pages[i+1],'arrow','btn primary',true):action('data-draft','Export sample draft','export','btn primary')}</div>
+  </main>`;
+}
+function downloadSample(kind) {
+  const csv=['run,batch_size,trial,response_ms', ...rows.flatMap(r=>r.values.map((v,i)=>[r.run,r.batch,i+1,n(v)].join(',')))].join('\r\n');
+  const link=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([kind==='csv'?csv:draft()], {type:kind==='csv'?'text/csv':'text/plain'}));
+  link.href=url;
+  link.download=kind==='csv'?'latency-sample.csv':'latency-sample-draft.md';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1200);
+}
+
+const tools=document.querySelector('.viewer');
+const switcher=tools.querySelector('nav');
+const zoom=tools.querySelector('.zoom');
+const solo=new URLSearchParams(location.search).has('preview');
+document.body.classList.toggle('alone',solo);
+switcher.innerHTML=views.map((title,i)=>'<button data-view="'+i+'">0'+(i+1)+' <b>'+title+'</b></button>').join('');
+function fit() {
+  const scale=state.zoom?1:Math.min(1,innerWidth/1320,Math.max(230,innerHeight-(solo?0:tools.offsetHeight+59))/820);
+  app.style.transform='scale('+scale+')';
+  byId('frame').style.width=1320*scale+'px';
+  byId('frame').style.height=820*scale+'px';
+  zoom.textContent=state.zoom?'Vừa khung':'100%';
+  zoom.setAttribute('aria-pressed',state.zoom);
+}
+function render() {
+  app.className=styles[state.view];
+  app.innerHTML=[pairView,matrixView,stripView,logView,focusView][state.view]();
+  Array.from(switcher.children).forEach((b,i)=>b.setAttribute('aria-pressed',i===state.view));
+  document.title='Research Lab · '+views[state.view]+' · '+pages[state.page].replace('&amp;','&');
+  fit();
+}
+function activate(view,page=3) {
+  state.view=view; state.page=page; state.edit=false;
+  history.replaceState(null,'','#'+(view+1));
+  render();
+}
+function changeBatch(index) {
+  if (!rows[index]) return;
+  state.chosen=index;
+  state.edit=false;
+  render();
+}
+function decide(value) {
+  state.review[state.chosen]=value;
+  for(let step=1; step<rows.length; step++) {
+    const i=(state.chosen+step)%rows.length;
+    if(state.review[i]==='pending') {changeBatch(i);return;}
+  }
+  state.edit=false;
+  render();
+}
+switcher.addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  if(b) activate(Number(b.dataset.view),state.page);
+});
+zoom.onclick=()=>{state.zoom=!state.zoom;fit()};
+app.addEventListener('click',e=>{
+  const el=e.target.closest('[data-batch],button');
+  if(!el || el.disabled) return;
+  const d=el.dataset;
+  if ('step' in d) activate(state.view,Number(d.step));
+  if ('batch' in d) {
+    changeBatch(Number(d.batch));
+    if(state.page===2) activate(state.view,3);
+  }
+  if ('decision' in d) decide(d.decision);
+  if ('display' in d) {state.table=d.display==='table';render();}
+  if ('dock' in d) {state.dock=d.dock;state.edit=false;render();}
+  if ('csv' in d) downloadSample('csv');
+  if ('draft' in d) downloadSample('draft');
+  if ('edit' in d) {state.edit=!state.edit;render();byId('editBox')?.focus();}
+});
+app.addEventListener('change',e=>{
+  const field=e.target.dataset.field;
+  if (field==='page') return activate(state.view,Number(e.target.value));
+  if (field) {
+    state[field]=e.target.value;
+    render();
+    app.querySelector('[data-field="'+field+'"]')?.focus();
+  }
+  if (e.target.id==='include') {
+    state.review[state.chosen]=e.target.checked?'include':'exclude';
+    render();
+    byId('include').focus();
+  }
+});
+app.addEventListener('input',e=>{
+  if (e.target.id==='interpretation') state.note=e.target.value;
+  if (e.target.id==='editBox') {
+    if (state.view===4) state.batchNotes[state.chosen]=e.target.value;
+    else state.note=e.target.value;
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select')) return;
+  if (/^[1-5]$/.test(e.key)) activate(Number(e.key)-1,state.page);
+  if (e.target.matches('.hit')&&(e.key==='Enter'||e.key===' ')) {
+    e.preventDefault();changeBatch(Number(e.target.dataset.batch));
+  }
+});
+function initial() {
+  const number=Number(location.hash.slice(1));
+  state.view=Number.isInteger(number)&&number>=1&&number<=5 ? number-1:0;
+  render();
+}
+addEventListener('resize',fit);
+addEventListener('hashchange',initial);
+initial();
+</script>
+</body>
+</html>
