@@ -140,6 +140,7 @@ def _check_prose(text):
 
 def revise(crew) -> dict:
     from .crew import CrewError
+    from . import crew_editorial as EDIT
     from . import crew_article as ARTICLE
     from . import crew_report_contract as CONTRACT
     from . import crew_manuscript as MANUSCRIPT, crew_literature as L
@@ -234,7 +235,15 @@ def revise(crew) -> dict:
                      "acknowledge it explicitly and reserve future review for additional external assessment."},
                     {"role": "user", "content": user},
                 ]
-                if sec["id"] == "tom_tat":
+                gap_section = EDIT.is_gap(crew) and sec["title"] in EDIT.GAP_HEADINGS
+                if gap_section:
+                    messages[0]["content"] = (
+                        f"Revise only '## {sec['title']}' in English. Return that heading and its body. "
+                        "Keep this section within 90 words. The length limit below applies to the whole brief. "
+                        "No usable published source text is available. Do not cite numbered references, "
+                        "even when the reviewer requests them. Describe proposed tests as future work. "
+                        + EDIT.gap_rule(crew))
+                elif sec["id"] == "tom_tat":
                     messages[0]["content"] = (
                         "Revise ONE English scientific abstract. Start with '## Abstract'. "
                         f"{ARTICLE.ABSTRACT_GUIDE} Fix the listed issues within that abstract. The complete evidence "
@@ -245,11 +254,12 @@ def revise(crew) -> dict:
                         "findings by their paper and local findings by the registered run. Preserve the "
                         "distinction between completed numerical verification and independent human review. "
                         "No lists, tables, figures, code blocks, other headings or bibliography.")
-                messages[0]["content"] += (
-                    " Separate published source findings from this run's implementation and measurements "
-                    "into distinct sentences when their references differ. Label author interpretations as "
-                    "interpretations; do not attribute them to a paper that did not state them. Never add "
-                    "every reference merely to silence a citation check.")
+                if not gap_section:
+                    messages[0]["content"] += (
+                        " Separate published source findings from this run's implementation and measurements "
+                        "into distinct sentences when their references differ. Label author interpretations as "
+                        "interpretations; do not attribute them to a paper that did not state them. Never add "
+                        "every reference merely to silence a citation check.")
                 messages[0]["content"] += "\n" + MANUSCRIPT.EDITORIAL_POLICY
                 if block:
                     messages[0]["content"] += (

@@ -72,6 +72,30 @@ def brief():
             "the repeated measurements clearly separate the two devices. Otherwise defer the choice.")
 
 
+def test_gap_revision_keeps_short_scope_and_rejects_unregistered_citations(survey):
+    from core import crew_revision
+    survey.papers = []
+    survey.report = brief()
+    survey.revision_request = {"section_fixes": [{"section": "section-1", "issue": "Clarify scope."}]}
+    section = ("## What can be concluded\n\nThe supplied material does not establish which device "
+               "runs the same workload faster under comparable conditions.")
+
+    def reply(role, stage, messages, **kwargs):
+        policy = messages[0]["content"]
+        assert EDIT.gap_rule(survey) in policy
+        assert "Keep about 200 words" not in policy
+        assert "Use numeric citations" not in policy
+        with pytest.raises(ValueError):
+            kwargs["response_validator"](section + " See [1].")
+        kwargs["response_validator"](section)
+        return section
+
+    survey.ask = reply
+    updated = crew_revision.revise(survey)
+    assert updated["changed_sections"] == ["section-1"]
+    assert updated["report"].split("## What to measure")[1] == brief().split("## What to measure")[1]
+
+
 def test_gap_writer_and_reviewer_share_short_format_and_source_ownership(survey):
     survey.papers = [{"title": "Metadata is not a measurement", "abstract": " "}]
     seen = []
