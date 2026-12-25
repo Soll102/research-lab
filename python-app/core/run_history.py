@@ -223,6 +223,45 @@ def read_run_header(run_dir, *, allow_large=False, detail=False) -> dict:
         return {"problem": f"Cannot read saved run: {exc}"}
 
 
+def catalog_paths(roots, *, limit=None, cancel=None):
+    """Return a stable listing, or None if a foreground scan would span pages."""
+    from .workspace import saved_run_dirs
+    paths = set()
+    for root in roots:
+        for path in saved_run_dirs(root):
+            if cancel is not None and cancel.is_set():
+                return []
+            paths.add(path)
+            if limit is not None and len(paths) > limit:
+                return None
+    return sorted(paths, key=lambda p: (p.name.partition("-")[2], str(p)), reverse=True)
+
+
+def load_catalog(roots, cancel):
+    """Read a fresh snapshot on a worker. Queue only four batches, even for large workspaces."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    paths = catalog_paths(roots, cancel=cancel)
+    if not paths or cancel.is_set():
+        return {}
+    workers = min(4, len(paths))
+
+    def read_batch(offset):
+        result = {}
+        for index in range(offset, len(paths), workers):
+            if cancel.is_set():
+                break
+            path = paths[index]
+            result[path] = read_run_header(path)
+        return result
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="labs-history") as pool:
+        batches = list(pool.map(read_batch, range(workers)))
+    if cancel.is_set():
+        return {}
+    return {str(path): batches[i % workers][path] for i, path in enumerate(paths)}
+
+
 def needs_question(header):
     return header.get("question_truncated") and not header.get("search_question")
 

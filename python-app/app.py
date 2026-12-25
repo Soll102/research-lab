@@ -142,6 +142,12 @@ def _smoke_saved_runs(win, app):
         start = time.perf_counter()
         win.labs_more_actions["runs"].trigger()
         app.processEvents()
+        # Measure until the catalog is usable, including the worker and Qt dispatch.
+        while win._catalog_loading:
+            if time.perf_counter() - start > 10:
+                raise RuntimeError("Saved runs loading timed out")
+            time.sleep(0.005)
+            app.processEvents()
         if (not win.labs_runs_page.isVisible() or not win.btn_labs_open_run.isEnabled()
                 or not win.cbo_labs_runs.currentData() or win.cbo_labs_runs.count() != win._LABS_RUNS_PAGE_SIZE):
             raise RuntimeError("Saved runs page is not ready")

@@ -3439,6 +3439,7 @@ class MainWindow(QMainWindow):
 
     def _cancel_run_catalog(self):
         self._catalog_suspended = True
+        self._catalog_loading = False
         cancel = getattr(self, "_catalog_cancel", None)
         if cancel is not None:
             cancel.set()
@@ -3474,28 +3475,59 @@ class MainWindow(QMainWindow):
         self._run(run_history.complete_catalog, loaded, pending, cancel, modal=False, on_error=failed)
 
     def _refresh_labs_runs(self, *, select_run=None):
-        """Keep the first page usable while older runs load in the background."""
-        from . import workspace as WS
+        """Load multi-page catalogs in the background, without caching stale headers."""
+        from . import run_history, workspace as WS
+        previous = str(select_run) if select_run else self.cbo_labs_runs.currentData()
         self._cancel_run_catalog()
         self._ensure_labs_runs_state()
         self._catalog_suspended = False
         # Legacy runs may have no attempt ID. Never apply an earlier detail
         # response to a refreshed catalog, even when the folder name matches.
         self._crew_open_seq += 1
-        previous = str(select_run) if select_run else self.cbo_labs_runs.currentData()
-        paths = set()
         try:
-            roots = [WS.active_base() / "runs", WS.legacy_runs_dir()]
-            for root in roots:
-                paths.update(WS.saved_run_dirs(root))
+            roots = (WS.active_base() / "runs", WS.legacy_runs_dir())
+            paths = run_history.catalog_paths(roots, limit=self._LABS_RUNS_PAGE_SIZE)
         except (OSError, ValueError, RuntimeError) as e:
-            self.statusBar().showMessage(f"Could not list runs: {e}", 5000)
-        rows, headers = [], {}
-        for path in sorted(paths, key=lambda p: p.name.partition("-")[2], reverse=True):
-            header = self._labs_run_header(path)
-            headers[str(path)] = header
-            rows.append(self._catalog_row(path, header))
-        self._labs_runs_all = rows
+            self._catalog_error(str(e))
+            return
+        if paths is not None:
+            headers = {str(path): self._labs_run_header(path) for path in paths}
+            self._display_run_catalog(headers, previous, select_run)
+            return
+
+        self._catalog_loading = True
+        cancel = self._catalog_cancel = threading.Event()
+        self._labs_run_headers = {}
+        self._labs_runs_all = []
+        self._labs_runs_filtered = []
+        self.cbo_labs_runs.clear()
+        self.btn_labs_runs_prev.setEnabled(False)
+        self.btn_labs_runs_next.setEnabled(False)
+        self.lbl_labs_runs_page.setText("Loading saved runs…")
+        self._labs_run_selected()
+
+        def loaded(headers):
+            if cancel.is_set() or self._catalog_cancel is not cancel:
+                return
+            self._catalog_cancel = None
+            self._catalog_loading = False
+            self._display_run_catalog(headers, previous, select_run)
+
+        def failed(reason):
+            if not cancel.is_set() and self._catalog_cancel is cancel:
+                self._catalog_error(reason)
+
+        self._run(run_history.load_catalog, loaded, roots, cancel, modal=False, on_error=failed)
+
+    def _catalog_error(self, reason):
+        self._catalog_cancel = None
+        self._catalog_loading = False
+        self._display_run_catalog({}, None, None)
+        self.lbl_labs_run.setText("Could not list saved runs. Check the workspace and refresh.")
+        self.statusBar().showMessage(f"Could not list runs: {reason}", 5000)
+
+    def _display_run_catalog(self, headers, previous, select_run):
+        self._labs_runs_all = [self._catalog_row(Path(path), header) for path, header in headers.items()]
         self._labs_run_headers = headers
         self._populate_labs_runs_filters()
         self._labs_runs_filter_updating = True
@@ -3537,7 +3569,7 @@ class MainWindow(QMainWindow):
 
     def _labs_runs_filter_edited(self, *_args):
         self._ensure_labs_runs_state()
-        if self._labs_runs_filter_updating:
+        if self._labs_runs_filter_updating or getattr(self, "_catalog_loading", False):
             return
         self._apply_labs_runs_filter(reset_page=True)
 
@@ -3726,6 +3758,8 @@ class MainWindow(QMainWindow):
                 note += (" Restored branch. Check the project files in this workspace and review "
                          "sharing in Research materials before resuming. No permissions were copied.")
             self.lbl_labs_run.setText(f"{status}\n{run_dir}\n{note}")
+        elif getattr(self, "_catalog_loading", False):
+            self.lbl_labs_run.setText("Reading run details…")
         else:
             self.lbl_labs_run.setText("No matching runs." if self._labs_runs_all
                                       else "No saved runs in this workspace yet.")

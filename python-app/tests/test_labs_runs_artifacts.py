@@ -382,6 +382,68 @@ class RunsAndArtifactsTests(unittest.TestCase):
                 self.assertEqual(win._crew_report, "# Weather")
                 win._show_labs_tool(win.labs_setup_scroll)
 
+    def test_large_catalog_keeps_ui_responsive_and_reads_each_header_once(self):
+        from core import run_history
+        from PySide6.QtCore import QTimer
+
+        for i in range(60):
+            self.make_run(f"run-{i:03}", question=f"Topic {i}")
+        win = self.window()
+        release = threading.Event()
+        started = threading.Event()
+        reads = []
+        read = run_history.read_run_header
+
+        def blocked(path, **kw):
+            reads.append((path, threading.get_ident()))
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("Catalog occupied the UI thread")
+            return read(path, **kw)
+
+        with patch.object(run_history, "read_run_header", side_effect=blocked):
+            try:
+                self.open_runs_tab(win)
+                self.assertTrue(started.wait(2))
+                self.assertTrue(win._catalog_loading)
+                self.assertFalse(win.btn_labs_open_run.isEnabled())
+                self.assertFalse(win.btn_labs_resume.isEnabled())
+                win.txt_labs_runs_search.setText("Topic 34")
+                tick = threading.Event()
+                QTimer.singleShot(0, tick.set)
+                self.assertTrue(wait_until(tick.is_set, timeout=1))
+            finally:
+                release.set()
+            self.assertTrue(wait_until(lambda: not win._catalog_loading))
+        threads = {ident for _, ident in reads}
+        self.assertNotIn(threading.get_ident(), threads)
+        self.assertLessEqual(len(threads), 4)
+        self.assertEqual(len(reads), 60)
+        self.assertEqual(len({path for path, _ in reads}), 60)
+        self.assertEqual(win.cbo_labs_runs.count(), 1)
+        self.assertEqual(Path(win.cbo_labs_runs.currentData()).name, "run-034")
+
+    def test_large_catalog_drops_old_success_and_error_after_workspace_switch(self):
+        for i in range(55):
+            self.make_run(f"run-{i:03}", question="Former workspace")
+        win = self.window()
+        with patch.object(win, "_run") as start:
+            self.open_runs_tab(win)
+            _, loaded, _, cancel = start.call_args.args
+            failed = start.call_args.kwargs["on_error"]
+            other = workspace.create(self.base / "other")
+            folder = other / "runs" / "run-001"
+            folder.mkdir()
+            (folder / "run.json").write_text(json.dumps({"schema": 1, "question": "New workspace"}))
+            win._workspace_changed()
+            self.assertTrue(cancel.is_set())
+            win._show_labs_tool(win.labs_runs_page)
+            loaded({"old": {"question": "Former workspace"}})
+            failed("obsolete")
+            self.assertEqual(win.cbo_labs_runs.currentData(), str(folder))
+            self.assertEqual(win._labs_runs_all[0]["question"], "New workspace")
+            self.assertTrue(win.btn_labs_open_run.isEnabled())
+
     def test_250_runs_pagination_filter_and_search_find_1_101_250(self):
         for i in range(1, 251):
             values = {
@@ -400,6 +462,7 @@ class RunsAndArtifactsTests(unittest.TestCase):
         with patch.object(ui_main.MainWindow, "_labs_run_header",
                           wraps=ui_main.MainWindow._labs_run_header) as header_spy:
             self.open_runs_tab(win)
+            self.assertTrue(wait_until(lambda: not win._catalog_loading))
             self.assertEqual(len(win._labs_runs_all), 250)
             self.assertEqual(win.cbo_labs_runs.count(), 50)
             self.assertEqual(win.lbl_labs_runs_page.text(), "Page 1 of 5 · 250 matching runs")

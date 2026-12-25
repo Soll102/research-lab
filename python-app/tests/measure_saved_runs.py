@@ -5,7 +5,7 @@ import statistics
 import time
 from pathlib import Path
 
-from test_labs_runs_artifacts import APP, RunsAndArtifactsTests
+from test_labs_runs_artifacts import APP, RunsAndArtifactsTests, wait_until
 from core import run_history, run_record
 
 
@@ -40,11 +40,14 @@ def measure():
         win = fixture.window()
         _populate(fixture)
         fixture.open_runs_tab(win)
+        fixture.assertTrue(wait_until(lambda: not win._catalog_loading))
         timings = []
+        dispatch = []
         for _ in range(SAMPLES):
             start = time.perf_counter()
             win._refresh_labs_runs()
-            APP.processEvents()
+            dispatch.append((time.perf_counter() - start) * 1000)
+            fixture.assertTrue(wait_until(lambda: not win._catalog_loading))
             elapsed = time.perf_counter() - start
             fixture.assertEqual(len(win._labs_runs_all), RUNS)
             fixture.assertEqual(win.cbo_labs_runs.count(), win._LABS_RUNS_PAGE_SIZE)
@@ -60,6 +63,7 @@ def measure():
         p95 = sorted(timings)[math.ceil(0.95 * SAMPLES) - 1]
         print(json.dumps({
             "surface": "source-qt-refresh", "runs": RUNS, "samples": SAMPLES,
+            "dispatch_p95_ms": round(sorted(dispatch)[math.ceil(0.95 * SAMPLES) - 1], 1),
             "median_ms": round(statistics.median(timings), 1), "p95_ms": round(p95, 1),
             "p95_within_500_ms": p95 <= 500, "id_matches": len(POSITIONS),
             "question_tail_matches": len(win._labs_runs_filtered),

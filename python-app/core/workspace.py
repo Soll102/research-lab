@@ -5,6 +5,8 @@ A run pins its base folder so changing Settings cannot redirect an active run.
 """
 from __future__ import annotations
 
+import os
+import stat
 import threading
 import time
 from pathlib import Path, PureWindowsPath
@@ -236,11 +238,15 @@ def new_run_dir(ts: str | None = None, *, base: Path | None = None) -> Path:
 
 def saved_run_dirs(root: Path):
     """Discover both original runs and restored branches, excluding linked folders."""
-    if root.is_dir():
-        for path in root.iterdir():
-            if (path.name.startswith(("run-", "branch-")) and not path.is_symlink()
-                    and not getattr(path, "is_junction", lambda: False)() and path.is_dir()):
-                yield path
+    if not root.is_dir() or root.resolve(strict=True) != root.absolute():
+        return
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if not entry.name.startswith(("run-", "branch-")) or not entry.is_dir(follow_symlinks=False):
+                continue
+            if os.name == "nt" and entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                continue
+            yield root / entry.name
 
 
 def legacy_runs_dir() -> Path:
