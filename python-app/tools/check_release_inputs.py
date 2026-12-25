@@ -37,7 +37,7 @@ privacy_retention privacy_retention_ui send_preview send_preview_ui sharing_stor
 research_materials_ui research_project research_projects_ui research_quality_data research_quality_ui
 research_resources research_results research_reviews research_sharing research_workspace run_budget run_coordinator run_finalize run_history
 run_presentation run_record run_summary
-sandbox sandbox_experiments sandbox_files
+sandbox sandbox_experiments sandbox_files selective_rerun
 services skills storage token_hud ui_design ui_icons ui_main venue_profiles workers
 workspace workspace_branch workspace_ui writing_assistant
 """.split())
