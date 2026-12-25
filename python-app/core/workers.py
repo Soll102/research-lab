@@ -1,9 +1,7 @@
 """QThread workers so the UI does not freeze during network calls."""
 from __future__ import annotations
 
-import threading
 import time
-import uuid
 from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
@@ -99,61 +97,65 @@ class CrewWorker(QThread):
                   run_spec=None, retention: str = "", expected_workspace_id: str = "",
                   review_only: bool = False):
         super().__init__()
-        if run_spec is not None:
-            if not resume_from and autonomous_web != (run_spec.search_mode == "web"):
-                raise ValueError("Search mode differs from the confirmed run.")
-            self._validate_run_spec(run_spec, question=question, task_kind=task_kind,
-                                    max_requests=max_requests, article_words=article_words,
-                                    gates_enabled=gates_enabled, run_experiments=run_experiments,
-                                    allow_run=allow_run, chat_context=chat_context,
-                                    seed_papers=seed_papers, workspace_files=workspace_files,
-                                    resume_from=resume_from, research_mode=research_mode,
-                                    project_file=project_file, retention=retention)
+        from .run_coordinator import RunCoordinator
+
+        self.coordinator = RunCoordinator(
+            stop_flag=stop_flag,
+            gate_timeout_s=self.GATE_TIMEOUT_S,
+            on_step=lambda s: self.step.emit(s),
+            on_gate=lambda payload: self.gate.emit(payload),
+        )
+        self._prepared = self.coordinator.prepare(
+            question,
+            api_key,
+            allow_run=allow_run,
+            timeout_s=timeout_s,
+            max_papers=max_papers,
+            out_dir=out_dir,
+            power=power,
+            power_cap=power_cap,
+            power_step_timeout=power_step_timeout,
+            chat_context=chat_context,
+            seed_papers=seed_papers,
+            task_kind=task_kind,
+            want_reasoning=want_reasoning,
+            deep=deep,
+            deep_report=deep_report,
+            budget_mode=budget_mode,
+            run_experiments=run_experiments,
+            gates_enabled=gates_enabled,
+            workspace_base=workspace_base,
+            workspace_files=workspace_files,
+            long_run=long_run,
+            article_words=article_words,
+            context_chars=context_chars,
+            max_requests=max_requests,
+            section_words=section_words,
+            resume_from=resume_from,
+            article_quality=article_quality,
+            project_file=project_file,
+            research_mode=research_mode,
+            role_models=role_models,
+            autonomous_web=autonomous_web,
+            max_run_seconds=max_run_seconds,
+            max_tokens=max_tokens,
+            preserve_resume_settings=preserve_resume_settings,
+            run_spec=run_spec,
+            retention=retention,
+            expected_workspace_id=expected_workspace_id,
+            review_only=review_only,
+        )
         self.run_spec = run_spec
-        if review_only and not resume_from:
-            raise ValueError("Local review requires a saved run.")
         self.review_only = review_only
         self.expected_workspace_id = expected_workspace_id
         self.resume_from = resume_from
-        self.project_file=project_file
-        self.research_mode=research_mode
+        self.project_file = project_file
+        self.research_mode = research_mode
         self.max_tokens = max_tokens
         self.preserve_resume_settings = preserve_resume_settings
-        self._gate_event = threading.Event()
-        self._gate_lock = threading.Lock()
-        self._gate_id = None
-        self._gate_deadline = 0.0
-        self._gate_ok = False
-        self._start_lock = threading.Lock()
-        self._started_run = False
-        self.args = dict(question=question, api_key=api_key,
-                         should_stop=lambda: bool(stop_flag.get("stop", False)),
-                         allow_run=allow_run, timeout_s=timeout_s,
-                         max_papers=max_papers, out_dir=out_dir, power=power,
-                         power_cap=power_cap, power_step_timeout=power_step_timeout,
-                         chat_context=chat_context or "",
-                        seed_papers=list(seed_papers or []),
-                        task_kind=task_kind or "research",
-                        want_reasoning=bool(want_reasoning),
-                        deep=bool(deep),
-                        deep_report=bool(deep_report),
-                        run_experiments=bool(run_experiments),
-                        workspace_base=workspace_base, workspace_files=list(workspace_files or []),
-                        long_run=long_run, article_words=article_words,
-                        context_chars=context_chars, max_requests=max_requests,
-                          section_words=section_words, article_quality=article_quality,
-                          autonomous_web=autonomous_web,
-                          semi_autonomous=bool(gates_enabled),
-                         project_file=project_file,research_mode=research_mode,
-                         gate=self._gate_cb if gates_enabled else None,
-                         role_models={key: list(models) for key, models in (role_models or {}).items()},
-                          budget_mode=budget_mode
-                         if budget_mode in ("eco", "balanced", "premium")
-                          else "balanced")
-        self.args["max_run_seconds"] = max_run_seconds
-        self.args["retention"] = (retention
-                                  or getattr(run_spec, "retention", "")
-                                  or "minimal")
+        self.args = self._prepared.args
+        if gates_enabled:
+            self.args["gate"] = self._gate_cb
 
     @staticmethod
     def _validate_run_spec(spec, *, question, task_kind, max_requests, article_words,
@@ -161,147 +163,46 @@ class CrewWorker(QThread):
                            seed_papers, workspace_files, resume_from, research_mode,
                            project_file, retention=""):
         """Refuse a worker whose arguments drifted from the approved preview."""
-        from .run_spec import RunSpecChanged
-        checks = (
-            ("question", question, spec.question),
-            ("task_kind", task_kind or "research", spec.task_kind),
-            ("max_requests", max_requests, spec.limits.requests),
-            ("article_words", article_words, spec.limits.words),
-            ("gates_enabled", bool(gates_enabled), bool(spec.gates)),
-            ("run_experiments", bool(run_experiments), spec.run_experiments),
-            ("allow_run", bool(allow_run), spec.allow_run),
-            ("chat_context", chat_context or "", spec.chat_context),
-            ("seed_papers", list(seed_papers or []), spec.seed_papers),
-            ("research_mode", research_mode, spec.research_mode),
-            ("project_file", project_file, spec.project_file or None),
-            ("resume_from", resume_from or "", spec.resume_from),
-            ("retention", retention or "minimal", spec.retention),
+        from .run_coordinator import validate_run_spec
+        validate_run_spec(
+            spec,
+            question=question,
+            task_kind=task_kind,
+            max_requests=max_requests,
+            article_words=article_words,
+            gates_enabled=gates_enabled,
+            run_experiments=run_experiments,
+            allow_run=allow_run,
+            chat_context=chat_context,
+            seed_papers=seed_papers,
+            workspace_files=workspace_files,
+            resume_from=resume_from,
+            research_mode=research_mode,
+            project_file=project_file,
+            retention=retention,
         )
-        for name, actual, expected in checks:
-            if actual != expected:
-                raise RunSpecChanged(f"CrewWorker {name} differs from the approved RunSpec")
-        if not spec.resume_from:
-            workspace_rels = spec.input_rels if all(
-                item.source == "workspace" for item in spec.inputs) else []
-            if list(workspace_files or []) != workspace_rels:
-                raise RunSpecChanged("CrewWorker inputs differ from the approved RunSpec")
 
     def _failure_result(self, exc: Exception, crew) -> dict:
         """Keep known observations on setup/checkpoint errors. Missing counts are unknown."""
-        folder = getattr(crew, "dir", None) or self.resume_from or self.args.get("out_dir")
-        result = {"status": "error", "execution_status": "error", "error": f"{type(exc).__name__}: {exc}",
-                  "id": getattr(crew, "run_id", None), "dir": str(folder) if folder else None,
-                  "has_report": bool(getattr(crew, "report", None)), "steps": [],
-                  "calls": getattr(crew, "calls", None), "tokens": getattr(crew, "tokens", None),
-                  "models": getattr(crew, "models_used", None)}
-        budget = getattr(crew, "production_budget", None)
-        if budget is not None:
-            try:
-                result["production_usage"] = budget.snapshot()
-            except Exception:
-                # A failed budget snapshot must not mask the original exception or lose done.
-                result["production_usage"] = None
-        return result
+        return self.coordinator._failure_result(exc, crew, self._prepared)
 
     def _gate_cb(self, stage: str, payload: dict) -> bool:
         """Called from the worker thread; emits a signal and blocks until the UI
         answers. Timeout pauses the run; silence cannot grant approval."""
-        from .crew import CrewAwaitingApproval, CrewStopped
-        gate_id = uuid.uuid4().hex
-        deadline = time.monotonic() + self.GATE_TIMEOUT_S
-        with self._gate_lock:
-            self._gate_ok = False
-            self._gate_event.clear()
-            self._gate_id = gate_id
-            self._gate_deadline = deadline
-        try:
-            self.gate.emit({**(payload or {}), "stage": stage, "gate_id": gate_id})
-            while True:
-                if self.args["should_stop"]():
-                    raise CrewStopped("User pressed Stop at an approval gate.")
-                if self._gate_event.is_set():
-                    return self._gate_ok
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise CrewAwaitingApproval(
-                        "Approval gate timed out; approval is still required. Resume to review the gate.")
-                self._gate_event.wait(timeout=min(left, 0.25))
-        finally:
-            with self._gate_lock:
-                self._gate_id = None
+        self.coordinator.gate_timeout_s = float(self.GATE_TIMEOUT_S)
+        return self.coordinator.await_gate(stage, payload, timeout_s=self.GATE_TIMEOUT_S)
 
-    def decide(self, ok: bool, *, gate_id: str | None = None) -> bool:
+    def decide(self, ok: bool, *, gate_id: str | None = None,
+               subject_sha256: str | None = None) -> bool:
         """Accept one explicit decision for the current, unexpired prompt."""
-        with self._gate_lock:
-            if (type(ok) is not bool or self._gate_id is None or self._gate_event.is_set()
-                    or gate_id != self._gate_id
-                    or self.args["should_stop"]() or time.monotonic() >= self._gate_deadline):
-                return False
-            self._gate_ok = ok
-            self._gate_event.set()
-            return True
+        return self.coordinator.approve(ok, gate_id=gate_id, subject_sha256=subject_sha256)
 
     def run(self):
         # A CrewWorker represents one attempt. Re-entry must not execute the DAG twice.
-        with self._start_lock:
-            if self._started_run:
-                return
-            self._started_run = True
-        crew = None
-        try:
-            from .crew import Crew
-            if self.run_spec is not None:
-                from .run_spec import workspace_identity
-                base = self.args.get("workspace_base") or self.run_spec.workspace_base
-                if (Path(base).resolve() != Path(self.run_spec.workspace_base).resolve()
-                        or workspace_identity(base) != self.run_spec.workspace_id):
-                    raise PermissionError("Workspace changed after confirmation. Review the run again.")
-            if self.resume_from:
-                from . import crew_state
-                if self.review_only:
-                    from . import workspace_branch
-                    workspace_branch.writable_checkpoint(self.resume_from)
-                restore_options = {k: self.args[k] for k in ("allow_run", "should_stop", "gate",
-                                                             "max_requests", "power_step_timeout", "semi_autonomous")}
-                if self.preserve_resume_settings:
-                    saved = crew_state.read_json(Path(self.resume_from), "context/checkpoint.json")
-                    from .config import CREW_BUDGET_MODES
-                    original = saved.get("options") or {}
-                    restore_options.update(
-                        max_requests=saved.get("max_requests") or (saved.get("production_budget") or {}).get("max_requests")
-                        or CREW_BUDGET_MODES.get(original.get("budget_mode"), {}).get("max_requests", 80),
-                        power_step_timeout=original.get("power_step_timeout", 180),
-                        semi_autonomous=bool(saved.get("semi_autonomous", False)),
-                    )
-                crew = crew_state.resume(
-                    self.resume_from, self.args["api_key"],
-                    log=lambda s: self.step.emit(s),
-                    expected_workspace_id=self.expected_workspace_id,
-                    review_only=self.review_only,
-                    **restore_options)
-                if crew.gates_required:
-                    crew.gate = self._gate_cb
-            else:
-                options = dict(self.args)
-                if self.max_tokens:
-                    from .run_budget import RunBudget
-                    options["production_budget"] = RunBudget(self.max_tokens, options["max_requests"], None)
-                crew = Crew(log=lambda s: self.step.emit(s), **options)
-                if self.run_spec is not None:
-                    crew._checkpoint_workspace_id = self.run_spec.workspace_id
-                    if self.run_spec.recipient and self.run_spec.recipient != crew.provider_recipient:
-                        raise PermissionError("The recipient changed. Confirm the run again.")
-                    crew.expected_workspace_inputs = {
-                        item.rel: item.sha256 for item in self.run_spec.inputs if item.source == "workspace"}
-            pinned = getattr(getattr(self, "run_spec", None), "payload_sha256", "")
-            if pinned:
-                crew.expected_payload_sha256 = pinned
-            result = crew.run()
-            if not isinstance(result, dict):
-                raise ValueError("Crew returned no result")
-        except Exception as exc:  # noqa: BLE001
-            result = self._failure_result(exc, crew)
-        self.done.emit(result)
+        self.coordinator.gate_timeout_s = float(self.GATE_TIMEOUT_S)
+        result = self.coordinator.start(self._prepared)
+        if result is not None:
+            self.done.emit(result)
 
 class ResearchExportWorker(QThread):
     progress=Signal(object)
