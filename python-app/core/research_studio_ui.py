@@ -10,11 +10,18 @@ Wires the pure-Python R2-R5 engines directly into Labs without adding external n
 """
 from __future__ import annotations
 
+import csv
+from io import StringIO
 from pathlib import Path
+
+from PySide6.QtGui import QTextCursor
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
+    QMessageBox,
+    QScrollArea,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -34,7 +41,73 @@ from . import bounded_agent as AGENT
 from . import manuscript_reviewer as REVIEWER
 from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
-from .research_project import sha, unlinked
+from . import workspace as WS
+from .research_project import read_bytes, sha, unlinked
+from .ui_design import configure_labs_tool_scroll
+
+
+def _paths(value):
+    return [p.strip() for p in next(csv.reader([value], skipinitialspace=True, strict=True)) if p.strip()]
+
+
+def _format_paths(paths):
+    buf = StringIO()
+    csv.writer(buf, lineterminator="").writerow(paths)
+    return buf.getvalue()
+
+
+def _save_copy(base, relative, data, *, reuse=False):
+    """Keep imported files and previous exports intact."""
+    path = Path(relative)
+    with WS.metadata_update(base):
+        for n in range(1, 1001):
+            name = relative if n == 1 else path.with_name(f"{path.stem}-{n}{path.suffix}").as_posix()
+            target = unlinked(base, name)
+            if not target.exists():
+                WS.atomic_write(target, data, base=base)
+                return name
+            if reuse:
+                if read_bytes(target) == data:
+                    return name
+                raise ValueError("The local copy changed. Choose a different name.")
+    raise ValueError("Too many copies. Move earlier exports first.")
+
+
+class _Replacement(QPlainTextEdit):
+    def setText(self, text):
+        self.setPlainText(text)
+
+
+def _reader(name):
+    reader = QPlainTextEdit()
+    reader.setReadOnly(True)
+    reader.setMinimumHeight(100)
+    reader.setAccessibleName(name)
+    return reader
+
+
+def _hint():
+    label = QLabel()
+    label.setObjectName("hint")
+    label.setTextFormat(Qt.PlainText)
+    label.setWordWrap(True)
+    return label
+
+
+def _heading(title):
+    label = QLabel(title)
+    label.setObjectName("sectionhead")
+    return label
+
+
+def _column(split):
+    body = QWidget()
+    layout = QVBoxLayout(body)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(8)
+    split.setHandleWidth(14)
+    split.addWidget(body)
+    return body, layout
 
 
 class ResearchStudioPanel(QWidget):
@@ -60,17 +133,18 @@ class ResearchStudioPanel(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
 
-        self.lbl_ws = QLabel("Research Studio (R2–R5) · No workspace selected")
-        self.lbl_ws.setObjectName("crewhead")
-        self.lbl_ws.setTextFormat(Qt.PlainText)
-        root.addWidget(self.lbl_ws)
-
+        self.setObjectName("studio")
+        self.lbl_ws = _hint()
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_review_tab(), "Reviewer (R2)")
-        self.tabs.addTab(self._build_writing_tab(), "Writing Assistant (R3)")
-        self.tabs.addTab(self._build_rerun_tab(), "Selective Rerun (R4)")
-        self.tabs.addTab(self._build_agent_tab(), "Bounded Agent (R5)")
+        self.tabs.setDocumentMode(True)
+        for title, build in (("Reviewer", self._build_review_tab), ("Writing", self._build_writing_tab),
+                             ("Rerun preview", self._build_rerun_tab), ("Agent pilot", self._build_agent_tab)):
+            scroll = QScrollArea()
+            configure_labs_tool_scroll(scroll, build(), title)
+            self.tabs.addTab(scroll, title)
+        self.tabs.setCornerWidget(self.lbl_ws)
         root.addWidget(self.tabs, 1)
+        self._clear_plan()
 
     @property
     def base(self) -> Path | None:
@@ -89,379 +163,582 @@ class ResearchStudioPanel(QWidget):
         if new_base != self._base:
             self._base = new_base
             self._reset_state()
-        self.lbl_ws.setText(
-            f"Research Studio (R2–R5) · {self._base.name}" if self._base else "Research Studio (R2–R5) · No workspace"
-        )
+        self.lbl_ws.setText(f"Workspace · {self._base.name[:22]}" if self._base else "No workspace")
         self._refresh_rerun_runs()
 
     def _reset_state(self) -> None:
-        self._review_report = None
-        self._review_ms_sha = ""
-        self.rev_findings.clear()
-        self.rev_inspector.clear()
-        self.rev_status.setText("")
-
-        self._draft_store = None
-        self._active_proposal = None
-        self.w_versions.clear()
-        self.w_diff.clear()
-        self.w_status.setText("")
-
+        self._clear_review()
+        self._clear_writing()
+        self.rev_ms_path.setText("draft.md")
+        self.rev_sources_path.clear()
+        self.rev_filter.setCurrentIndex(0)
+        self.rev_version.setCurrentIndex(0)
+        self.rev_reviewer_name.setText("researcher")
+        self.w_ms_path.setText("draft.md")
         self.r_preview_out.clear()
-        self._agent_plan = None
-        self._agent_runner = None
-        self._agent_stop_flag = {"stop": False}
-        self.a_plan_out.clear()
-        self.a_status.setText("No plan created.")
+        self.r_node_combo.setCurrentIndex(0)
+        self.r_change_kind.setCurrentIndex(0)
+        self.a_sources.clear()
+        self.a_goal.setText("Synthesize approved sources into a Related Work draft")
+        self.a_reviewer.setText("researcher")
+        self._clear_plan()
 
-    # ========================= R2: Reviewer Tab =========================
-    def _build_review_tab(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setSpacing(6)
+    def _browse(self, field, *, sources=False):
+        if not self._base:
+            return
+        if sources:
+            files, _ = QFileDialog.getOpenFileNames(
+                self, "Choose evidence in citation order", str(self._base),
+                "Evidence (*.md *.markdown *.txt *.csv *.tsv *.json *.jsonl *.bib *.log)")
+        else:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Choose a manuscript", str(self._base), "Manuscript (*.md *.markdown *.txt)")
+            files = [path] if path else []
+        if not files:
+            return
+        try:
+            paths = []
+            external = []
+            for file in files:
+                path = Path(file)
+                if path.is_relative_to(self._base):
+                    rel = path.relative_to(self._base).as_posix()
+                    unlinked(self._base, rel)
+                else:
+                    data = read_bytes(path)
+                    data.decode("utf-8-sig")
+                    rel = f"notes/review/{sha(data)[:16]}-{path.name}"
+                    external.append((rel, data))
+                paths.append(rel)
+            if external:
+                answer = QMessageBox.question(
+                    self, "Import local files",
+                    f"Copy {len(external)} file(s) to notes/review in this workspace? "
+                    "They will stay on disk. No files will be sent to a model.",
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+                if answer != QMessageBox.Yes:
+                    return
+                for rel, data in external:
+                    _save_copy(self._base, rel, data, reuse=True)
+            field.setText(_format_paths(paths) if sources else paths[0])
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Could not open files", str(exc))
 
+    def _file_row(self, layout, label, field, *, sources=False):
+        row = QHBoxLayout()
+        field.setAccessibleName(label)
+        row.addWidget(field, 1)
+        browse = QPushButton("Browse…")
+        browse.setAccessibleName("Choose " + label.lower())
+        browse.clicked.connect(lambda: self._browse(field, sources=sources))
+        row.addWidget(browse)
+        layout.addRow(label, row)
+        return row
+
+    def _build_review_tab(self):
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setSpacing(8)
         form = QFormLayout()
         self.rev_ms_path = QLineEdit("draft.md")
-        self.rev_ms_path.setPlaceholderText("Workspace-relative Markdown or text file, e.g. draft.md")
-        form.addRow("Manuscript path:", self.rev_ms_path)
-
-        self.rev_sources_path = QLineEdit("")
-        self.rev_sources_path.setPlaceholderText("Comma-separated local sources, e.g. source1.csv, notes.md")
-        form.addRow("Local sources:", self.rev_sources_path)
+        row = self._file_row(form, "Manuscript", self.rev_ms_path)
+        self.rev_version = QComboBox()
+        self.rev_version.addItems(["Latest edit", "Original file"])
+        self.rev_version.setAccessibleName("Manuscript version")
+        row.addWidget(self.rev_version)
+        self.rev_sources_path = QLineEdit()
+        self.rev_sources_path.setPlaceholderText("Optional · Files in citation order, e.g. trial.csv, notes.md")
+        self._file_row(form, "Evidence", self.rev_sources_path, sources=True)
         v.addLayout(form)
-
         bar = QHBoxLayout()
-        self.btn_check_locally = QPushButton("Check locally (0 AI calls)")
+        self.btn_check_locally = QPushButton("Check locally")
+        self.btn_check_locally.setToolTip("Check citations and measurements on this device. No AI calls.")
         self.btn_check_locally.setObjectName("primary")
         self.btn_check_locally.clicked.connect(self._run_local_review)
         bar.addWidget(self.btn_check_locally)
-
         self.rev_filter = QComboBox()
-        self.rev_filter.addItems(["all", *REVIEWER.CLAIM_STATUSES])
+        self.rev_filter.setAccessibleName("Filter findings")
+        self.rev_filter.addItems(["All findings", *REVIEWER.CLAIM_STATUSES[:-1]])
         self.rev_filter.currentTextChanged.connect(self._render_review_findings)
-        bar.addWidget(QLabel("Filter:"))
         bar.addWidget(self.rev_filter)
-
+        bar.addStretch(1)
         self.btn_export_review_md = QPushButton("Export Markdown")
         self.btn_export_review_md.clicked.connect(lambda: self._export_review("markdown"))
-        bar.addWidget(self.btn_export_review_md)
         self.btn_export_review_json = QPushButton("Export JSON")
         self.btn_export_review_json.clicked.connect(lambda: self._export_review("json"))
+        bar.addWidget(self.btn_export_review_md)
         bar.addWidget(self.btn_export_review_json)
-        bar.addStretch(1)
         v.addLayout(bar)
-
-        self.rev_status = QLabel("")
-        self.rev_status.setObjectName("hint")
-        self.rev_status.setWordWrap(True)
-        self.rev_status.setTextFormat(Qt.PlainText)
+        self.rev_status = _hint()
         v.addWidget(self.rev_status)
 
         split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        left, lv = _column(split)
+        lv.addWidget(_heading("Findings"))
         self.rev_findings = QListWidget()
+        self.rev_findings.setAccessibleName("Manuscript findings")
+        self.rev_findings.setWordWrap(True)
+        self.rev_findings.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.rev_findings.currentItemChanged.connect(self._show_finding_detail)
-        split.addWidget(self.rev_findings)
+        lv.addWidget(self.rev_findings, 1)
 
-        right = QWidget()
-        rv = QVBoxLayout(right)
-        rv.setContentsMargins(0, 0, 0, 0)
-        rv.addWidget(QLabel("Evidence Inspector & Human Decision"))
-        self.rev_inspector = QPlainTextEdit()
-        self.rev_inspector.setReadOnly(True)
+        right, rv = _column(split)
+        head = QHBoxLayout()
+        head.addWidget(_heading("Evidence inspector"), 1)
+        self.btn_rev_edit = QPushButton("Edit passage")
+        self.btn_rev_edit.clicked.connect(self._edit_finding)
+        head.addWidget(self.btn_rev_edit)
+        rv.addLayout(head)
+        self.rev_inspector = _reader("Claim, evidence and review history")
+        self.rev_inspector.setMinimumHeight(126)
         rv.addWidget(self.rev_inspector, 1)
-
         dec_row = QHBoxLayout()
         self.rev_reviewer_name = QLineEdit("researcher")
-        self.rev_reviewer_name.setPlaceholderText("Reviewer name")
-        self.rev_decision_reason = QLineEdit("")
-        self.rev_decision_reason.setPlaceholderText("Reason (required for Dismiss)")
+        self.rev_reviewer_name.setAccessibleName("Reviewer")
+        self.rev_reviewer_name.setPlaceholderText("Reviewer")
+        self.rev_decision_reason = QLineEdit()
+        self.rev_decision_reason.setPlaceholderText("Reason (required to dismiss)")
         dec_row.addWidget(self.rev_reviewer_name, 1)
         dec_row.addWidget(self.rev_decision_reason, 2)
         rv.addLayout(dec_row)
-
-        btns = QHBoxLayout()
+        buttons = QHBoxLayout()
         self.btn_rev_confirm = QPushButton("Confirm issue")
-        self.btn_rev_confirm.clicked.connect(lambda: self._record_review_decision("confirm"))
         self.btn_rev_request = QPushButton("Request revision")
-        self.btn_rev_request.clicked.connect(lambda: self._record_review_decision("request_revision"))
         self.btn_rev_dismiss = QPushButton("Dismiss")
-        self.btn_rev_dismiss.clicked.connect(lambda: self._record_review_decision("dismiss"))
-        btns.addWidget(self.btn_rev_confirm)
-        btns.addWidget(self.btn_rev_request)
-        btns.addWidget(self.btn_rev_dismiss)
-        btns.addStretch(1)
-        rv.addLayout(btns)
-        split.addWidget(right)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 2)
+        for button, decision in ((self.btn_rev_confirm, "confirm"), (self.btn_rev_request, "request_revision"),
+                                 (self.btn_rev_dismiss, "dismiss")):
+            button.clicked.connect(lambda _, d=decision: self._record_review_decision(d))
+            buttons.addWidget(button)
+        rv.addLayout(buttons)
+        split.setSizes([320, 540])
         v.addWidget(split, 1)
-        return w
+        self.rev_ms_path.textChanged.connect(self._clear_review)
+        self.rev_sources_path.textChanged.connect(self._clear_review)
+        self.rev_version.currentIndexChanged.connect(self._clear_review)
+        self._clear_review()
+        return page
 
-    def _run_local_review(self) -> None:
+    def _clear_review(self):
+        self._review_report = None
+        self._review_ms_sha = ""
+        self._decisions = []
+        self.rev_findings.clear()
+        self.rev_inspector.clear()
+        self.rev_inspector.setPlaceholderText("Select a finding to inspect the claim, source lines and decisions.")
+        self.rev_status.setText("Check citations and units on this device. No model requests.")
+        self.rev_decision_reason.clear()
+        self._sync_review_actions()
+
+    def _sync_review_actions(self):
+        for button in (self.btn_rev_confirm, self.btn_rev_request, self.btn_rev_dismiss, self.btn_rev_edit):
+            button.setEnabled(bool(self._review_report and self.rev_findings.currentItem()))
+        for button in (self.btn_export_review_md, self.btn_export_review_json):
+            button.setEnabled(bool(self._review_report))
+
+    def _review_inputs(self):
+        path = self.rev_ms_path.text().strip()
+        text, _, sources = REVIEWER.load_manuscript_and_sources(
+            self._base, path, _paths(self.rev_sources_path.text()))
+        store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
+        current = store.current_version if self.rev_version.currentIndex() == 0 else None
+        return path, current["content"] if current else text, current["version_id"] if current else "v1", sources
+
+    def _run_local_review(self):
+        self._clear_review()
         if self._base is None:
             self.rev_status.setText("Select a workspace first.")
             return
-        ms_rel = self.rev_ms_path.text().strip()
-        src_rels = [s.strip() for s in self.rev_sources_path.text().split(",") if s.strip()]
         try:
-            text, ms_sha, sources = REVIEWER.load_manuscript_and_sources(self._base, ms_rel, src_rels)
-            report = REVIEWER.check_locally(text, sources)
-        except Exception as exc:  # noqa: BLE001
-            self.rev_status.setText(f"Local check failed: {exc}")
+            path, text, version, sources = self._review_inputs()
+            report = REVIEWER.check_locally(text, sources, manuscript_path=path, version_id=version)
+            self._decisions = REVIEWER.load_human_decisions(self._base, review_id=report["review_id"])
+        except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+            self.rev_status.setText(f"Local check failed · {exc}")
             return
         self._review_report = report
-        self._review_ms_sha = ms_sha
+        self._review_ms_sha = report["manuscript_sha256"]
         summary = report["summary"]
-        lim = " · " + "; ".join(report["limitations"]) if report["limitations"] else ""
-        self.rev_status.setText(
-            f"Checked {summary['total_claims']} claim(s) · {summary['issues_count']} high/medium issue(s) · "
-            f"SHA {ms_sha[:12]}{lim}"
-        )
+        self.rev_status.setText(" · ".join([
+            version, f"{summary['total_claims']} passages checked",
+            f"{summary['issues_count']} high or medium issues", *report["limitations"]]))
         self._render_review_findings()
 
-    def _render_review_findings(self) -> None:
+    def _review_current(self):
+        report = self._review_report
+        if not report:
+            return False
+        try:
+            path, text, version, sources = self._review_inputs()
+            if (path == report["manuscript_path"] and version == report["version_id"]
+                    and sha(text.encode()) == self._review_ms_sha
+                    and [src.to_dict() for src in sources] == report["sources"]):
+                return True
+        except (OSError, ValueError, KeyError, TypeError, csv.Error):
+            pass
+        self._clear_review()
+        self.rev_status.setText("Review out of date. Check the manuscript and sources again.")
+        return False
+
+    def _render_review_findings(self):
         self.rev_findings.clear()
         if not self._review_report:
-            self.rev_inspector.clear()
             return
         wanted = self.rev_filter.currentText()
-        for f in self._review_report.get("findings") or []:
-            if wanted != "all" and f.get("status") != wanted:
+        for f in sorted(self._review_report["findings"], key=lambda row: row["start"]):
+            if self.rev_filter.currentIndex() and f["status"] != wanted:
                 continue
-            item = QListWidgetItem(
-                f"{f['finding_id']} [{f['severity'].upper()}] {f['status']} · L{f['line']} · {f['claim'][:70]}"
-            )
+            label = f["category"].replace("_", " ").capitalize()
+            excerpt = " ".join(f["claim"].split())
+            item = QListWidgetItem(f"Line {f['line']}   ·   {label}\n{excerpt[:94]}{'…' if len(excerpt)>94 else ''}")
             item.setData(Qt.UserRole, f)
             self.rev_findings.addItem(item)
-        if self.rev_findings.count() > 0:
+        if self.rev_findings.count():
             self.rev_findings.setCurrentRow(0)
         else:
-            self.rev_inspector.setPlainText("No findings match the current filter.")
+            self.rev_inspector.setPlainText("No findings match this filter.")
+        self._sync_review_actions()
 
-    def _show_finding_detail(self, current, _previous) -> None:
-        if current is None:
+    def _show_finding_detail(self, current, _previous):
+        self._sync_review_actions()
+        self.rev_decision_reason.clear()
+        if current is None or not self._review_report:
             self.rev_inspector.clear()
             return
         f = current.data(Qt.UserRole)
-        if not isinstance(f, dict):
-            return
-        lines = [
-            f"Finding: {f['finding_id']} ({f['category']})",
-            f"Status: {f['status']} · Severity: {f['severity']} · Line: {f['line']} · Span: [{f['start']}, {f['end']}]",
-            f"Claim: {f['claim']}",
-            f"Reason: {f['reason']}",
-        ]
-        if f.get("suggestion"):
-            lines.append(f"Suggestion: {f['suggestion']}")
-        quotes = f.get("source_quotes") or []
-        if quotes:
-            lines.append("")
-            lines.append("Source Quotes:")
-            for q in quotes:
-                lines.append(
-                    f"  - {q['source_id']} ({q['scope']}, {q['matched_value']} {q['matched_unit']} vs expected {q['expected_unit']}): {q['quote']}"
-                )
-        if self._base and self._review_ms_sha:
-            decs = [
-                d
-                for d in REVIEWER.load_human_decisions(self._base, manuscript_sha256=self._review_ms_sha)
-                if d.get("finding_id") == f["finding_id"]
-            ]
-            if decs:
-                lines.append("")
-                lines.append("Human Decisions:")
-                for d in decs:
-                    lines.append(f"  - {d['decision']} by {d['reviewer']} ({d['decided_at']}): {d.get('reason', '')}")
+        lines = [f"{f['severity'].upper()}   ·   {f['status'].replace('_', ' ')}   ·   Line {f['line']}",
+                 "", f["claim"], "", f["reason"]]
+        if f["suggestion"]:
+            lines.append(f["suggestion"])
+        for src in self._review_report["sources"]:
+            if src["source_id"] not in f["source_ids"]:
+                continue
+            lines.extend(["", f"{src['source_id']}   ·   {src['path']}   ·   {src['scope'].replace('_',' ')}"])
+            for q in f["source_quotes"]:
+                if q["source_id"] == src["source_id"]:
+                    lines.append(f"Line {q['line']}   ·   {q['quote']}")
+        for d in self._decisions:
+            if d.get("finding_id") == f["finding_id"]:
+                lines.extend(["", f"{d['decision']} by {d['reviewer']}   ·   {d['decided_at'][:10]}", d.get("reason", "")])
+        lines.extend(["", f"{f['finding_id']}   ·   {f['category']}"])
         self.rev_inspector.setPlainText("\n".join(lines))
 
-    def _record_review_decision(self, decision: str) -> None:
+    def _record_review_decision(self, decision):
         item = self.rev_findings.currentItem()
-        if item is None or self._base is None or not self._review_ms_sha:
-            self.rev_status.setText("Run Check locally and select a finding first.")
+        if item is None or not self._review_current():
             return
         f = item.data(Qt.UserRole)
         try:
-            REVIEWER.record_human_decision(
-                self._base,
-                manuscript_sha256=self._review_ms_sha,
-                finding_id=f["finding_id"],
-                decision=decision,
-                reviewer=self.rev_reviewer_name.text().strip(),
-                reason=self.rev_decision_reason.text().strip(),
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.rev_status.setText(f"Could not save decision: {exc}")
+            entry = REVIEWER.record_human_decision(
+                self._base, manuscript_sha256=self._review_ms_sha,
+                review_id=self._review_report["review_id"], finding_id=f["finding_id"],
+                decision=decision, reviewer=self.rev_reviewer_name.text(),
+                reason=self.rev_decision_reason.text())
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.rev_status.setText(f"Could not save decision · {exc}")
             return
-        self.rev_status.setText(f"Saved human decision '{decision}' for {f['finding_id']}.")
+        self._decisions.append(entry)
+        self.rev_status.setText(f"Decision saved for line {f['line']}.")
         self._show_finding_detail(item, None)
 
-    def _export_review(self, fmt: str) -> None:
-        if self._base is None or not self._review_report:
-            self.rev_status.setText("Run Check locally before exporting.")
+    def _export_review(self, fmt):
+        if not self._review_current():
             return
-        decs = REVIEWER.load_human_decisions(self._base, manuscript_sha256=self._review_ms_sha)
-        content = REVIEWER.export_review_report(self._review_report, decs, fmt=fmt)
-        out_name = "review_report.md" if fmt == "markdown" else "review_report.json"
-        target = unlinked(self._base, out_name)
-        target.write_text(content, encoding="utf-8")
-        self.rev_status.setText(f"Exported {out_name} ({len(content)} chars) locally.")
+        try:
+            decisions = REVIEWER.load_human_decisions(self._base, review_id=self._review_report["review_id"])
+            content = REVIEWER.export_review_report(self._review_report, decisions, fmt=fmt)
+            name = "review_report.md" if fmt == "markdown" else "review_report.json"
+            out = _save_copy(self._base, name, content.encode())
+            self.rev_status.setText(f"Saved {out} in this workspace.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.rev_status.setText(f"Could not export · {exc}")
 
-    # ========================= R3: Writing Assistant Tab =========================
-    def _build_writing_tab(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setSpacing(6)
+    def _edit_finding(self):
+        item = self.rev_findings.currentItem()
+        if not item or not self._review_current():
+            return
+        f = item.data(Qt.UserRole)
+        report = self._review_report
+        self.w_ms_path.setText(report["manuscript_path"])
+        self._load_writing_store()
+        if not self._draft_store:
+            self.rev_status.setText(self.w_status.text())
+            return
+        current = self._draft_store.current_version
+        if (current["version_id"] != report["version_id"] or current["sha256"] != self._review_ms_sha
+                or current["content"][f["start"]:f["end"]] != f["claim"]):
+            self.rev_status.setText("Check the latest edit before revising this passage.")
+            return
+        self.tabs.setCurrentIndex(1)
+        cursor = self.w_reader.textCursor()
+        positions = [len(current["content"][:i].encode("utf-16-le")) // 2 for i in (f["start"], f["end"])]
+        cursor.setPosition(positions[0])
+        cursor.setPosition(positions[1], QTextCursor.KeepAnchor)
+        self.w_reader.setTextCursor(cursor)
+        self.w_reader.centerCursor()
+        if self._span != (f["start"], f["end"]):
+            self.w_status.setText("Could not locate this passage. Select the text manually.")
+            return
+        self._linked_finding = {**f, "review_id": report["review_id"]}
+        self.w_reason.setText(f["suggestion"])
+        self.w_proposed_text.setFocus()
 
-        top = QHBoxLayout()
+    def _build_writing_tab(self):
+        page = QWidget()
+        v = QVBoxLayout(page)
+        form = QFormLayout()
         self.w_ms_path = QLineEdit("draft.md")
-        self.btn_w_load = QPushButton("Load into version history")
+        row = self._file_row(form, "Draft", self.w_ms_path)
+        self.btn_w_load = QPushButton("Open history")
         self.btn_w_load.clicked.connect(self._load_writing_store)
         self.btn_w_undo = QPushButton("Undo")
         self.btn_w_undo.clicked.connect(self._undo_writing_version)
-        top.addWidget(QLabel("Draft:"))
-        top.addWidget(self.w_ms_path, 1)
-        top.addWidget(self.btn_w_load)
-        top.addWidget(self.btn_w_undo)
-        v.addLayout(top)
-
-        self.w_status = QLabel("")
-        self.w_status.setObjectName("hint")
-        self.w_status.setWordWrap(True)
-        self.w_status.setTextFormat(Qt.PlainText)
-        v.addWidget(self.w_status)
-
-        form = QFormLayout()
-        self.w_target_text = QLineEdit("")
-        self.w_target_text.setPlaceholderText("Exact sentence/excerpt to revise")
-        form.addRow("Target excerpt:", self.w_target_text)
-        self.w_proposed_text = QLineEdit("")
-        self.w_proposed_text.setPlaceholderText("Proposed replacement text")
-        form.addRow("Proposed text:", self.w_proposed_text)
-        self.w_reason = QLineEdit("")
-        self.w_reason.setPlaceholderText("Revision reason")
-        form.addRow("Reason:", self.w_reason)
+        self.btn_w_export = QPushButton("Export Markdown")
+        self.btn_w_export.clicked.connect(self._export_version)
+        for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_export):
+            row.addWidget(button)
         v.addLayout(form)
-
-        btns = QHBoxLayout()
-        self.btn_w_compare = QPushButton("Compare proposal")
+        self.w_status = _hint()
+        v.addWidget(self.w_status)
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        left, lv = _column(split)
+        lv.addWidget(_heading("Version history"))
+        self.w_versions = QListWidget()
+        self.w_versions.setAccessibleName("Draft versions")
+        self.w_versions.setMaximumHeight(116)
+        self.w_versions.currentItemChanged.connect(self._preview_version)
+        lv.addWidget(self.w_versions)
+        self.w_reader = _reader("Select a passage in the current draft")
+        self.w_reader.setPlaceholderText("Open a draft and select the passage to revise.")
+        self.w_reader.selectionChanged.connect(self._select_passage)
+        lv.addWidget(self.w_reader, 1)
+        self.btn_w_recheck = QPushButton("Recheck latest edit")
+        self.btn_w_recheck.clicked.connect(self._recheck)
+        lv.addWidget(self.btn_w_recheck)
+        right, rv = _column(split)
+        rv.addWidget(_heading("Edit passage"))
+        self.w_target_text = QLineEdit()
+        self.w_target_text.setMaxLength(2 * 1024 * 1024)
+        self.w_target_text.setPlaceholderText("Select in the draft or enter a unique excerpt")
+        self.w_target_text.setAccessibleName("Original passage")
+        rv.addWidget(self.w_target_text)
+        self.w_proposed_text = _Replacement()
+        self.w_proposed_text.setMinimumHeight(90)
+        self.w_proposed_text.setAccessibleName("Replacement")
+        self.w_proposed_text.setPlaceholderText("Write your replacement here")
+        rv.addWidget(self.w_proposed_text, 1)
+        self.w_reason = QLineEdit()
+        self.w_reason.setPlaceholderText("Reason for this edit")
+        rv.addWidget(self.w_reason)
+        actions = QHBoxLayout()
+        self.btn_w_compare = QPushButton("Compare")
         self.btn_w_compare.clicked.connect(self._compare_writing_proposal)
-        self.btn_w_accept = QPushButton("Accept (new version)")
+        self.btn_w_accept = QPushButton("Accept edit")
         self.btn_w_accept.setObjectName("primary")
         self.btn_w_accept.clicked.connect(self._accept_writing_proposal)
         self.btn_w_reject = QPushButton("Reject")
         self.btn_w_reject.clicked.connect(self._reject_writing_proposal)
-        btns.addWidget(self.btn_w_compare)
-        btns.addWidget(self.btn_w_accept)
-        btns.addWidget(self.btn_w_reject)
-        btns.addStretch(1)
-        v.addLayout(btns)
-
-        split = QSplitter(Qt.Horizontal)
-        self.w_versions = QListWidget()
-        split.addWidget(self.w_versions)
-        self.w_diff = QPlainTextEdit()
-        self.w_diff.setReadOnly(True)
-        split.addWidget(self.w_diff)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 2)
+        for button in (self.btn_w_compare, self.btn_w_accept, self.btn_w_reject):
+            actions.addWidget(button)
+        rv.addLayout(actions)
+        self.w_diff = _reader("Comparison and risk indicators")
+        self.w_diff.setPlaceholderText("Compare to see changes in numbers, units, citations and claims.")
+        rv.addWidget(self.w_diff, 1)
+        split.setSizes([420, 460])
         v.addWidget(split, 1)
-        return w
+        self.w_ms_path.textChanged.connect(self._clear_writing)
+        self.w_target_text.textChanged.connect(self._reset_target)
+        self.w_proposed_text.textChanged.connect(self._invalidate_proposal)
+        self.w_reason.textChanged.connect(self._invalidate_proposal)
+        self._clear_writing()
+        return page
 
-    def _load_writing_store(self) -> None:
-        if self._base is None:
+    def _invalidate_proposal(self):
+        self._active_proposal = None
+        self.btn_w_accept.setEnabled(False)
+        self.btn_w_reject.setEnabled(False)
+        self.w_diff.clear()
+
+    def _reset_target(self):
+        self._span = self._linked_finding = None
+        self._invalidate_proposal()
+
+    def _clear_writing(self):
+        self._draft_store = None
+        self.w_versions.clear()
+        self._preview_version(None)
+        self.w_status.setText("Edits are saved in local history. The original file stays unchanged.")
+
+    def _load_writing_store(self):
+        self._clear_writing()
+        if not self._base:
             self.w_status.setText("Select a workspace first.")
             return
         try:
-            path = unlinked(self._base, self.w_ms_path.text().strip())
-            text = path.read_text(encoding="utf-8-sig")
-            store = WRITER.DraftVersionStore(self._base)
-            store.initialize(text, origin="initial", note=f"Loaded from {path.name}")
+            path = self.w_ms_path.text().strip()
+            text, _, _ = REVIEWER.load_manuscript_and_sources(self._base, path)
+            store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
+            store.initialize(text, note="Original file")
             self._draft_store = store
-            self._active_proposal = None
             self._render_writing_versions()
-            cur = store.current_version
-            self.w_status.setText(f"Active version: {cur['version_id']} · SHA {cur['sha256'][:12]} · reviewed_draft={cur['reviewed_draft']}")
-        except Exception as exc:  # noqa: BLE001
-            self.w_status.setText(f"Could not load draft: {exc}")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self.w_status.setText(f"Could not open history · {exc}")
 
-    def _render_writing_versions(self) -> None:
+    def _render_writing_versions(self):
         self.w_versions.clear()
+        for ver in reversed(self._draft_store.versions):
+            item = QListWidgetItem(f"{ver['version_id']}   ·   {ver['note'] or ver['origin']}")
+            item.setData(Qt.UserRole, ver["version_id"])
+            self.w_versions.addItem(item)
+        self.w_versions.setCurrentRow(0)
+
+    def _preview_version(self, item, previous=None):
+        self._reset_target()
+        self.w_reader.clear()
+        self.w_target_text.clear()
+        self.w_proposed_text.clear()
+        self.w_reason.clear()
+        ver = self._draft_store.get_version(item.data(Qt.UserRole)) if item and self._draft_store else None
+        editable = bool(ver and ver == self._draft_store.current_version)
+        for field in (self.w_target_text, self.w_proposed_text, self.w_reason, self.btn_w_compare):
+            field.setEnabled(editable)
+        self.btn_w_undo.setEnabled(editable and bool(ver["parent_version_id"]))
+        self.btn_w_recheck.setEnabled(editable)
+        self.btn_w_export.setEnabled(bool(ver))
+        if ver:
+            self.w_reader.setPlainText(ver["content"])
+            self.w_status.setText(f"{ver['version_id']}   ·   " + (
+                "Current draft · Select text to edit. Changes need review." if editable
+                else "Earlier version · Read only. Select the newest version to edit."))
+            if ver["parent_version_id"]:
+                before = self._draft_store.get_version(ver["parent_version_id"])
+                self._show_diff(WRITER.compare_excerpts(before["content"], ver["content"]))
+
+    def _show_diff(self, diff):
+        flags = [key for key in ("numbers_changed", "units_changed", "citations_changed",
+                 "tables_changed", "formulas_changed", "claim_strength_increased") if diff[key]]
+        summary = " · ".join(key.replace("_", " ").capitalize() for key in flags)
+        self.w_diff.setPlainText((summary or "No risk flags detected") + "\n\n" + diff["unified_diff"]
+                                 + "\n\n" + "   ".join(f"{key}=True" for key in flags))
+
+    def _select_passage(self):
+        cursor = self.w_reader.textCursor()
+        if not self._draft_store or not self.w_target_text.isEnabled() or not cursor.hasSelection():
+            return
+        text = self._draft_store.current_version["content"]
+        utf16 = text.encode("utf-16-le")
+        start, end = (len(utf16[:i*2].decode("utf-16-le")) for i in (cursor.selectionStart(), cursor.selectionEnd()))
+        if text[start:end] != cursor.selectedText().replace("\u2029", "\n"):
+            self._reset_target()
+            self.w_target_text.clear()
+            self.w_status.setText("Selection could not be verified. Select a different range.")
+            return
+        self._reset_target()
+        self.w_target_text.setText(text[start:end])
+        self._span = (start, end)
+        self.w_proposed_text.setPlainText(text[start:end])
+        self.w_reason.clear()
+
+    def _check_origin(self):
+        _, digest, _ = REVIEWER.load_manuscript_and_sources(self._base, self.w_ms_path.text().strip())
+        if digest != self._draft_store.versions[0]["sha256"]:
+            raise ValueError("Original file changed. Reopen the draft.")
+        if self._linked_finding and (not self._review_current()
+                                     or self._review_report["review_id"] != self._linked_finding["review_id"]):
+            raise ValueError("Evidence changed. Check the passage again.")
+
+    def _compare_writing_proposal(self):
+        self._invalidate_proposal()
         if not self._draft_store:
             return
-        cur_id = (self._draft_store.current_version or {}).get("version_id")
-        for ver in reversed(self._draft_store.versions):
-            marker = "* " if ver["version_id"] == cur_id else "  "
-            self.w_versions.addItem(
-                f"{marker}{ver['version_id']} ({ver['origin']}) · {ver['sha256'][:10]} · {ver.get('note', '')}"
-            )
-
-    def _compare_writing_proposal(self) -> None:
-        if self._draft_store is None or self._draft_store.current_version is None:
-            self.w_status.setText("Load a draft into version history first.")
-            return
         content = self._draft_store.current_version["content"]
-        target = self.w_target_text.text()
-        if not target or target not in content:
-            self.w_status.setText("Target excerpt not found verbatim in the current version.")
+        if self._span:
+            start, end = self._span
+        else:
+            target = self.w_target_text.text()
+            start = content.find(target)
+            if not target or start < 0 or content.find(target, start + 1) >= 0:
+                self.w_status.setText("Select the exact passage in the draft. Typed text must match only once.")
+                return
+            end = start + len(target)
+        proposed = self.w_proposed_text.toPlainText()
+        if proposed == content[start:end]:
+            self.w_status.setText("Change the replacement text before comparing.")
             return
-        start = content.index(target)
-        end = start + len(target)
         try:
+            self._check_origin()
+            f = self._linked_finding or {}
+            issue = f"{self._review_report['review_id']}:{f['finding_id']}" if f else ""
             prop = self._draft_store.create_proposal(
-                start=start,
-                end=end,
-                proposed_excerpt=self.w_proposed_text.text(),
-                reason=self.w_reason.text().strip() or "Scoped revision",
-            )
+                start=start, end=end, proposed_excerpt=proposed, origin="manual",
+                issue_id=issue, allowed_source_ids=f.get("source_ids", ()),
+                reason=self.w_reason.text().strip() or "Manual revision")
             diff = self._draft_store.compare_proposal(prop)
-        except Exception as exc:  # noqa: BLE001
-            self.w_status.setText(f"Proposal error: {exc}")
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.w_status.setText(f"Could not compare · {exc}")
             return
         self._active_proposal = prop
-        flags = [
-            f"numbers_changed={diff['numbers_changed']}",
-            f"units_changed={diff['units_changed']}",
-            f"citations_changed={diff['citations_changed']}",
-            f"tables_changed={diff['tables_changed']}",
-            f"formulas_changed={diff['formulas_changed']}",
-            f"claim_strength_increased={diff['claim_strength_increased']}",
-        ]
-        self.w_diff.setPlainText("Risk flags: " + ", ".join(flags) + "\n\n" + diff["unified_diff"])
-        self.w_status.setText(f"Prepared proposal {prop.proposal_id} on {prop.base_version_id}.")
+        self._show_diff(diff)
+        self.btn_w_accept.setEnabled(not diff["tables_changed"])
+        self.btn_w_reject.setEnabled(True)
+        self.w_status.setText("Tables are locked. Return to data approval." if diff["tables_changed"]
+                              else f"Compared with {prop.base_version_id}. Accept to create a new draft version.")
 
-    def _accept_writing_proposal(self) -> None:
-        if self._draft_store is None or self._active_proposal is None:
-            self.w_status.setText("Compare a proposal first.")
+    def _commit_edit(self, action):
+        if not self._draft_store:
             return
         try:
-            ver = self._draft_store.accept_proposal(self._active_proposal, lock_tables=True)
-        except Exception as exc:  # noqa: BLE001
-            self.w_status.setText(f"Accept blocked: {exc}")
+            self._check_origin()
+            if action == "undo":
+                ver = self._draft_store.undo()
+            elif action == "accept":
+                ver = self._draft_store.accept_proposal(self._active_proposal)
+            else:
+                self._draft_store.reject_proposal(self._active_proposal, reason=self.w_reason.text())
+                self._invalidate_proposal()
+                self.w_status.setText("Proposal rejected. The draft is unchanged.")
+                return
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._invalidate_proposal()
+            self.w_status.setText(f"Change blocked · {exc}")
             return
-        self._active_proposal = None
         self._render_writing_versions()
-        self.w_status.setText(f"Accepted -> {ver['version_id']} (reviewed_draft=False; recheck required).")
+        self.w_status.setText(f"Saved {ver['version_id']} · Check the new version before using it.")
+        if self._review_report and self._review_report["manuscript_path"] == self.w_ms_path.text().strip():
+            self._clear_review()
+            self.rev_status.setText("Draft changed. Check the latest edit to refresh findings.")
 
-    def _reject_writing_proposal(self) -> None:
-        if self._draft_store is None or self._active_proposal is None:
-            self.w_status.setText("No active proposal to reject.")
-            return
-        self._draft_store.reject_proposal(self._active_proposal, reason=self.w_reason.text().strip())
-        self._active_proposal = None
-        self.w_status.setText("Proposal rejected; current draft version unchanged.")
+    def _accept_writing_proposal(self):
+        self._commit_edit("accept")
 
-    def _undo_writing_version(self) -> None:
-        if self._draft_store is None:
-            self.w_status.setText("Load a draft first.")
+    def _reject_writing_proposal(self):
+        self._commit_edit("reject")
+
+    def _undo_writing_version(self):
+        self._commit_edit("undo")
+
+    def _recheck(self):
+        path = self.w_ms_path.text().strip()
+        if path != self.rev_ms_path.text().strip():
+            self.rev_sources_path.clear()
+        self.rev_ms_path.setText(path)
+        self.rev_filter.setCurrentIndex(0)
+        self.rev_version.setCurrentIndex(0)
+        self.tabs.setCurrentIndex(0)
+        self._run_local_review()
+
+    def _export_version(self):
+        item = self.w_versions.currentItem()
+        if not item or not self._draft_store:
             return
+        version = self._draft_store.get_version(item.data(Qt.UserRole))
+        stem = Path(self.w_ms_path.text().strip()).stem
         try:
-            ver = self._draft_store.undo()
-        except Exception as exc:  # noqa: BLE001
-            self.w_status.setText(f"Undo failed: {exc}")
-            return
-        self._active_proposal = None
-        self._render_writing_versions()
-        self.w_status.setText(f"Undone -> {ver['version_id']} (restored {ver.get('restored_from_version_id', '')}).")
+            name = _save_copy(self._base, f"exports/{stem}-{version['version_id']}.md", version["content"].encode())
+            self.w_status.setText(f"Saved {name} in this workspace.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.w_status.setText(f"Export failed · {exc}")
 
     # ========================= R4: Selective Rerun Tab =========================
     def _build_rerun_tab(self) -> QWidget:
@@ -609,7 +886,16 @@ class ResearchStudioPanel(QWidget):
         v.addWidget(self.a_plan_out, 1)
         return w
 
+    def _clear_plan(self):
+        self._agent_stop_flag["stop"] = True
+        self._agent_runner = self._agent_plan = None
+        self.a_plan_out.clear()
+        self.a_status.setText("No plan created.")
+        self.btn_a_approve.setEnabled(False)
+        self.btn_a_stop.setEnabled(False)
+
     def _build_agent_plan(self) -> None:
+        self._clear_plan()
         if self._base is None:
             self.a_status.setText("Select a workspace first.")
             return
@@ -649,6 +935,8 @@ class ResearchStudioPanel(QWidget):
             *[f"  {i}. {s['step_id']} [{s['tool']}] -> {s['outputs']} (stop: {', '.join(s['stop_conditions'])})"
               for i, s in enumerate(plan["steps"], start=1)],
         ]
+        self.btn_a_approve.setEnabled(True)
+        self.btn_a_stop.setEnabled(True)
         self.a_plan_out.setPlainText("\n".join(lines))
         self.a_status.setText("Plan built. Status: awaiting_plan_approval.")
 

@@ -121,3 +121,80 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     assert panel.r_run_combo.count() == 0
     assert panel.a_status.text() == "No plan created."
     panel.close()
+
+
+def test_review_to_edit_tracks_duplicate_unicode_and_rechecks_saved_version(tmp_path):
+    _app()
+    claim = "The measured delay was 12 s [1]."
+    original = f"# 🔎 Results\n\n{claim}\n\n{claim}\n"
+    path = tmp_path / "draft.md"
+    path.write_text(original, encoding="utf-8")
+    (tmp_path / "source.csv").write_text("time\n12 ms")
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.rev_sources_path.setText("source.csv")
+    panel.btn_check_locally.click()
+    assert panel.rev_findings.count() == 2
+    panel.rev_findings.setCurrentRow(1)
+    panel.btn_rev_edit.click()
+    assert panel.w_reader.textCursor().selectedText() == claim
+    panel.w_proposed_text.setPlainText(claim.replace("12 s", "12 ms"))
+    panel.btn_w_compare.click()
+    panel.w_reason.setText("Use source unit")
+    assert not panel.btn_w_accept.isEnabled()
+    panel.btn_w_compare.click()
+    panel.btn_w_accept.click()
+    assert not panel.rev_findings.count()
+    expected = original[:original.rindex(claim)] + claim.replace("12 s", "12 ms") + "\n"
+    assert panel.w_reader.toPlainText() == expected
+    assert path.read_text(encoding="utf-8") == original
+    panel.btn_w_recheck.click()
+    assert panel._review_report["summary"]["counts"]["contradicted"] == 1
+    assert panel._review_report["summary"]["counts"]["supported"] == 1
+    panel.close()
+
+    reopened = ResearchStudioPanel()
+    reopened.set_workspace(tmp_path)
+    reopened.btn_w_load.click()
+    assert reopened.w_reader.toPlainText() == expected
+    reopened.w_versions.setCurrentRow(1)
+    assert not reopened.btn_w_compare.isEnabled()
+    reopened.btn_w_export.click()
+    assert (tmp_path / "exports/draft-v1.md").read_text(encoding="utf-8") == original
+    reopened.w_versions.setCurrentRow(0)
+    reopened.btn_w_undo.click()
+    assert reopened.w_versions.count() == 3
+    assert reopened.w_reader.toPlainText() == original
+    reopened.close()
+
+
+def test_changed_evidence_blocks_review_and_workspace_switch_scrubs_inputs(tmp_path):
+    _app()
+    (tmp_path / "draft.md").write_text("The result was 20 ms [1].")
+    source = tmp_path / "data.txt"
+    source.write_text("20 s")
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.rev_sources_path.setText("data.txt")
+    panel.btn_check_locally.click()
+    panel.btn_rev_request.click()
+    source.write_text("20 ms")
+    panel.btn_export_review_json.click()
+    assert not (tmp_path / "review_report.json").exists()
+    assert not panel.btn_rev_request.isEnabled()
+    panel.btn_check_locally.click()
+    assert "request_revision" not in panel.rev_inspector.toPlainText()
+    panel.btn_rev_edit.click()
+    panel.w_proposed_text.setText("The result was 22 ms [1].")
+    panel.btn_w_compare.click()
+    source.write_text("22 ms")
+    panel.btn_w_accept.click()
+    assert panel.w_versions.count() == 1
+    panel.a_sources.setText("data.txt")
+    panel.rev_decision_reason.setText("private")
+    panel.set_workspace(None)
+    for field in (panel.a_sources, panel.rev_decision_reason, panel.rev_sources_path, panel.w_target_text, panel.w_reason):
+        assert not field.text()
+    assert not panel.w_proposed_text.toPlainText()
+    assert not panel.w_reader.toPlainText()
+    panel.close()
