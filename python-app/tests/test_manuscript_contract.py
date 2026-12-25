@@ -150,6 +150,23 @@ def test_typeset_spacing_keeps_numeric_checks_strict(space):
     assert check(f"0.125{space}s with batch size 4")["unresolved"] == 1
 
 
+@pytest.mark.parametrize("unit,expanded", [("s", "seconds"), ("ms", "milliseconds"), ("us", "microseconds")])
+def test_single_abstract_preserves_exact_decimal_citation_and_duration_scale(unit, expanded):
+    from core.crew_results import render_duration_abstract
+    binding = f"0.125 {unit} [observation:latency-1]"
+    slots = {"{{measurement:latency-1}}": binding}
+    draft = f"## Abstract\nThe measurement was 0.125\u202f{expanded} [observation:latency-1]."
+    assert render_duration_abstract(draft, slots).endswith(binding + ".")
+    for wrong in ("10.125", "+0.125", "−0.125", "0.1250", "1,0.125"):
+        with pytest.raises(ValueError):
+            render_duration_abstract(draft.replace("0.125", wrong), slots)
+    for wrong in ("minutes", "Seconds", "ms" if unit != "ms" else "s"):
+        with pytest.raises(ValueError):
+            render_duration_abstract(draft.replace(expanded, wrong), slots)
+    with pytest.raises(ValueError):
+        render_duration_abstract(draft.replace("latency-1", "latency-2"), slots)
+
+
 def test_single_duration_token_keeps_precision_and_never_offers_subtraction():
     from core import crew_results as results, manuscript_contract as M, research_results as R
     row = observation(value="12.00", unit="ms")

@@ -312,6 +312,19 @@ def duration_abstract_guide(slots):
     )
 
 
+_DURATION_UNITS = (("s", "seconds"), ("ms", "milliseconds"), ("us", "microseconds"))
+
+
+def _canonical_duration(text, binding):
+    """Accept a spelled-out unit only for the same decimal and adjacent citation."""
+    value, unit, marker = binding.split()
+    aliases = next(group for group in _DURATION_UNITS if unit in group)
+    space = r"[ \t\u00a0\u202f]+"
+    pattern = (r"(?<![\w.+,\-−])" + re.escape(value) + space
+               + "(?:" + "|".join(aliases) + ")" + space + re.escape(marker))
+    return re.sub(pattern, lambda _: binding, text)
+
+
 def render_duration_abstract(text, slots):
     """Join plain prose only. Leave ordinary single paragraphs and section checks intact."""
     token, = slots
@@ -324,8 +337,8 @@ def render_duration_abstract(text, slots):
             if len({" ".join(p.casefold().split()) for p in parts}) != len(parts):
                 raise ValueError("Do not repeat an abstract paragraph.")
             text = "## Abstract\n\n" + " ".join(p.strip() for p in parts)
-    rendered = render_duration_slots(text, slots)
-    if (not re.search(r"(?<![\w.+-])" + re.escape(slots[token]), rendered)
+    rendered = _canonical_duration(render_duration_slots(text, slots), slots[token])
+    if (not re.search(r"(?<![\w.+,\-−])" + re.escape(slots[token]), rendered)
             or rendered.casefold().count("[observation:") != 1):
         raise ValueError(f"Use {token} exactly once and no other observation citations.")
     return rendered
