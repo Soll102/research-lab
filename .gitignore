@@ -72,3 +72,6 @@ tmp/
 htmlcov/
 .mypy_cache/
 /python-app/benchmarks/replication/results/
+
+# Local Superdesign source snapshots and draft metadata
+/.superdesign/
