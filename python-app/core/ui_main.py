@@ -49,7 +49,7 @@ NAV_ITEMS = [
     ("papers", "Papers"),
     ("bench", "Leaderboard"),
     ("ai", "AI Chat"),
-    ("crew", "Labs"),
+    ("crew", "Home"),
     ("saved", "Bookmarks"),
     ("settings", "Settings"),
 ]
@@ -768,12 +768,13 @@ class AiAnswer:
         self.copy_btn.clicked.connect(self.copy)
         head.addWidget(self.copy_btn)
         if on_crew is not None:
-            self.crew_btn = QPushButton("→ Labs")
+            self.crew_btn = QPushButton("Prepare AI run")
+            self.crew_btn.setIcon(icon("flask-conical"))
             decorate_button(self.crew_btn)
             self.crew_btn.setObjectName("chipbtn")
             self.crew_btn.setToolTip(
                 "Attach up to six messages ending at this answer and the currently selected "
-                "items. Review the context in Labs before starting.")
+                "items. Review the context before starting the AI run.")
             self.crew_btn.clicked.connect(self._send_to_crew)
             head.addWidget(self.crew_btn)
         v.addLayout(head)
@@ -1032,7 +1033,7 @@ class MainWindow(QMainWindow):
         self.lbl_model.setObjectName("statusright")
         self.statusBar().addPermanentWidget(self.lbl_model)
 
-        self._set_page("crew")
+        self._show_home()
         if not self._offline_check:
             self._startup_work.start(50)
         decorate_buttons(self)
@@ -1166,7 +1167,11 @@ class MainWindow(QMainWindow):
                 button.setIconSize(QSize(17, 17))
                 button.setToolTip(self._sidebar_labels[key])
                 button.setAccessibleName(self._sidebar_labels[key])
-                button.clicked.connect(lambda _=False, k=key: self._set_page(k))
+                if key == "crew":
+                    button.setIcon(icon("folder-open"))
+                    button.clicked.connect(self._show_home)
+                else:
+                    button.clicked.connect(lambda _=False, k=key: self._set_page(k))
                 self.nav[key] = button
                 v.addWidget(button)
 
@@ -1190,10 +1195,21 @@ class MainWindow(QMainWindow):
             self._sidebar_quick_buttons[key] = link
             qv.addWidget(link)
         qv.addSpacing(8)
-        q_head = QLabel("RESEARCH STEPS")
+        self._project_nav = QWidget()
+        self._project_nav.setObjectName("projectNav")
+        qv.addWidget(self._project_nav)
+        qv = QVBoxLayout(self._project_nav)
+        qv.setContentsMargins(0, 0, 0, 0)
+        qv.setSpacing(3)
+        q_head = self._project_heading = QLabel("CURRENT PROJECT")
         q_head.setObjectName("navGroup")
         self._sidebar_group_labels.append(q_head)
         qv.addWidget(q_head)
+        overview = button("Overview", lambda: self.study.go(-1), "chart-no-axes-combined")
+        overview.setObjectName("sidebarSubNav")
+        overview.setCheckable(True)
+        self._sidebar_quick_buttons["overview"] = overview
+        qv.addWidget(overview)
         for i, key in enumerate(("idea", "research", "experiment", "analysis", "writer", "reviewer")):
             btn = QPushButton(f"  {i+1:02}     " + STAGES[i].replace("&", "&&"))
             btn.setCheckable(True)
@@ -1203,6 +1219,7 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, stage=i: self.study.go(stage))
             self._sidebar_quick_buttons[key] = btn
             qv.addWidget(btn)
+        self._project_nav.hide()
         v.addWidget(self._sidebar_quick_box)
 
         add_group("DISCOVER", ("ai", "papers", "saved", "news", "trend", "bench"))
@@ -1227,6 +1244,11 @@ class MainWindow(QMainWindow):
         self.btn_discover.setAccessibleName("Hide discovery feeds" if expanded else "Show discovery feeds")
         for key in ("papers", "saved", "news", "trend", "bench"):
             self.nav[key].setVisible(compact or expanded or getattr(self, "_active_page", None) == key)
+
+    def _show_home(self):
+        self.study.flush()
+        self._set_page("crew")
+        self._show_labs_tool(self.study_home)
 
     def _new_study(self):
         self._set_page("crew")
@@ -1369,26 +1391,22 @@ class MainWindow(QMainWindow):
         buttons = getattr(self, "_sidebar_quick_buttons", {})
         if hasattr(self, "study"):
             self.study.sync_navigation()
-        if not buttons:
+        if not buttons or not hasattr(self, "study"):
             return
-        active = None
-        if (getattr(self, "_active_page", None) == "crew"
-                and self.labs_work_area.currentWidget() is self.labs_tools_host):
-            page = self.labs_tools.currentWidget()
-            if page is getattr(self, "study", None):
-                active = {-1: "overview", 1: "research", 2: "experiment", 3: "analysis"}.get(page.stage)
-            elif page is self.labs_setup_scroll:
-                active = "idea"
-            elif page is self.workspace_panel.research_panel:
-                active = "analysis" if page.steps.currentIndex() >= 2 else "research"
-            elif page is self.labs_studio_panel:
-                active = ("reviewer", "writer", "rerun", "agent")[page.tabs.currentIndex()]
-            elif page is self.labs_projects_panel:
-                active = "projects"
-            elif page is self.labs_runs_page:
-                active = "runs"
+        current = getattr(self, "_active_page", None) == "crew"
+        active = self.study.active_key if current else None
+        self._project_nav.setVisible(self.study.linked and active != "home")
+        self._project_heading.setText(self.study.panel.project["project_id"][:22].upper()
+                                       if self.study.linked else "CURRENT PROJECT")
         for key, button in buttons.items():
             button.setChecked(key == active)
+        home = self.nav["crew"]
+        home.setChecked(active == "home")
+        style = "nav_active" if home.isChecked() else "nav"
+        if home.objectName() != style:
+            home.setObjectName(style)
+            home.style().unpolish(home)
+            home.style().polish(home)
 
     # ---------- helpers ----------
     def _set_page_loading(self, page, active):
@@ -2425,25 +2443,21 @@ class MainWindow(QMainWindow):
 
         head = QHBoxLayout()
         head.setSpacing(6)
-        self.btn_overview = QPushButton("Overview")
-        self.btn_overview.setObjectName("labsWorkspaceStep")
-        self.btn_overview.setCheckable(True)
-        self.btn_overview.setMinimumHeight(34)
-        self.btn_overview.clicked.connect(lambda: self.study.go(-1))
-        head.addWidget(self.btn_overview)
-        for name, label, callback in (
-            ("setup", "Setup", lambda: self._show_labs_tool(self.labs_setup_scroll)),
-            ("progress", "Progress", lambda: self._show_labs_result(0)),
-            ("review", "Report", self._show_labs_review),
-        ):
-            button = QPushButton(label)
-            button.setObjectName("labsWorkspaceStep")
-            button.setMinimumHeight(34)
-            button.setCheckable(True)
-            button.clicked.connect(callback)
-            setattr(self, f"btn_labs_{name}", button)
-            head.addWidget(button)
-        head.addStretch(1)
+        self.study_path = QLabel()
+        self.study_path.setObjectName("workspacePath")
+        self.study_path.setTextFormat(Qt.PlainText)
+        self.study_path.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.study_path, 1)
+        self.btn_labs_setup = QPushButton("Configure AI run")
+        self.btn_labs_setup.clicked.connect(lambda: self._show_labs_tool(self.labs_setup_scroll))
+        self.btn_labs_progress = QPushButton("View progress")
+        self.btn_labs_progress.clicked.connect(lambda: self._show_labs_result(0))
+        self.btn_labs_review = QPushButton("Run report")
+        self.btn_labs_review.clicked.connect(self._show_labs_review)
+        for action in (self.btn_labs_setup, self.btn_labs_progress, self.btn_labs_review):
+            action.setMinimumHeight(34)
+            action.setObjectName("guideLink")
+            head.addWidget(action)
         self.btn_crew_run = QPushButton("Start research")
         self.btn_crew_run.setObjectName("primary")
         self.btn_crew_run.setMinimumHeight(34)
@@ -2458,7 +2472,7 @@ class MainWindow(QMainWindow):
         head.addWidget(self.btn_crew_stop)
         self.btn_labs_more = QPushButton("More")
         self.btn_labs_more.setMinimumHeight(34)
-        self.btn_labs_more.setAccessibleName("More Labs pages")
+        self.btn_labs_more.setAccessibleName("More tools")
         from .labs_ui import LabsMenu
         from PySide6.QtGui import QShortcut, QKeySequence
         self._guide_shortcut = QShortcut(QKeySequence("F1"), self)
@@ -2747,8 +2761,7 @@ class MainWindow(QMainWindow):
         self.labs_projects_panel.openMaterialsRequested.connect(self._labs_open_project_in_materials)
         self.labs_projects_panel.openRunRequested.connect(self._labs_open_run_path)
         self.labs_projects_panel.resumeRunRequested.connect(self._labs_resume_run_path)
-        self.labs_projects_panel.openSetupRequested.connect(
-            lambda path: self._labs_open_project_in_materials(path, setup=True))
+        self.labs_projects_panel.openSetupRequested.connect(lambda path: self.study_home.open_project(path))
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_projects_panel.set_workspace(base))
         self.labs_tools.addTab(self.labs_projects_panel, "Projects")
 
@@ -2761,8 +2774,12 @@ class MainWindow(QMainWindow):
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
         self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
         self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
-        from .study_ui import StudyDesk
+        self.labs_studio_panel.w_ms_path.textChanged.connect(self._sync_studio_shortcuts)
+        self.labs_studio_panel.rev_ms_path.textChanged.connect(self._sync_studio_shortcuts)
+        from .study_ui import StudyDesk, StudyHome
         self.study = StudyDesk(self)
+        self.study_home = StudyHome(self)
+        self.labs_tools.addTab(self.study_home, "Home")
         self.labs_tools.addTab(self.study, "Project overview")
         self.study.install_navigation(tool_layout)
         self.workspace_panel.research_panel.steps.currentChanged.connect(self._sync_studio_shortcuts)
@@ -2779,6 +2796,7 @@ class MainWindow(QMainWindow):
             self.labs_more_actions[key] = action
 
         menu.heading("WORKSPACE")
+        more("home", "Home", "folder-open", "Start or reopen a project", self._show_home)
         more("projects", "Projects && Library", "folder-open", "Browse projects and linked sources",
              lambda: self._show_labs_tool(self.labs_projects_panel))
         more("materials", "Research materials", "plus", "Prepare inputs and sharing permissions",
@@ -2788,12 +2806,18 @@ class MainWindow(QMainWindow):
         more("runs", "Saved runs", "refresh-cw", "Read reports or resume a study",
              lambda: self._show_labs_tool(self.labs_runs_page))
         menu.heading("RESEARCH TOOLS")
-        more("studio", "Research Studio", "pencil", "Check evidence and revise drafts",
-             lambda: self._show_labs_tool(self.labs_studio_panel))
+        more("studio", "Manuscript review", "check", "Check a local manuscript and its evidence",
+             lambda: self._open_labs_studio_tab(0))
+        more("writing", "Writing", "pencil", "Edit a draft and view versions", lambda: self._open_labs_studio_tab(1))
         more("experiments", "Experiments", "flask-conical", "Configure experiments and sandbox",
              self._labs_show_experiments)
         advanced = menu.addMenu(icon("settings-2", "accent"), "Advanced tools")
         advanced.setObjectName("labsMenu")
+        for key, action, title in (("setup", self.btn_labs_setup, "Configure AI run"),
+                                   ("progress", self.btn_labs_progress, "Run progress"),
+                                   ("report", self.btn_labs_review, "Run report")):
+            self.labs_more_actions[key] = advanced.addAction(title, action.click)
+        advanced.addSeparator()
         symbols = {"authoring": "download", "roles": "settings-2", "quality": "check",
                    "benchmark": "leaderboard", "engine": "flask-conical"}
         for key, (_, label) in self.labs_utility_pages.items():
@@ -3141,7 +3165,7 @@ class MainWindow(QMainWindow):
         title.setObjectName("sectionhead")
         layout.addWidget(title)
         note = QLabel(
-            "Choose preferred models for each Labs role from the enabled, compatible models in My pool. "
+            "Choose preferred models for each research role from the enabled, compatible models in My pool. "
             "Scanning refreshes the public list only. Add and test models in Settings. "
             "Role changes apply on your next run.")
         note.setObjectName("hint")
@@ -3422,6 +3446,10 @@ class MainWindow(QMainWindow):
             self.labs_guide.navigate.connect(self._guide_destination)
         page = self.labs_tools.currentWidget()
         key = "setup"
+        if page is self.study_home:
+            key = "home"
+        elif page is self.study:
+            key = {1: "plan", 2: "experiment", 3: "analysis"}.get(page.stage, "home")
         if self.labs_work_area.currentWidget() is self.labs_results_panel or page is self.labs_runs_page:
             key = "runs"
         elif page is self.labs_studio_panel:
@@ -3433,7 +3461,11 @@ class MainWindow(QMainWindow):
 
     def _guide_destination(self, key):
         self._set_page("crew")
-        if key in ("setup", "materials"):
+        if key == "home":
+            self._show_home()
+        elif key in ("plan", "experiment", "analysis"):
+            self.study.go({"plan": 1, "experiment": 2, "analysis": 3}[key])
+        elif key in ("setup", "materials"):
             self._show_labs_tool(self.labs_setup_scroll)
             choice = self.labs_setup.choices.button(int(key == "materials"))
             if not choice.isChecked():
@@ -3441,7 +3473,7 @@ class MainWindow(QMainWindow):
             self.txt_question.setFocus()
             self.labs_setup_scroll.verticalScrollBar().setValue(0)
         elif key in ("reviewer", "writer"):
-            self._open_labs_studio_tab(int(key == "writer"))
+            self.study.go(4 if key == "writer" else 5)
         elif key == "runs":
             self._show_labs_tool(self.labs_runs_page)
 
@@ -3458,7 +3490,9 @@ class MainWindow(QMainWindow):
             self._cancel_run_catalog()
         if page is None:
             return
-        if page is self.workspace_panel:
+        if page is self.study_home:
+            self.study_home.refresh()
+        elif page is self.workspace_panel:
             self.workspace_panel.reload()
         elif page is self.labs_runs_page:
             self._refresh_labs_runs()
@@ -3475,8 +3509,7 @@ class MainWindow(QMainWindow):
         else:
             title = self.labs_tools.tabText(index)
         self.lbl_labs_tool_page.setText(title)
-        self.lbl_labs_tool_page.setVisible(page not in (
-            self.labs_setup_scroll, self.labs_projects_panel, self.labs_studio_panel, self.study))
+        self.lbl_labs_tool_page.hide()
         self.labs_work_area.setCurrentWidget(self.labs_tools_host)
         self._update_labs_navigation()
 
@@ -3554,11 +3587,13 @@ class MainWindow(QMainWindow):
         in_results = self.labs_work_area.currentWidget() is self.labs_results_panel
         setup = not in_results and self.labs_tools.currentWidget() is self.labs_setup_scroll
         waiting = not self.gate_panel.isHidden()
-        self.btn_labs_setup.setChecked(setup)
-        self.btn_labs_progress.setChecked(in_results and self.crew_tabs.currentIndex() == 0
-                                          and not waiting)
-        self.btn_labs_review.setChecked(in_results and (self.crew_tabs.currentIndex() > 0 or waiting))
-        self.btn_labs_review.setText("Review required" if waiting else "Report")
+        running = not self.btn_crew_stop.isHidden()
+        self.btn_labs_setup.setVisible(in_results and not running and not waiting)
+        self.btn_labs_progress.setVisible((running or in_results) and not waiting
+                                          and not (in_results and self.crew_tabs.currentIndex() == 0))
+        self.btn_labs_review.setVisible(waiting or (bool(self._crew_report) and in_results
+                                                    and self.crew_tabs.currentIndex() != 1))
+        self.btn_labs_review.setText("Review required" if waiting else "Run report")
         self.btn_crew_run.setVisible(setup and self.btn_crew_stop.isHidden())
         self.lbl_crew_run_status.setVisible(self.lbl_crew_run_status.property("state") != "idle")
 
@@ -3771,7 +3806,7 @@ class MainWindow(QMainWindow):
 
     def _labs_run_optional_engine(self):
         if self.orchestra_panel.engine.currentData() != "paper_orchestra_adapted":
-            self.orchestra_panel.status.setText("Select PaperOrchestra to run the experimental engine. To start a standard Labs run, use the start button.")
+            self.orchestra_panel.status.setText("Select PaperOrchestra to run the experimental engine. To start an AI run, use the start button.")
             return
         self._orchestra.start()
 
@@ -4582,7 +4617,7 @@ class MainWindow(QMainWindow):
         if self._workspace_busy():
             self.statusBar().showMessage('Wait for the active workspace job or press Stop.',4000);return
         if self._crew_worker is not None and self._crew_worker.isRunning():
-            self.statusBar().showMessage("Labs is running — press Stop first.", 4000)
+            self.statusBar().showMessage("A run is active. Press Stop first.", 4000)
             return
         if self._polish_worker is not None and self._polish_worker.isRunning():
             return
@@ -4652,7 +4687,7 @@ class MainWindow(QMainWindow):
             self.labs_setup.show_error(str(exc))
             return
         if not review_only and not key:
-            QMessageBox.information(self, "Labs", "No OpenRouter API key yet — go to Settings.")
+            QMessageBox.information(self, "AI run", "No OpenRouter API key yet — go to Settings.")
             return
         if not review_only and budget.BUDGET.remaining("crew") <= 0:
             QMessageBox.warning(
@@ -4725,7 +4760,7 @@ class MainWindow(QMainWindow):
         w.finished.connect(self._release_labs_worker)
         self._set_crew_run_status("running", "Agents are working on the research task…")
         w.start()
-        self.statusBar().showMessage("Labs is running — watch the progress below.")
+        self.statusBar().showMessage("Follow the run progress below.")
 
     @Slot()
     def _release_labs_worker(self):
@@ -4769,7 +4804,7 @@ class MainWindow(QMainWindow):
     def _preview_crew_context(self):
         """Show exactly what will be saved with a new topic run and available to its model."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("Chat and selected items for Labs")
+        dialog.setWindowTitle("Chat and selected items for this run")
         dialog.resize(650, 470)
         layout = QVBoxLayout(dialog)
         text = QTextEdit()
@@ -4791,7 +4826,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Wait for the current Labs task before attaching chat.", 4000)
             return
         if self._ai_busy:
-            self.statusBar().showMessage("AI is answering — wait for it to finish, then send to Labs.", 4000)
+            self.statusBar().showMessage("AI is answering — wait for it to finish, then prepare your run.", 4000)
             return
         ai_text = (getattr(answer, "text", "") or "").strip()
         if not ai_text:
@@ -4836,7 +4871,7 @@ class MainWindow(QMainWindow):
         self._set_page("crew")
         self._show_labs_tool(self.labs_setup_scroll)
         self.statusBar().showMessage(
-            "Review the chat excerpts and selected items before starting Labs.", 6000)
+            "Review the chat excerpts and selected items before starting the run.", 6000)
 
     def _refresh_labs_sandbox(self, *, busy=None):
         from . import experiment_settings as S
@@ -4910,7 +4945,7 @@ class MainWindow(QMainWindow):
 
     def _on_polish_start(self):
         if not self._crew_run_dir:
-            self.statusBar().showMessage("Run Labs first — QC works on an existing run folder.", 5000)
+            self.statusBar().showMessage("Open a saved run before checking its draft.", 5000)
             return
         if self._workspace_busy():
             return
@@ -6975,7 +7010,7 @@ class MainWindow(QMainWindow):
             from dataclasses import replace as with_changes
             sandbox = with_changes(sandbox_settings.defaults(), enabled=False)
             self.lbl_sandbox_settings.setText("Saved settings could not be read. Experiments are blocked until saved.")
-        self.chk_labs_sandbox = QCheckBox("Enable reviewed experiments in Labs")
+        self.chk_labs_sandbox = QCheckBox("Enable reviewed experiments")
         self.chk_labs_sandbox.setChecked(sandbox.enabled)
         sandbox_form.addRow(self.chk_labs_sandbox)
         self.cbo_sandbox_profile = QComboBox()
@@ -7088,7 +7123,7 @@ class MainWindow(QMainWindow):
         self.chk_model_refresh = QCheckBox("Refresh the public catalog at launch and on schedule")
         self.chk_model_refresh.setToolTip(
             "This reads public metadata only. It needs no API key, does not use inference quota, "
-            "and does not add models. Change the refresh interval under Labs → More → Advanced tools → Models and roles.")
+            "and does not add models. Change the refresh interval under Home → More → Advanced tools → Models and roles.")
         self.chk_model_refresh.setChecked(bool(storage.get_setting("models_auto_refresh", True)))
         self.chk_model_refresh.toggled.connect(self._set_auto_model_scan)
         models_layout.addWidget(self.chk_model_refresh)
@@ -7422,8 +7457,8 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self.lbl_sandbox_settings.setText(f"Sandbox settings not saved: {exc}")
             return
-        self.lbl_sandbox_settings.setText("Saved. Sandbox is on for Labs." if prefs.enabled
-                                          else "Saved. Experiment execution in Labs is off.")
+        self.lbl_sandbox_settings.setText("Saved. Sandbox is on for experiments." if prefs.enabled
+                                          else "Saved. Experiment execution is off.")
         self._refresh_labs_sandbox()
 
     def _save_settings(self):

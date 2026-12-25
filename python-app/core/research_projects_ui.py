@@ -99,6 +99,7 @@ class ResearchProjectsPanel(QWidget):
         lv.addWidget(QLabel("Verified projects"))
         self.project_list = QListWidget()
         self.project_list.currentItemChanged.connect(self._on_project_selected)
+        self.project_list.itemDoubleClicked.connect(lambda *_: self._open_project())
         lv.addWidget(self.project_list, 2)
         self.lbl_unlinked = QLabel("Unlinked / read-only runs (0)")
         self.lbl_unlinked.setObjectName("hint")
@@ -121,7 +122,7 @@ class ResearchProjectsPanel(QWidget):
         rv.addWidget(self.lbl_overview)
 
         actions = QHBoxLayout()
-        self.btn_next_action = QPushButton("Open Setup")
+        self.btn_next_action = QPushButton("Open project")
         self.btn_next_action.setObjectName("primary")
         self.btn_next_action.clicked.connect(self._trigger_next_action)
         actions.addWidget(self.btn_next_action)
@@ -334,23 +335,23 @@ class ResearchProjectsPanel(QWidget):
             "approve_gate": "Next: Approve pending gate",
             "resume_run": "Next: Resume saved run",
             "review_issues": "Next: Review the latest draft",
-            "setup": "Next: Start in Setup",
+            "setup": "Next: Open the project overview",
         }
         next_key = ov.get("next_action", "setup")
         mode = {"paper_from_existing_results": "Write from results",
                 "literature_synthesis": "Research a topic"}.get(proj["mode"], "Experiment")
         self.lbl_overview.setText(
             f"{proj['question'][:240]}\n{mode}   ·   {ov.get('open_issues_count', 0)} open issues"
-            f"   ·   Latest run · {req_label}, {tok_label}\n{action_labels.get(next_key, 'Next: Open Setup')}"
+            f"   ·   Latest run · {req_label}, {tok_label}\n{action_labels.get(next_key, 'Next: Open project')}"
         )
         self.lbl_overview.setToolTip(proj["relative_path"])
         btn_text = {
             "approve_gate": "Review pending gate",
             "resume_run": "Resume run",
             "review_issues": "Open latest draft",
-            "setup": "Open Setup",
+            "setup": "Open project",
         }
-        self.btn_next_action.setText(btn_text.get(next_key, "Open Setup"))
+        self.btn_next_action.setText(btn_text.get(next_key, "Open project"))
 
         for run in ov.get("linked_runs") or []:
             gates = f" · gates: {', '.join(run['pending_gates'])}" if run.get("pending_gates") else ""
@@ -471,6 +472,11 @@ class ResearchProjectsPanel(QWidget):
         note.returnPressed.connect(add.click)
         refresh()
         dialog.exec()
+
+    def _open_project(self):
+        ov = self._current_overview()
+        if ov:
+            self.openSetupRequested.emit(ov["project"]["relative_path"])
 
     def _open_selected_materials(self) -> None:
         ov = self._current_overview()

@@ -539,3 +539,23 @@ QPlainTextEdit#deskEdit { border: 1px solid @rule@; background: @canvas@; border
 QPlainTextEdit#deskEdit:focus { border-color: @accent@; background: @surface@; }
 QProgressBar#magnitude { background: @well@; max-height: 9px; border-radius: 4px; margin: 6px; }
 QProgressBar#magnitude::chunk { background: @accent@; border-radius: 4px; }
+
+/* Unified project navigation */
+QWidget#projectNav { background: transparent; }
+QLabel#workspacePath { color: @secondary@; font-weight: 600; font-size: 15px; background: transparent; }
+QLabel#homeTitle { color: @strong@; background: transparent; font-size: 29px; font-weight: 600; }
+QLabel#introHint { color: @muted@; font-size: 14px; background: transparent; }
+QLabel#entryMark { padding: 12px; background: @selected@; border-radius: 12px; }
+QPushButton#entryTile, QPushButton#projectLink {
+  background: @surface@; border-radius: 12px; border: 1px solid @rule@; padding: 0;
+}
+QPushButton#projectLink { text-align: left; color: @accent_hover@; padding: 6px 12px; border-radius: 7px; }
+QPushButton#entryTile:hover, QPushButton#entryTile:focus, QPushButton#projectLink:hover, QPushButton#projectLink:focus {
+  background: @hover_fill@; border-color: @accent@;
+}
+QPushButton#studyStep:checked, QPushButton#sidebarSubNav:checked {
+  color: @accent_ink@; background: @primary@; border: 1px solid @primary@;
+}
+QPushButton#sidebarSubNav:checked { background: @selected@; color: @primary@; border-color: @rule@; }
+QFrame#sidebar, QScrollArea#sidebarScroll { background: @surface@; }
+QFrame#sidebar QPushButton#nav:hover, QFrame#sidebar QPushButton#studyStep:hover:!checked { background: @hover_fill@; }

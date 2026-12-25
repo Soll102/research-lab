@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout,
+    QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QProgressBar,
     QPushButton, QRadioButton, QScrollArea, QSizePolicy, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -19,7 +19,7 @@ from . import research_project as P, research_results as R, research_workspace a
 from .ui_design import configure_labs_tool_scroll
 from .ui_icons import icon
 
-STAGES = ("Idea", "Research", "Experiment", "Analysis", "Writing", "Review & Export")
+STAGES = ("Idea", "Research plan", "Experiment", "Analysis", "Writing", "Review & Export")
 FIELDS = ("hypothesis", "method", "metrics", "notes", "interpretation")
 ROUTES = (
     ("Test an idea", "Plan a study, run an experiment and interpret the results.", 1),
@@ -83,20 +83,21 @@ def create_project(base, project_id, question, route):
 
 
 class NewStudy(QDialog):
-    def __init__(self, win, question="", route=0):
+    def __init__(self, win, question="", route=0, *, chosen=False):
         super().__init__(win)
         self.win = win
         self.setWindowTitle("New research")
-        self.resize(550, 490)
+        self.resize(510, 348 if chosen else 490)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
-        layout.addWidget(label("Where are you starting?", "studyTitle"))
+        layout.addWidget(label(ROUTES[route][0] if chosen else "Where are you starting?", "studyTitle"))
         self.routes = QButtonGroup(self)
         for i, (title, hint, _) in enumerate(ROUTES):
             option = QRadioButton(title)
             option.setObjectName("studyRoute")
             option.setToolTip(hint)
+            option.setVisible(not chosen)
             self.routes.addButton(option, i)
             layout.addWidget(option)
         self.hint = label("", "hint")
@@ -104,7 +105,8 @@ class NewStudy(QDialog):
         self.form = QWidget()
         form = QVBoxLayout(self.form)
         form.setContentsMargins(0, 0, 0, 0)
-        self.name = QLineEdit("study-" + uuid4().hex[:8])
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("e.g. response-time")
         self.name.setAccessibleName("Project ID")
         self.question = QPlainTextEdit()
         self.question.setPlainText(question)
@@ -126,6 +128,7 @@ class NewStudy(QDialog):
         self.routes.idClicked.connect(self._route)
         self.routes.button(route).setChecked(True)
         self._route(route)
+        self.name.setFocus()
 
     def _route(self, index):
         self.form.setVisible(index != 3)
@@ -163,14 +166,14 @@ class Notebook:
         self.base = Path(base)
         self.key = P.sha([relative, project["project_id"]])
         self.relative = f".labs-notes/{self.key}.json"
-        self.outline = f"notes/drafts/{self.key[:20]}.md"
+        self.outline = f"notes/drafts/{project['project_id']}-{self.key[:8]}.md"
         self.snapshot = self._read()
         self.state = json.loads(self.snapshot) if self.snapshot else {}
         if (not isinstance(self.state, dict) or self.state.get("schema", 1) != 1
                 or any(not isinstance(self.state.get(k, ""), str) for k in FIELDS)
                 or not isinstance(self.state.get("events", []), list)
                 or not all(isinstance(v, str) for v in self.state.get("events", []))
-                or self.state.get("stage", 0) not in range(6)):
+                or type(self.state.get("stage", 0)) is not int or self.state.get("stage", 0) not in range(6)):
             raise ValueError("Invalid local notebook. The original was left intact.")
         self.state["schema"] = 1
         self.state.setdefault("events", [])
@@ -205,6 +208,114 @@ def grouped_trials(rows):
     return groups
 
 
+class StudyHome(QScrollArea):
+    """The entry surface offers the four ways in, without any project-only controls."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(20, 18, 20, 24)
+        layout.setSpacing(12)
+        layout.addWidget(label("Start a research project", "homeTitle"))
+        layout.addWidget(label("Choose what you already have. You can return to your work at any time.", "introHint"))
+        layout.addSpacing(6)
+        routes = QGridLayout()
+        routes.setSpacing(12)
+        self.routes = []
+        for i, ((title, hint, _), symbol) in enumerate(zip(ROUTES, ("flask-conical", "book-open", "chart-no-axes-combined", "check"))):
+            tile = QPushButton()
+            tile.setObjectName("entryTile")
+            tile.setAccessibleName(title)
+            tile.setAccessibleDescription(hint)
+            tile.setMinimumHeight(116)
+            tile.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            row = QHBoxLayout(tile)
+            row.setContentsMargins(16, 12, 18, 12)
+            row.setSpacing(14)
+            mark = QLabel()
+            mark.setObjectName("entryMark")
+            mark.setPixmap(icon(symbol, "accent").pixmap(QSize(23, 23), self.devicePixelRatioF()))
+            row.addWidget(mark, 0, Qt.AlignVCenter)
+            text = QVBoxLayout()
+            text.setAlignment(Qt.AlignVCenter)
+            text.setSpacing(4)
+            text.addWidget(label(title, "deskHeading"))
+            text.addWidget(label(hint, "introHint"))
+            row.addLayout(text, 1)
+            for child in tile.findChildren(QLabel):
+                child.setAttribute(Qt.WA_TransparentForMouseEvents)
+            tile.clicked.connect(lambda _=False, index=i: self.start(index))
+            routes.addWidget(tile, i // 2, i % 2)
+            self.routes.append(tile)
+        layout.addLayout(routes)
+        layout.addSpacing(8)
+        bar = QHBoxLayout()
+        bar.addWidget(label("Your projects", "deskHeading"), 1)
+        bar.addWidget(button("View all", lambda: win._open_labs_destination("projects")))
+        layout.addLayout(bar)
+        self.listing = QVBoxLayout()
+        layout.addLayout(self.listing)
+        self.info = label("", "hint")
+        layout.addWidget(self.info)
+        layout.addStretch()
+        quick = card(layout, "Other ways to work")
+        actions(quick, button("Quick AI run", lambda: win._show_labs_tool(win.labs_setup_scroll), "play"),
+                button("Open draft", lambda: win._open_labs_studio_tab(1), "pencil"),
+                button("Quick guide   F1", win._show_labs_guide, "book-open"))
+        configure_labs_tool_scroll(self, body, "Home")
+
+    def start(self, route):
+        if route == 3:
+            self.win._open_labs_studio_tab(0)
+        else:
+            self.win.study.new(route, chosen=True)
+
+    def refresh(self):
+        while self.listing.count():
+            widget = self.listing.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        self.info.setText("Your saved projects will appear here.")
+        base = self.win.workspace_panel.base
+        if not base or not base.is_dir():
+            return
+        try:
+            discovery = RW.discover_projects(base)
+            records = [r for r in discovery.projects if r.project_id not in discovery.duplicate_project_ids]
+            records.sort(key=lambda r: P.unlinked(base, r.relative_path).stat().st_mtime_ns, reverse=True)
+            for r in records[:4]:
+                name = " ".join(r.question.split())
+                name = (name[:64] + "…") if len(name) > 64 else name
+                link = button((r.project_id[:24] + "     /     " + name).replace("&", "&&"),
+                              lambda path=r.relative_path: self.open_project(path), "folder-open")
+                link.setToolTip(r.question)
+                link.setObjectName("projectLink")
+                link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                self.listing.addWidget(link)
+            if records:
+                self.info.setText("")
+            if discovery.duplicate_project_ids or discovery.invalid_files:
+                self.info.setText("Some projects need attention. Open View all to see workspace notices.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.info.setText(str(exc))
+
+    def open_project(self, path):
+        try:
+            if self.win._workspace_busy():
+                raise ValueError("Finish the current run before switching projects.")
+            panel = self.win.workspace_panel.research_panel
+            if panel.relative != path or not panel.use_project.isChecked() or P.load_project(panel.base, path) != panel.project:
+                panel.load_project(path)
+            if panel.project["mode"] == "new_experiment":
+                self.win._show_labs_tool(panel)
+            else:
+                self.win.study.go(-1)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.info.setText(str(exc))
+
+
 class StudyDesk(QScrollArea):
     """Project overview, editable research plan, experiment history and observation plots."""
 
@@ -226,20 +337,18 @@ class StudyDesk(QScrollArea):
         root.setContentsMargins(4, 6, 10, 8)
         root.setSpacing(12)
         header = QHBoxLayout()
-        self.project = label("", "deskEyebrow")
-        header.addWidget(self.project, 1)
+        self.question = label("", "studyTitle")
+        header.addWidget(self.question, 1)
         self.save_state = label("", "hint")
         header.addWidget(self.save_state)
         self.save_button = button("Save notes", self.flush, "save")
         header.addWidget(self.save_button)
         root.addLayout(header)
-        self.question = label("", "studyTitle")
-        root.addWidget(self.question)
         self.notice = label("", "labsSetupError")
         self.notice.hide()
         root.addWidget(self.notice)
         self.pages = {}
-        for stage, build in ((-1, self._overview), (1, self._plan), (2, self._experiment), (3, self._analysis)):
+        for stage, build in ((-1, self._overview), (0, self._idea), (1, self._plan), (2, self._experiment), (3, self._analysis)):
             page = QWidget()
             box = QVBoxLayout(page)
             box.setContentsMargins(0, 0, 0, 0)
@@ -250,6 +359,18 @@ class StudyDesk(QScrollArea):
             root.addWidget(page)
         root.addStretch()
         configure_labs_tool_scroll(self, body, "Project workspace")
+
+    def _idea(self, box):
+        brief = card(box, "Study brief")
+        self.brief = label("")
+        brief.addWidget(self.brief)
+        actions(brief, button("Edit project details", lambda: self.materials(0), "pencil"),
+                button("Project overview", lambda: self.go(-1), "folder-open"))
+        work = card(box, "AI-assisted research")
+        work.addWidget(label("You can work locally through the steps on the left. To run the AI workflow, "
+                             "review your materials, permissions and limits first.", "hint"))
+        actions(work, button("Configure AI run", lambda: self.win._show_labs_tool(self.win.labs_setup_scroll), "play"),
+                button("Review sharing", lambda: self.materials(3), "settings-2"))
 
     def _overview(self, box):
         self.metrics = []
@@ -286,17 +407,31 @@ class StudyDesk(QScrollArea):
         layout.addWidget(field)
 
     def _plan(self, box):
-        plan = card(box, "Research plan")
-        self._field(plan, "hypothesis", "Objective or hypothesis", "What would support or contradict your idea?")
-        self._field(plan, "method", "Method", "Define your sources, comparison groups and procedure.")
-        self._field(plan, "metrics", "Measures and decision criteria", "Which result will answer the question? Include units.")
-        sources = card(box, "Sources & notes")
-        self._field(sources, "notes", "Literature notes", "Record a citation, page number and the claim it supports.")
-        actions(sources, button("Add sources", lambda: self.materials(1), "plus"),
-                button("Library", self.library, "book-open"),
-                button("Find papers", lambda: self.win._set_page("papers"), "search"),
-                button("Read PDF", self.read_pdf, "folder-open"))
-        sources.addWidget(label("Notes stay local. Only explicitly selected materials enter the run workflow.", "hint"))
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        main, side = QVBoxLayout(), QVBoxLayout()
+        columns.addLayout(main, 3)
+        columns.addLayout(side, 2)
+        box.addLayout(columns)
+        plan = card(main, "Define your approach")
+        self._field(plan, "hypothesis", "Objective or hypothesis", "What would support or contradict your idea?", 89)
+        self._field(plan, "method", "Method", "Define your sources, comparison groups and procedure.", 119)
+        self._field(plan, "metrics", "Measures and criteria", "What would answer the question? Include units.", 85)
+        main.addStretch()
+        sources = card(side, "Reading list")
+        self.source_summary = label("", "hint")
+        sources.addWidget(self.source_summary)
+        for text, cb, symbol in (
+                ("Add sources", lambda: self.materials(1), "plus"),
+                ("Project library", self.library, "book-open"),
+                ("Find papers", lambda: self.win._set_page("papers"), "search"),
+                ("Read a PDF", self.read_pdf, "folder-open")):
+            link = button(text, cb, symbol)
+            link.setObjectName("projectLink")
+            sources.addWidget(link)
+        notes = card(side, "Notes")
+        self._field(notes, "notes", "Included in the first local draft", "Record the citation, page and claim.", 92)
+        side.addStretch()
 
     def _experiment(self, box):
         tools = card(box, "Experiment workspace")
@@ -358,12 +493,12 @@ class StudyDesk(QScrollArea):
     def literature(self):
         return self.linked and self.panel.project["mode"] == P.MODES[0]
 
-    def new(self, route=0, *, copy_question=False):
+    def new(self, route=0, *, copy_question=False, chosen=False):
         if self.win._workspace_busy():
             self.win.statusBar().showMessage("Finish or stop the active run before creating a project.", 6000)
             return
         question = self.win.txt_question.toPlainText() if copy_question and not self.linked else ""
-        dialog = NewStudy(self.win, question, route)
+        dialog = NewStudy(self.win, question, route, chosen=chosen)
         dialog.setAttribute(Qt.WA_DeleteOnClose)
         dialog.open()
 
@@ -383,30 +518,65 @@ class StudyDesk(QScrollArea):
         row.addWidget(self.forward)
         layout.addWidget(self.footer)
         self.footer.hide()
+        self.win.labs_studio_panel.tabs.tabBar().hide()
+        self.win.labs_studio_panel.lbl_ws.hide()
 
     def project_changed(self, *_):
         self.flush()
         # A hidden page must not expose another project's notes after a workspace switch.
         if self.win.labs_tools.currentWidget() is self:
             self.win._show_labs_tool(self.win.labs_setup_scroll)
-        self.sync_navigation()
+        self.win._sync_studio_shortcuts()
 
     def sync_navigation(self):
         win = self.win
         page = win.labs_tools.currentWidget()
         in_tools = win.labs_work_area.currentWidget() is win.labs_tools_host
-        win.btn_overview.setChecked(in_tools and page is self and self.stage == -1)
+        self.active_key = None
         stage = None
-        if page is self:
+        title = win.lbl_labs_tool_page.text()
+        project = self.panel.project["project_id"] if self.linked else ""
+        if not in_tools:
+            title = ("Run progress", "Run report", "Run artifacts", "Draft checks")[win.crew_tabs.currentIndex()]
+        elif page is win.study_home:
+            self.active_key = "home"
+            title = "Home"
+        elif page is win.labs_projects_panel:
+            self.active_key = "projects"
+            title = "Projects & Library"
+        elif page is win.labs_runs_page:
+            self.active_key = "runs"
+            title = "Saved runs"
+        elif page is self:
             stage = self.stage
+            title = STAGES[stage] if stage >= 0 else "Overview"
         elif page is self.panel:
-            stage = 3 if self.panel.steps.currentIndex() >= 2 else 1
+            stage = 3 if self.panel.steps.currentIndex() >= 2 else (0 if self.panel.steps.currentIndex() == 0 else 1)
+            if self.panel.steps.currentIndex() == 1 and self.stage in (2, 3):
+                stage = self.stage
+            title = "Data & permissions"
         elif page is win.labs_setup_scroll:
-            stage = 0
+            title = "Configure AI run"
+            if self.linked:
+                stage = 0
         elif page is win.labs_studio_panel:
-            stage = {0: 5, 1: 4}.get(page.tabs.currentIndex())
+            index = page.tabs.currentIndex()
+            stage = {0: 5, 1: 4}.get(index)
+            title = ("Review & Export", "Writing", "Rerun preview", "Agent pilot")[index]
         elif page is win.labs_utility_stack and win.labs_utility_stack.currentWidget() is win.labs_utility_pages["experiments"][0]:
             stage = 2
+            title = "Experiment tools"
+        if page is win.labs_studio_panel and stage in (4, 5) and self.linked:
+            studio = win.labs_studio_panel
+            field = studio.rev_ms_path if stage == 5 else studio.w_ms_path
+            if (not self.book or self.book.base != self.panel.base or
+                    self.book.key != P.sha([self.panel.relative, project]) or field.text().strip() != self.book.outline):
+                stage = None
+        if stage is not None and self.linked:
+            self.active_key = ("idea", "research", "experiment", "analysis", "writer", "reviewer")[stage] if stage >= 0 else "overview"
+            title = f"{project[:24]}    /    {title}"
+        win.study_path.setText(title)
+        win.study_path.setToolTip(title)
         visible = self.linked and stage is not None and in_tools
         self.footer.setVisible(visible)
         if not visible:
@@ -414,20 +584,29 @@ class StudyDesk(QScrollArea):
         self.view_stage = stage
         self.back_stage = 1 if stage == 4 and self.literature else max(-1, stage - 1)
         self.next_stage = 4 if stage == 1 and self.literature else (stage + 1 if stage < 5 else -1)
-        self.previous.setVisible(stage > 0)
+        if page is self.panel:
+            self.next_stage = stage
+        if page is win.labs_setup_scroll:
+            self.next_stage = -1
+        self.previous.setVisible(stage > 0 and page is not self.panel)
         self.forward.setVisible(stage != -1)
-        self.forward.setText(("Next · " + STAGES[self.next_stage].replace("&", "&&")) if self.next_stage >= 0 else "Overview")
+        prefix = "Return to " if page is self.panel else "Next · "
+        self.forward.setText((prefix + STAGES[self.next_stage].replace("&", "&&")) if self.next_stage >= 0 else "Overview")
         hints = ("Review the question and plan your study.", "Add sources and define your method.",
                  "Attach the measurements to your project.", "Check results. Writing creates a local outline.",
                  "Compare, accept and recheck your edits.", "Export your selected draft from Writing.")
         hint = "Choose a step or continue below." if stage == -1 else hints[stage]
-        if stage == 3 and self.book and P.unlinked(self.book.base, self.book.outline).exists():
+        if page is self.panel:
+            hint = "Save your changes before returning to the project."
+        elif stage == 3 and getattr(self, "has_outline", False):
             hint = "Writing will reopen the existing draft. New notes stay separate."
-        if stage == 1 and self.literature:
-            hint = "Literature review skips experiments. Writing creates a local outline."
+        elif stage == 1 and self.literature:
+            hint = "Literature review skips experiments. Writing opens your local draft."
         if page is win.labs_studio_panel:
             hint = "Export the checked draft or save findings separately." if stage == 5 else "Save your edit before checking the latest version."
-        self.guidance.setText(self.panel.project["project_id"][:24] + "   ·   " + hint)
+        if page is win.labs_setup_scroll:
+            hint = "Starting an AI run requires a separate confirmation."
+        self.guidance.setText(hint)
 
     def assistant(self):
         from PySide6.QtWidgets import QCheckBox
@@ -522,8 +701,8 @@ class StudyDesk(QScrollArea):
             win._set_page("crew")
         if not self.flush():
             return
-        if stage == 0:
-            win._show_labs_tool(win.labs_setup_scroll)
+        if stage == 0 and not self.linked:
+            self.new(0, copy_question=True)
             return
         if not self.linked:
             if stage == -1:
@@ -537,18 +716,25 @@ class StudyDesk(QScrollArea):
         try:
             self._bind()
             self.stage = stage
+            self.has_outline = P.unlinked(self.book.base, self.book.outline).exists()
             if stage in (4, 5):
                 self._manuscript(stage)
                 return
-            self.project.setText(self.panel.project["project_id"] + "     /     " +
-                                 (STAGES[stage] if stage >= 0 else "Project overview"))
             self.question.setText(self.panel.project["question"][:220])
             self.question.setToolTip(self.panel.project["question"])
             for key, page in self.pages.items():
                 page.setVisible(key == stage)
             self.save_button.setVisible(stage in (1, 3))
+            self.save_state.setVisible(stage in (1, 3))
             if stage in (-1, 2):
                 self._read_runs()
+            if stage == 1:
+                count = len(self.panel.project["materials"])
+                self.source_summary.setText(("1 material in this project" if count == 1 else f"{count} materials in this project")
+                                            if count else "Add your first source or search for papers.")
+            if stage == 0:
+                self.brief.setText("Literature review  ·  Gather and compare published evidence, then write your synthesis."
+                                   if self.literature else "Empirical study  ·  Define a method, collect observations and report results.")
             if stage == -1:
                 self._overview_data()
             elif stage == 2:
@@ -743,8 +929,8 @@ class StudyDesk(QScrollArea):
             parts = ["# " + self.panel.project["question"]]
             for title, key in (("Introduction", "hypothesis"), ("Related work", "notes"), ("Methods", "method"),
                                ("Evaluation criteria", "metrics"), ("Discussion", "interpretation")):
-                parts.append("## " + title + "\n\n" + (self.fields[key].toPlainText().strip() or "To be written."))
-            parts.append("## Conclusion\n\nTo be written.")
+                parts.append("## " + title + "\n\n" + (self.fields[key].toPlainText().strip() or "…"))
+            parts.append("## Conclusion\n\n…")
             with WS.metadata_update(base):
                 if not path.exists():
                     WS.atomic_write(path, ("\n\n".join(parts) + "\n").encode("utf8"), base=base)
@@ -761,6 +947,7 @@ class StudyDesk(QScrollArea):
             studio.rev_version.setCurrentIndex(0)
             studio.rev_filter.setCurrentIndex(0)
             studio._run_local_review()
+        self.win._sync_studio_shortcuts()
         if stage != 4 or studio.w_ms_path.text() == relative:
             self.flush("Opened " + STAGES[stage])
 

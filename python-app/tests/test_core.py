@@ -2878,16 +2878,16 @@ from PySide6.QtWidgets import QVBoxLayout as _VB, QWidget as _W  # noqa: E402
 # 1. nút → Crew chỉ hiện khi có callback, bấm gọi đúng answer
 _probe = _W()
 _a0 = ui_main.AiAnswer(_VB(_probe))
-assert not [w for w in _a0.frame.findChildren(QPushButton) if w.text() == "Labs"]
+assert not [w for w in _a0.frame.findChildren(QPushButton) if w.text() == "Prepare AI run"]
 _hit = []
 _probe2 = _W()
 _a1 = ui_main.AiAnswer(_VB(_probe2), "m", on_crew=lambda a: _hit.append(a))
-_btns = [w for w in _a1.frame.findChildren(QPushButton) if w.text() == "Labs" and not w.icon().isNull()]
+_btns = [w for w in _a1.frame.findChildren(QPushButton) if w.text() == "Prepare AI run" and not w.icon().isNull()]
 assert len(_btns) == 1
 _btns[0].click()
 app.processEvents()
 assert _hit == [_a1]
-ok("nút → Labs chỉ hiện khi có callback, bấm gọi đúng answer")
+ok("nút Prepare AI run chỉ hiện khi có callback, bấm gọi đúng answer")
 
 # 2. dựng hội thoại + mục selected; mỗi câu trả lời nhớ đúng câu hỏi sinh ra nó
 win._new_conversation()

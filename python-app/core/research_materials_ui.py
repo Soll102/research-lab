@@ -29,9 +29,7 @@ class ResearchMaterialsPanel(QWidget):
         self.project_state={'sharing':S.empty_store(),'sharing_stamp':(0,None),'approval':None}
         root=QVBoxLayout(self)
         root.setContentsMargins(16,14,16,14); root.setSpacing(10)
-        title=QLabel('Research project'); title.setObjectName('researchTitle'); root.addWidget(title)
-        intro=QLabel('Manage project inputs, human review and sharing as separate steps.')
-        intro.setObjectName('researchDescription'); intro.setWordWrap(True); root.addWidget(intro)
+
 
         self.feedback=QLabel(); self.feedback.setObjectName('researchFeedback')
         self.feedback.setTextFormat(Qt.PlainText)
@@ -97,7 +95,7 @@ class ResearchMaterialsPanel(QWidget):
         self.materials.setObjectName('researchMaterialsTable')
         self.materials.setHorizontalHeaderLabels(['ID','Role','Relative path','Format','CSV mapping JSON'])
         self.materials.setToolTip('Supported roles: '+', '.join(P.ROLES)+'. Paths stay inside the workspace. CSV mappings use column or literal only.')
-        self.materials.setMinimumHeight(190); self.materials.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.materials.setMinimumHeight(136); self.materials.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         self.materials.setAlternatingRowColors(True); self.materials.setShowGrid(False)
         self.materials.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.materials.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -114,7 +112,7 @@ class ResearchMaterialsPanel(QWidget):
         self.materials.setColumnWidth(0,108); self.materials.setColumnWidth(1,128); self.materials.setColumnWidth(3,88)
         self.materials.setColumnHidden(4,True)
         materials_card.addWidget(self.materials,1)
-        mapping_label=QLabel('CSV mapping · selected row'); mapping_label.setObjectName('researchFieldLabel')
+        mapping_label=self.mapping_label=QLabel('CSV mapping · selected row'); mapping_label.setObjectName('researchFieldLabel')
         materials_card.addWidget(mapping_label)
         self.mapping_editor=QLineEdit(); self.mapping_editor.setObjectName('researchMapping')
         self.mapping_editor.setPlaceholderText('{"column": "value"} · optional')
@@ -122,6 +120,8 @@ class ResearchMaterialsPanel(QWidget):
         self.mapping_editor.setEnabled(False); self.mapping_editor.setMinimumHeight(38)
         self.mapping_editor.textEdited.connect(self._store_mapping_editor); materials_card.addWidget(self.mapping_editor)
         self.materials.currentCellChanged.connect(self._load_mapping_editor)
+        self.materials.cellChanged.connect(self._mapping_visibility)
+        self._mapping_visibility()
         row=QHBoxLayout(); row.setSpacing(8)
         self.import_role = QComboBox()
         self.import_role.setAccessibleName("Imported material role")
@@ -133,9 +133,9 @@ class ResearchMaterialsPanel(QWidget):
         self.import_btn.clicked.connect(lambda: self._action(self._choose_file))
         row.addWidget(self.import_role)
         row.addWidget(self.import_btn)
-        self.add_btn=QPushButton('Add material'); self.add_btn.setMinimumHeight(38); self.add_btn.clicked.connect(self._add_material)
-        self.remove_btn=QPushButton('Remove selected'); self.remove_btn.setMinimumHeight(38); self.remove_btn.clicked.connect(self._remove_material)
-        row.addWidget(self.add_btn); row.addWidget(self.remove_btn); row.addStretch(1); materials_card.addLayout(row)
+        self.add_btn=QPushButton('Add row'); self.add_btn.setMinimumHeight(38); self.add_btn.clicked.connect(self._add_material)
+        self.remove_btn=QPushButton('Remove selected'); self.remove_btn.setEnabled(False); self.remove_btn.setMinimumHeight(38); self.remove_btn.clicked.connect(self._remove_material)
+        row.addWidget(self.add_btn); row.addWidget(self.remove_btn); row.addStretch(1); materials_card.insertLayout(2, row)
         self.validate_btn=QPushButton('Validate / freeze inputs'); self.validate_btn.setObjectName('primary')
         self.validate_btn.setMinimumHeight(42); self.validate_btn.clicked.connect(lambda:self._action(self.validate_inputs))
         validate_row=QHBoxLayout()
@@ -261,6 +261,7 @@ class ResearchMaterialsPanel(QWidget):
         for col, value in enumerate((f"input-{digest[:10]}", role, relative, fmt, "")):
             self.materials.setItem(row, col, QTableWidgetItem(value))
         self.materials.setCurrentCell(row, 0)
+        self._mapping_visibility()
         self._set_feedback("Review this row, save materials, then validate the inputs locally.")
 
     def _add_material(self):
@@ -275,7 +276,17 @@ class ResearchMaterialsPanel(QWidget):
             self._set_feedback('Select a material row to remove it.','error'); return
         self.materials.removeRow(row); self._load_mapping_editor(-1)
 
+    def _mapping_visibility(self, *_):
+        row = self.materials.currentRow()
+        path = self.materials.item(row, 2) if row >= 0 else None
+        visible = bool(path and path.text().strip().lower().endswith(".csv"))
+        self.mapping_label.setVisible(visible)
+        self.mapping_editor.setVisible(visible)
+        if hasattr(self, "remove_btn"):
+            self.remove_btn.setEnabled(row >= 0)
+
     def _load_mapping_editor(self,row,*_):
+        self._mapping_visibility()
         item=self.materials.item(row,4) if row>=0 else None
         self.mapping_editor.blockSignals(True); self.mapping_editor.setText(item.text() if item else '')
         self.mapping_editor.setEnabled(row>=0); self.mapping_editor.blockSignals(False)
@@ -376,7 +387,11 @@ class ResearchMaterialsPanel(QWidget):
         for row in self.registry['observations']:
             item=QTreeWidgetItem([row['id'],str(row['value'])+' '+str(row.get('unit')),row['trial_status']])
             item.setData(0,Qt.UserRole,row['id']); item.setCheckState(0,Qt.Unchecked); self.observations.addTopLevelItem(item)
-        self.findings.setPlainText(json.dumps(self.registry['issues'],ensure_ascii=False,indent=2) or 'No findings')
+        findings = self.registry["issues"]
+        self.findings.setPlainText("\n".join(
+            f"{row.get('severity', 'info').capitalize()}  ·  {row.get('observation_id') or row.get('material_id') or 'Project'}"
+            f"  ·  {row.get('message') or row.get('code', '').replace('_', ' ')}"
+            for row in findings) or "No findings. Inspect the observations below before approval.")
         self._show_artifacts()
         self.steps.setCurrentIndex(2)
         self._set_feedback('Validation finished. Review the findings and select observations for approval.','success')
