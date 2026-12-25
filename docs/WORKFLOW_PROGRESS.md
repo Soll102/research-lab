@@ -2,6 +2,8 @@
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
+**Sprint 1 · Kết quả mới nhất.** Trên EXE kiểm thử riêng, cả hai workflow đều mở lại đúng 4 cổng với model miễn phí. Không có lượt gửi mới khi chỉ mở lại và dừng. Tổng hai run là 36 yêu cầu có biên nhận đầy đủ, 120.142 token, ngoài phép xác minh model riêng. Cả hai đang dừng ở cổng cuối và **chưa được duyệt**. Xem [bảng kiểm tra cổng duyệt](#gate-checks). Chưa nghiệm thu EXE phát hành.
+
 **[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đang ở [Sprint 1, mốc R0](#r0-acceptance). Ưu tiên giữ đúng dự án, số liệu và bước đang chờ khi người dùng đóng rồi mở lại ứng dụng. R1 đã có thiết kế, chưa triển khai màn hình Projects mới.
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
@@ -20,7 +22,7 @@
 
 **Quản lý worker.** Từ `fb22c3d`, Labs nhả tham chiếu sau khi luồng nghiên cứu hoặc Polish kết thúc. Đã thử tín hiệu về muộn và duyệt bằng CrewWorker thật khi hết quota. Kết quả hoàn tất, 0 yêu cầu trong phiên, chưa đủ điều kiện công bố.
 
-**Kiểm thử gần nhất.** Trên `14852e1`, chạy hai lần cùng 19 tệp, mỗi lần đạt 372 ca và 45 kiểm tra con. EXE một tệp đạt ngưỡng mở Saved runs khi đo riêng và khi chạy cùng nhóm này. Chưa chạy lại toàn bộ repo. Lượt toàn bộ gần nhất ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua, gồm 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng.
+**Kiểm thử gần nhất.** Trên `81b759f`, 5 tệp đạt 181 ca và 45 kiểm tra con, bao gồm hồi quy 4 cổng và khởi tạo giao diện dự phòng. Trước đó, trên `14852e1`, chạy hai lần cùng 19 tệp, mỗi lần đạt 372 ca và 45 kiểm tra con. Các nhóm có ca trùng nhau. Lượt toàn bộ gần nhất ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua.
 
 **Dữ liệu cục bộ.** Bản thử mới trong `output/labs-14852e1`. Sau khi gỡ môi trường dựng, `tmp` còn 20 tệp tạm, khoảng 0,74 MiB. Mốc dọn trước đó ở `cleanup25b` đã giảm ròng khoảng 18,27 GiB trước khi dựng bản này. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip` tại `output/labs-archive-20261225`. Dùng tệp ZIP đã kiểm tra khi cần tra cứu. Thư mục `qa-legacy` chỉ còn một phần bản sao. Các tệp QA không đưa vào Git.
 
@@ -68,7 +70,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 |---|---|---|
 | AT-01 · Cài và mở | Một phần. `smoke26` trên `14852e1` đạt cục bộ với EXE một tệp. Bản thư mục trước đã thử trên `da28d37`. | Chạy hai job CI cùng commit và mở trên Windows sạch, không khóa, kiểm tra đọc bản cũ và hướng dẫn Settings. |
 | AT-02 · Hai workflow | Một phần. `preview-01` kiểm tra xác nhận Start, đổi tệp, hủy và thiếu quyền. | Trên EXE thử đổi A → B → A, Enter và click, đối chiếu câu hỏi, tệp và hạn mức tới worker. Đổi nội dung ở từng cổng duyệt và thử hết giờ. |
-| AT-03 · Dừng và tiếp tục | Một phần. `thread25e` duyệt cuối bằng QThread thật khi hết quota, 0 yêu cầu mới. | Dừng ở cả bốn cổng, đóng và mở EXE, kiểm tra đúng bước, biên nhận và số gửi lũy kế. |
+| AT-03 · Dừng và tiếp tục | Một phần. `gates27a` qua 4 cổng trên hai đồ thị thu gọn. `harbor27a–h` và `orchard27c–k` thử đủ 4 cổng với model thật, gồm mở lại cổng cuối khi hết lượt gửi. | Lặp lại hai workflow trên bản phát hành, kiểm tra cả thao tác đóng khi đang chờ và hết giờ. |
 | AT-04 · Chi phí | Một phần. `reopen24b` khớp 4/4 lượt mở. Đã tách token ghi nhận khỏi tổng chưa biết. | Chạy ba ca RUN-01, retry hai lần gửi và lỗi ghi chính/phụ trên cùng bản. Đối chiếu Worker, Quality, Runs và báo cáo. |
 | AT-05 · Lịch sử | Một phần. `idle26`, `load26b`, `load26c` đạt dưới 500 ms. Qt kiểm tra 1, 101, 250, hủy phản hồi cũ, đổi A → B → A và Stop với worker giả. | Đo lại với tải toàn bộ repo và gói thư mục. Thử Stop khi chạy thật và kiểm tra truy cập tệp đính kèm trên EXE. |
 | AT-06 · Độ bền dữ liệu | Một phần. `identity24e` kiểm tra 3 tiến trình khởi tạo 10 workspace. | Thử hai tiến trình ghi cùng hồ sơ, hết dung lượng, đóng đột ngột và nâng cấp. So lại dữ liệu đã xác nhận và quota. |
@@ -82,10 +84,29 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 | Bước | Đã làm | Còn thiếu |
 |---|---|---|
 | 1. Kiểm kê | Đã đối chiếu 10 ca ở bảng trên. | Nghiệm thu từng ca trên cùng bản ứng viên. |
-| 2. Hai dự án mẫu | [Mẫu A và B](../python-app/tests/labs_sprint_fixtures.py) có tệp cùng tên, câu lặp, Unicode và đơn vị khác nhau. Đã thử A → B → A ở tầng dữ liệu và Qt. | Đưa cả hai qua luồng gửi và duyệt của EXE. |
+| 2. Hai dự án mẫu | [Mẫu A và B](../python-app/tests/labs_sprint_fixtures.py) có tệp cùng tên, câu lặp, Unicode và đơn vị khác nhau. Đã thử A → B → A ở tầng dữ liệu và Qt. | Kiểm tra chuyển nhanh trong cùng tiến trình EXE khi đổi bên nhận. |
 | 3. Lịch sử | `ab86648`, `4c1ca1f`, `14852e1` xử lý phản hồi muộn, tải nền và bộ lọc. Đúng các vị trí 1, 101 và 250. | Kiểm tra riêng việc dừng workflow thật khi lịch sử đang tải. |
-| 4. Đóng và tiếp tục | `index26` xác minh sửa chỉ mục cục bộ sau lỗi ghi. | Hai workflow từ EXE, dừng tại từng cổng duyệt rồi mở lại. So mã bước, lượt gửi và token lũy kế với biên nhận. |
+| 4. Đóng và tiếp tục | `index26` xác minh sửa chỉ mục cục bộ sau lỗi ghi. Đã thử Stop và Resume bằng model miễn phí trên EXE kiểm thử riêng, xem bảng dưới. | Kiểm tra bản phát hành qua giao diện Windows và thử lỗi chỉ mục ngay trong EXE. |
 | 5. Chuẩn bị R1 và EVID-01 | Đã ghi sơ đồ, quy tắc nguồn và [10 ca có đáp án dự kiến](../python-app/tests/test_labs_evidence_reference.py). | Chưa có nhãn do người đánh giá độc lập xác nhận. Mục tiêu R2 tối thiểu 30 ca. |
+
+<a id="gate-checks"></a>
+
+**Kiểm tra cổng duyệt bằng model miễn phí** · `build27b` dùng mã `14852e1` và trình kiểm thử riêng gọi cửa sổ Qt, nút Stop, Saved runs, Resume và worker thật trong các tiến trình khác nhau. Mỗi workflow có trần 20 lượt gửi, 1.000.000 token và 1.200 giây xử lý. Một phép xác minh model riêng không tính vào hai run. Không tăng trần khi tiếp tục. Chỉ xác nhận các bước trung gian để kiểm tra luồng trên dữ liệu tổng hợp.
+
+| Workflow và cổng chờ | Bước đã lưu | Lượt gửi lũy kế | Token lũy kế | Khi mở lại rồi dừng |
+|---|---:|---:|---:|---|
+| A · Research a topic · research_plan | 1 | 1 | 1.394 | Khởi tạo từ Qt nguồn, trở lại đúng cổng trên EXE, 0 gửi mới |
+| A · literature | 2 | 12 | 26.904 | Đúng cổng, 0 gửi mới |
+| A · plan | 7 | 13 | 30.247 | Đúng cổng, 0 gửi mới |
+| A · quality | 10 | 20 | 45.082 | Đúng cổng ngay cả khi hết lượt, 0 gửi mới, mã băm bài không đổi |
+| B · Write from results · research_plan | 1 | 1 | 1.766 | Đúng cổng, 0 gửi mới |
+| B · literature | 3 | 1 | 1.766 | Đúng cổng, 0 gửi mới |
+| B · plan | 9 | 3 | 5.940 | Đúng cổng, 0 gửi mới |
+| B · quality | 12 | 16 | 75.060 | Đúng cổng, 0 gửi mới, bản thảo giữ nguyên mã băm |
+
+**Bản thảo A vẫn chờ duyệt.** Không giữ được nguồn công bố phù hợp. Ứng dụng chuyển sang bản nêu khoảng trống bằng chứng 197 từ, giới hạn 350 từ. Chưa tạo được tổng quan 3.000 từ. Không có nhận định được đánh giá, chưa thể kết luận độ chính xác.
+
+**Bản thảo B vẫn chờ duyệt.** Bài dài 1.038 từ so với mục tiêu 3.000 từ. Đã đánh giá 5/17 nhận định, 12 nhận định còn thiếu bằng chứng. Cả 11 lượt xuất hiện của giá trị kèm đơn vị kiểm tra đều dùng mili giây. Đây là kiểm tra chuỗi, chưa xác minh ý nghĩa từng câu. Không cộng các dòng cùng dự án.
 
 **Saved runs trên Windows** · 50 lần mở mỗi ô, cùng 250 hồ sơ tổng hợp, đơn vị ms. Đo đến khi có thể bấm Open. Thời gian mở nội dung bài được ghi riêng ở cuối nhật ký.
 
@@ -99,7 +120,7 @@ Trung vị giảm trong cả hai lượt có tải. P95 thay đổi theo lượt
 
 ## Kế hoạch tiếp theo
 
-1. **Hoàn tất kiểm tra bản Windows.** Chạy Research a topic và Write from results từ EXE với hai dự án mẫu. Đặt trần lượt gửi, token và thời gian trước khi thử model miễn phí. Tại từng cổng duyệt, đóng, mở lại và đối chiếu bước đã lưu, biên nhận và chi phí lũy kế. Thử riêng lỗi chỉ mục. Đo danh sách khi chạy toàn bộ kiểm thử của repo.
+1. **Hoàn tất kiểm tra bản Windows.** Thử lại cả hai workflow trên EXE phát hành. Chọn thêm một chủ đề có nguồn công bố để kiểm tra tổng quan đầy đủ. Tách riêng trường hợp thiếu nguồn và đánh giá 12 nhận định còn thiếu bằng chứng của B. Kiểm tra hết giờ, đóng khi đang chờ duyệt và lỗi chỉ mục. Đo danh sách khi chạy toàn bộ kiểm thử của repo.
 2. **Chốt M3 và lịch sử.** Rà trường hợp mất điện và hết dung lượng. Đã kiểm tra nhánh được cấp lại quyền bằng model miễn phí và đo riêng thời gian Open bản thảo lớn. Tiếp tục đánh giá quét thư mục khi mở workspace lớn.
 3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
@@ -490,3 +511,26 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | orchard27d • `14852e1` Qt nguồn, mở lại A | Resume trở lại research_plan, 0 yêu cầu mới, lũy kế 1/20 và 1.394 token | Stop lần nữa. Biên nhận, bước hoàn tất, kế hoạch và cổng chờ giữ nguyên. Chưa duyệt. Tiếp theo chuyển qua EXE. |
 | theme27a • `7ac362e` + kiểm tra khởi tạo Labs | 1 lỗi tái hiện | Khi không gọi trình nạp QSS, ô câu hỏi dùng bảng màu cũ thiếu control_rule. Lỗi ở cả đường dự phòng khi thiếu tệp giao diện. Tiếp theo khởi tạo bảng màu sáng đầy đủ ngay khi nhập mô-đun. |
 | theme27b • `7ac362e` + bảng màu mặc định | 2/2 đạt | Ô câu hỏi khởi tạo được trước khi nạp QSS và dùng đúng bảng màu khi nạp bình thường. EXE kiểm thử hiện vẫn dùng mã `14852e1` với đủ tài nguyên. Tiếp theo chạy toàn bộ nhóm Labs UI. |
+| build27b • `14852e1` + trình kiểm thử Qt sửa khởi tạo | Dựng lại thành công, khớp 84/84 tệp tài nguyên | Đã khởi tạo kiểu chữ và bảng màu như app.py. Không gộp thay đổi mã giao diện `81b759f` vào lượt này. Tiếp theo mở lại A từ EXE kiểm thử. |
+| orchard27e • `14852e1` EXE build27b, dự án A | Resume và Stop đúng research_plan, lũy kế 1/20 và 1.394 token | 0 yêu cầu mới, giữ nguyên kế hoạch, bước và biên nhận từ phiên nguồn. Chưa duyệt. Tiếp theo thử Write from results từ EXE. |
+| harbor27a • `14852e1` EXE build27b | Write from results, Stop tại research_plan, lũy kế 1/20 và 1.766 token | Dùng số đo mẫu B, đã chọn và xác nhận phạm vi gửi dữ liệu tổng hợp. Đã lưu một bước. Chưa duyệt kế hoạch. Tiếp theo mở lại trong tiến trình EXE mới. |
+| harbor27b • `14852e1` EXE build27b | Resume trở lại research_plan, lũy kế 1/20 và 1.766 token | 0 yêu cầu mới, kế hoạch và biên nhận không đổi. Stop và đóng EXE. Tiếp theo xác nhận kỹ thuật trên mẫu B, dừng ở cổng tài liệu. |
+| harbor27c • `14852e1` EXE build27b | Chuyển từ research_plan tới literature, 3 bước đã xong, lũy kế 1/20 và 1.766 token | Chỉ xác nhận để thử luồng, 0 yêu cầu mới. Stop tại literature. Chưa viết bài. Tiếp theo mở lại ở cổng này. |
+| ui27 • `81b759f` nguồn | 181 đạt, 45 kiểm tra con đạt | Năm tệp kiểm tra Labs UI, lịch sử, tiếp tục, ngân sách và hoàn tất. Có bao gồm các ca trước. Chưa chạy toàn bộ repo. Tiếp theo đối chiếu dữ liệu của EXE kiểm thử. |
+| harbor27d • `14852e1` EXE build27b | Resume đúng literature, 0 yêu cầu mới, lũy kế 1/20 và 1.766 token | Giữ nguyên 3 bước và biên nhận. Chưa tới cổng kế hoạch phương pháp. Tiếp theo xác nhận tài liệu tổng hợp để thử chuyển bước. |
+| harbor27e • `14852e1` EXE build27b | Dừng ở plan, lũy kế 3/20 yêu cầu và 5.940 token | Xác nhận kỹ thuật literature, thêm 2 yêu cầu, 9 bước đã lưu. Chưa có bản thảo. Tiếp theo mở lại để đối chiếu 3 biên nhận. |
+| harbor27f • `14852e1` EXE build27b | Mở lại đúng plan, lũy kế 3/20 yêu cầu và 5.940 token | Không gửi thêm, đủ 9 bước. Tiếp theo so hồ sơ A và B rồi thử tạo bài trong giới hạn cũ. |
+| disk27b • `14852e1` A và B | Hai manifest hợp lệ, 4/4 biên nhận đầy đủ | Cả hai phiên vừa mở đều 0 gửi mới. Đúng câu hỏi và workspace. A lũy kế 1 yêu cầu, 1.394 token. B lũy kế 3 yêu cầu, 5.940 token. Kế tiếp thử đến quality của B với 17 lượt còn lại, không tăng trần. |
+| harbor27g • `14852e1` EXE build27b | Đã tạo bản thảo, Stop tại quality, lũy kế 16/20 và 75.060 token | 12 bước đã lưu, 16 biên nhận có số token. Còn chờ người duyệt bản thảo. Tiếp theo kiểm tra mã băm và mở lại ở cổng cuối, không xác nhận bản thảo. |
+| harbor27h • `14852e1` EXE build27b | Mở lại đúng quality, lũy kế 16/20 và 75.060 token | Không gửi thêm, 12 bước, 16 biên nhận và mã băm bài giữ nguyên. B đã thử dừng và mở lại đủ 4/4 cổng, chưa duyệt bài. Tiếp theo kiểm tra các cổng còn lại của A. |
+| review27b • `14852e1`, hồ sơ B | Cần duyệt, 1.038/3.000 từ, đánh giá được 5/17 nhận định | 12 nhận định thiếu bằng chứng, 4 lý do chưa sẵn sàng. Trạng thái khớp mã băm bản thảo. Kiểm tra chuỗi đơn vị mẫu thấy 11 lần đúng, 0 lần nhầm sang giây. Không suy ra toàn bài đúng. Chưa có người duyệt. Tiếp theo kiểm tra riêng bảo toàn hồ sơ và phạm vi bằng chứng. |
+| disk27c • `14852e1`, hồ sơ B | Lần lưu thứ 8 hợp lệ, quality, 0 lượt gửi mới | Phiên dừng, Saved runs hiện đang chờ duyệt. Run và bản tóm tắt khớp lũy kế 16/20 và 75.060 token. Còn kiểm tra luồng A và EXE phát hành. |
+| orchard27f • `14852e1` EXE build27b | Chuyển từ kế hoạch sang literature, Stop, lũy kế 12/20 và 26.904 token | 2 bước đã lưu, sau xác nhận kỹ thuật cổng đầu tìm tài liệu bằng luồng thật. Chưa đánh giá độ phù hợp của nguồn. Tiếp theo mở lại và so biên nhận. |
+| orchard27g • `14852e1` EXE build27b | Mở lại đúng literature, lũy kế 12/20 và 26.904 token | 0 yêu cầu mới, giữ 2 bước và 12 biên nhận. Tiếp theo thử tới cổng phương pháp trong 8 lượt còn lại. |
+| orchard27h • `14852e1` EXE build27b | Stop tại plan, lũy kế 13/20 và 30.247 token | 7 bước đã lưu sau xác nhận kỹ thuật literature. Chưa có bản thảo. Tiếp theo mở lại từ plan. |
+| orchard27i • `14852e1` EXE build27b | Resume đúng plan, lũy kế 13/20 và 30.247 token | 0 yêu cầu mới. Đúng 7 bước và 13 biên nhận, giữ nguyên kế hoạch. Tiếp theo thử viết đến quality hoặc dừng ở trần 20, không tăng giới hạn. |
+| orchard27j • `14852e1` EXE build27b | Đã tạo bản thảo và Stop ở quality, lũy kế 20/20 và 45.082 token | 10 bước đã lưu. Chạm đúng trần yêu cầu, chưa duyệt bài. Tiếp theo thử mở lại cổng chỉ cần người duyệt, so mã băm và số gửi. |
+| orchard27k • `14852e1` EXE build27b | Đủ 4 cổng, mở lại quality khi đã dùng hết 20/20, 45.082 token | 0 yêu cầu mới. 10 bước, 20 biên nhận và mã băm bài không đổi. Chưa duyệt bài. Tiếp theo đối chiếu hai manifest và kết quả đánh giá A. |
+| disk27d • `14852e1` EXE build27b, A và B | 2/2 hồ sơ đúng, 36/36 biên nhận đủ số liệu, 120.142 token cho hai run | A 20/20 và 45.082 token, B 16/20 và 75.060 token. Cả hai 0 gửi khi mở lại, đúng câu hỏi và workspace, 3 quyết định trung gian, còn quality. A 197/3.000 từ, chưa đánh giá được nhận định nào, không coi 0 lỗi là đạt. Tiếp theo đối chiếu điều kiện viết bản ngắn. |
+| review27a • `14852e1`, hồ sơ A | Xác minh loại bài ngắn do thiếu bằng chứng, 0 bài báo được giữ, 197/350 từ | Lần liệt kê thuộc tính đầu lỗi ở PowerShell, đọc lại trực tiếp đã xác nhận đúng loại evidence_gap. Mục tiêu ban đầu 3.000 từ không đạt. Đây là bản nêu khoảng trống bằng chứng, chưa phải tổng quan tài liệu. Tiếp theo thử một chủ đề có tài liệu công bố phù hợp và đánh giá lại. |
+| cleanup27 • `14852e1` EXE build27b | Đã gỡ 35 gói dựng, thư mục build và EXE thử lỗi | Giữ lại hai hồ sơ tổng hợp, trình thử và EXE kiểm thử dùng được trong `tmp/r0-27` ngoài Git, tổng khoảng 312 MiB. Không thay EXE phát hành. Tiếp theo kiểm tra giao diện Windows trên bản ứng viên mới. |
