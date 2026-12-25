@@ -138,8 +138,9 @@ def test_production_crew_charges_mandatory_retry_and_restores(tmp_path, monkeypa
     assert restored.production_budget.snapshot() == snap
 
 
-def test_cancel_after_dispatch_keeps_allowance(monkeypatch):
+def test_cancel_after_dispatch_keeps_allowance(tmp_path, monkeypatch):
     from core.run_budget import RunBudget
+    monkeypatch.setattr(storage, '_db_path', lambda: tmp_path / 'store.json')
     stop = {'value': False}
     def post(*args, **kwargs):
         stop['value'] = True
@@ -166,8 +167,9 @@ def test_restore_rejects_wrong_counter_types(field, value):
         RunBudget.restore(record, deadline=None)
 
 
-def test_quota_refusal_releases_only_unsent_reservation(monkeypatch):
+def test_quota_refusal_releases_only_unsent_reservation(tmp_path, monkeypatch):
     from core.run_budget import RunBudget
+    monkeypatch.setattr(storage, '_db_path', lambda: tmp_path / 'store.json')
     ledger = RunBudget(10000, 2)
     post = Mock()
     monkeypatch.setattr(services.requests, 'post', post)
@@ -182,8 +184,9 @@ def test_quota_refusal_releases_only_unsent_reservation(monkeypatch):
     assert ledger.snapshot()['remaining_tokens'] == 10000
 
 
-def test_budget_refusal_precedes_quota_and_http(monkeypatch):
+def test_budget_refusal_precedes_quota_and_http(tmp_path, monkeypatch):
     from core.run_budget import RunBudget
+    monkeypatch.setattr(storage, '_db_path', lambda: tmp_path / 'store.json')
     ledger = RunBudget(1, 2)
     before, post = Mock(), Mock()
     monkeypatch.setattr(services.requests, 'post', post)
