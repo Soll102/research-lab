@@ -161,6 +161,11 @@ def test_single_duration_token_keeps_precision_and_never_offers_subtraction():
     assert not results.duration_slots({**evidence, "observation_markers": {}}, "Results")
     assert not results.duration_slots({**evidence, "difference_sentence": "stale"}, "Results")
     assert "{{difference}}" not in results.duration_instructions(slots)
+    abstract = results.duration_instructions(slots, "Abstract")
+    assert "150-220-word paragraph" in abstract
+    assert "using the token once" in abstract and "{{measurement:latency-1}}" in abstract
+    assert "Elsewhere" not in abstract and "{{difference}}" not in abstract
+    assert "150-220" not in results.duration_instructions(slots, "Results")
     with pytest.raises(ValueError):
         results.render_duration_slots("{{difference}}", slots)
     with pytest.raises(ValueError):

@@ -540,7 +540,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
         if re.search(r"introduction|limitation|gap|conclusion", sec["title"], re.I):
             sys += ("\nFor this section omit numerical result lists and benchmark recaps. "
                     "Develop one distinct implication, constraint or decision instead.")
-    user += RESULTS.duration_instructions(slots)
+    user += RESULTS.duration_instructions(slots, sec["title"])
     want = min(12000, int(words * 2.4) + 800)
     rejected = []
     def validate_response(raw):

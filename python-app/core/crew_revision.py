@@ -258,7 +258,7 @@ def revise(crew) -> dict:
                         "The application inserts the exact approved table before the discussion."
                     )
                 messages[1]["content"] += L.prompt(crew)
-                messages[1]["content"] += RESULTS.duration_instructions(slots)
+                messages[1]["content"] += RESULTS.duration_instructions(slots, sec["title"])
                 def validate_revision(raw):
                     raw = RESULTS.render_duration_slots(raw, slots)
                     checked, _ = ARTICLE.clean_section(raw, sec["title"], crew.task_kind)

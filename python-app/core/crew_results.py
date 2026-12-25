@@ -267,7 +267,7 @@ def duration_slots(evidence, title):
     return slots
 
 
-def duration_instructions(slots):
+def duration_instructions(slots, title=""):
     """Share the same rules between the initial section and scoped revisions."""
     if not slots:
         return ""
@@ -279,6 +279,14 @@ def duration_instructions(slots):
                 + ". Never append another unit or observation citation. Leave detailed settings, "
                 "run IDs and seeds in the table. Explain implications and limitations in words. ")
     if len(measurements) == 1:
+        if title.strip().casefold() == "abstract":
+            return guidance + (
+                "Write one 150-220-word paragraph. Aim for eight substantive sentences "
+                "of roughly 22 words each. Cover the question, why the metric matters, "
+                "the supplied record and its provenance, what the report examined, "
+                "one measured finding using the token once, its bounded interpretation, "
+                "a comparison the record cannot support and the evidence needed to test it. "
+                "Do not infer replication or calculate a gap. Omit unreported procedures.")
         return guidance + (
             "Only one approved raw measurement is available. Do not calculate a gap or infer "
             "replication. State the measurement once in Results. Elsewhere discuss the scope "
