@@ -26,7 +26,7 @@ ENTRY_INPUTS = (
     "core/bookmark_library.py", "core/crew_claim_batch.py", "core/crew_editorial.py",
     "core/crew_entailment.py", "core/free_model_pool_ui.py", "core/loading_skeleton.py",
     "core/news_feeds.py", "core/news_social.py", "core/news_social_ui.py", "core/run_summary.py",
-    "core/research_workspace.py", "core/run_coordinator.py", "core/run_finalize.py", "core/run_history.py", "core/run_presentation.py", "core/run_record.py",
+    "core/research_projects_ui.py", "core/research_workspace.py", "core/run_coordinator.py", "core/run_finalize.py", "core/run_history.py", "core/run_presentation.py", "core/run_record.py",
     "tools/orchestra_worker/adapter.py",
 )
 

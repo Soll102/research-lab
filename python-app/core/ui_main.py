@@ -2490,11 +2490,24 @@ class MainWindow(QMainWindow):
         configure_labs_tool_scroll(self.labs_usage_page, usage_body, "Request usage")
         self.labs_tools.addTab(self.labs_usage_page, "Request usage")
 
+        from .research_projects_ui import ResearchProjectsPanel
+        self.labs_projects_panel = ResearchProjectsPanel(
+            recipient_fn=lambda: self._labs_recipient() if hasattr(self, "_labs_recipient") else "openrouter",
+            parent=self.labs_tools,
+        )
+        self.labs_projects_panel.openMaterialsRequested.connect(self._labs_open_project_in_materials)
+        self.labs_projects_panel.openRunRequested.connect(self._labs_open_run_path)
+        self.labs_projects_panel.resumeRunRequested.connect(self._labs_resume_run_path)
+        self.labs_projects_panel.openSetupRequested.connect(lambda: self._show_labs_tool(self.labs_setup_scroll))
+        self.workspace_panel.baseChanged.connect(lambda base: self.labs_projects_panel.set_workspace(base))
+        self.labs_tools.addTab(self.labs_projects_panel, "Projects")
+
         def more(key, label, callback, menu=None):
             action = (menu if menu is not None else self.labs_more_menu).addAction(label)
             action.triggered.connect(callback)
             self.labs_more_actions[key] = action
 
+        more("projects", "Projects & Library", lambda: self._show_labs_tool(self.labs_projects_panel))
         more("files", "Workspace files", lambda: self._show_labs_tool(self.workspace_panel))
         more("materials", "Research materials", self._labs_open_materials)
         more("runs", "Saved runs", lambda: self._show_labs_tool(self.labs_runs_page))
@@ -3101,6 +3114,8 @@ class MainWindow(QMainWindow):
             self.workspace_panel.reload()
         elif page is self.labs_runs_page:
             self._refresh_labs_runs()
+        elif page is getattr(self, "labs_projects_panel", None):
+            self.labs_projects_panel.set_workspace(self.workspace_panel.base)
         elif page is self.labs_usage_page:
             self._render_quota_bar()
         if page is self.labs_utility_stack:
@@ -3180,6 +3195,27 @@ class MainWindow(QMainWindow):
         finally:
             self._isolated_experiment_dialog = None
             dialog.deleteLater()
+
+    def _labs_open_project_in_materials(self, relative_path: str):
+        panel = self.workspace_panel.research_panel
+        try:
+            if relative_path:
+                panel.project_path.setText(relative_path)
+                if hasattr(panel, "load_project"):
+                    panel.load_project()
+            self._show_labs_tool(panel)
+        except (ValueError, OSError) as exc:
+            self.labs_setup.show_error(str(exc))
+
+    def _labs_open_run_path(self, run_dir: str):
+        if not run_dir:
+            return
+        self._open_labs_run(run_dir=run_dir)
+
+    def _labs_resume_run_path(self, run_dir: str):
+        if not run_dir:
+            return
+        self._on_crew_start(resume_from=run_dir)
 
     def _labs_open_materials(self):
         from . import workspace as WS
@@ -3780,10 +3816,10 @@ class MainWindow(QMainWindow):
         self._crew_run_read_only = False
         return ""
 
-    def _open_labs_run(self):
+    def _open_labs_run(self, _checked=False, *, run_dir: str | None = None):
         if self._workspace_busy():
             return
-        run_dir = self.cbo_labs_runs.currentData()
+        run_dir = run_dir or self.cbo_labs_runs.currentData()
         if not run_dir:
             return
         try:
