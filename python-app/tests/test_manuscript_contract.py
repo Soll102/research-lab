@@ -167,6 +167,19 @@ def test_single_abstract_preserves_exact_decimal_citation_and_duration_scale(uni
         render_duration_abstract(draft.replace("latency-1", "latency-2"), slots)
 
 
+def test_duration_abstract_distinguishes_claimed_records_from_proposed_trials():
+    from core.crew_results import render_duration_abstract
+    slots = {"{{measurement:latency-1}}": "0.125 s [observation:latency-1]"}
+    root = "## Abstract\nThe reported duration was {{measurement:latency-1}}. "
+    for claim in ("Two latency records exist.", "The study examined several independent trials.",
+                  "Multiple measurements were reported."):
+        with pytest.raises(ValueError, match="Only one reported observation"):
+            render_duration_abstract(root + claim, slots)
+    for proposal in ("Multiple trials are needed.", "A future study could compare two experiments.",
+                     "No evidence indicates that two trials were reported."):
+        assert proposal in render_duration_abstract(root + proposal, slots)
+
+
 def test_single_duration_token_keeps_precision_and_never_offers_subtraction():
     from core import crew_results as results, manuscript_contract as M, research_results as R
     row = observation(value="12.00", unit="ms")

@@ -303,7 +303,8 @@ DURATION_ABSTRACT_GUIDE = (
     "Each value is a JSON array of two or three strings. Each string is one English sentence "
     "ending with a period. Target thirty words per field and 180 words overall. "
     "Explain the research question, why the metric matters, then what the report examined "
-    "and the provenance of the record. Interpret the scope of the single user-reported result. "
+    "and the provenance of the record. The entire evidence is ONE user-reported observation "
+    "from ONE trial. No second record is available for comparison. Interpret its scope. "
     "End with limitations, a proposed follow-up and what it could resolve. "
     "Do not imply replication. Use no digits, "
     "measurement values, citations, placeholders, Markdown, labels or headings in your text. "
@@ -317,9 +318,23 @@ _ASSEMBLY_PROSE = re.compile(
     r"\b(?:inserted|appended)\b", re.I)
 
 
+_MULTIPLE_RECORDS = (
+    r"(?:two|three|four|five|several|multiple|both|numerous|many) "
+    r"(?:(?:independent|separate|reported|user-reported|latency|raw|distinct) ){0,3}"
+    r"(?:records|observations|experiments|measurements|trials|runs)"
+)
+_ASSERTED_MULTIPLE = re.compile(
+    rf"(?:^|[.!?]\s+)(?:the )?{_MULTIPLE_RECORDS} "
+    r"(?:exist\b|(?:are|were) (?:available|reported|provided|examined|included|collected)\b)|"
+    r"\b(?:we|the (?:report|analysis|study|dataset|record)) "
+    rf"(?:analy[sz]ed|examined|included|contains|reports|compared|used) {_MULTIPLE_RECORDS}\b", re.I)
+
+
 def _check_abstract_prose(text):
     if _ASSEMBLY_PROSE.search(text):
         raise ValueError("Remove editorial instructions about inserting measurements or citations.")
+    if _ASSERTED_MULTIPLE.search(" ".join(text.split())):
+        raise ValueError("Only one reported observation is available. Do not claim multiple records.")
 
 
 def _abstract_fields(pairs):
