@@ -2,20 +2,75 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import os
 import sys
 from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QFormLayout, QFrame, QHBoxLayout,
-    QLabel, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QLabel, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from . import storage, workspace as WS
-from .content_safety import check_content
+from .content_safety import check_content, web_link
+
+
+class DraftReader(QTextBrowser):
+    """One selectable document for the entire draft, independent of paragraph count."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName("Research draft")
+        self.setOpenLinks(False)
+        self.anchorClicked.connect(self._open_web_link)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setStyleSheet("QTextBrowser { background: transparent; border: none; padding: 0; font-size: 15px; }")
+        self.document().setDefaultStyleSheet(
+            "p { margin: 0 0 12px 0; }"
+            "pre { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 13px; }"
+        )
+
+    @staticmethod
+    def _open_web_link(url):
+        if web_link(url.toString()):
+            QDesktopServices.openUrl(url)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_column()
+
+    def _fit_column(self):
+        margin = max(24, (self.viewport().width() - 1080) / 2)
+        frame = self.document().rootFrame()
+        fmt = frame.frameFormat()
+        if fmt.leftMargin() != margin or fmt.topMargin() != 20:
+            fmt.setLeftMargin(margin)
+            fmt.setRightMargin(margin)
+            fmt.setTopMargin(20)
+            fmt.setBottomMargin(24)
+            frame.setFrameFormat(fmt)
+
+    def show_draft(self, text):
+        from . import chat, md
+        if not text:
+            self.setPlainText("No report yet — run Labs or open a past run.")
+        else:
+            def render(block):
+                if block.kind == "code":
+                    return f"<pre>{html.escape(block.text)}</pre>"
+                if block.kind == "quote":
+                    return f"<blockquote><i>{md.render_inline(block.text)}</i></blockquote>"
+                return f"<p>{md.block_html(block)}</p>"
+
+            self.setHtml("".join(map(render, chat.blocks_of(text))))
+        self._fit_column()
+        self.verticalScrollBar().setValue(0)
+
 
 WORKFLOWS = ("literature_synthesis", "paper_from_existing_results")
 DEFAULTS = dict(long_run=True, deep_report=True, article_quality=True,

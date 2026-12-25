@@ -2577,7 +2577,7 @@ class MainWindow(QMainWindow):
         self._crew_activity_timer.setInterval(130)
         self._crew_activity_timer.timeout.connect(self._tick_crew_run_status)
         v.addWidget(self.lbl_crew_run_status)
-        from .labs_ui import SaveNotice
+        from .labs_ui import DraftReader, SaveNotice
 
         self.save_notice = SaveNotice(self._run)
         self.save_notice.open_folder.clicked.connect(self._open_crew_dir)
@@ -2611,13 +2611,7 @@ class MainWindow(QMainWindow):
         tab_rep = QWidget()
         rv = QVBoxLayout(tab_rep)
         rv.setContentsMargins(2, 6, 2, 2)
-        self.crew_rep_scroll, self.crew_report_layout = self._scroll_with_layout()
-        self.crew_rep_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.crew_report_layout.setContentsMargins(24, 20, 24, 24)
-        self.crew_report_layout.setSpacing(12)
-        self.crew_rep_scroll.widget().setStyleSheet(
-            "QLabel#msgtext, QLabel#msgli, QLabel#msgquote { font-size:15px; }"
-            "QLabel#msghead { font-size:18px; } QLabel#code { font-size:13px; }")
+        self.crew_rep_scroll = DraftReader()
         rv.addWidget(self.crew_rep_scroll, 1)
         self.crew_tabs.addTab(tab_rep, "Report")
         self.cbo_report_version = QComboBox()
@@ -4186,7 +4180,7 @@ class MainWindow(QMainWindow):
         if resume_from:
             self.agent_progress.restore(record.get("progress") or {})
         self._clear_labs_step_details()
-        self._clear_layout(self.crew_report_layout)
+        self.crew_rep_scroll.clear()
         self._reset_crew_artifacts()
         self.gate_panel.setVisible(False)
         self._crew_timeline_lines = []
@@ -4926,35 +4920,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_report_render_signature", None) == signature:
             return
         self._report_render_signature = signature
-        self._clear_layout(self.crew_report_layout)
-        if not text:
-            lbl = QLabel("No report yet — run Labs or open a past run.")
-            lbl.setObjectName("hint")
-            self.crew_report_layout.addWidget(lbl)
-            return
-        for b in chat.blocks_of(text):
-            if b.kind == "code":
-                l = QLabel()
-                l.setObjectName("code")
-                l.setTextFormat(Qt.PlainText)
-                l.setWordWrap(True)
-                l.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                l.setText(b.text)
-                l.setMaximumWidth(1080)
-                l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                self.crew_report_layout.addWidget(l)
-            else:
-                l = QLabel()
-                l.setObjectName({"head": "msghead", "bullet": "msgli", "number": "msgli",
-                                 "quote": "msgquote", "hr": "msghr"}.get(b.kind, "msgtext"))
-                l.setWordWrap(True)
-                l.setTextFormat(Qt.RichText)
-                l.setOpenExternalLinks(True)
-                l.setTextInteractionFlags(Qt.TextBrowserInteraction)
-                l.setText(md.block_html(b))
-                l.setMaximumWidth(1080)
-                l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-                self.crew_report_layout.addWidget(l)
+        self.crew_rep_scroll.show_draft(text)
 
     def _ensure_artifact_state(self):
         if not hasattr(self, "_artifact_selection_seq"):

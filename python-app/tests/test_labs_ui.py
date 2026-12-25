@@ -1654,7 +1654,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(win.cbo_report_version.currentData(), "revised")
         self.assertEqual(win._crew_report, revised)
         self.assertIn("different report version", win.lbl_report_version.text())
-        self.assertTrue(any("Revised version" in q.text() for q in win.crew_rep_scroll.widget().findChildren(QLabel)))
+        self.assertIn("Revised version", win.crew_rep_scroll.toPlainText())
         target = self.base / "export.md"
         with patch.object(ui_main.QFileDialog, "getSaveFileName", return_value=(str(target), "")):
             win.btn_crew_markdown.click()
@@ -2406,6 +2406,30 @@ class LabsUiTests(unittest.TestCase):
         checkpoint_path.write_text(json.dumps({"status": "paused"}), encoding="utf-8")
         self.assertFalse(ui_main.MainWindow._labs_checkpoint_resumable(run))
 
+    def test_draft_reader_keeps_code_literal_and_selects_across_paragraphs(self):
+        from PySide6.QtCore import QUrl
+        from core.labs_ui import DraftReader
+        reader = DraftReader()
+        self.addCleanup(reader.deleteLater)
+        code = 'if x < y:\n    print("<b>text</b> & **literal**")'
+        reader.show_draft("# Heading\n\n**First** paragraph\n\n- Second\n\n> Quote\n\n"
+                          f"```python\n{code}\n```\n\nLast paragraph")
+        self.assertTrue(reader.isReadOnly())
+        self.assertFalse(reader.openLinks())
+        self.assertIn(code, reader.toPlainText())
+        reader.selectAll()
+        selection = reader.textCursor().selectedText()
+        for part in ("Heading", "First paragraph", "•", "Second", "Quote", "Last paragraph"):
+            self.assertIn(part, selection)
+        with patch.object(ui_main.QDesktopServices, "openUrl") as opened:
+            reader.anchorClicked.emit(QUrl("file:///private"))
+            self.assertFalse(opened.called)
+            url = QUrl("https://example.org/paper")
+            reader.anchorClicked.emit(url)
+            opened.assert_called_once_with(url)
+        reader.show_draft("Replacement")
+        self.assertEqual(reader.toPlainText(), "Replacement")
+
     def test_report_reading_and_lazy_artifacts(self):
         run = self.saved_run("run-20261029-130000", None)
         report = "# A long report\n\n" + ("Readable evidence and limitations. " * 30 + "\n\n") * 60
@@ -2419,8 +2443,10 @@ class LabsUiTests(unittest.TestCase):
         APP.processEvents()
         self.assertGreater(win.crew_rep_scroll.verticalScrollBar().maximum(), 0)
         self.assertEqual(win.crew_rep_scroll.horizontalScrollBar().maximum(), 0)
-        labels = win.crew_rep_scroll.widget().findChildren(QLabel)
-        self.assertTrue(all(label.maximumWidth() <= 1080 for label in labels))
+        reader = win.crew_rep_scroll
+        frame = reader.document().rootFrame().frameFormat()
+        self.assertLessEqual(reader.viewport().width() - frame.leftMargin() - frame.rightMargin(), 1080)
+        self.assertEqual(reader.toPlainText().count("Readable evidence and limitations."), 1800)
         self.assertGreater(win.crew_artifacts_layout.count(), 0)
         toggle = win.crew_artifacts_layout.itemAt(0).widget()
         wrapper = win.crew_artifacts_layout.itemAt(1).widget()
