@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import research_workspace as RW
+from .labs_ui import StartPanel
 from .research_project import read_bytes, sha, unlinked
 from .ui_design import configure_labs_tool_scroll
 
@@ -81,7 +82,12 @@ class ResearchProjectsPanel(QWidget):
         self.lbl_notice.setVisible(False)
         root.addWidget(self.lbl_notice)
 
-        split = QSplitter(Qt.Horizontal)
+        self.empty = StartPanel("", "")
+        self.btn_create = self.empty.add_button(
+            "Create or open a project", "folder-open", self.btn_manage.click)
+        self.btn_clear_filter = self.empty.add_button("Clear filter", "x", self.txt_filter.clear)
+        root.addWidget(self.empty, 0, Qt.AlignTop)
+        split = self.project_split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         split.setHandleWidth(14)
 
@@ -179,6 +185,27 @@ class ResearchProjectsPanel(QWidget):
             self.txt_filter.blockSignals(False)
         self.refresh(rebuild=True)
 
+    def _sync_empty_state(self):
+        index = self._index or {}
+        filtered = bool(self.txt_filter.text().strip() and index.get("projects"))
+        empty = not self.project_list.count() and not index.get("unlinked_read_only")
+        self.project_split.setVisible(not empty)
+        self.empty.setVisible(empty)
+        self.txt_filter.setVisible(bool(index.get("projects")))
+        self.btn_manage.setVisible(not empty or filtered)
+        self.btn_create.setVisible(not filtered)
+        self.btn_clear_filter.setVisible(filtered)
+        if filtered:
+            self.empty.title.setText("No matching projects")
+            self.empty.hint.setText("Try another project name, question or source, or clear the filter.")
+        elif self._index is None and self._base and self._base.is_dir():
+            self.empty.title.setText("Projects unavailable")
+            self.empty.hint.setText("Check the workspace notice above, then use Refresh to try again.")
+        else:
+            self.empty.title.setText("Set up your first project")
+            self.empty.hint.setText("Open Research materials to save a question, attach sources and review sharing. "
+                                    "Saved projects and their runs will appear here.")
+
     def refresh(self, *, rebuild: bool = False) -> None:
         if self._base is None or not self._base.is_dir():
             self._index = None
@@ -190,6 +217,7 @@ class ResearchProjectsPanel(QWidget):
             self.lbl_overview.setText("Choose Research materials to start a project in your workspace.")
             self.lbl_notice.setVisible(False)
             self._sync_buttons()
+            self._sync_empty_state()
             return
 
         recipient = self._recipient()
@@ -206,6 +234,7 @@ class ResearchProjectsPanel(QWidget):
             self.lbl_notice.setText(f"Could not read workspace index: {exc}")
             self.lbl_notice.setVisible(True)
             self._sync_buttons()
+            self._sync_empty_state()
             return
 
         notices = []
@@ -259,6 +288,8 @@ class ResearchProjectsPanel(QWidget):
             self.project_list.setCurrentRow(selected_row if selected_row >= 0 else 0)
         else:
             self._render_overview(None)
+
+        self._sync_empty_state()
 
     def _render_unlinked_list(self) -> None:
         self.unlinked_list.clear()

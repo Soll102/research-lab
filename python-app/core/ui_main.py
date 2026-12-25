@@ -2894,7 +2894,19 @@ class MainWindow(QMainWindow):
         tab_rep = QWidget()
         rv = QVBoxLayout(tab_rep)
         rv.setContentsMargins(2, 6, 2, 2)
+        from .labs_ui import StartPanel
         self.crew_rep_scroll = DraftReader()
+        self.empty_report = StartPanel(
+            "Choose a draft to review",
+            "Open a saved run to read its report, or check a manuscript on this device with Reviewer.")
+        self.btn_report_runs = self.empty_report.add_button(
+            "Open saved runs", "folder-open", lambda: self._show_labs_tool(self.labs_runs_page))
+        self.btn_report_local = self.empty_report.add_button(
+            "Review local file", "check", lambda: self._open_labs_studio_tab(0))
+        placeholder = QVBoxLayout(self.crew_rep_scroll.viewport())
+        placeholder.setContentsMargins(0, 0, 0, 0)
+        placeholder.addWidget(self.empty_report, 0, Qt.AlignTop)
+        placeholder.addStretch()
         rv.addWidget(self.crew_rep_scroll, 1)
         self.crew_tabs.addTab(tab_rep, "Report")
         self.cbo_report_version = QComboBox()
@@ -3469,8 +3481,9 @@ class MainWindow(QMainWindow):
             return
         self._open_labs_studio_tab(0)
         studio = self.labs_studio_panel
+        if studio.rev_ms_path.text().strip() != path:
+            studio.rev_sources_path.clear()
         studio.rev_ms_path.setText(path)
-        studio.rev_sources_path.clear()
         studio.rev_version.setCurrentIndex(1)
         studio.rev_filter.setCurrentIndex(0)
         studio._run_local_review()
@@ -3498,7 +3511,7 @@ class MainWindow(QMainWindow):
         self.btn_labs_progress.setChecked(in_results and self.crew_tabs.currentIndex() == 0
                                           and not waiting)
         self.btn_labs_review.setChecked(in_results and (self.crew_tabs.currentIndex() > 0 or waiting))
-        self.btn_labs_review.setText("Review required" if waiting else "Review")
+        self.btn_labs_review.setText("Review required" if waiting else "Report")
         self.btn_crew_run.setVisible(setup and self.btn_crew_stop.isHidden())
         self.lbl_crew_run_status.setVisible(self.lbl_crew_run_status.property("state") != "idle")
 
@@ -5645,6 +5658,10 @@ class MainWindow(QMainWindow):
         note = draft_reasons.get(state)
         version = "Revised draft" if self._report_version_key == "revised" else "Original draft"
         detail = (note or "Reviewed draft; not publication approval.") if text.strip() else "No report selected"
+        self.empty_report.setVisible(not text.strip())
+        for control in (self.lbl_report_version, self.btn_studio_report, self.btn_crew_markdown,
+                        self.btn_claim_evidence, self.btn_crew_pdf):
+            control.setVisible(bool(text.strip()))
         self.lbl_report_version.setText(f"{version} | {detail}" if text.strip() else detail)
         self._update_draft_formats()
         self.btn_studio_report.setEnabled(bool(self._crew_run_dir and text.strip()))

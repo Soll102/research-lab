@@ -76,6 +76,27 @@ def _seed_workspace(base: Path, *, project_id: str, question: str, note_text: st
     return ws_id
 
 
+def test_empty_library_and_filter_offer_distinct_actions(tmp_path):
+    _app()
+    panel = ResearchProjectsPanel()
+    opened = []
+    panel.openMaterialsRequested.connect(opened.append)
+    panel.set_workspace(tmp_path / "missing")
+    assert panel.project_split.isHidden()
+    panel.btn_create.click()
+    assert opened == [""]
+    _seed_workspace(tmp_path, project_id="example", question="How long was the trial?",
+                    note_text="12 ms", grant_openrouter=False, run_id="first")
+    panel.set_workspace(tmp_path)
+    assert panel.empty.isHidden()
+    panel.txt_filter.setText("no matching record")
+    assert not panel.empty.isHidden()
+    panel.btn_clear_filter.click()
+    assert panel.project_list.count() == 1
+    assert panel.empty.isHidden()
+    panel.close()
+
+
 def test_projects_panel_switches_a_b_a_clears_filter_and_rebuilds_index(tmp_path):
     _app()
     ws_a = tmp_path / "ws-a"

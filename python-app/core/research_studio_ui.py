@@ -180,8 +180,8 @@ class ResearchStudioPanel(QWidget):
         self.rev_reviewer_name.setText("researcher")
         self.w_ms_path.setText("draft.md")
         self.r_preview_out.clear()
-        self.r_node_combo.setCurrentIndex(0)
         self.r_change_kind.setCurrentIndex(0)
+        self._update_change_impact()
         self.a_sources.clear()
         self.a_goal.setText("Synthesize approved sources into a Related Work draft")
         self.a_reviewer.setText("researcher")
@@ -335,7 +335,7 @@ class ResearchStudioPanel(QWidget):
         self.rev_inspector.clear()
         self.rev_inspector.setToolTip("")
         self.rev_inspector.setPlaceholderText("Select a finding to inspect the claim, source lines and decisions.")
-        self.rev_status.setText("Check citations and units on this device. No model requests.")
+        self.rev_status.setText("Browse for a manuscript, add Evidence in citation order, then check locally. No model requests.")
         self.rev_decision_reason.clear()
         self._sync_review_actions()
 
@@ -388,7 +388,8 @@ class ResearchStudioPanel(QWidget):
         summary = report["summary"]
         self.rev_status.setText(" · ".join([
             version, f"{summary['total_claims']} passages checked",
-            f"{summary['issues_count']} high or medium issues", *report["limitations"]]))
+            f"{summary['issues_count']} high or medium issues" if sources else "Evidence not checked",
+            *report["limitations"]]))
         self._render_review_findings()
 
     def _review_current(self):
@@ -530,7 +531,12 @@ class ResearchStudioPanel(QWidget):
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         left, lv = _column(split)
-        lv.addWidget(_heading("Version history"))
+        history = QHBoxLayout()
+        history.addWidget(_heading("Version history"), 1)
+        self.btn_w_recheck = QPushButton("Recheck latest edit")
+        self.btn_w_recheck.clicked.connect(self._recheck)
+        history.addWidget(self.btn_w_recheck)
+        lv.addLayout(history)
         self.w_versions = QListWidget()
         self.w_versions.setAccessibleName("Draft versions")
         self.w_versions.setMaximumHeight(100)
@@ -542,9 +548,6 @@ class ResearchStudioPanel(QWidget):
         self.w_reader.setPlaceholderText("Open a draft and select the passage to revise.")
         self.w_reader.selectionChanged.connect(self._select_passage)
         lv.addWidget(self.w_reader, 1)
-        self.btn_w_recheck = QPushButton("Recheck latest edit")
-        self.btn_w_recheck.clicked.connect(self._recheck)
-        lv.addWidget(self.btn_w_recheck)
         right, rv = _column(split)
         rv.addWidget(_heading("Edit passage"))
         self.w_target_text = QLineEdit()

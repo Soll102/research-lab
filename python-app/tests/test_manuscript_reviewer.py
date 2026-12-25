@@ -93,6 +93,9 @@ def test_local_review_without_sources_reports_limitations_and_keeps_working():
     assert len(report["limitations"]) == 1
     assert "No sources were attached" in report["limitations"][0]
     assert report["summary"]["counts"]["missing_source"] >= 1
+    assert report["summary"]["issues_count"] == 0
+    assert any(row["category"] == "evidence_needed" for row in report["findings"])
+    assert all(row["category"] != "citation_out_of_range" for row in report["findings"])
 
 
 def test_manuscript_edit_invalidates_prior_review_and_separates_human_decisions(tmp_path):

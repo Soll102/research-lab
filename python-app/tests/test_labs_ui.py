@@ -198,6 +198,15 @@ class LabsUiTests(unittest.TestCase):
         win.btn_studio_report.click()
         self.assertEqual(studio.rev_ms_path.text(), "runs/studio/08_report_polished.md")
         self.assertIn("18 ms", studio.rev_inspector.toPlainText())
+        self.assertIn("Evidence not checked", studio.rev_status.text())
+        self.assertTrue(win.empty_report.isHidden())
+        (base / "notes.md").write_text("The revision was 18 ms.")
+        studio.rev_sources_path.setText("notes.md")
+        win.btn_studio_report.click()
+        self.assertEqual(studio.rev_sources_path.text(), "notes.md")
+        win.cbo_report_version.setCurrentIndex(win.cbo_report_version.findData("original"))
+        win.btn_studio_report.click()
+        self.assertEqual(studio.rev_sources_path.text(), "")
         self.assertFalse(FakeCrewWorker.instances)
 
     def test_project_shortcut_loads_selected_materials_without_starting(self):

@@ -225,6 +225,36 @@ class LabsGuide(QDialog):
         self.navigate.emit(_GUIDE[self.topic.currentRow()][0])
 
 
+class StartPanel(QFrame):
+    """An empty view with explicit ways to get started."""
+
+    def __init__(self, title, hint):
+        super().__init__()
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(10)
+        self.title = QLabel(title)
+        self.title.setObjectName("studyTitle")
+        layout.addWidget(self.title)
+        self.hint = QLabel(hint)
+        self.hint.setObjectName("guideStep")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        self.actions = QHBoxLayout()
+        self.actions.addStretch()
+        layout.addLayout(self.actions)
+
+    def add_button(self, text, symbol, callback):
+        button = QPushButton(text)
+        primary = self.actions.count() == 1
+        button.setObjectName("primary" if primary else "resumeLink")
+        button.setIcon(icon(symbol, "accent_ink" if primary else "accent"))
+        button.clicked.connect(callback)
+        self.actions.insertWidget(self.actions.count() - 1, button)
+        return button
+
+
 class DraftReader(QTextBrowser):
     """One selectable document for the entire draft, independent of paragraph count."""
 
@@ -264,7 +294,7 @@ class DraftReader(QTextBrowser):
     def show_draft(self, text):
         from . import chat, md
         if not text:
-            self.setPlainText("No report yet — run Labs or open a past run.")
+            self.clear()
         else:
             def render(block):
                 if block.kind == "code":

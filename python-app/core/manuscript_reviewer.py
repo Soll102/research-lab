@@ -241,8 +241,7 @@ def check_locally(
         limitations.append("Only 120 selected passages were checked.")
     if not source_list:
         limitations.append(
-            "No sources were attached. Local check can flag uncited or out-of-range citations, "
-            "but cannot verify factual or numeric claims against external evidence."
+            "No sources were attached. Add Evidence files in citation order, then check again."
         )
 
     values = {v for c in candidates[:120] for v, _ in _extract_measurements(c["claim"])}
@@ -255,6 +254,16 @@ def check_locally(
         cites = _extract_cite_numbers(claim)
         measurements = _extract_measurements(claim)
         fid = f"L{idx:03d}"
+
+        # Without a reference set there is no valid citation range to compare against.
+        if not source_list and (cites or measurements):
+            findings.append(ReviewFinding(
+                finding_id=fid, claim=claim, start=start, end=end, line=line,
+                status="missing_source", severity="info", category="evidence_needed",
+                reason="This passage has not been verified against a source.",
+                suggestion="Attach Evidence files in citation order and select Check locally.",
+            ))
+            continue
 
         # 1. Check out-of-range citations first.
         bad_cites = [c for c in cites if c not in by_cite_idx]
@@ -277,23 +286,6 @@ def check_locally(
 
         # 2. Check measurements with units against attached sources.
         if measurements:
-            if not source_list:
-                findings.append(
-                    ReviewFinding(
-                        finding_id=fid,
-                        claim=claim,
-                        start=start,
-                        end=end,
-                        line=line,
-                        status="missing_source",
-                        severity="medium",
-                        category="measurement_unverified",
-                        reason="Numeric measurement with unit cannot be verified because no sources are attached.",
-                        suggestion="Attach the measurement table or source document and re-run Check locally.",
-                    )
-                )
-                continue
-
             search_pool = [by_cite_idx[c] for c in dict.fromkeys(cites)] if cites else list(source_list)
             unit_mismatch_quotes = []
             exact_quotes = []
@@ -418,7 +410,9 @@ def check_locally(
         counts[f.status] = counts.get(f.status, 0) + 1
 
     evidence = [s.to_dict() for s in source_list]
-    identity = sha([REVIEW_SCHEMA, manuscript_path, version_id, ms_sha, kind, evidence])
+    # Old no-source decisions referred to different findings about citation errors.
+    identity = sha([REVIEW_SCHEMA, manuscript_path, version_id, ms_sha, kind,
+                    evidence or "no-evidence-v2"])
     return {
         "schema": REVIEW_SCHEMA,
         "manuscript_path": manuscript_path,
