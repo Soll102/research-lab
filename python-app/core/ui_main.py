@@ -2502,12 +2502,21 @@ class MainWindow(QMainWindow):
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_projects_panel.set_workspace(base))
         self.labs_tools.addTab(self.labs_projects_panel, "Projects")
 
+        from .research_studio_ui import ResearchStudioPanel
+        self.labs_studio_panel = ResearchStudioPanel(
+            recipient_fn=lambda: self._labs_recipient() if hasattr(self, "_labs_recipient") else "openrouter",
+            parent=self.labs_tools,
+        )
+        self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
+        self.labs_tools.addTab(self.labs_studio_panel, "Review & Assistant")
+
         def more(key, label, callback, menu=None):
             action = (menu if menu is not None else self.labs_more_menu).addAction(label)
             action.triggered.connect(callback)
             self.labs_more_actions[key] = action
 
         more("projects", "Projects & Library", lambda: self._show_labs_tool(self.labs_projects_panel))
+        more("studio", "Review & Assistant", lambda: self._show_labs_tool(self.labs_studio_panel))
         more("files", "Workspace files", lambda: self._show_labs_tool(self.workspace_panel))
         more("materials", "Research materials", self._labs_open_materials)
         more("runs", "Saved runs", lambda: self._show_labs_tool(self.labs_runs_page))
@@ -3116,6 +3125,8 @@ class MainWindow(QMainWindow):
             self._refresh_labs_runs()
         elif page is getattr(self, "labs_projects_panel", None):
             self.labs_projects_panel.set_workspace(self.workspace_panel.base)
+        elif page is getattr(self, "labs_studio_panel", None):
+            self.labs_studio_panel.set_workspace(self.workspace_panel.base)
         elif page is self.labs_usage_page:
             self._render_quota_bar()
         if page is self.labs_utility_stack:
