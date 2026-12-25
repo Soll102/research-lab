@@ -1,7 +1,7 @@
 """Offline Labs UI regression tests: python python-app/tests/test_labs_ui.py.
 
-Only the Labs page is built. No application startup, real credentials, network,
-workers, sandbox probes or user workspace are used.
+Only the Labs page is built. The local review integration test uses a real
+worker with synthetic data. No real credentials, network or user workspace.
 """
 import json
 import os
@@ -2148,6 +2148,62 @@ class LabsUiTests(unittest.TestCase):
             marker["progress"] = {"phase": phase, "pending_gates": [gate]}
             (run / "context" / "resume.json").write_text(json.dumps(marker), encoding="utf-8")
             self.assertEqual(ui_main.MainWindow._labs_checkpoint_resumable(run), enabled)
+
+    def test_local_review_finishes_and_releases_real_worker(self):
+        import gc
+        import weakref
+        from core import crew_graph as graph, crew_state, workers
+        from core.crew import Crew
+
+        def writer(crew, ctx):
+            crew.report = "# Comparison\n\nSynthetic draft for local review.\n"
+            crew._write("08_report.md", crew.report)
+            return {"verdict": "Accept"}
+
+        base = workspace.ensure_layout()
+        crew = Crew("Compare two retrieval methods", "offline", workspace_base=base,
+                    task_kind="survey", allow_run=False, run_experiments=False,
+                    out_dir=base / "runs" / "run-final-review", semi_autonomous=True)
+        nodes = [graph.Node("writer", "writer", "Writer", [], writer)]
+        self.enterContext(patch.object(graph, "nodes_for_kind", return_value=nodes))
+        self.assertEqual(crew.run(max_revise=0)["status"], "awaiting_approval")
+        win = self.window()
+        win._refresh_labs_runs()
+        self.assertEqual(win.btn_labs_resume.text(), "Review draft")
+        with patch.object(ui_main, "CrewWorker", workers.CrewWorker), \
+                patch.object(workers.CrewWorker, "GATE_TIMEOUT_S", 10), \
+                patch.object(storage, "get_api_key", side_effect=AssertionError("Local review")), \
+                patch.object(graph, "_execute_node", side_effect=AssertionError("No new node")), \
+                patch.object(ui_main.budget.BUDGET, "remaining", return_value=0):
+            self.assertTrue(win.btn_labs_resume.isEnabled(), win.btn_labs_resume.toolTip())
+            win.btn_labs_resume.click()
+            worker = win._crew_worker
+            self.assertIsNotNone(worker, win.labs_setup.error.text() or win.statusBar().currentMessage())
+            try:
+                deadline = time.monotonic() + 15
+                approved = False
+                while win._crew_worker is not None and time.monotonic() < deadline:
+                    APP.processEvents()
+                    if not approved and win.gate_panel.isVisible() and win.btn_gate_ok.isEnabled():
+                        self.assertEqual(win._labs_pending_gate, "quality")
+                        win.btn_gate_ok.click()
+                        approved = True
+                    time.sleep(.01)
+                self.assertTrue(approved, win.crew_timeline.text() + win.lbl_crew_run_status.text())
+                self.assertIsNone(win._crew_worker)
+            finally:
+                if worker.isRunning():
+                    win._on_crew_stop()
+                    worker.wait(15000)
+            self.assertNotIn(worker, win._workers)
+            ref = weakref.ref(worker)
+            del worker
+            gc.collect()
+            self.assertIsNone(ref())
+        record = crew_state.read_json(crew.dir, "run.json")
+        self.assertEqual(record["execution_status"], "complete")
+        self.assertEqual(record["requests_this_session"], 0)
+        self.assertFalse(record["readiness"]["publication_ready"])
 
     def test_review_draft_button_requires_no_key_or_quota_and_can_defer(self):
         self.saved_run("run-local-review", {
