@@ -135,6 +135,21 @@ def test_unbound_trial_numbers_are_not_hidden(marker):
     assert check_numeric_bindings("Limited scope [Trial:1].", registry, contract)["detected"] == 0
 
 
+@pytest.mark.parametrize("space", ["\u202f", "\u00a0", "\u2009"])
+def test_typeset_spacing_keeps_numeric_checks_strict(space):
+    from core.manuscript_contract import check_numeric_bindings
+    registry, approval = approved()
+
+    def check(value):
+        return check_numeric_bindings(f"Latency was {value} [observation:latency-1].", registry, approval)
+
+    assert check(f"0.125{space}s")["checked"] == 1
+    for suffix in ("ms", "squared", "s/step", "\ns"):
+        assert not check(f"0.125{space}{suffix}")["passed"]
+    assert not check(f"0.12{space}s")["passed"]
+    assert check(f"0.125{space}s with batch size 4")["unresolved"] == 1
+
+
 def test_single_duration_token_keeps_precision_and_never_offers_subtraction():
     from core import crew_results as results, manuscript_contract as M, research_results as R
     row = observation(value="12.00", unit="ms")

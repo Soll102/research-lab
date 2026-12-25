@@ -230,7 +230,9 @@ def _match_measurements(clean, ids, bank, add):
             continue
         unit = row.get("unit")
         if unit:
-            suffix = re.compile(r"[ \t]*" + re.escape(unit) + r"(?![\w/%^²³·])")
+            # Typeset quantities often use thin or non-breaking spaces.
+            # Keep the unit on the same line and preserve the original offsets.
+            suffix = re.compile(r"[ \t\u00a0\u2009\u202f]*" + re.escape(unit) + r"(?![\w/%^²³·])")
             matches = [m for m in matches if suffix.match(clean, m.end())]
             if not matches:
                 add("unit_mismatch", clean)
