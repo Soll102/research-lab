@@ -540,17 +540,63 @@ def test_academic_http_is_counted_and_exhaustion_propagates(agent, monkeypatch):
     assert d.state["http_requests"] == 1
 
 
-def test_academic_rate_limit_retries_are_charged_and_report_failure(agent, monkeypatch):
+def test_academic_rate_limit_skips_immediate_retry_and_reports_failure(agent, monkeypatch):
     def request(client, url, max_bytes):
         client.requests += 1
         return W.Response(url, 429, {"content-type": "application/json"}, b'{"error":"rate limited"}')
 
     monkeypatch.setattr(W.WebClient, "_request", request)
-    monkeypatch.setattr(A.T.services.time, "sleep", lambda _: None)
+    monkeypatch.setattr(A.T.services.time, "sleep", lambda _: pytest.fail("Unexpected retry sleep"))
     d = A.Discovery(agent, {}, {})
     view = execute(d, tool="search_papers", query="retrieval", sources=["semantic"])
-    assert d.state["http_requests"] == 2 and view["total"] == 0
+    assert d.state["http_requests"] == 1 and view["total"] == 0
     assert len(view["errors"]) == 1 and "429" in view["errors"][0]
+    assert view["retrieval_status"] == "rate_limited" and not d.state["search_cache"]
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("0", 100), (" 45 ", 145), (None, 160), ("garbage", 160),
+    ("Thu, 01 Jan 1970 00:02:00 GMT", 120), ("Thu, 01 Jan 1970 00:01:00 GMT", 100),
+])
+def test_academic_retry_after_uses_seconds_or_absolute_time(header, expected):
+    assert A._retry_at(header, 100) == expected
+
+
+def test_academic_cooldown_survives_resume_and_does_not_block_other_hosts(agent, monkeypatch):
+    now = 100
+    monkeypatch.setattr(A, "time", SimpleNamespace(monotonic=A.time.monotonic, time=lambda: now))
+    opened = []
+
+    def request(client, url, max_bytes):
+        client.requests += 1
+        opened.append(A.urlsplit(url).hostname)
+        if len(opened) == 1:
+            return W.Response(url, 429, {"retry-after": "30"}, b"")
+        return W.Response(url, 200, {"content-type": "application/json"}, b'{"results":[],"data":[]}')
+
+    monkeypatch.setattr(W.WebClient, "_request", request)
+    action = dict(tool="search_papers", query="retrieval", sources=["openalex"])
+    d = A.Discovery(agent, {}, {})
+    assert execute(d, **action)["retrieval_status"] == "rate_limited"
+    # An older checkpoint may have persisted the failed search as a cache hit.
+    step = d.state["steps"][0]
+    d.state["search_cache"][A._search_key(step["action"])] = step["result"]
+    d.save()
+    resumed = A.Discovery(agent, {}, {})
+    assert not resumed.state["search_cache"]
+    assert not resumed._can_retry_search(step)
+    assert execute(resumed, **action)["retrieval_status"] == "rate_limited"
+    assert resumed.state["query_count"] == resumed.state["http_requests"] == 1
+    execute(resumed, **dict(action, sources=["semantic", "openalex"]))
+    assert len(opened) == 2 and opened[0] != opened[1]
+    now += 30
+    agent.ask = lambda *a, **kw: json.dumps({"actions": [action]})
+    assert resumed._decide()[0]["tool"] == "search_papers"
+    assert execute(resumed, **action)["retrieval_status"] != "rate_limited"
+    assert len(opened) == 3 and opened[0] == opened[2]
+    assert resumed.state["http_requests"] == resumed.state["query_count"] == 3
+    assert execute(resumed, **action)["cache_hit"]
+    assert len(opened) == 3 and not resumed.state["academic_retry_at"]
 
 
 @pytest.mark.parametrize("failure", [CrewStopped, BudgetExhausted, W.WebLimit])

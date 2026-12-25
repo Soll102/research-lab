@@ -10,7 +10,8 @@ import hashlib
 import json
 import re
 import time
-from urllib.parse import urlencode
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
@@ -80,7 +81,25 @@ def _search_status(result):
 
 
 def _stable_search(result):
-    return _search_status(result) not in {"transient_error", "invalid_response"}
+    status = _search_status(result)
+    if status in {"results", "partial"}:
+        return True
+    return not any(_retrieval_issue(error) in {"rate_limited", "transient_error", "invalid_response"}
+                   for error in result.get("errors", []))
+
+
+def _retry_at(header, now):
+    """Use wall time so a provider's Retry-After survives closing the application."""
+    value = (header or "").strip()
+    if re.fullmatch(r"[0-9]{1,12}", value):
+        return now + int(value)
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is not None:
+            return max(now, when.timestamp())
+    except (ValueError, TypeError, OverflowError, OSError):
+        pass
+    return now + 60
 
 
 def _hash(value) -> str:
@@ -136,6 +155,8 @@ class Discovery:
         self.previous_requests = self.state["http_requests"]
         # These additions are compatible with existing schema-1 checkpoints.
         self.state.setdefault("search_cache", {})
+        self.state.setdefault("academic_retry_at", {})
+        self._retry_times = []
         self.state.setdefault("fetch_cache", {})
         self.state.setdefault("page_links", {})
         # Legacy checkpoints cached every provider failure. Preserve completed
@@ -174,9 +195,22 @@ class Discovery:
 
     def _http_get(self, url, *, params=None, **kwargs):
         """Reuse API parsers while charging every GET to this discovery run."""
+        self.client.check()
+        host = urlsplit(url).hostname
+        deadlines = self.state["academic_retry_at"]
+        now = time.time()
+        if deadlines.get(host, 0) > now:
+            self._retry_times.append(deadlines[host])
+            raise RuntimeError("HTTP 429: provider cooldown, request skipped")
+        deadlines.pop(host, None)
         if params:
             url += ("&" if "?" in url else "?") + urlencode(params, doseq=True)
         response = self.client.get(url, robots=False)
+        if response.status == 429:
+            deadlines[host] = _retry_at(response.headers.get("retry-after"), time.time())
+            self._retry_times.append(deadlines[host])
+            # Return control to the provider loop without a service-local sleep/retry.
+            raise RuntimeError("HTTP 429: provider rate limited")
         if response.truncated:
             raise ValueError("academic_response_exceeds_byte_limit")
         adapted = requests.Response()
@@ -298,6 +332,8 @@ class Discovery:
                 self.state["search_cache"][_search_key(action)] = result
             return WT.search_page(result, offset=action.get("offset", 0), limit=action.get("limit", 8))
         if tool == "search_papers":
+            self._retry_times.clear()
+            before = self.client.requests
             papers, errors = T.tool_search_papers(action["query"], per_source=3,
                 year_from=action.get("year_from", 1000 if action.get("year_to") else 1900),
                 year_to=action.get("year_to", 0), sources=action.get("sources"),
@@ -330,7 +366,11 @@ class Discovery:
             result = {"sources": cards, "errors": errors, "excluded_by_year": excluded, "unknown_year": unknown,
                       "excluded_by_identity": unresolved,
                       "scope": "Retrieved academic metadata; chars=0 means metadata only, not claim evidence."}
+            if self._retry_times and self.client.requests == before:
+                self.state["query_count"] -= 1
             result["retrieval_status"] = _search_status(result)
+            if self._retry_times and result["retrieval_status"] == "rate_limited":
+                result["retry_at"] = min(self._retry_times)
             if _stable_search(result):
                 self.state["search_cache"][_search_key(action)] = result
             return WT.search_page(result, offset=action.get("offset", 0), limit=action.get("limit", 8))
@@ -476,7 +516,8 @@ class Discovery:
             self.state["coverage_reason"] = str(data.get("reason") or "")[:1000]
             return []
         actions = [self._resolve(action) for action in _actions(data)]
-        done = {_key(step["action"]) for step in self.state["steps"]}
+        done = {_key(step["action"]) for step in self.state["steps"]
+                if not self._can_retry_search(step)}
         chosen, seen = [], set(done)
         for action in actions:
             key = _key(action)
@@ -484,6 +525,13 @@ class Discovery:
                 seen.add(key)
                 chosen.append(action)
         return chosen or self._fallback()
+
+    def _can_retry_search(self, step):
+        result = step["result"]
+        return (step["action"]["tool"] == "search_papers"
+                and self.state["query_count"] < self.limits["queries"]
+                and _search_status(result) == "rate_limited"
+                and time.time() >= result.get("retry_at", 0))
 
     def call_tool(self, action: dict) -> dict:
         """Public adapter for another agent: bounded result and durable receipt.
