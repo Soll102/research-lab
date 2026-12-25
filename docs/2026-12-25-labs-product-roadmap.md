@@ -72,6 +72,31 @@ Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt
 
 **Qua mốc khi** chuyển A → B → A, đóng và mở lại vẫn đúng bản đã lưu, nguồn, ghi chú và quyền. Cùng một tên tệp ở hai dự án không gây lẫn dữ liệu. Xóa chỉ mục thử nghiệm rồi dựng lại vẫn tìm được mọi hồ sơ. Khôi phục sang nơi khác không tự cấp quyền gửi.
 
+#### Phạm vi bản đầu của Projects
+
+Đây là thiết kế cho R1. Tiếp tục đọc tệp dự án schema 1 và dùng trình chỉnh sửa Research materials hiện có. Trong bản đầu, mỗi dự án chọn tối đa 8 tài liệu cho một lần chạy theo giới hạn của `validate_project`. Thư viện có thể liệt kê nhiều nguồn hơn. Chọn nguồn chưa cấp quyền gửi.
+
+```text
+Labs → Projects → Tổng quan dự án
+                   ├─ Library → Xem phiên bản → Chọn nguồn → Research materials
+                   ├─ Saved runs → Open → Bản thảo → Review
+                   └─ Việc tiếp theo → Setup / Duyệt / Resume / Xem vấn đề
+```
+
+| Màn hình | Nội dung và hành động chính | Khi chưa đủ dữ liệu |
+|---|---|---|
+| Projects | Mở hoặc tạo dự án trong workspace hiện tại. Hiển thị câu hỏi và bản được chọn gần nhất. | Cho chọn tệp dự án. Nếu hai tệp cùng mã, yêu cầu phân biệt trước khi nhập lịch sử. |
+| Tổng quan | Hiển thị phiên bản đang xem, trạng thái chạy, trạng thái duyệt, số vấn đề còn mở và ngân sách. Ưu tiên cổng đang chờ, sau đó đến bước có thể tiếp tục hoặc vấn đề cần xem. | Ghi rõ phần chi phí chưa xác nhận. Nếu có nhiều run đang dở, cho chọn run. Không tự gửi yêu cầu. |
+| Library | So sánh phiên bản nguồn, vai trò, nơi lưu và quyền theo bên nhận. Xem đoạn trích hoặc ô dữ liệu trước khi chọn. | Tệp thiếu hoặc đã đổi thì đánh dấu liên kết cần kiểm tra. Cho chọn lại và duyệt phần bị ảnh hưởng. |
+| Saved runs | Lọc theo dự án đã xác minh. Mở đúng bản đã lưu. Kiểm tra lại liên kết và điều kiện tiếp tục khi bấm Resume. | Tách hồ sơ cũ chưa liên kết vào nhóm chỉ đọc. Cho nhập hoặc tạo nhánh có xác nhận. |
+
+**Quy tắc liên kết và phục hồi**
+
+1. Dùng cặp `workspace_id` và `project_id` để tìm dự án, đối chiếu bản dự án đã đóng băng trong run. Tên tệp hay tên thư mục trùng nhau không đủ căn cứ để nối. Chỉ mục chỉ phục vụ tra cứu. Xóa chỉ mục phải dựng lại được từ tệp dự án, hồ sơ chạy và biên nhận.
+2. Mỗi nguồn có mã nội bộ trong dự án và dấu vân tay nội dung cho từng phiên bản. DOI chỉ giúp nhóm các bản của cùng công bố. Nếu nội dung thay đổi, giữ liên kết cũ với bản gốc. Nếu thiếu bản gốc, báo chưa xác minh. Không tự chuyển trích dẫn sang bản mới.
+3. Lưu vị trí câu theo phiên bản bản thảo và khoảng ký tự. Liên kết từng trích dẫn với phiên bản nguồn và khoảng ký tự, hoặc bảng, hàng, cột và đơn vị. Chỉ đổi sang chỉ số UTF-16 khi tô sáng trên Qt. Thiếu vị trí và có nhiều câu trùng thì yêu cầu chọn lại.
+4. Ghi chú và quyết định duyệt bám theo phiên bản. Kiểm tra lại quyền theo nguồn, phiên bản và bên nhận ngay trước mỗi lần gửi. Đổi workspace phải hủy tải cũ, xóa bộ lọc cũ và chỉ nhận kết quả của workspace đang mở. Khi khôi phục sang nơi khác, yêu cầu cấp lại quyền.
+
 ### R2 — AI Research Reviewer
 
 - [ ] Thêm **Review existing manuscript**. Bắt đầu với Markdown hoặc văn bản và danh mục nguồn. PDF ở chế độ đọc khi trích xuất tin cậy. Thiếu nguồn vẫn cho xem lỗi cục bộ và ghi rõ phần chưa thể đánh giá.
@@ -170,7 +195,24 @@ Dự án cũ chưa thể xác minh được mở chỉ đọc. Tạo bản sao t
 
 **Mỗi mốc** chạy hồi quy ngoại tuyến và kiểm tra giao diện bị ảnh hưởng. Khi thay đổi đường gọi model, chạy thêm lượt thật có kiểm soát với API miễn phí. Ghi phiên bản, kết quả, số lũy kế, phần chưa đạt và bước tiếp theo vào [nhật ký chung](WORKFLOW_PROGRESS.md). Không đưa khóa, prompt riêng hoặc dữ liệu gốc vào Git. Commit bằng tiếng Anh sau mỗi bản sửa và mỗi mốc.
 
-## 7. Sprint đầu tiên có thể bắt đầu ngay
+### Mười ca tham chiếu đầu tiên của EVID-01
+
+[Bộ kiểm thử](../python-app/tests/test_labs_evidence_reference.py) dùng [hai dự án tổng hợp](../python-app/tests/labs_sprint_fixtures.py) và những biến thể kiểm soát được. Đây là đáp án dự kiến cho hành vi phần mềm. Các phán định đầu vào được dựng sẵn. Chỉ tính vào bộ 30 ca gán nhãn tay sau khi có người đối chiếu câu, nguồn, vị trí và phán định độc lập.
+
+| Ca | Tình huống | Đáp án dự kiến |
+|---|---|---|
+| 01 | Câu lặp sau ký tự Unicode ngoài BMP | Tô sáng lần thứ hai, đúng dòng và độ dài trên Qt. |
+| 02 | Hồ sơ cũ chỉ có nội dung câu trùng | Chưa xác định vị trí, không nhảy về câu đầu. |
+| 03 | Giá trị và đơn vị khớp | Trỏ đúng cụm số và đơn vị trong đúng phiên bản nguồn. |
+| 04 | Số giống nhau, đơn vị khác | Chưa đủ căn cứ dù model đánh dấu ủng hộ. |
+| 05 | Hai tài liệu cùng dẫn cho một câu | Mở đúng hai đoạn, không lấy phần văn bản bên ngoài. |
+| 06 | Mã nguồn trùng trong cùng hồ sơ | Chưa xác minh, không hiển thị trích dẫn tùy ý. |
+| 07 | Nguồn bị thay nhưng đoạn trích còn nguyên | Thu hồi xác nhận, ẩn trích dẫn và tổng điểm cũ. |
+| 08 | Bản thảo đã sửa | Yêu cầu đánh giá đúng bản, không kế thừa kết quả trước. |
+| 09 | Không có nguồn đủ điều kiện | Ghi thiếu bằng chứng và còn chờ đánh giá. |
+| 10 | Trích dẫn nguyên văn phản bác nhận định | Giữ trạng thái mâu thuẫn và hiển thị đoạn phản bác. |
+
+## 7. Sprint đầu tiên
 
 Xem [bảng đối chiếu AT-01–10 trong nhật ký chung](WORKFLOW_PROGRESS.md#r0-acceptance) để biết bằng chứng hiện có và những ca cần chạy. Cập nhật trạng thái ở đó để tránh hai bản báo cáo khác nhau.
 
