@@ -211,8 +211,8 @@ class LabsSetup(QFrame):
         self.setObjectName("labsSetup")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(8)
-        title = QLabel("Choose a workflow")
+        layout.setSpacing(10)
+        title = QLabel("Start a study")
         title.setObjectName("sectionhead")
         layout.addWidget(title)
         self.choices = QButtonGroup(self)
@@ -232,6 +232,10 @@ class LabsSetup(QFrame):
             self.radios[key] = radio
             self.workflow_descriptions[key] = description
             workflows.addWidget(radio, 1)
+        self.review_existing = QPushButton("Review existing manuscript")
+        self.review_existing.setMinimumHeight(38)
+        self.review_existing.setToolTip("Open a local draft in Reviewer without starting a research run.")
+        workflows.addWidget(self.review_existing, 1)
         layout.addLayout(workflows)
         self.workflow_description = QLabel()
         self.workflow_description.setObjectName("hint")
@@ -268,7 +272,7 @@ class LabsSetup(QFrame):
         self.limits_toggle.setMinimumHeight(34)
         self.limits_toggle.clicked.connect(self._toggle_limits)
         options.addWidget(self.limits_toggle)
-        self.retention = QPushButton("Data & retention")
+        self.retention = QPushButton("Data && retention")
         self.retention.setObjectName("labsRetentionButton")
         self.retention.setMinimumHeight(34)
         self.retention.setToolTip("Review stored run data, retention and local diagnostics.")
@@ -302,9 +306,22 @@ class LabsSetup(QFrame):
         self.limits.setVisible(False)
         layout.addWidget(self.limits)
         self.summary = QLabel()
-        self.summary.setObjectName("hint")
         self.summary.setWordWrap(True)
+        self.summary.setObjectName("studyLimits")
         layout.addWidget(self.summary)
+        resume = QHBoxLayout()
+        resume.setSpacing(10)
+        self.projects = QPushButton("Projects && library")
+        self.saved_runs = QPushButton("Saved runs")
+        self.open_history = QPushButton("Draft history")
+        for button in (self.projects, self.saved_runs, self.open_history):
+            button.setMinimumHeight(36)
+            resume.addWidget(button, 1)
+        resume_title = QLabel("Continue your work")
+        resume_title.setObjectName("sectionhead")
+        layout.addSpacing(10)
+        layout.addWidget(resume_title)
+        layout.addLayout(resume)
         self.error = QLabel()
         self.error.setTextFormat(Qt.PlainText)
         self.error.setObjectName("labsSetupError")
@@ -355,9 +372,9 @@ class LabsSetup(QFrame):
     def _limits_changed(self, *_):
         storage.set_settings({"labs_words_v1": self.words.currentData(),
                               "labs_requests_v1": self.requests.value()})
-        self.summary.setText(f"Up to {self.requests.value()} model requests · "
-                             f"Target: {self.words.currentData():,} words · "
-                             "You review the direction, sources, method, and draft.")
+        self.summary.setText(f"{self.words.currentData():,} words   ·   Up to {self.requests.value()} model requests"
+                             f"   ·   {DEFAULTS['max_tokens']:,} tokens   ·   {DEFAULTS['max_run_seconds']//60} min"
+                             "\nYou review the direction, sources, method and draft.")
 
     def show_error(self, message=""):
         self.error.setText(message)

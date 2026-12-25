@@ -29,17 +29,20 @@ QPushButton#nav:focus, QPushButton#nav_active:focus { border-color: @focus@; }
 QPushButton#nav:disabled, QPushButton#nav_active:disabled { color: @disabled@; background: @disabled_bg@; border-color: transparent; }
 QPushButton#sidebarCtrl, QPushButton#sidebarReveal {
   background: transparent; color: @secondary@; border: 1px solid transparent;
-  border-radius: 6px; padding: 4px 6px; min-width: 28px; min-height: 28px;
+  border-radius: 6px; padding: 3px; min-width: 18px; min-height: 20px;
 }
 QPushButton#sidebarCtrl:hover, QPushButton#sidebarReveal:hover {
   color: @strong@; background: @hover_fill@; border-color: @rule@;
 }
+QWidget#studioShortcuts { background: transparent; }
 QPushButton#sidebarSubNav {
-  background: transparent; color: @secondary@; font-size: 12px;
+  background: transparent; color: @secondary@; font-size: 13px;
   border: 1px solid transparent; border-radius: 6px;
   padding: 5px 8px; text-align: left; min-height: 22px;
 }
 QPushButton#sidebarSubNav:hover { color: @strong@; background: @hover_fill@; }
+QPushButton#sidebarSubNav:checked { background: @surface@; color: @accent@; font-weight: 600; }
+QPushButton#sidebarSubNav:focus { border-color: @focus@; }
 QFrame#sidebarRail {
   background: @sidebar@; border-right: 1px solid @rule@;
 }
@@ -105,6 +108,35 @@ QTextBrowser#output { background: #16181C; color: #E8EAED; border: 1px solid #26
 
 /* Labs v1 consumes the same light semantic roles as the native shell. */
 QFrame#labsSetup { background: @canvas@; border: 0; }
+QFrame#labsSetup QLabel#sectionhead, QWidget#projects QLabel#crewhead {
+  color: @strong@; font-size: 18px; font-weight: 600; padding: 2px 0;
+}
+QLabel#studyLimits {
+  background: @well@; border-left: 3px solid @accent@; padding: 10px 12px;
+  color: @secondary@; font-size: 13px;
+}
+QWidget#studio QListWidget, QWidget#projects QListWidget { padding: 3px; }
+QWidget#studio QListWidget::item, QWidget#projects QListWidget::item {
+  padding: 8px; border-radius: 5px; border: 1px solid transparent;
+}
+QWidget#studio QListWidget::item:selected, QWidget#projects QListWidget::item:selected {
+  background: @selected@; color: @strong@; border-color: @rule@;
+}
+QWidget#studio QSplitter::handle, QWidget#projects QSplitter::handle { background: transparent; }
+QWidget#studio QSplitter::handle:hover, QWidget#projects QSplitter::handle:hover { background: @raised@; }
+QWidget#studio QTabBar::tab { border: none; border-bottom: 2px solid transparent; padding: 8px 14px; }
+QWidget#studio QTabBar::tab:selected {
+  border-bottom-color: @accent@; color: @accent@; background: transparent; font-weight: 600;
+}
+QWidget#studio QTabWidget::pane { border: none; border-top: 1px solid @rule@; }
+QWidget#studio QLineEdit, QWidget#studio QPlainTextEdit, QWidget#studio QComboBox,
+QWidget#studio QSpinBox, QWidget#projects QLineEdit {
+  background: @surface@; border: 1px solid @rule@; border-radius: 7px; padding: 7px;
+}
+QWidget#studio QLineEdit:focus, QWidget#studio QPlainTextEdit:focus,
+QWidget#studio QComboBox:focus, QWidget#studio QSpinBox:focus, QWidget#projects QLineEdit:focus {
+  border-color: @focus@;
+}
 QPushButton#labsWorkspaceStep {
   color: @muted@; background: transparent; border: 1px solid transparent;
   border-radius: 6px; padding: 3px 10px; font-weight: 600;

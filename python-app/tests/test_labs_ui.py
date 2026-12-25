@@ -182,6 +182,40 @@ class LabsUiTests(unittest.TestCase):
         setup.limits_toggle.click()
         self.assertEqual(setup.words.currentText(), "3,000 words")
 
+    def test_setup_and_revised_report_open_the_local_reviewer(self):
+        win = self.window()
+        win.labs_setup.review_existing.click()
+        studio = win.labs_studio_panel
+        self.assertIs(win.labs_tools.currentWidget(), studio)
+        base = win.workspace_panel.base
+        folder = base / "runs" / "studio"
+        folder.mkdir(parents=True)
+        (folder / "08_report.md").write_text("The original was 18 s [1].")
+        (folder / "08_report_polished.md").write_text("The revision was 18 ms [1].")
+        win._crew_run_dir = str(folder)
+        win._load_labs_report_versions(preferred="revised")
+        win._render_crew_report()
+        win.btn_studio_report.click()
+        self.assertEqual(studio.rev_ms_path.text(), "runs/studio/08_report_polished.md")
+        self.assertIn("18 ms", studio.rev_inspector.toPlainText())
+        self.assertFalse(FakeCrewWorker.instances)
+
+    def test_project_shortcut_loads_selected_materials_without_starting(self):
+        win = self.window()
+        base = win.workspace_panel.base
+        base.mkdir(parents=True, exist_ok=True)
+        (base / "research_project.json").write_text(json.dumps({
+            "schema": 1, "project_id": "test-study", "question": "What is the duration?",
+            "mode": "literature_synthesis", "materials": [],
+        }))
+        win.labs_setup.projects.click()
+        win.labs_projects_panel.btn_open_materials.click()
+        panel = win.workspace_panel.research_panel
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertEqual(panel.relative, "research_project.json")
+        self.assertEqual(panel.question.text(), "What is the duration?")
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_research_profile_enables_discovery_without_execution(self):
         win = self.window()
         win.txt_question.setPlainText("Collect and compare public evidence about urban warming.")

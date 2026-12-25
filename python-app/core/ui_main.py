@@ -1032,7 +1032,7 @@ class MainWindow(QMainWindow):
         self.lbl_model.setObjectName("statusright")
         self.statusBar().addPermanentWidget(self.lbl_model)
 
-        self._set_page("news")
+        self._set_page("crew")
         if not self._offline_check:
             self._startup_work.start(50)
         decorate_buttons(self)
@@ -1105,8 +1105,8 @@ class MainWindow(QMainWindow):
 
         # Header row: Brand + Compact toggle + Hide toggle (like Codex sidebar top controls)
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(6)
-        mark = QFrame()
+        brand_row.setSpacing(2)
+        mark = self._sidebar_mark = QFrame()
         mark.setObjectName("brandMark")
         mark.setFixedSize(30, 30)
         mark_layout = QHBoxLayout(mark)
@@ -1135,10 +1135,6 @@ class MainWindow(QMainWindow):
         self.btn_sidebar_hide.clicked.connect(self._toggle_sidebar_hidden)
         brand_row.addWidget(self.btn_sidebar_hide)
         v.addLayout(brand_row)
-
-        sub = self._sidebar_sub_lbl = QLabel("Research Desk · R0–R5")
-        sub.setObjectName("brandsub")
-        v.addWidget(sub)
 
         self.nav: dict[str, QPushButton] = {}
         self._sidebar_group_labels: list[QLabel] = []
@@ -1169,6 +1165,7 @@ class MainWindow(QMainWindow):
 
         # Codex-style Projects & Studio quick-access section inside sidebar
         self._sidebar_quick_box = QWidget()
+        self._sidebar_quick_box.setObjectName("studioShortcuts")
         qv = QVBoxLayout(self._sidebar_quick_box)
         qv.setContentsMargins(0, 6, 0, 0)
         qv.setSpacing(2)
@@ -1179,13 +1176,14 @@ class MainWindow(QMainWindow):
         self._sidebar_quick_buttons: dict[str, QPushButton] = {}
         for qkey, qlabel, qicon, target_cb in (
             ("projects", "Projects & Library", "folder-open", lambda: self._open_labs_destination("projects")),
-            ("reviewer", "Reviewer (R2)", "check", lambda: self._open_labs_studio_tab(0)),
-            ("writer", "Writing Assistant (R3)", "pencil", lambda: self._open_labs_studio_tab(1)),
-            ("rerun", "Selective Rerun (R4)", "play", lambda: self._open_labs_studio_tab(2)),
-            ("agent", "Bounded Agent (R5)", "flask-conical", lambda: self._open_labs_studio_tab(3)),
+            ("reviewer", "Reviewer", "check", lambda: self._open_labs_studio_tab(0)),
+            ("writer", "Writing", "pencil", lambda: self._open_labs_studio_tab(1)),
+            ("rerun", "Rerun preview", "play", lambda: self._open_labs_studio_tab(2)),
+            ("agent", "Agent pilot", "flask-conical", lambda: self._open_labs_studio_tab(3)),
             ("runs", "Saved runs", "book-open", lambda: self._open_labs_destination("runs")),
         ):
-            btn = QPushButton(qlabel)
+            btn = QPushButton(qlabel.replace("&", "&&"))
+            btn.setCheckable(True)
             btn.setObjectName("sidebarSubNav")
             btn.setIcon(icon(qicon))
             btn.setIconSize(QSize(15, 15))
@@ -1249,8 +1247,8 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "_sidebar_brand_lbl"):
             self._sidebar_brand_lbl.setVisible(not compact)
-        if hasattr(self, "_sidebar_sub_lbl"):
-            self._sidebar_sub_lbl.setVisible(not compact)
+        self._sidebar_mark.setVisible(not compact)
+        self.btn_sidebar_compact.setAccessibleName("Expand sidebar" if compact else "Compact sidebar")
         if hasattr(self, "btn_sidebar_hide"):
             self.btn_sidebar_hide.setVisible(not compact)
         for lbl in getattr(self, "_sidebar_group_labels", []):
@@ -1325,6 +1323,24 @@ class MainWindow(QMainWindow):
             b.setObjectName("nav_active" if active else "nav")
             b.style().unpolish(b)
             b.style().polish(b)
+        self._sync_studio_shortcuts()
+
+    def _sync_studio_shortcuts(self):
+        buttons = getattr(self, "_sidebar_quick_buttons", {})
+        if not buttons:
+            return
+        active = None
+        if (getattr(self, "_active_page", None) == "crew"
+                and self.labs_work_area.currentWidget() is self.labs_tools_host):
+            page = self.labs_tools.currentWidget()
+            if page is self.labs_studio_panel:
+                active = ("reviewer", "writer", "rerun", "agent")[page.tabs.currentIndex()]
+            elif page is self.labs_projects_panel:
+                active = "projects"
+            elif page is self.labs_runs_page:
+                active = "runs"
+        for key, button in buttons.items():
+            button.setChecked(key == active)
 
     # ---------- helpers ----------
     def _set_page_loading(self, page, active):
@@ -2464,6 +2480,10 @@ class MainWindow(QMainWindow):
         self.txt_question.sendRequested.connect(self._on_crew_start)
         setup = self.labs_setup = LabsSetup(self.txt_question)
         sv = setup.layout()
+        setup.review_existing.clicked.connect(lambda: self._open_labs_studio_tab(0))
+        setup.projects.clicked.connect(lambda: self._open_labs_destination("projects"))
+        setup.saved_runs.clicked.connect(lambda: self._open_labs_destination("runs"))
+        setup.open_history.clicked.connect(lambda: self._open_labs_studio_tab(1))
         setup.attachRequested.connect(self._labs_attach_files)
         setup.materialsRequested.connect(self._labs_open_materials)
         setup.removeRequested.connect(self._labs_remove_input)
@@ -2660,9 +2680,10 @@ class MainWindow(QMainWindow):
 
         from .research_projects_ui import ResearchProjectsPanel
         self.labs_projects_panel = ResearchProjectsPanel(
-            recipient_fn=lambda: self._labs_recipient() if hasattr(self, "_labs_recipient") else "openrouter",
+            recipient_fn=self._labs_recipient,
             parent=self.labs_tools,
         )
+        self.labs_projects_panel.reviewSourceRequested.connect(self._review_library_source)
         self.labs_projects_panel.openMaterialsRequested.connect(self._labs_open_project_in_materials)
         self.labs_projects_panel.openRunRequested.connect(self._labs_open_run_path)
         self.labs_projects_panel.resumeRunRequested.connect(self._labs_resume_run_path)
@@ -2672,19 +2693,20 @@ class MainWindow(QMainWindow):
 
         from .research_studio_ui import ResearchStudioPanel
         self.labs_studio_panel = ResearchStudioPanel(
-            recipient_fn=lambda: self._labs_recipient() if hasattr(self, "_labs_recipient") else "openrouter",
+            recipient_fn=self._labs_recipient,
             parent=self.labs_tools,
         )
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
-        self.labs_tools.addTab(self.labs_studio_panel, "Review & Assistant")
+        self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
+        self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
 
         def more(key, label, callback, menu=None):
             action = (menu if menu is not None else self.labs_more_menu).addAction(label)
             action.triggered.connect(callback)
             self.labs_more_actions[key] = action
 
-        more("projects", "Projects & Library", lambda: self._show_labs_tool(self.labs_projects_panel))
-        more("studio", "Review & Assistant", lambda: self._show_labs_tool(self.labs_studio_panel))
+        more("projects", "Projects && Library", lambda: self._show_labs_tool(self.labs_projects_panel))
+        more("studio", "Research Studio", lambda: self._show_labs_tool(self.labs_studio_panel))
         more("files", "Workspace files", lambda: self._show_labs_tool(self.workspace_panel))
         more("materials", "Research materials", self._labs_open_materials)
         more("runs", "Saved runs", lambda: self._show_labs_tool(self.labs_runs_page))
@@ -2823,6 +2845,9 @@ class MainWindow(QMainWindow):
         version_row = QHBoxLayout()
         version_row.addWidget(self.lbl_report_version, 1)
         version_row.addWidget(self.cbo_report_version)
+        self.btn_studio_report = QPushButton("Open in Reviewer")
+        self.btn_studio_report.clicked.connect(self._review_selected_report)
+        version_row.addWidget(self.btn_studio_report)
         rv.insertLayout(0, version_row)
 
         # tab 3 — artifacts: every artifact of the run
@@ -3304,7 +3329,8 @@ class MainWindow(QMainWindow):
         else:
             title = self.labs_tools.tabText(index)
         self.lbl_labs_tool_page.setText(title)
-        self.lbl_labs_tool_page.setVisible(page is not self.labs_setup_scroll)
+        self.lbl_labs_tool_page.setVisible(page not in (
+            self.labs_setup_scroll, self.labs_projects_panel, self.labs_studio_panel))
         self.labs_work_area.setCurrentWidget(self.labs_tools_host)
         self._update_labs_navigation()
 
@@ -3314,6 +3340,41 @@ class MainWindow(QMainWindow):
             self._refresh_labs_model_role_options()
         self.labs_utility_stack.setCurrentWidget(page)
         self._show_labs_tool(self.labs_utility_stack)
+
+    @staticmethod
+    def _labs_recipient():
+        if storage.get_api_provider() != "custom":
+            return "openrouter"
+        from .providers import profile_config
+        return profile_config(storage._get_custom_api_profile_settings()).recipient
+
+    def _review_library_source(self, path, digest):
+        if self.workspace_panel.base != self.labs_projects_panel.base:
+            return
+        self._open_labs_studio_tab(0)
+        self.labs_studio_panel.add_library_source(path, digest)
+
+    def _review_selected_report(self):
+        from .manuscript_reviewer import load_manuscript_and_sources
+        base = self.workspace_panel.base
+        if not base or not self._crew_run_dir:
+            return
+        name = "08_report_polished.md" if self._report_version_key == "revised" else "08_report.md"
+        try:
+            path = (Path(self._crew_run_dir) / name).relative_to(base).as_posix()
+            text, _, _ = load_manuscript_and_sources(base, path)
+            if text != self._crew_report:
+                raise ValueError("The displayed report has changed.")
+        except (OSError, ValueError):
+            self.statusBar().showMessage("Reopen this report in its original workspace before reviewing it.", 8000)
+            return
+        self._open_labs_studio_tab(0)
+        studio = self.labs_studio_panel
+        studio.rev_ms_path.setText(path)
+        studio.rev_sources_path.clear()
+        studio.rev_version.setCurrentIndex(1)
+        studio.rev_filter.setCurrentIndex(0)
+        studio._run_local_review()
 
     def _show_labs_review(self):
         self._show_labs_result(self._labs_gate_result_index if not self.gate_panel.isHidden() else 1)
@@ -3330,6 +3391,7 @@ class MainWindow(QMainWindow):
         self._update_labs_navigation()
 
     def _update_labs_navigation(self):
+        self._sync_studio_shortcuts()
         in_results = self.labs_work_area.currentWidget() is self.labs_results_panel
         setup = not in_results and self.labs_tools.currentWidget() is self.labs_setup_scroll
         waiting = not self.gate_panel.isHidden()
@@ -3378,13 +3440,16 @@ class MainWindow(QMainWindow):
     def _labs_open_project_in_materials(self, relative_path: str):
         panel = self.workspace_panel.research_panel
         try:
-            if relative_path:
-                panel.project_path.setText(relative_path)
-                if hasattr(panel, "load_project"):
-                    panel.load_project()
+            if self._workspace_busy():
+                raise ValueError("Wait for the current run to finish before changing projects.")
+            if not relative_path:
+                self._labs_open_materials()
+                return
+            panel.load_project(relative_path)
             self._show_labs_tool(panel)
         except (ValueError, OSError) as exc:
-            self.labs_setup.show_error(str(exc))
+            self.labs_projects_panel.lbl_notice.setText(str(exc))
+            self.labs_projects_panel.lbl_notice.show()
 
     def _labs_open_run_path(self, run_dir: str):
         if not run_dir:
@@ -5483,6 +5548,7 @@ class MainWindow(QMainWindow):
         detail = (note or "Reviewed draft; not publication approval.") if text.strip() else "No report selected"
         self.lbl_report_version.setText(f"{version} | {detail}" if text.strip() else detail)
         self._update_draft_formats()
+        self.btn_studio_report.setEnabled(bool(self._crew_run_dir and text.strip()))
         self.btn_crew_markdown.setEnabled(bool(text.strip()))
         self.btn_claim_evidence.setEnabled(bool(self._crew_run_dir and text.strip()))
         self.btn_crew_pdf.setEnabled(bool(text.strip()))

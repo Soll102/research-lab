@@ -122,3 +122,29 @@ def test_projects_panel_switches_a_b_a_clears_filter_and_rebuilds_index(tmp_path
     panel.btn_open_run.click()
     assert len(opened_runs) == 1 and opened_runs[0].endswith("run-a1")
     panel.close()
+
+
+def test_materials_default_folder_refresh_and_source_handoff(tmp_path):
+    _app()
+    _seed_workspace(tmp_path, project_id="project-a", question="How long?",
+                    note_text="12 ms", grant_openrouter=True, run_id="run1")
+    (tmp_path / "research").mkdir()
+    (tmp_path / "research_project.json").rename(tmp_path / "research/project-a.json")
+    recipient = ["openrouter"]
+    panel = ResearchProjectsPanel(recipient_fn=lambda: recipient[0])
+    panel.set_workspace(tmp_path)
+    selected = []
+    panel.reviewSourceRequested.connect(lambda name, digest: selected.append((name, digest)))
+    assert panel.project_list.count() == 1
+    panel.btn_review_source.click()
+    assert selected == [("notes.md", sha(b"12 ms"))]
+    recipient[0] = "different"
+    panel.btn_refresh.click()
+    assert "local-only" in panel.library_list.currentItem().text()
+    (tmp_path / "notes.md").write_text("13 ms")
+    panel.btn_review_source.click()
+    assert len(selected) == 1
+    panel.btn_refresh.click()
+    panel.btn_review_source.click()
+    assert selected[-1] == ("notes.md", sha(b"13 ms"))
+    panel.close()

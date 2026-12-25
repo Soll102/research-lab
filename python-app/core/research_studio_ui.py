@@ -121,6 +121,7 @@ class ResearchStudioPanel(QWidget):
         # R2 state
         self._review_report: dict | None = None
         self._review_ms_sha: str = ""
+        self._library_hashes = {}
         # R3 state
         self._draft_store: WRITER.DraftVersionStore | None = None
         self._active_proposal: WRITER.RevisionProposal | None = None
@@ -167,6 +168,7 @@ class ResearchStudioPanel(QWidget):
         self._refresh_rerun_runs()
 
     def _reset_state(self) -> None:
+        self._library_hashes.clear()
         self._clear_review()
         self._clear_writing()
         self.rev_ms_path.setText("draft.md")
@@ -315,6 +317,7 @@ class ResearchStudioPanel(QWidget):
         v.addWidget(split, 1)
         self.rev_ms_path.textChanged.connect(self._clear_review)
         self.rev_sources_path.textChanged.connect(self._clear_review)
+        self.rev_sources_path.textChanged.connect(self._library_hashes.clear)
         self.rev_version.currentIndexChanged.connect(self._clear_review)
         self._clear_review()
         return page
@@ -336,10 +339,28 @@ class ResearchStudioPanel(QWidget):
         for button in (self.btn_export_review_md, self.btn_export_review_json):
             button.setEnabled(bool(self._review_report))
 
+    def add_library_source(self, path, digest):
+        try:
+            paths = _paths(self.rev_sources_path.text())
+        except csv.Error:
+            self.rev_status.setText("Correct the evidence file list before adding a source.")
+            return
+        if path not in paths:
+            paths.append(path)
+        pinned = dict(self._library_hashes)
+        self.rev_sources_path.setText(_format_paths(paths))
+        self._library_hashes.update(pinned)
+        self._library_hashes[path] = digest
+        self._clear_review()
+        self.rev_status.setText(f"Source [{paths.index(path)+1}] added locally. Check citation order before review.")
+
     def _review_inputs(self):
         path = self.rev_ms_path.text().strip()
         text, _, sources = REVIEWER.load_manuscript_and_sources(
             self._base, path, _paths(self.rev_sources_path.text()))
+        for src in sources:
+            if self._library_hashes.get(src.path, src.sha256) != src.sha256:
+                raise ValueError("Library source changed. Refresh Projects and add it again.")
         store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
         current = store.current_version if self.rev_version.currentIndex() == 0 else None
         return path, current["content"] if current else text, current["version_id"] if current else "v1", sources

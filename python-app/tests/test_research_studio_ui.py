@@ -198,3 +198,32 @@ def test_changed_evidence_blocks_review_and_workspace_switch_scrubs_inputs(tmp_p
     assert not panel.w_proposed_text.toPlainText()
     assert not panel.w_reader.toPlainText()
     panel.close()
+
+
+def test_review_respects_library_selection_and_external_copy_consent(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from core.research_project import sha
+
+    _app()
+    base = tmp_path / "project"
+    base.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("The result was 12 ms [1].")
+    panel = ResearchStudioPanel()
+    panel.set_workspace(base)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(outside), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Cancel)
+    panel._browse(panel.rev_ms_path)
+    assert not (base / "notes").exists()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Yes)
+    panel._browse(panel.rev_ms_path)
+    assert (base / panel.rev_ms_path.text()).read_bytes() == outside.read_bytes()
+    (base / "input,a.csv").write_text("12 ms")
+    panel.add_library_source("input,a.csv", sha(b"12 ms"))
+    panel.btn_check_locally.click()
+    assert panel._review_report["summary"]["counts"]["supported"] == 1
+    (base / "input,a.csv").write_text("12 s")
+    panel.btn_check_locally.click()
+    assert panel._review_report is None
+    assert "Library source changed" in panel.rev_status.text()
+    panel.close()

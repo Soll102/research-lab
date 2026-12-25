@@ -11,6 +11,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QDialog,
+    QPlainTextEdit,
+    QScrollArea,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,6 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from . import research_workspace as RW
+from .research_project import read_bytes, sha, unlinked
+from .ui_design import configure_labs_tool_scroll
 
 
 class ResearchProjectsPanel(QWidget):
@@ -32,15 +37,22 @@ class ResearchProjectsPanel(QWidget):
     openRunRequested = Signal(str)        # absolute run directory
     resumeRunRequested = Signal(str)      # absolute run directory
     openSetupRequested = Signal()
+    reviewSourceRequested = Signal(str, str)
 
     def __init__(self, *, recipient_fn=None, parent=None):
         super().__init__(parent)
+        self.setObjectName("projects")
         self._base: Path | None = None
         self._recipient_fn = recipient_fn
         self._index: dict | None = None
         self._selected_project_id: str = ""
 
-        root = QVBoxLayout(self)
+        wrapper = QVBoxLayout(self)
+        wrapper.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        wrapper.addWidget(scroll)
+        body = QWidget()
+        root = QVBoxLayout(body)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(8)
 
@@ -54,12 +66,12 @@ class ResearchProjectsPanel(QWidget):
         self.txt_filter.textChanged.connect(self._render_project_list)
         header.addWidget(self.txt_filter, 1)
         self.btn_refresh = QPushButton("Refresh")
-        self.btn_refresh.clicked.connect(lambda: self.refresh(rebuild=False))
+        self.btn_refresh.clicked.connect(lambda: self.refresh(rebuild=True))
         header.addWidget(self.btn_refresh)
-        self.btn_rebuild = QPushButton("Rebuild index")
-        self.btn_rebuild.setToolTip("Rebuild the derived workspace index from canonical project and run files.")
-        self.btn_rebuild.clicked.connect(lambda: self.refresh(rebuild=True))
-        header.addWidget(self.btn_rebuild)
+        self.btn_refresh.setToolTip("Refresh projects, permissions and source versions from disk.")
+        self.btn_manage = QPushButton("Research materials")
+        self.btn_manage.clicked.connect(lambda: self.openMaterialsRequested.emit(""))
+        header.addWidget(self.btn_manage)
         root.addLayout(header)
 
         self.lbl_notice = QLabel("")
@@ -70,6 +82,8 @@ class ResearchProjectsPanel(QWidget):
         root.addWidget(self.lbl_notice)
 
         split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(14)
 
         # Left column: verified projects + unlinked read-only runs
         left = QWidget()
@@ -120,14 +134,27 @@ class ResearchProjectsPanel(QWidget):
         self.runs_list.itemDoubleClicked.connect(lambda *_: self._open_selected_run())
         rv.addWidget(self.runs_list, 1)
 
-        rv.addWidget(QLabel("Source library (local vs. granted for recipient)"))
+        library_bar = QHBoxLayout()
+        library_bar.addWidget(QLabel("Source library"), 1)
+        self.btn_inspect = QPushButton("Inspect source")
+        self.btn_inspect.clicked.connect(self._inspect_source)
+        library_bar.addWidget(self.btn_inspect)
+        self.btn_review_source = QPushButton("Add to Reviewer")
+        self.btn_review_source.clicked.connect(self._review_source)
+        library_bar.addWidget(self.btn_review_source)
+        rv.addLayout(library_bar)
         self.library_list = QListWidget()
+        self.library_list.currentItemChanged.connect(lambda *_: self._sync_buttons())
+        self.library_list.itemDoubleClicked.connect(self._inspect_source)
         rv.addWidget(self.library_list, 1)
+        for view in (self.project_list, self.unlinked_list, self.runs_list, self.library_list):
+            view.setWordWrap(True)
+            view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         split.addWidget(right)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 2)
+        split.setSizes([270, 610])
         root.addWidget(split, 1)
+        configure_labs_tool_scroll(scroll, body, "Projects and source library")
         self._sync_buttons()
 
     @property
@@ -150,7 +177,7 @@ class ResearchProjectsPanel(QWidget):
             self.txt_filter.blockSignals(True)
             self.txt_filter.clear()
             self.txt_filter.blockSignals(False)
-        self.refresh(rebuild=False)
+        self.refresh(rebuild=True)
 
     def refresh(self, *, rebuild: bool = False) -> None:
         if self._base is None or not self._base.is_dir():
@@ -160,7 +187,7 @@ class ResearchProjectsPanel(QWidget):
             self.runs_list.clear()
             self.library_list.clear()
             self.lbl_unlinked.setText("Unlinked / read-only runs (0)")
-            self.lbl_overview.setText("No workspace folder selected.")
+            self.lbl_overview.setText("Choose Research materials to start a project in your workspace.")
             self.lbl_notice.setVisible(False)
             self._sync_buttons()
             return
@@ -173,6 +200,9 @@ class ResearchProjectsPanel(QWidget):
                 self._index = RW.load_workspace_index(self._base, recipient=recipient)
         except Exception as exc:  # noqa: BLE001
             self._index = None
+            self.project_list.clear()
+            self.unlinked_list.clear()
+            self._render_overview(None)
             self.lbl_notice.setText(f"Could not read workspace index: {exc}")
             self.lbl_notice.setVisible(True)
             self._sync_buttons()
@@ -195,6 +225,7 @@ class ResearchProjectsPanel(QWidget):
         self._render_unlinked_list()
 
     def _render_project_list(self) -> None:
+        previous = self._selected_project_id
         self.project_list.clear()
         if not self._index:
             self._render_overview(None)
@@ -217,11 +248,12 @@ class ResearchProjectsPanel(QWidget):
                 continue
             runs_count = len(ov.get("linked_runs") or [])
             issues = ov.get("open_issues_count", 0)
-            label = f"{pid}  [{proj.get('mode', '')}]  · {runs_count} run(s) · {issues} issue(s)"
+            count = "1 run" if runs_count == 1 else f"{runs_count} runs"
+            label = f"{pid}\n{count}   ·   {issues} open issues"
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, pid)
             self.project_list.addItem(item)
-            if pid == self._selected_project_id:
+            if pid == previous:
                 selected_row = self.project_list.count() - 1
         if self.project_list.count() > 0:
             self.project_list.setCurrentRow(selected_row if selected_row >= 0 else 0)
@@ -232,6 +264,8 @@ class ResearchProjectsPanel(QWidget):
         self.unlinked_list.clear()
         rows = (self._index or {}).get("unlinked_read_only") or []
         self.lbl_unlinked.setText(f"Unlinked / read-only runs ({len(rows)})")
+        self.lbl_unlinked.setVisible(bool(rows))
+        self.unlinked_list.setVisible(bool(rows))
         for row in rows:
             item = QListWidgetItem(
                 f"{row.get('run_id', '')} · {row.get('execution_status', '')} · read-only ({row.get('read_only_reason', '')})"
@@ -253,7 +287,8 @@ class ResearchProjectsPanel(QWidget):
         self.runs_list.clear()
         self.library_list.clear()
         if not ov:
-            self.lbl_overview.setText("No verified project selected.")
+            self.lbl_overview.setText("No matching projects." if self.txt_filter.text() else
+                                      "Open Research materials to create a project or load a saved project file.")
             self._sync_buttons()
             return
         proj = ov["project"]
@@ -267,16 +302,17 @@ class ResearchProjectsPanel(QWidget):
         action_labels = {
             "approve_gate": "Next: Approve pending gate",
             "resume_run": "Next: Resume saved run",
-            "review_issues": "Next: Review open issues",
+            "review_issues": "Next: Review the latest draft",
             "setup": "Next: Start in Setup",
         }
         next_key = ov.get("next_action", "setup")
+        mode = {"paper_from_existing_results": "Write from results",
+                "literature_synthesis": "Research a topic"}.get(proj["mode"], "Experiment")
         self.lbl_overview.setText(
-            f"Project: {proj['project_id']} ({proj['relative_path']})\n"
-            f"Question: {proj['question']}\n"
-            f"Mode: {proj['mode']} · Open issues: {ov.get('open_issues_count', 0)} · Budget: {req_label}, {tok_label}\n"
-            f"{action_labels.get(next_key, 'Next: Open Setup')}"
+            f"{proj['question'][:240]}\n{mode}   ·   {ov.get('open_issues_count', 0)} open issues"
+            f"   ·   Latest run · {req_label}, {tok_label}\n{action_labels.get(next_key, 'Next: Open Setup')}"
         )
+        self.lbl_overview.setToolTip(proj["relative_path"])
         btn_text = {
             "approve_gate": "Review pending gate",
             "resume_run": "Resume run",
@@ -289,7 +325,8 @@ class ResearchProjectsPanel(QWidget):
             gates = f" · gates: {', '.join(run['pending_gates'])}" if run.get("pending_gates") else ""
             match_tag = "" if run.get("project_matches_current", True) else " · project changed"
             item = QListWidgetItem(
-                f"{run['run_id']} · {run['execution_status']} · {run['readiness_state']}{gates}{match_tag}"
+                f"{run['run_id']}   ·   {run['execution_status'].replace('_',' ')}   ·   "
+                f"{run['readiness_state'].replace('_',' ')}{gates}{match_tag}"
             )
             item.setData(Qt.UserRole, run)
             self.runs_list.addItem(item)
@@ -298,16 +335,20 @@ class ResearchProjectsPanel(QWidget):
 
         for entry in ov.get("library") or []:
             versions = entry.get("versions") or []
-            current_v = next((v for v in versions if v.get("is_current")), versions[0] if versions else None)
+            current_v = next((v for v in versions if v.get("is_current")), None)
             grant_tag = "granted" if (current_v and current_v.get("granted_for_recipient")) else "local-only"
             recheck_tag = " · needs recheck" if entry.get("needs_recheck") else ""
             doi_tag = f" · DOI {entry['doi']}" if entry.get("doi") else ""
+            version_label = "1 version" if len(versions) == 1 else f"{len(versions)} versions"
             item = QListWidgetItem(
-                f"{entry['source_id']} [{entry['role']}] · {entry['path']} · {entry['status']} · {grant_tag} · {len(versions)} ver(s){recheck_tag}{doi_tag}"
+                f"{entry['path']}   ·   {entry['role']}   ·   {grant_tag}   ·   {version_label}{recheck_tag}{doi_tag}"
             )
+            item.setToolTip(f"{entry['source_id']} · {entry['status']} · {self._recipient() or 'No recipient'}")
             item.setData(Qt.UserRole, entry)
             self.library_list.addItem(item)
 
+        if self.library_list.count():
+            self.library_list.setCurrentRow(0)
         self._sync_buttons()
 
     def _current_overview(self) -> dict | None:
@@ -317,9 +358,88 @@ class ResearchProjectsPanel(QWidget):
 
     def _sync_buttons(self) -> None:
         ov = self._current_overview()
+        current = self.library_list.currentItem()
+        entry = current.data(Qt.UserRole) if current else {}
+        self.btn_inspect.setEnabled(bool(entry))
+        self.btn_review_source.setEnabled(bool(entry.get("current_sha256") and entry["role"] != "figure"))
         self.btn_open_materials.setEnabled(bool(ov))
         self.btn_next_action.setEnabled(bool(ov))
-        self.btn_open_run.setEnabled(self.runs_list.currentItem() is not None)
+        self.btn_open_run.setEnabled(bool(ov and self.runs_list.currentItem() is not None))
+
+    def _source_text(self, entry):
+        data = read_bytes(unlinked(self._base, entry["path"]))
+        if sha(data) != entry["current_sha256"]:
+            raise ValueError("This file changed. Refresh the library to inspect the new version.")
+        return data.decode("utf-8-sig")
+
+    def _review_source(self):
+        entry = self.library_list.currentItem().data(Qt.UserRole)
+        try:
+            self._source_text(entry)
+        except (OSError, ValueError) as exc:
+            self.lbl_notice.setText(str(exc))
+            self.lbl_notice.show()
+            return
+        self.reviewSourceRequested.emit(entry["path"], entry["current_sha256"])
+
+    def _inspect_source(self):
+        entry = self.library_list.currentItem().data(Qt.UserRole)
+        project = self._selected_project_id
+        base = self._base
+        dialog = QDialog(self)
+        dialog.setWindowTitle(entry["path"])
+        dialog.resize(660, 500)
+        layout = QVBoxLayout(dialog)
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        layout.addWidget(details)
+        note = QLineEdit()
+        note.setPlaceholderText("Local note for the current version")
+        add = QPushButton("Save note")
+        layout.addWidget(note)
+        layout.addWidget(add)
+        digest = entry["current_sha256"]
+        add.setEnabled(bool(digest and self._index.get("workspace_id")))
+        note.setEnabled(add.isEnabled())
+
+        def refresh():
+            lines = []
+            for version in entry["versions"]:
+                title = "Current" if version["is_current"] else "Historical"
+                recipients = ", ".join(version["granted_recipients"]) or "Local only"
+                lines.append(f"{title}   ·   {version['sha256'][:16]}   ·   {recipients}")
+                if version["seen_in_runs"]:
+                    lines.append("Runs   ·   " + ", ".join(version["seen_in_runs"]))
+                notes = RW.load_project_notes(base, project_id=project, version_sha256=version["sha256"])
+                lines.extend("Note   ·   " + row["text"] for row in notes
+                             if row.get("target_kind") == "source" and row.get("target_id") == entry["source_id"])
+            if digest and entry["role"] != "figure":
+                try:
+                    lines.extend(["", "Current file · first 4,000 characters", self._source_text(entry)[:4000]])
+                except (OSError, ValueError) as exc:
+                    add.setEnabled(False)
+                    lines.append(str(exc))
+            else:
+                lines.append("Text preview unavailable.")
+            details.setPlainText("\n".join(lines))
+
+        def save():
+            try:
+                if (self._base != base or self._selected_project_id != project
+                        or sha(read_bytes(unlinked(base, entry["path"]))) != digest):
+                    raise ValueError("Selection changed. Refresh the library.")
+                RW.save_project_note(base, project_id=project, target_kind="source", target_id=entry["source_id"],
+                                     version_sha256=digest, text=note.text())
+            except (OSError, ValueError, RuntimeError) as exc:
+                details.appendPlainText(str(exc))
+                return
+            note.clear()
+            refresh()
+
+        add.clicked.connect(save)
+        note.returnPressed.connect(add.click)
+        refresh()
+        dialog.exec()
 
     def _open_selected_materials(self) -> None:
         ov = self._current_overview()

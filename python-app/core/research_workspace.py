@@ -196,11 +196,13 @@ def _candidate_project_paths(base: Path) -> list[str]:
     root_file = base / "research_project.json"
     if root_file.exists():
         candidates.append("research_project.json")
-    projects_dir = base / "projects"
-    if projects_dir.is_dir() and not projects_dir.is_symlink():
-        for entry in sorted(projects_dir.iterdir(), key=lambda p: p.name.lower()):
-            if entry.suffix.lower() == ".json" and entry.is_file() and not entry.is_symlink():
-                candidates.append(f"projects/{entry.name}")
+    # The Materials editor creates research/<project-id>.json by default.
+    for folder in ("research", "projects"):
+        projects_dir = base / folder
+        if projects_dir.is_dir() and not projects_dir.is_symlink():
+            for entry in sorted(projects_dir.iterdir(), key=lambda p: p.name.lower()):
+                if entry.suffix.lower() == ".json" and entry.is_file() and not entry.is_symlink():
+                    candidates.append(f"{folder}/{entry.name}")
     return candidates
 
 
@@ -640,6 +642,7 @@ def rebuild_workspace_index(
 
     payload = {
         "schema": INDEX_SCHEMA,
+        "recipient": recipient,
         "workspace_id": discovery.workspace_id,
         "duplicate_project_ids": list(discovery.duplicate_project_ids),
         "invalid_files": [{"path": p, "error": err} for p, err in discovery.invalid_files],
@@ -662,7 +665,8 @@ def load_workspace_index(workspace_base: str | Path, *, recipient: str = "") -> 
             data = json_bytes(read_bytes(path))
             if isinstance(data, dict) and data.get("schema") == INDEX_SCHEMA:
                 stored_sha = data.pop("sha256", None)
-                if stored_sha == sha(data) and data.get("workspace_id") == workspace_identity(base):
+                if (stored_sha == sha(data) and data.get("workspace_id") == workspace_identity(base)
+                        and data.get("recipient") == recipient):
                     data["sha256"] = stored_sha
                     return data
     except Exception:  # noqa: BLE001
@@ -690,7 +694,6 @@ def save_project_note(
     if not body:
         raise ValueError("Note text cannot be empty.")
 
-    notes = load_project_notes(base)
     record = {
         "id": uuid4().hex,
         "workspace_id": ws_id,
@@ -701,9 +704,13 @@ def save_project_note(
         "text": body,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    all_notes = [*notes, record]
-    envelope = {"schema": NOTES_SCHEMA, "workspace_id": ws_id, "notes": all_notes}
-    WS.atomic_write(unlinked(base, NOTES_FILE), json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8"))
+    with WS.metadata_update(base):
+        notes = load_project_notes(base, strict=True)
+        envelope = {"schema": NOTES_SCHEMA, "workspace_id": ws_id, "notes": [*notes, record]}
+        raw = canonical(envelope)
+        if len(raw) > WS.MAX_READ_BYTES:
+            raise ValueError("Note history is full.")
+        WS.atomic_write(unlinked(base, NOTES_FILE), raw, base=base)
     return record
 
 
@@ -712,6 +719,7 @@ def load_project_notes(
     *,
     project_id: str | None = None,
     version_sha256: str | None = None,
+    strict: bool = False,
 ) -> list[dict]:
     """Read local notes matching the current workspace identity (and optional project/version)."""
     base = Path(workspace_base).expanduser().resolve()
@@ -726,13 +734,16 @@ def load_project_notes(
             or envelope.get("schema") != NOTES_SCHEMA
             or (ws_id and envelope.get("workspace_id") != ws_id)
             or not isinstance(envelope.get("notes"), list)
+            or any(not isinstance(n, dict) or n.get("workspace_id") != ws_id for n in envelope["notes"])
         ):
-            return []
+            raise ValueError("Note history is invalid or belongs to another workspace.")
         rows = [n for n in envelope["notes"] if isinstance(n, dict) and (not ws_id or n.get("workspace_id") == ws_id)]
         if project_id is not None:
             rows = [n for n in rows if n.get("project_id") == project_id]
         if version_sha256 is not None:
             rows = [n for n in rows if n.get("version_sha256") == version_sha256]
         return rows
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, TypeError):
+        if strict:
+            raise
         return []
