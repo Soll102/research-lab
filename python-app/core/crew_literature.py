@@ -296,5 +296,6 @@ def run(crew, roadmap):
     result = {"papers": len(kept), "literature_plan": search_plan}
     if discovery is not None:
         result["discovery"] = {"stop_reason": discovery["stop_reason"], "gaps": discovery["gaps"],
+                               "candidate_count": len(candidates), "search_issue_count": len(errors),
                                "sources": len(discovery["sources"]), "actions": len(discovery["steps"])}
     return result

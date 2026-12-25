@@ -2,7 +2,7 @@
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
-**Sprint 1 · Kết quả mới nhất.** Trên EXE kiểm thử riêng, cả hai workflow đều mở lại đúng 4 cổng với model miễn phí. Không có lượt gửi mới khi chỉ mở lại và dừng. Tổng hai run là 36 yêu cầu có biên nhận đầy đủ, 120.142 token, ngoài phép xác minh model riêng. Cả hai đang dừng ở cổng cuối và **chưa được duyệt**. Xem [bảng kiểm tra cổng duyệt](#gate-checks). Chưa nghiệm thu EXE phát hành.
+**Sprint 1 · Lượt 27 trên EXE kiểm thử.** Cả hai workflow đều mở lại đúng 4 cổng với model miễn phí. Không có lượt gửi mới khi chỉ mở lại và dừng. Tổng hai run là 36 yêu cầu có biên nhận đầy đủ, 120.142 token, ngoài phép xác minh model riêng. Cả hai đang dừng ở cổng cuối và **chưa được duyệt**. Xem [bảng kiểm tra cổng duyệt](#gate-checks). Chưa nghiệm thu EXE phát hành.
 
 **[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đang ở [Sprint 1, mốc R0](#r0-acceptance). Ưu tiên giữ đúng dự án, số liệu và bước đang chờ khi người dùng đóng rồi mở lại ứng dụng. R1 đã có thiết kế, chưa triển khai màn hình Projects mới.
 
@@ -42,7 +42,7 @@
 | Review draft, Review later | Chỉ duyệt cổng cuối thì không cần khóa hay quota. Duyệt sau giữ quyết định ở trạng thái chờ. | Phê duyệt bản thảo không đồng nghĩa với chấp thuận công bố. |
 | Claim evidence | Trong Review, lọc theo nội dung hoặc trạng thái. Xem số dòng, lý do và đoạn trích khớp vị trí trong nguồn. | Cần hồ sơ đánh giá khớp bản đang xem. Chưa sửa từng câu trong cửa sổ này. |
 | Resume | Từ `622def4`, khôi phục hợp đồng do dàn ý đã lưu tạo ra và dùng lại phần viết khớp đầu vào. Đổi hợp đồng sẽ phải kiểm tra lại. | Đã kiểm tra phục hồi ngoại tuyến. Kiểm tra API mới chỉ xác nhận dùng lại phần sửa Results. |
-| Write from results | Với hồ sơ chỉ có số đo, ghi rõ phạm vi thay cho tổng quan tài liệu khi không có công bố. Dùng cùng quy tắc chèn giá trị, đơn vị và dẫn chứng khi viết và sửa. | Chỉ tự chèn phép trừ cho đúng hai số đo thời gian đủ điều kiện so sánh. Cấu hình ghi ngoài bảng vẫn có thể gây cảnh báo. |
+| Write from results | Từ `6815772`, cả khi chỉ có một số đo thời gian đã duyệt, người viết và người sửa có thể dùng mã để chèn đồng thời giá trị, đơn vị và trích dẫn. Từ `4edf832`, kiểm tra đơn vị nhận thêm ba kiểu khoảng trắng trong cùng dòng. | Chỉ chèn phép trừ cho đúng hai số đo đủ điều kiện so sánh. Không tự gán nguồn cho câu chưa có liên kết. Cấu hình ghi ngoài bảng vẫn có thể gây cảnh báo. |
 | Export source project | Từ `90d8475`, chọn Original draft và hồ sơ CVPR hoặc ICLR để tạo dự án nguồn tại máy. | Chưa hỗ trợ dùng bản sửa làm nguồn hội nghị. |
 | BibTeX, RIS, LaTeX | Từ `318713e`, tạo bản sao cục bộ theo Original hoặc Revised, kể cả run chỉ đọc. Có biên nhận thì dùng bản lưu đã kiểm tra hoặc chọn Regenerate locally. Không gọi AI. | BibTeX và RIS cần trích dẫn công bố. Khi tạo ZIP mới, NeurIPS và ICML dùng bố cục plain. Cần xác nhận tệp hình trước khi lưu. |
 | Compile isolated draft, Cancel compile | Chọn Local Docker hoặc WSL Docker (Ubuntu). Từ `45c41d3`, kiểm tra ảnh biên dịch WSL tối đa 30 giây, có thể hủy trong lúc chờ. Hai lần thử thực tế ở compile24r trả về trong dưới 400 ms sau khi bấm hủy. | Cần ảnh worker có sẵn. Có lần WSL quá hạn khi chạy cùng PyInstaller và toàn bộ kiểm thử. Chưa xác minh quy tắc nộp bài của hội nghị. |
@@ -107,6 +107,17 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 **Bản thảo A vẫn chờ duyệt.** Không giữ được nguồn công bố phù hợp. Ứng dụng chuyển sang bản nêu khoảng trống bằng chứng 197 từ, giới hạn 350 từ. Chưa tạo được tổng quan 3.000 từ. Không có nhận định được đánh giá, chưa thể kết luận độ chính xác.
 
 **Bản thảo B vẫn chờ duyệt.** Bài dài 1.038 từ so với mục tiêu 3.000 từ. Đã đánh giá 5/17 nhận định, 12 nhận định còn thiếu bằng chứng. Cả 11 lượt xuất hiện của giá trị kèm đơn vị kiểm tra đều dùng mili giây. Đây là kiểm tra chuỗi, chưa xác minh ý nghĩa từng câu. Không cộng các dòng cùng dự án.
+
+**Lượt 28 · Kiểm tra lại chất lượng và phục hồi trên Qt nguồn**
+
+Hai workspace mới tách biệt với lượt 27. Giữ nguyên dữ liệu của B để so sánh. Đổi chủ đề của A để phân biệt thiếu tài liệu phù hợp với lỗi tìm kiếm. Dùng một model miễn phí đã xác minh riêng. Không cộng số liệu các lần Resume. Tổng lượt gửi của model và số yêu cầu HTTP dùng để tìm nguồn được theo dõi riêng.
+
+| Vấn đề | Bằng chứng | Thay đổi |
+|---|---|---|
+| 12 câu chưa đánh giá của B lượt 27 | Cả 12 thiếu liên kết cục bộ tường minh. Chưa thể suy ra độ đúng của câu. | `6815772` hỗ trợ chèn một số đo có trích dẫn. Không tự duyệt nhận định. |
+| Mất cổng đầu khi model trả cấu trúc JSON ngoài dự kiến | `harbor28a` có bước lập kế hoạch trên đĩa nhưng chưa hiển thị được. | `bf61b14` định dạng trường cấu trúc và mở lại chính hồ sơ đó, không phát sinh lượt gửi. |
+| Từ chối đúng đơn vị do khoảng trắng | `harbor28c` từ chối hai phản hồi chứa khoảng trắng hẹp không ngắt. | `4edf832` nhận khoảng trắng định dạng, vẫn phát hiện đơn vị khác, giá trị sai và số thừa. |
+| Tóm tắt quá ngắn | Bốn phản hồi từ 93 đến 124 từ. | `cb4638d` điều chỉnh hướng dẫn cho tóm tắt có một số đo. Giữ yêu cầu 150–220 từ. |
 
 **Saved runs trên Windows** · 50 lần mở mỗi ô, cùng 250 hồ sơ tổng hợp, đơn vị ms. Đo đến khi có thể bấm Open. Thời gian mở nội dung bài được ghi riêng ở cuối nhật ký.
 
@@ -554,3 +565,10 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | scope28A • `4edf832` | Kế hoạch thử chủ đề tổng quan có tài liệu công bố | Qt nguồn, cùng model miễn phí, workspace mới, câu hỏi tổng hợp về truy xuất tài liệu trong hỏi đáp. Trần 40 lượt gửi model, 1.000.000 token, 1.200 giây xử lý. Tách số lượt tìm kiếm bên ngoài khỏi yêu cầu model. Dừng tại quality, khi hết hạn mức hoặc 560 giây phiên thử. |
 | orchard28a • `4edf832` Qt nguồn | Dừng trước worker, 0/40 lượt gửi | Setup giữ loại nhiệm vụ gần nhất là Write from results. Ứng dụng chặn do chưa chọn dự án đo đạc. Tiếp theo chọn rõ Research a topic, kiểm tra trước khi bấm Start. |
 | abstract28a • `4edf832` + hướng dẫn riêng Abstract | 130/130 đạt | Cả viết và sửa tóm tắt dùng kế hoạch đoạn 150–220 từ, nêu một phát hiện có mã đo. Đã bỏ mâu thuẫn giữa yêu cầu nêu kết quả và tránh lặp số ngoài Results. Chưa khẳng định model đáp ứng. Tiếp theo kiểm tra trên 4 lượt còn lại của B sau khi A nhả khóa hồ sơ. |
+| wide28b • `cb4638d` | 744 đạt, 63 kiểm tra con đạt, 6 bỏ qua | 27 tệp kiểm tra Labs UI, lịch sử, quyền, bằng chứng, tìm kiếm, bản thảo, phục hồi, giới hạn và thời gian chờ. 6 ca cần dữ liệu lưu trữ tùy chọn không có trong môi trường cách ly. Chưa phải toàn bộ repo. Tiếp theo đối chiếu kết quả hai workflow thật. |
+| orchard28b • `4edf832` Qt nguồn | Dừng khi sửa bài, lũy kế 18/40 và 66.082 token | 8 truy vấn, 32 lượt HTTP tìm nguồn, 3 ứng viên nhưng 0 được giữ sau sàng lọc. Đã tới 3 cổng và có bản ngắn. Chưa tới quality. Tiếp theo kiểm tra lỗi nhà cung cấp và lý do dừng. |
+| disk28d • `4edf832` A | Đúng 18/40 và 66.082 token, bài ngắn 256 từ | Có 9 lỗi HTTP 429, 6 lần hết giờ và 4 giới hạn truy vấn được ghi, không phải 19 HTTP độc lập. 3 ứng viên qua bộ lọc ban đầu, cả 3 bị loại khi xét liên quan. Sửa bài bị từ chối vì trích dẫn chưa đăng ký. Tiếp theo báo rõ ở cổng literature và kiểm tra xử lý bản thiếu nguồn. |
+| harbor28f • `cb4638d` Qt nguồn | Dừng trước quality, lũy kế 18/20 và 102.748 token | 2 lượt thêm với hướng dẫn mới, chưa có bản hoàn chỉnh. Tiếp theo kiểm tra lý do bị từ chối trước khi quyết định dùng hai lượt cuối. |
+| disk28e • `cb4638d` B | 18 biên nhận khớp 18/20, 102.748 token | Hai bản tóm tắt mới 141 và 142 từ, vẫn chưa đạt 150. Còn 2 lượt không đủ bảo đảm viết và đánh giá toàn bài, giữ nguyên checkpoint. Tiếp theo điều chỉnh phản hồi cho người dùng khi thiếu nguồn ở A. |
+| gate28a • `cb4638d` + kiểm tra sàng lọc | 23 đạt, 2 lỗi tái hiện | Cổng chưa phân biệt số ứng viên với số nguồn giữ lại, không giải thích việc chuyển sang bản ngắn. Tiếp theo hiển thị số tổng hợp và kết quả dự kiến, không hiện chi tiết truy vấn. |
+| gate28b • `cb4638d` + cảnh báo sàng lọc | 88/88 đạt | Đã kiểm tra số ứng viên và vấn đề tìm kiếm, cảnh báo chuyển sang bản ngắn đúng với survey không có văn bản nguồn. Hồ sơ cũ không bị gán số giả và bài từ số liệu riêng không nhận nhầm cảnh báo. Tiếp theo kiểm tra logic sửa bản ngắn. |

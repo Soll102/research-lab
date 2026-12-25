@@ -254,6 +254,8 @@ def test_web_content_flows_into_selection_and_source_map(crew, monkeypatch):
     crew.stage2_literature = lambda **kwargs: "Source-based synthesis"
     output = G.node_literature(crew, {})
     assert output["papers"] == 1 and output["discovery"]["actions"] == 1
+    assert output["discovery"]["candidate_count"] == 1
+    assert output["discovery"]["search_issue_count"] == 0
     mapped = L.current_map(crew)["entries"][0]
     assert mapped["identity_status"] == "retrieved_web_content"
     assert E.build_sources(crew)[0]["provenance"] == "retrieved_public_web_unvalidated"
@@ -364,6 +366,29 @@ def test_quota_exhaustion_is_not_converted_to_search_failure(crew):
         A.run(crew, {}, {"queries": []})
     saved = json.loads((crew.dir / A.STATE_FILE).read_text())
     assert saved["status"] == "running"
+
+
+def test_survey_gate_warns_before_writing_without_usable_text(crew):
+    crew.article_quality = True
+    crew.task_kind = "survey"
+    crew.papers = []
+    discovery = {"candidate_count": 3, "search_issue_count": 19,
+                 "gaps": ["Sensitive query details should stay out of the summary"]}
+    gate = G._gate_payload(crew, "literature", {"discovery": discovery})
+    assert "0 papers kept" in gate["summary"]
+    assert "3 candidates" in gate["summary"]
+    assert "19 search issues" in gate["summary"]
+    assert "evidence-gap brief" in gate["summary"]
+    assert "Sensitive" not in gate["summary"]
+    assert "01b_pool.json" in gate["artifacts"]
+    legacy = G._gate_payload(crew, "literature", {"discovery": {"sources": 3}})
+    assert "evidence-gap brief" in legacy["summary"]
+    assert "candidates" not in legacy["summary"]
+    crew.papers = [{"title": "Source", "abstract": "Published observations"}]
+    assert "evidence-gap brief" not in G._gate_payload(crew, "literature", {})["summary"]
+    crew.task_kind = "paper"
+    crew.papers = []
+    assert "evidence-gap brief" not in G._gate_payload(crew, "literature", {})["summary"]
 
 
 def test_readiness_retains_collection_gaps(crew):

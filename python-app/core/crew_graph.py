@@ -2279,14 +2279,29 @@ def _gate_payload(crew, stage: str, ctx: dict) -> dict:
             "artifacts": ["00_research_plan.json", "00_workspace_context.md"],
         }
     if stage == "literature":
+        from . import crew_editorial as EDIT
         papers = [p for p in (getattr(crew, "papers", []) or []) if isinstance(p, dict)]
+        counts = [f"{len(papers)} paper{'s' if len(papers) != 1 else ''} kept"]
+        discovery = ctx.get("discovery")
+        if isinstance(discovery, dict):
+            for field, label in (("candidate_count", "candidate"), ("search_issue_count", "search issue")):
+                count = discovery.get(field)
+                if type(count) is int and count >= 0:
+                    counts.append(f"{count} {label}{'s' if count != 1 else ''}")
+        summary = " · ".join(counts)
+        if EDIT.is_gap(crew):
+            summary += ("\nNo usable published source text. Continuing will produce a short "
+                        "evidence-gap brief. For a literature review, stop and check the search results.")
+        else:
+            summary += " — review before the evidence and writing stages."
         return {**base,
             "title": "Literature screening",
-            "summary": f"{len(papers)} papers kept — review before the evidence and writing stages.",
+            "summary": summary,
             "items": [f"[{i}] {(p.get('title') or '')[:90]} · {p.get('source') or '?'} "
                       f"· {str(p.get('published') or '')[:4]}"
                       for i, p in enumerate(papers[:12], 1)],
-            "artifacts": ["01_papers.json", "01i_citation_map.json", "02_literature.md", "web_discovery.json"],
+            "artifacts": ["01_papers.json", "01b_pool.json", "01i_citation_map.json",
+                          "02_literature.md", "web_discovery.json"],
         }
     if stage == "plan":
         roadmap = ctx.get("roadmap") or {}
