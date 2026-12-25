@@ -325,6 +325,35 @@ def test_imported_readiness_rejects_missing_or_stale_numeric_findings(tmp_path, 
     assert any("Numeric" in reason for reason in result["reasons"])
 
 
+def test_existing_results_manager_normalizes_structured_plan_fields(tmp_path):
+    from core import crew_graph as graph
+    crew = approved_crew(tmp_path, task_kind="paper")
+    plan = {"title": "Latency", "experiment_spec": {}, "subquestions": "Which method?",
+            "data_needs": {"source": "observations"}, "constraints": {"replication": False}}
+    crew.ask = Mock(return_value=json.dumps(plan))
+    result = graph.node_manager(crew, {})
+    assert result["roadmap"]["subquestions"] == ["Which method?"]
+    assert result["roadmap"]["data_needs"] == ["source: observations"]
+    assert result["roadmap"]["constraints"] == ["replication: false"]
+    assert json.loads((crew.dir / "roadmap.json").read_text(encoding="utf8")) == result["roadmap"]
+    assert crew.ask.call_count == 1
+
+
+def test_restored_plan_gate_preserves_structured_receipt_and_approval_subject(tmp_path):
+    from core import crew_graph as graph, crew_protocol
+    crew = approved_crew(tmp_path, task_kind="paper")
+    plan = {"title": "Latency", "subquestions": ["When?"], "experiment_spec": {},
+            "constraints": {"scope": "Local only", "limits": {"runs": 1}}}
+    context = {"node_receipts": {"manager": {"output": {"roadmap": plan}}}}
+    before = crew_protocol.digest(context)
+    subject = crew_protocol.digest(graph._gate_subject(crew, "research_plan", context))
+    payload = graph._gate_payload(crew, "research_plan", context)
+    assert "Constraint: scope: Local only" in payload["items"]
+    assert 'Constraint: limits: {"runs": 1}' in payload["items"]
+    assert payload["subject_sha256"] == subject
+    assert crew_protocol.digest(context) == before
+
+
 def test_revision_renders_approved_measurements_and_preserves_table(tmp_path):
     from core import crew_graph, crew_revision, manuscript_contract, crew_results
     crew = approved_crew(tmp_path, task_kind="paper", pair=True)

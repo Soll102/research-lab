@@ -166,6 +166,18 @@ def default_roadmap(question: str) -> dict:
     return r
 
 
+def _plan_items(value) -> list[str]:
+    """Display model-supplied lists, single strings and named constraints consistently."""
+    def describe(item):
+        return item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+
+    if value is None:
+        return []
+    if isinstance(value, dict):
+        return [f"{key}: {describe(item)}" for key, item in value.items()]
+    return [describe(item) for item in (value if isinstance(value, list) else [value])]
+
+
 def spec_text(roadmap: dict) -> str:
     """Experiment spec as plain text for other nodes to read (code, critic, writer)."""
     sp = (roadmap or {}).get("experiment_spec") or {}
@@ -176,7 +188,7 @@ def spec_text(roadmap: dict) -> str:
             lines.append(f"- {k}: {v}")
     if sp.get("controls"):
         lines.append("Evaluation controls: " + json.dumps(sp["controls"], ensure_ascii=False))
-    sq = (roadmap or {}).get("subquestions") or []
+    sq = _plan_items((roadmap or {}).get("subquestions"))
     if sq:
         lines.append("Subquestion: " + " | ".join(str(x)[: 200] for x in sq[: 5]))
     return "\n".join(lines)
@@ -203,11 +215,15 @@ def node_manager(crew, ctx: dict) -> dict:
             {'role':'system','content':'Plan an English paper from approved user_reported existing results. '
              'No new experiment or literature-only substitution. Describe supplied methods and adverse trial scope; '
              'do not invent collection validity. Return JSON with title, subquestions, literature_focus, data_needs, '
-             'experiment_spec (hypothesis,method,metric,baseline,data,success), constraints.'},
+             'experiment_spec (hypothesis,method,metric,baseline,data,success), constraints. '
+             'Use arrays of strings for subquestions, data_needs and constraints.'},
             {'role':'user','content':json.dumps(view,ensure_ascii=False)}],want_tokens=2500)
         roadmap=C.extract_json(raw,{})
         if not isinstance(roadmap,dict) or not isinstance(roadmap.get('experiment_spec'),dict):
             raise ValueError('Invalid existing-results plan')
+        for field in ("subquestions", "data_needs", "constraints"):
+            if field in roadmap:
+                roadmap[field] = _plan_items(roadmap[field])
         crew.proposal=spec_text(roadmap)
         crew_research.register(crew,crew.proposal,'existing-method')
         crew._write('roadmap.json',json.dumps(roadmap,ensure_ascii=False,indent=2))
@@ -2250,14 +2266,16 @@ def _gate_payload(crew, stage: str, ctx: dict) -> dict:
         "subject_sha256": PROTOCOL.digest(_gate_subject(crew, stage, ctx)),
     }
     if stage == "research_plan":
+        # Older checkpoints may contain named constraints. Render them without
+        # rewriting the manager receipt or changing the approval subject.
         roadmap = _initial_roadmap(ctx)
         return {**base,
             "title": "Research direction",
             "summary": "Approve the research question, scope and limits before source discovery.",
             "items": [f"Question: {crew.question}", f"Task: {crew.task_kind}"]
-                     + [f"Sub-question: {q}" for q in (roadmap.get("subquestions") or [])[:5]]
+                     + [f"Sub-question: {q}" for q in _plan_items(roadmap.get("subquestions"))[:5]]
                      + [f"Literature focus: {roadmap.get('literature_focus') or '(unspecified)'}"]
-                     + [f"Constraint: {q}" for q in (roadmap.get("constraints") or [])[:4]],
+                     + [f"Constraint: {q}" for q in _plan_items(roadmap.get("constraints"))[:4]],
             "artifacts": ["00_research_plan.json", "00_workspace_context.md"],
         }
     if stage == "literature":
