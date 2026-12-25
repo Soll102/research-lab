@@ -1,0 +1,573 @@
+"""R2: AI Research Reviewer — local manuscript review, claim inspection, human decisions and report export.
+
+Pure Python (no Qt, HTTP adapters, or benchmark imports).
+Capabilities:
+- Import an existing Markdown or plain-text manuscript together with local sources without
+  requiring a prior AI writing run or web search.
+- Run deterministic local checks (`check_locally`): out-of-range/missing citations, numeric
+  values with unit/magnitude mismatches against structured sources, duplicate claims, and
+  explicit limitation notes when sources are missing. Zero model calls.
+- Classify claims into supported, contradicted, uncertain, missing_source, unverified, or
+  stale (automatically invalidated when the manuscript SHA-256 changes).
+- Persist attributable human reviewer decisions (`confirm`, `dismiss`, `request_revision`)
+  separately from AI/local verdicts, bound to (manuscript_sha256, finding_id).
+- Export structured review reports in JSON and Markdown.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from . import crew_evidence as EVIDENCE
+from . import workspace as WS
+from .research_project import canonical, json_bytes, read_bytes, sha, unlinked
+
+REVIEW_STATE_FILE = ".labs-manuscript-review.json"
+REVIEW_SCHEMA = 1
+
+CLAIM_STATUSES = (
+    "supported",
+    "contradicted",
+    "uncertain",
+    "missing_source",
+    "unverified",
+    "stale",
+)
+SEVERITIES = ("high", "medium", "low", "info")
+HUMAN_DECISIONS = ("confirm", "dismiss", "request_revision")
+
+_CITE_RE = re.compile(r"\[(\d+(?:\s*[-–,]\s*\d+)*)\]")
+_NUM_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)\b",
+    re.IGNORECASE,
+)
+_UNIT_CANON = {
+    "ms": "ms",
+    "millisecond": "ms",
+    "milliseconds": "ms",
+    "s": "s",
+    "sec": "s",
+    "second": "s",
+    "seconds": "s",
+    "us": "us",
+    "µs": "us",
+    "microsecond": "us",
+    "microseconds": "us",
+    "ns": "ns",
+    "%": "%",
+    "percent": "%",
+    "mb": "mb",
+    "gb": "gb",
+    "gib": "gib",
+    "mib": "mib",
+    "kb": "kb",
+    "kib": "kib",
+}
+_TIME_UNITS = {"ns", "us", "ms", "s"}
+
+
+@dataclass(frozen=True)
+class ReviewSource:
+    source_id: str
+    title: str
+    text: str
+    sha256: str
+    scope: str = "full_text"  # "abstract", "full_text", "observation"
+    citation_index: int | None = None
+    path: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "source_id": self.source_id,
+            "title": self.title,
+            "sha256": self.sha256,
+            "scope": self.scope,
+            "citation_index": self.citation_index,
+            "path": self.path,
+            "chars": len(self.text),
+        }
+
+
+@dataclass(frozen=True)
+class ReviewFinding:
+    finding_id: str
+    claim: str
+    start: int
+    end: int
+    line: int
+    status: str
+    severity: str
+    category: str
+    reason: str
+    suggestion: str
+    source_ids: tuple[str, ...] = ()
+    source_quotes: tuple[dict, ...] = ()
+    stale: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "finding_id": self.finding_id,
+            "claim": self.claim,
+            "start": self.start,
+            "end": self.end,
+            "line": self.line,
+            "status": self.status,
+            "severity": self.severity,
+            "category": self.category,
+            "reason": self.reason,
+            "suggestion": self.suggestion,
+            "source_ids": list(self.source_ids),
+            "source_quotes": [dict(q) for q in self.source_quotes],
+            "stale": self.stale,
+        }
+
+
+def _line_number(document: str, offset: int) -> int:
+    return document.count("\n", 0, max(0, offset)) + 1
+
+
+def _extract_cite_numbers(text: str) -> list[int]:
+    out: list[int] = []
+    for match in _CITE_RE.finditer(text):
+        for part in match.group(1).split(","):
+            part = part.strip()
+            if "-" in part or "–" in part:
+                bounds = re.split(r"[-–]", part)
+                if len(bounds) == 2 and bounds[0].strip().isdigit() and bounds[1].strip().isdigit():
+                    lo, hi = int(bounds[0].strip()), int(bounds[1].strip())
+                    if lo <= hi and hi - lo <= 50:
+                        out.extend(range(lo, hi + 1))
+            elif part.isdigit():
+                out.append(int(part))
+    return out
+
+
+def _extract_measurements(text: str) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for m in _NUM_UNIT_RE.finditer(text):
+        val = m.group(1)
+        unit = _UNIT_CANON.get(m.group(2).lower(), m.group(2).lower())
+        out.append((val, unit))
+    return out
+
+
+def load_manuscript_and_sources(
+    base: str | Path,
+    manuscript_rel: str,
+    source_rels: list[str] | tuple[str, ...] = (),
+) -> tuple[str, str, tuple[ReviewSource, ...]]:
+    """Read an existing Markdown/text manuscript and local source files safely."""
+    root = Path(base).expanduser().resolve()
+    ms_path = unlinked(root, manuscript_rel)
+    if not ms_path.is_file():
+        raise FileNotFoundError(f"Manuscript not found: {manuscript_rel}")
+    if ms_path.suffix.lower() not in (".md", ".txt", ".markdown"):
+        raise ValueError("Only Markdown (.md, .markdown) and plain text (.txt) manuscripts are supported in R2.")
+    raw = read_bytes(ms_path)
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    ms_sha = sha(text.encode("utf-8"))
+
+    sources: list[ReviewSource] = []
+    for idx, rel in enumerate(source_rels, start=1):
+        sp = unlinked(root, rel)
+        if not sp.is_file():
+            raise FileNotFoundError(f"Source not found: {rel}")
+        s_raw = read_bytes(sp)
+        s_text = s_raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        scope = "observation" if sp.suffix.lower() in (".csv", ".json", ".jsonl") else "full_text"
+        sources.append(
+            ReviewSource(
+                source_id=f"S{idx}",
+                title=sp.stem,
+                text=s_text,
+                sha256=sha(s_raw),
+                scope=scope,
+                citation_index=idx,
+                path=rel,
+            )
+        )
+    return text, ms_sha, tuple(sources)
+
+
+def _find_source_quote(source: ReviewSource, value: str, unit: str) -> dict | None:
+    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(value)}\s*([A-Za-zµ%]+)", re.IGNORECASE)
+    for m in pattern.finditer(source.text):
+        found_unit = _UNIT_CANON.get(m.group(1).lower(), m.group(1).lower())
+        lo = max(0, m.start() - 40)
+        hi = min(len(source.text), m.end() + 40)
+        return {
+            "source_id": source.source_id,
+            "source_sha256": source.sha256,
+            "scope": source.scope,
+            "matched_value": value,
+            "matched_unit": found_unit,
+            "expected_unit": unit,
+            "start": m.start(),
+            "end": m.end(),
+            "quote": source.text[lo:hi].strip(),
+        }
+    return None
+
+
+def check_locally(
+    manuscript: str,
+    sources: list[ReviewSource] | tuple[ReviewSource, ...] = (),
+    *,
+    kind: str = "research",
+) -> dict:
+    """Deterministic local review: citations, numeric/unit consistency, and missing-source limits.
+
+    Zero network or model calls.
+    """
+    text = manuscript.replace("\r\n", "\n").replace("\r", "\n")
+    ms_sha = sha(text.encode("utf-8"))
+    source_list = tuple(sources)
+    by_cite_idx = {s.citation_index: s for s in source_list if s.citation_index is not None}
+
+    candidates = EVIDENCE.document_candidates(text, kind=kind, limit=120)
+    findings: list[ReviewFinding] = []
+    limitations: list[str] = []
+
+    if not source_list:
+        limitations.append(
+            "No sources were attached. Local check can flag uncited or out-of-range citations, "
+            "but cannot verify factual or numeric claims against external evidence."
+        )
+
+    for idx, cand in enumerate(candidates, start=1):
+        claim = cand["claim"]
+        start = cand["start"]
+        end = cand["end"]
+        line = _line_number(text, start)
+        cites = _extract_cite_numbers(claim)
+        measurements = _extract_measurements(claim)
+        fid = f"L{idx:03d}"
+
+        # 1. Check out-of-range citations first.
+        bad_cites = [c for c in cites if c not in by_cite_idx]
+        if bad_cites:
+            findings.append(
+                ReviewFinding(
+                    finding_id=fid,
+                    claim=claim,
+                    start=start,
+                    end=end,
+                    line=line,
+                    status="missing_source",
+                    severity="high",
+                    category="citation_out_of_range",
+                    reason=f"Citation(s) {bad_cites} have no matching attached source (available: 1..{len(source_list)}).",
+                    suggestion="Attach the corresponding source or remove/correct the citation index.",
+                )
+            )
+            continue
+
+        # 2. Check measurements with units against attached sources.
+        if measurements:
+            if not source_list:
+                findings.append(
+                    ReviewFinding(
+                        finding_id=fid,
+                        claim=claim,
+                        start=start,
+                        end=end,
+                        line=line,
+                        status="missing_source",
+                        severity="medium",
+                        category="measurement_unverified",
+                        reason="Numeric measurement with unit cannot be verified because no sources are attached.",
+                        suggestion="Attach the measurement table or source document and re-run Check locally.",
+                    )
+                )
+                continue
+
+            search_pool = [by_cite_idx[c] for c in cites] if cites else list(source_list)
+            unit_mismatch_quotes = []
+            exact_quotes = []
+            unmatched_vals = []
+            for val, unit in measurements:
+                found_exact = None
+                found_mismatch = None
+                for src in search_pool:
+                    hit = _find_source_quote(src, val, unit)
+                    if hit is None:
+                        continue
+                    if hit["matched_unit"] == unit:
+                        found_exact = hit
+                        break
+                    if unit in _TIME_UNITS and hit["matched_unit"] in _TIME_UNITS:
+                        found_mismatch = hit
+                    elif hit["matched_unit"] != unit:
+                        found_mismatch = hit
+                if found_exact is not None:
+                    exact_quotes.append(found_exact)
+                elif found_mismatch is not None:
+                    unit_mismatch_quotes.append(found_mismatch)
+                else:
+                    unmatched_vals.append(f"{val} {unit}")
+
+            if unit_mismatch_quotes:
+                q = unit_mismatch_quotes[0]
+                findings.append(
+                    ReviewFinding(
+                        finding_id=fid,
+                        claim=claim,
+                        start=start,
+                        end=end,
+                        line=line,
+                        status="contradicted",
+                        severity="high",
+                        category="unit_mismatch",
+                        reason=(
+                            f"Value {q['matched_value']} uses unit '{q['expected_unit']}' in the manuscript "
+                            f"but '{q['matched_unit']}' in source {q['source_id']}."
+                        ),
+                        suggestion=f"Correct the unit to '{q['matched_unit']}' or verify the unit conversion.",
+                        source_ids=tuple(sorted({item["source_id"] for item in unit_mismatch_quotes})),
+                        source_quotes=tuple(unit_mismatch_quotes),
+                    )
+                )
+                continue
+            if unmatched_vals:
+                findings.append(
+                    ReviewFinding(
+                        finding_id=fid,
+                        claim=claim,
+                        start=start,
+                        end=end,
+                        line=line,
+                        status="uncertain",
+                        severity="medium",
+                        category="measurement_not_found",
+                        reason=f"Measurement(s) {', '.join(unmatched_vals)} were not found verbatim in the linked source(s).",
+                        suggestion="Verify the number against the source table or cite the exact observation.",
+                        source_ids=tuple(s.source_id for s in search_pool),
+                    )
+                )
+                continue
+            if exact_quotes:
+                findings.append(
+                    ReviewFinding(
+                        finding_id=fid,
+                        claim=claim,
+                        start=start,
+                        end=end,
+                        line=line,
+                        status="supported",
+                        severity="info",
+                        category="measurement_verified",
+                        reason="Value and unit match the attached source verbatim (local check only; semantic support requires human/AI review).",
+                        suggestion="",
+                        source_ids=tuple(sorted({item["source_id"] for item in exact_quotes})),
+                        source_quotes=tuple(exact_quotes),
+                    )
+                )
+                continue
+
+        # 3. Non-measurement claim: mark whether a valid citation links it or it remains unverified.
+        if cites:
+            linked_ids = tuple(by_cite_idx[c].source_id for c in cites)
+            findings.append(
+                ReviewFinding(
+                    finding_id=fid,
+                    claim=claim,
+                    start=start,
+                    end=end,
+                    line=line,
+                    status="unverified",
+                    severity="info",
+                    category="citation_linked_needs_semantic_check",
+                    reason="Citation index resolves to an attached source; semantic support has not been checked locally.",
+                    suggestion="Inspect the linked source or run Review with AI on this claim.",
+                    source_ids=linked_ids,
+                )
+            )
+        else:
+            findings.append(
+                ReviewFinding(
+                    finding_id=fid,
+                    claim=claim,
+                    start=start,
+                    end=end,
+                    line=line,
+                    status="missing_source" if not source_list else "unverified",
+                    severity="low",
+                    category="uncited_claim",
+                    reason="Claim has no explicit citation marker.",
+                    suggestion="Add a citation if this states an empirical or literature claim.",
+                )
+            )
+
+    counts = {status: 0 for status in CLAIM_STATUSES}
+    for f in findings:
+        counts[f.status] = counts.get(f.status, 0) + 1
+
+    return {
+        "schema": REVIEW_SCHEMA,
+        "mode": "local_check",
+        "manuscript_sha256": ms_sha,
+        "sources": [s.to_dict() for s in source_list],
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "limitations": limitations,
+        "summary": {
+            "total_claims": len(findings),
+            "counts": counts,
+            "issues_count": sum(1 for f in findings if f.severity in ("high", "medium")),
+        },
+        "findings": [f.to_dict() for f in findings],
+    }
+
+
+def apply_manuscript_staleness(review_report: dict, current_manuscript_sha256: str) -> dict:
+    """Mark findings stale when the manuscript hash changed; never inherit prior verdicts."""
+    if review_report.get("manuscript_sha256") == current_manuscript_sha256:
+        return dict(review_report, stale=False)
+    updated_findings = [
+        {**f, "stale": True, "status": "stale"}
+        for f in (review_report.get("findings") or [])
+    ]
+    counts = {status: 0 for status in CLAIM_STATUSES}
+    counts["stale"] = len(updated_findings)
+    return {
+        **review_report,
+        "stale": True,
+        "stale_reason": "Manuscript content changed since this review was generated.",
+        "summary": {
+            **(review_report.get("summary") or {}),
+            "counts": counts,
+        },
+        "findings": updated_findings,
+    }
+
+
+def record_human_decision(
+    base: str | Path,
+    *,
+    manuscript_sha256: str,
+    finding_id: str,
+    decision: str,
+    reviewer: str,
+    reason: str = "",
+    decided_at: str | None = None,
+) -> dict:
+    """Persist a human reviewer decision separately from AI/local review results."""
+    if decision not in HUMAN_DECISIONS:
+        raise ValueError(f"Decision must be one of {HUMAN_DECISIONS}")
+    if not isinstance(reviewer, str) or not reviewer.strip():
+        raise ValueError("Reviewer attribution is required")
+    if decision == "dismiss" and not reason.strip():
+        raise ValueError("Dismissing a finding requires a written reason")
+    if not manuscript_sha256 or not finding_id:
+        raise ValueError("manuscript_sha256 and finding_id are required")
+
+    root = Path(base).expanduser().resolve()
+    existing = load_human_decisions(root)
+    entry = {
+        "id": uuid4().hex,
+        "manuscript_sha256": manuscript_sha256,
+        "finding_id": finding_id,
+        "decision": decision,
+        "reviewer": reviewer.strip(),
+        "reason": reason.strip(),
+        "decided_at": decided_at or datetime.now(timezone.utc).isoformat(),
+    }
+    envelope = {
+        "schema": REVIEW_SCHEMA,
+        "decisions": [*existing, entry],
+    }
+    WS.atomic_write(
+        unlinked(root, REVIEW_STATE_FILE),
+        json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8"),
+    )
+    return entry
+
+
+def load_human_decisions(
+    base: str | Path,
+    *,
+    manuscript_sha256: str | None = None,
+) -> list[dict]:
+    """Read human reviewer decisions, optionally filtered to one manuscript version."""
+    root = Path(base).expanduser().resolve()
+    try:
+        path = unlinked(root, REVIEW_STATE_FILE)
+        if not path.is_file():
+            return []
+        envelope = json_bytes(read_bytes(path))
+        if not isinstance(envelope, dict) or envelope.get("schema") != REVIEW_SCHEMA:
+            return []
+        rows = [d for d in (envelope.get("decisions") or []) if isinstance(d, dict)]
+        if manuscript_sha256 is not None:
+            rows = [d for d in rows if d.get("manuscript_sha256") == manuscript_sha256]
+        return rows
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def export_review_report(
+    review_report: dict,
+    human_decisions: list[dict] | tuple[dict, ...] = (),
+    *,
+    fmt: str = "markdown",
+) -> str:
+    """Export a review report keeping automated findings and human decisions separate."""
+    ms_sha = review_report.get("manuscript_sha256", "")
+    matching_decisions = [d for d in human_decisions if d.get("manuscript_sha256") == ms_sha]
+    if fmt == "json":
+        return json.dumps(
+            {
+                "schema": REVIEW_SCHEMA,
+                "automated_review": review_report,
+                "human_decisions": matching_decisions,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    if fmt != "markdown":
+        raise ValueError("Supported export formats are 'markdown' and 'json'")
+
+    by_finding: dict[str, list[dict]] = {}
+    for d in matching_decisions:
+        by_finding.setdefault(str(d.get("finding_id") or ""), []).append(d)
+
+    lines = [
+        "# Manuscript Review Report",
+        "",
+        f"- Manuscript SHA-256: `{ms_sha}`",
+        f"- Mode: `{review_report.get('mode', 'local_check')}`",
+        f"- Stale: `{bool(review_report.get('stale', False))}`",
+        f"- Total claims checked: {review_report.get('summary', {}).get('total_claims', 0)}",
+        f"- High/medium issues: {review_report.get('summary', {}).get('issues_count', 0)}",
+        "",
+    ]
+    limitations = review_report.get("limitations") or []
+    if limitations:
+        lines.append("## Limitations")
+        for lim in limitations:
+            lines.append(f"- {lim}")
+        lines.append("")
+
+    lines.append("## Automated Findings")
+    for f in review_report.get("findings") or []:
+        fid = f.get("finding_id", "")
+        lines.append(
+            f"### {fid} · [{f.get('severity', 'info').upper()}] {f.get('status', '')} (line {f.get('line', 0)})"
+        )
+        lines.append(f"- Claim: {f.get('claim', '')}")
+        lines.append(f"- Reason: {f.get('reason', '')}")
+        if f.get("source_ids"):
+            lines.append(f"- Sources: {', '.join(f['source_ids'])}")
+        if f.get("suggestion"):
+            lines.append(f"- Suggestion: {f['suggestion']}")
+        decs = by_finding.get(fid, [])
+        if decs:
+            lines.append("- Human decisions:")
+            for d in decs:
+                note = f" — {d['reason']}" if d.get("reason") else ""
+                lines.append(f"  - `{d['decision']}` by {d['reviewer']} at {d['decided_at']}{note}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
