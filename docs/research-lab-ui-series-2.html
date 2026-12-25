@@ -34,8 +34,8 @@ body.alone #frame {margin:0 auto}
 @media(max-width:950px){.viewer>span {display:none}.viewer button{padding:8px 10px}.viewer{gap:6px}}
 @media(max-width:660px){.viewer b{display:none}.viewer .zoom{min-width:58px}.help{font-size:12px}}
 /* Shared foundations for the five native-window studies. */
-#app {--paper:#fff;--ink:#18191c;--muted:#656970;--line:#e3e4e6;--soft:#f6f7f8;--tint:#eef4ff;--accent:#165fc0;
-  --action:#1c1d1f;--on-action:white;--radius:6px;--mono:PlexMono,Consolas,monospace;
+#app {--paper:#fff;--ink:#1D2735;--muted:#576579;--line:#e3e4e6;--soft:#f6f7f8;--tint:#eef4ff;--accent:#185ABC;
+  --action:#185ABC;--on-action:white;--radius:6px;--mono:PlexMono,Consolas,monospace;
   width:1320px;height:820px;transform-origin:0 0;background:var(--paper);color:var(--ink);
   font-variant-numeric:tabular-nums;overflow:hidden;position:relative}
 .row,.brand,.btn,.link,.crumb,.flow-btn,.statline,.legend {display:flex;align-items:center;gap:10px}
@@ -97,7 +97,7 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .bar-line i {display:block;background:var(--accent);height:100%}
 .active {color:var(--accent)}
 /* 01 — A wide data table with a permanent inspector. */
-#app.index {--line:#e1e3e6;--accent:#155cca;--tint:#eef5ff;--muted:#636871}
+#app.index {--line:#DDE3EB;--accent:#185ABC;--tint:#EAF2FE;--muted:#576579}
 .index header {display:flex;align-items:center;justify-content:space-between;padding:0 42px;height:64px}
 .index .crumb {gap:19px}
 .index .crumb b {font-size:15px;letter-spacing:-.2px}
@@ -114,7 +114,7 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .index .tools .select select {padding:6px 28px 6px 10px}
 .index .seg {display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;padding:2px}
 .index .seg button {display:flex;align-items:center;justify-content:center;height:28px;width:36px;border-radius:4px;color:var(--muted)}
-.index .seg button[aria-pressed=true] {background:#eaecef;color:#16171a}
+.index .seg button[aria-pressed=true] {background:#eaecef;color:#1D2735}
 .index .seg button .ic {width:16px}
 .index .sheet {border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .index .sheet table {font-size:15px}
@@ -137,7 +137,7 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .index .trial .bar-line {height:5px;background:#f0f1f3}
 .index .trial .bar-line i {background:#8aa2ca}
 .index .note {padding:23px 0 0}
-.index .note p {margin-top:10px;line-height:1.63;max-width:740px;color:#343941}
+.index .note p {margin-top:10px;line-height:1.63;max-width:740px;color:#1D2735}
 .index .note .edit {margin-top:8px}
 .index .checkrow {margin:20px 0;display:flex;align-items:center;gap:9px;font-size:14px;cursor:pointer}
 .index .checkrow input {accent-color:var(--accent);width:16px;height:16px;margin:0}
@@ -145,21 +145,21 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .index .sheet-plot .plot {max-height:290px}
 .index .note .preview-text {max-height:95px}
 /* 02 — A measurement viewer with linked plot and comparison matrix. */
-#app.monitor {font-family:Plex,"Segoe UI",sans-serif;--line:#dde2e9;--muted:#566679;--ink:#17283d;--soft:#f2f5f9;--tint:#e8f1fc;--accent:#105bb8;--action:#115ebc;--radius:3px}
-.monitor header {height:58px;display:flex;align-items:center;padding:0 25px;background:#132840;color:#fff;gap:23px}
+#app.monitor {font-family:Plex,"Segoe UI",sans-serif;--line:#DDE3EB;--muted:#576579;--ink:#1D2735;--soft:#F5F7FA;--tint:#EAF2FE;--accent:#185ABC;--action:#185ABC;--radius:3px}
+.monitor header {height:58px;display:flex;align-items:center;padding:0 25px;background:#F5F7FA;color:var(--ink);gap:23px}
 .monitor .brand {font-weight:600;letter-spacing:-.4px}
-.monitor .brand:after {content:"";height:24px;width:1px;background:#465769;margin-left:13px}
-.monitor header .link {color:#f0f5fb}
-.monitor header .link:hover {color:white}
+.monitor .brand:after {content:"";height:24px;width:1px;background:#DDE3EB;margin-left:13px}
+.monitor header .link {color:var(--accent)}
+.monitor header .link:hover {color:var(--accent)}
 .monitor header .ic {width:17px;height:17px}
 .monitor .layout {height:762px}
-.monitor aside {width:219px;background:#f6f8fb;border-right:1px solid var(--line);padding:32px 0 25px}
+.monitor aside {width:219px;background:#F5F7FA;border-right:1px solid var(--line);padding:32px 0 25px}
 .monitor .section-label {font-size:13px;font-weight:600;color:var(--muted);padding:0 24px;margin-bottom:14px}
 .monitor .flow-btn {padding:0 22px;height:46px;gap:16px;border-left:3px solid transparent;font-size:15px;font-weight:400}
 .monitor .flow-btn .mono {color:var(--muted);font-size:12px}
 .monitor .flow-btn:hover {background:var(--soft)}
-.monitor .flow-btn.active {background:#e2edfa;border-left-color:var(--accent);color:#104c94;font-weight:600}
-.monitor .flow-btn.active .mono {color:#104c94}
+.monitor .flow-btn.active {background:#EAF2FE;border-left-color:var(--accent);color:#185ABC;font-weight:600}
+.monitor .flow-btn.active .mono {color:#185ABC}
 .monitor aside .rule {margin:25px 24px}
 .monitor aside .link {height:35px;margin:0 24px;font-weight:400;color:var(--ink);gap:10px}
 .monitor main {padding:30px 40px}
@@ -173,7 +173,7 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .monitor .matrix th:first-child {text-align:left;width:23%;font-weight:500;font-size:14px}
 .monitor .matrix th{font-size:14px}
 .monitor .matrix td,.monitor .matrix th:not(:first-child) {width:15.4%;cursor:pointer}
-.monitor .matrix .sel {background:var(--tint);color:#114d9b;font-weight:600}
+.monitor .matrix .sel {background:var(--tint);color:#185ABC;font-weight:600}
 .monitor .matrix thead {background:var(--soft)}
 .monitor .matrix thead .sel {border-top:2px solid var(--accent)}
 .monitor .matrix th button {font-weight:inherit;width:100%;text-align:right}
@@ -184,7 +184,7 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .monitor .readout {padding-top:18px;font-size:14px}
 .monitor .readout .ic {color:var(--accent)}
 /* 03 — Manuscript with marginal references. */
-#app.paper {--ink:#242523;--muted:#686963;--accent:#994924;--line:#e7e5e0;--tint:#f7eee5;--soft:#f8f8f5;--action:#30312e;--radius:5px}
+#app.paper {--ink:#1D2735;--muted:#576579;--accent:#185ABC;--line:#DDE3EB;--tint:#EAF2FE;--soft:#F5F7FA;--action:#185ABC;--radius:5px}
 .paper header {display:flex;align-items:center;justify-content:space-between;height:62px;border-bottom:1px solid var(--line);padding:0 28px}
 .paper .brand {font-size:17px;letter-spacing:-.5px}
 .paper .mark {width:23px}
@@ -200,9 +200,9 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .paper h1 {font:600 37px/1.25 "Segoe UI",sans-serif;letter-spacing:-1.45px;margin-bottom:26px}
 .paper h2 {font-size:21px;letter-spacing:-.55px}
 .paper .prose {font:18.5px/1.62 Georgia,serif;letter-spacing:.02px}
-.paper .prose mark {color:inherit;background:#f8eee4;border-bottom:1px solid #bf815c}
+.paper .prose mark {color:inherit;background:#EAF2FE;border-bottom:1px solid #185ABC}
 .paper .prose sup {font:600 12px "Segoe UI",sans-serif;vertical-align:super;color:var(--accent)}
-.paper .margin {font-size:14px;line-height:1.55;color:var(--muted);padding:4px 0 0 19px;border-left:1px solid #dcd9d2;align-self:start}
+.paper .margin {font-size:14px;line-height:1.55;color:var(--muted);padding:4px 0 0 19px;border-left:1px solid #DDE3EB;align-self:start}
 .paper .margin .row {font-weight:600;color:var(--ink);gap:8px;font-size:14px}
 .paper .margin p {margin:8px 0 12px}
 .paper .margin .ic {width:16px}
@@ -211,9 +211,9 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .paper .paper-figure .bars {margin:10px 0 16px}
 .paper .fig-row {display:grid;grid-template-columns:98px 1fr 76px;gap:10px;align-items:center;width:100%;height:33px;font-size:14px}
 .paper .fig-row .bar-line {height:12px;background:transparent}
-.paper .fig-row .bar-line i {background:#c1c2bd}
+.paper .fig-row .bar-line i {background:#9EADC2}
 .paper .fig-row[aria-pressed=true] {background:none;color:var(--accent);font-weight:600}
-.paper .fig-row[aria-pressed=true] .bar-line i {background:#ac5a32}
+.paper .fig-row[aria-pressed=true] .bar-line i {background:#185ABC}
 .paper .fig-row span:last-child {text-align:right}
 .paper .fig-row:hover {color:var(--accent)}
 .paper figcaption {font-size:13px;line-height:1.55;color:var(--muted);border-top:1px solid var(--line);padding:10px 0 0}
@@ -224,53 +224,53 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .paper #editBox {height:91px}
 .paper .preview-text {max-height:124px}
 /* 04 — A split desktop environment for checking individual measurements. */
-#app.bench {--paper:#1c1e21;--ink:#e0e1e3;--soft:#26292c;--line:#36393e;--tint:#333331;--muted:#a2a6ac;
- --action:#e2e1de;--on-action:#18191b;--radius:4px;--accent:#e1b372;font-family:Plex,"Segoe UI",sans-serif;font-size:14px}
+#app.bench {--paper:#FFFFFF;--ink:#1D2735;--soft:#F5F7FA;--line:#DDE3EB;--tint:#EAF2FE;--muted:#576579;
+ --action:#185ABC;--on-action:#FFFFFF;--radius:4px;--accent:#185ABC;font-family:Plex,"Segoe UI",sans-serif;font-size:14px}
 .bench .mark {width:22px;height:22px}
-.bench header {display:flex;align-items:center;padding:0 21px;height:49px;background:#191b1e;border-bottom:1px solid var(--line)}
+.bench header {display:flex;align-items:center;padding:0 21px;height:49px;background:#F5F7FA;border-bottom:1px solid var(--line)}
 .bench .brand {font-size:16px;font-weight:600;letter-spacing:0}
 .bench header .crumb {gap:15px}
-.bench header .btn {height:30px;font-size:13px;padding:0 12px;background:#292c30;color:#eeeff0;border-color:#3e4248}
+.bench header .btn {height:32px;font-size:13px;padding:0 12px}
 .bench .layout {height:741px}
-.bench aside {width:230px;border-right:1px solid var(--line);background:#191b1d;padding:22px 12px 16px}
+.bench aside {width:230px;border-right:1px solid var(--line);background:#F5F7FA;padding:22px 12px 16px}
 .bench .tree-title {color:var(--muted);font-size:12px;font-weight:500;margin:0 11px 13px;letter-spacing:.3px}
-.bench .flow-btn {height:37px;padding:0 11px;gap:12px;color:#c3c7cd;font-weight:400;border-radius:4px;width:100%}
+.bench .flow-btn {height:37px;padding:0 11px;gap:12px;color:#1D2735;font-weight:400;border-radius:4px;width:100%}
 .bench .flow-btn:hover {background:var(--soft)}
-.bench .flow-btn.active {color:#fff;background:#303338}
+.bench .flow-btn.active {color:var(--accent);background:#EAF2FE}
 .bench .flow-btn.active .ic {color:var(--accent)}
 .bench .flow-btn .ic {width:16px;height:16px}
-.bench .tree-group {margin-top:22px;padding-top:20px;border-top:1px solid #303236}
+.bench .tree-group {margin-top:22px;padding-top:20px;border-top:1px solid #DDE3EB}
 .bench aside .mono {font-size:12px}
 .bench .tree-group .flow-btn {height:33px}
 .bench .selection {padding:14px 10px 0;border-top:1px solid var(--line);color:var(--muted)}
 .bench .selection .row {margin:8px 0;font-size:13px}
 .bench .selection .mono {color:var(--ink)}
-.bench footer {height:30px;border-top:1px solid var(--line);background:#191b1e;padding:0 20px;font-size:12px;color:var(--muted);gap:19px}
+.bench footer {height:30px;border-top:1px solid var(--line);background:#F5F7FA;padding:0 20px;font-size:12px;color:var(--muted);gap:19px}
 .bench footer .ic {width:14px;height:14px}
 .bench .plot-title {height:64px;padding:0 26px}
 .bench .plot-title h1 {font-size:19px;letter-spacing:-.35px}
-.bench .plot-title .select,.bench .plot-title .btn {background:#26292c;border-color:#414448}
+.bench .plot-title .select,.bench .plot-title .btn {background:#F5F7FA;border-color:#DDE3EB}
 .bench .plot-title .select select {font-size:13px;line-height:16px;padding-left:10px}
 .bench .plot-title .btn {height:32px;font-size:13px}
 .bench .field {padding:9px 25px 24px}
-.bench .dock {border-top:1px solid #414448}
+.bench .dock {border-top:1px solid #DDE3EB}
 .bench .dock .tools {height:47px;padding:0 25px;border-bottom:1px solid var(--line);gap:23px}
 .bench .tools button {font-size:13px;height:100%;color:var(--muted)}
 .bench .tools button[aria-pressed=true] {border-bottom:2px solid var(--accent);color:var(--ink)}
 .bench .btn.primary:hover:not(:disabled) {color:var(--on-action)}
 .bench table {font-size:13px;font-family:var(--mono)}
-.bench th {font-family:Plex,"Segoe UI",sans-serif;font-weight:400;font-size:13px;color:#b6bac0;background:#222529}
-.bench :is(td,th) {text-align:right;border-bottom:1px solid #303337;height:43px}
+.bench th {font-family:Plex,"Segoe UI",sans-serif;font-weight:400;font-size:13px;color:#576579;background:#F5F7FA}
+.bench :is(td,th) {text-align:right;border-bottom:1px solid #DDE3EB;height:43px}
 .bench :is(td,th):first-child {text-align:left;padding-left:26px}
 .bench :is(td,th):last-child {padding-right:27px}
-.bench td:nth-last-child(2) {color:#f2f2f2;font-weight:500}
+.bench td:nth-last-child(2) {color:#1D2735;font-weight:500}
 .bench tr[aria-selected=true] td:nth-last-child(2) {color:var(--accent)}
 .bench tr[aria-selected=true] td:first-child {border-left:2px solid var(--accent);padding-left:24px}
 .bench .dock-note {padding:22px 26px}
 .bench .plot text {font:12px PlexMono,Consolas,monospace}
 .bench .plot .picked {font:13px PlexMono,Consolas,monospace}
 /* 05 — A decision queue. */
-#app.queue {--ink:#24232b;--muted:#6b6874;--paper:#fff;--soft:#f6f6f8;--tint:#eeebf5;--accent:#614491;--action:#563c85;--line:#e5e4e9;--radius:6px}
+#app.queue {--ink:#1D2735;--muted:#576579;--paper:#fff;--soft:#F5F7FA;--tint:#EAF2FE;--accent:#185ABC;--action:#185ABC;--line:#DDE3EB;--radius:6px}
 .queue header {height:68px;padding:0 26px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:27px}
 .queue .mark {color:var(--accent)}
 .queue .brand {margin-right:13px}
@@ -279,17 +279,17 @@ tr[data-batch][aria-selected=true],button[data-batch][aria-pressed=true] {backgr
 .queue nav .active {font-weight:600;color:var(--accent)}
 .queue nav .active:after {position:absolute;bottom:-1px;left:0;right:0;content:"";height:2px;background:var(--accent)}
 .queue .flow-btn .ic {width:15px;height:15px}
-.queue .review-list {width:367px;height:752px;border-right:1px solid var(--line);background:#f9f9fb;padding:31px 14px 22px}
+.queue .review-list {width:367px;height:752px;border-right:1px solid var(--line);background:#F5F7FA;padding:31px 14px 22px}
 .queue .review-list .title {padding:0 13px}
 .queue .review-list h1 {font-size:22px;letter-spacing:-.7px}
 .queue .review-list .progress {font-size:14px;margin-top:16px}
-.queue .bar-line {height:4px;background:#e4e3e9;margin:10px 0 27px}
-.queue .bar-line i {background:#79649d}
+.queue .bar-line {height:4px;background:#DDE3EB;margin:10px 0 27px}
+.queue .bar-line i {background:#185ABC}
 .queue .queue-item {display:flex;width:100%;gap:13px;min-height:81px;align-items:center;padding:12px 14px;border-radius:7px}
 .queue .queue-item .ic {width:19px;height:19px}
 .queue .queue-item strong {font-size:15px}
 .queue .queue-item small {display:block;font-size:13px;color:var(--muted);margin-top:4px}
-.queue .queue-item[aria-pressed=true] strong {color:#4f367c}
+.queue .queue-item[aria-pressed=true] strong {color:#185ABC}
 .queue .queue-item .median {text-align:right;font-size:15px}
 .queue .review-list .source {border-top:1px solid var(--line);padding:20px 12px 0;gap:14px;font-size:14px}
 .queue main {height:752px;display:flex;flex-direction:column}
@@ -353,7 +353,7 @@ const baseline = rows[0].med;
 const n = value => Number(value).toFixed(1);
 const delta = row => row.id ? '−'+Math.round((1-row.med/baseline)*100)+'%' : 'Baseline';
 const question = 'How does batch size affect response time?';
-const views = ['Index','Monitor','Paper','Workbench','Review'];
+const views = ['Data table','Analytics','Document','Workbench','Review queue'];
 const styles = ['index','monitor','paper','bench','queue'];
 const pages = ['Idea','Research plan','Experiment','Analysis','Writing','Review & export'];
 const pageIcons = ['idea','book','flask','line','pen','document'];
@@ -591,7 +591,7 @@ function traceChart() {
   const mid=r=>x(r.id*5+2);
   let paths = '';
   const focus=chosen(), m=mid(focus);
-  paths+='<rect x="'+(m-98)+'" y="24" width="196" height="238" fill="#292928"/>';
+  paths+='<rect x="'+(m-98)+'" y="24" width="196" height="238" fill="#EAF2FE"/>';
   for(let i=10;i<=22;i+=2) paths+=stroke(35,y(i),1024,y(i))+txt(24,y(i)+5,i,'','end');
   for(const r of rows) {
     const left = mid(r)-98;
@@ -600,12 +600,12 @@ function traceChart() {
     paths+=txt(mid(r),17,'Batch '+r.batch,on?'picked':'');
     if(state.trace==='All trials') {
       const pts = r.values.map((t,i)=>x(5*r.id+i)+','+y(t)).join(' ');
-      const c = on?'#edba74':'#acb9cc';
+      const c = on?'#185ABC':'#576579';
       paths+='<polyline points="'+pts+'" fill="none" stroke="'+c+'" stroke-width="1.65"/>';
       paths+=r.values.map((v,i)=>dot(x(5*r.id+i),y(v),3.3,'fill="'+c+'"')).join('');
       paths+=stroke(left+12,y(r.med),left+184,y(r.med),'stroke="'+c+'" stroke-dasharray="5 5" opacity=".67"');
     } else {
-      paths+=stroke(left+14,y(r.med),left+182,y(r.med),'stroke="'+(on?'#edba74':'#acb9cc')+'" stroke-width="2"');
+      paths+=stroke(left+14,y(r.med),left+182,y(r.med),'stroke="'+(on?'#185ABC':'#576579')+'" stroke-width="2"');
       paths+=txt(mid(r),y(r.med)-12,n(r.med)+' ms',on?'picked':'number');
     }
     for(let i=0;i<5;i++) paths+=txt(x(5*r.id+i),284,i+1);
@@ -617,7 +617,7 @@ function benchAnalysis() {
   return `<section class="panel">
     <div class="row plot-title">
       <h1>Response time <span class="muted" style="font-weight:400">(ms)</span></h1>${grow}
-      <span class="legend"><span style="width:18px;border-top:1px dashed #aeb8c7"></span> Median</span>
+      <span class="legend"><span style="width:18px;border-top:1px dashed #576579"></span> Median</span>
       <div style="margin-left:12px">${pick('Displayed trials','trace',['All trials','Medians only'])}</div>
       ${action('data-csv','CSV','export')}
     </div>
@@ -667,9 +667,9 @@ function reviewChart(r) {
   const x=i=>125+145*i, y=v=>185-v*7.65;
   let paths='';
   for(const v of [0,5,10,15,20]) paths+=stroke(35,y(v),W-6,y(v))+txt(23,y(v)+4,v,'','end');
-  paths+=stroke(35,y(baseline),W-6,y(baseline),'stroke="#776b88" stroke-dasharray="5 5"');
+  paths+=stroke(35,y(baseline),W-6,y(baseline),'stroke="#576579" stroke-dasharray="5 5"');
   for(const [i,v] of r.values.entries()) {
-    paths+='<rect x="'+(x(i)-31)+'" y="'+y(v)+'" height="'+(185-y(v))+'" width="62" fill="#79679f"/>';
+    paths+='<rect x="'+(x(i)-31)+'" y="'+y(v)+'" height="'+(185-y(v))+'" width="62" fill="#185ABC"/>';
     paths+=txt(x(i),y(v)-9,n(v),'number');
     paths+=txt(x(i),211,'Trial '+(i+1));
   }
@@ -700,7 +700,7 @@ function queueAnalysis() {
         <div class="row spread"><h2>Batch ${r.batch}</h2>${arrows()}</div>
         <div class="review-meta">Median response time <strong style="color:var(--ink)">${n(r.med)} ms</strong> &nbsp; · &nbsp; ${r.id?delta(r).slice(1)+' below baseline':'Reference batch'}</div>
         <figure class="review-figure">
-          <div class="row spread"><h3>Response time (ms)</h3><span class="legend"><i style="width:18px;border-top:1px dashed #776b88"></i>Baseline median</span></div>
+          <div class="row spread"><h3>Response time (ms)</h3><span class="legend"><i style="width:18px;border-top:1px dashed #576579"></i>Baseline median</span></div>
           ${reviewChart(r)}
         </figure>
         <div class="summary">
