@@ -1,0 +1,338 @@
+"""R3: Scientific Writing Assistant — versioned drafts, scoped proposals, compare, accept/reject/undo.
+
+Pure Python (no Qt, HTTP adapters, or benchmark imports).
+Invariants enforced:
+- Every manuscript version is persisted with its SHA-256, parent version, origin, and
+  explicit `reviewed_draft=False` (revisions never inherit whole-paper approval).
+- Proposals are strictly bound to `(base_version_id, base_sha256, start, end)`. If the user
+  edited the manuscript in the meantime, applying the stale proposal is blocked.
+- Scoped edits preserve every character outside `[start, end]`, compute a structured diff
+  highlighting changed numbers, units, citations, tables, formulas, and claim strength,
+  and flag any section/claims requiring re-evaluation.
+- Rejecting keeps the base version unchanged; Undo appends a new traceable version pointing
+  to the restored content so adverse review history is never erased.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import difflib
+import json
+from pathlib import Path
+import re
+from uuid import uuid4
+
+from . import workspace as WS
+from .research_project import json_bytes, read_bytes, sha, unlinked
+
+HISTORY_FILE = ".labs-draft-versions.json"
+HISTORY_SCHEMA = 1
+
+_NUM_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)\b",
+    re.IGNORECASE,
+)
+_BARE_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?![A-Za-z0-9_])")
+_CITE_RE = re.compile(r"\[\d+(?:\s*[-–,]\s*\d+)*\]")
+_FORMULA_RE = re.compile(r"\$\$[^$]+\$\$|\$[^$\n]+\$")
+_STRONG_CLAIM_RE = re.compile(
+    r"\b(proves?|proved|demonstrates?|definitively|always|never|guarantees?|outperforms? all|conclusively)\b",
+    re.IGNORECASE,
+)
+
+
+class StaleProposalError(ValueError):
+    """The manuscript changed after this revision proposal was created."""
+
+
+class ScopeViolationError(ValueError):
+    """The edit range is invalid or attempts to modify locked content."""
+
+
+@dataclass(frozen=True)
+class RevisionProposal:
+    proposal_id: str
+    base_version_id: str
+    base_sha256: str
+    start: int
+    end: int
+    original_excerpt: str
+    proposed_excerpt: str
+    reason: str
+    issue_id: str = ""
+    allowed_source_ids: tuple[str, ...] = ()
+    origin: str = "assistant"  # "assistant" or "manual"
+    created_at: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "proposal_id": self.proposal_id,
+            "base_version_id": self.base_version_id,
+            "base_sha256": self.base_sha256,
+            "start": self.start,
+            "end": self.end,
+            "original_excerpt": self.original_excerpt,
+            "proposed_excerpt": self.proposed_excerpt,
+            "reason": self.reason,
+            "issue_id": self.issue_id,
+            "allowed_source_ids": list(self.allowed_source_ids),
+            "origin": self.origin,
+            "created_at": self.created_at,
+        }
+
+
+def _normalize(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _extract_table_lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("|") and line.strip().endswith("|")]
+
+
+def compare_excerpts(before: str, after: str) -> dict:
+    """Compare original vs. proposed text and highlight scientific risk changes."""
+    before_n = _normalize(before)
+    after_n = _normalize(after)
+
+    before_nums = sorted(set(_BARE_NUM_RE.findall(before_n)))
+    after_nums = sorted(set(_BARE_NUM_RE.findall(after_n)))
+    before_units = sorted({(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(before_n)})
+    after_units = sorted({(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(after_n)})
+    before_cites = sorted(set(_CITE_RE.findall(before_n)))
+    after_cites = sorted(set(_CITE_RE.findall(after_n)))
+    before_tables = _extract_table_lines(before_n)
+    after_tables = _extract_table_lines(after_n)
+    before_formulas = sorted(set(_FORMULA_RE.findall(before_n)))
+    after_formulas = sorted(set(_FORMULA_RE.findall(after_n)))
+    before_strong = sorted({m.group(0).lower() for m in _STRONG_CLAIM_RE.finditer(before_n)})
+    after_strong = sorted({m.group(0).lower() for m in _STRONG_CLAIM_RE.finditer(after_n)})
+
+    diff_lines = list(
+        difflib.unified_diff(
+            before_n.splitlines(),
+            after_n.splitlines(),
+            fromfile="before",
+            tofile="after",
+            lineterm="",
+        )
+    )
+    return {
+        "changed": before_n != after_n,
+        "numbers_changed": before_nums != after_nums,
+        "numbers_added": sorted(set(after_nums) - set(before_nums)),
+        "numbers_removed": sorted(set(before_nums) - set(after_nums)),
+        "units_changed": before_units != after_units,
+        "citations_changed": before_cites != after_cites,
+        "citations_added": sorted(set(after_cites) - set(before_cites)),
+        "citations_removed": sorted(set(before_cites) - set(after_cites)),
+        "tables_changed": before_tables != after_tables,
+        "formulas_changed": before_formulas != after_formulas,
+        "claim_strength_increased": bool(set(after_strong) - set(before_strong)),
+        "strong_terms_added": sorted(set(after_strong) - set(before_strong)),
+        "unified_diff": "\n".join(diff_lines),
+    }
+
+
+class DraftVersionStore:
+    """Persistent, append-only version history for one manuscript directory."""
+
+    def __init__(self, base: str | Path, *, filename: str = HISTORY_FILE):
+        self._base = Path(base).expanduser().resolve()
+        self._filename = filename
+        self._state = self._load()
+
+    def _path(self) -> Path:
+        return unlinked(self._base, self._filename)
+
+    def _load(self) -> dict:
+        path = self._path()
+        if not path.is_file():
+            return {"schema": HISTORY_SCHEMA, "current_version_id": "", "versions": [], "proposals": []}
+        data = json_bytes(read_bytes(path))
+        if not isinstance(data, dict) or data.get("schema") != HISTORY_SCHEMA:
+            raise ValueError("Unsupported draft version history schema")
+        return data
+
+    def _save(self) -> None:
+        WS.atomic_write(
+            self._path(),
+            json.dumps(self._state, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
+
+    @property
+    def versions(self) -> list[dict]:
+        return list(self._state["versions"])
+
+    @property
+    def current_version(self) -> dict | None:
+        cid = self._state.get("current_version_id")
+        if not cid:
+            return None
+        return next((v for v in self._state["versions"] if v["version_id"] == cid), None)
+
+    def get_version(self, version_id: str) -> dict:
+        for v in self._state["versions"]:
+            if v["version_id"] == version_id:
+                return v
+        raise KeyError(f"Unknown draft version: {version_id}")
+
+    def initialize(self, content: str, *, origin: str = "initial", note: str = "") -> dict:
+        """Create version 1 if empty, or return the existing current version."""
+        if self._state["versions"]:
+            return self.current_version
+        text = _normalize(content)
+        rec = {
+            "version_id": "v1",
+            "parent_version_id": "",
+            "sha256": sha(text.encode("utf-8")),
+            "content": text,
+            "origin": origin,
+            "note": note,
+            "proposal_id": "",
+            "reviewed_draft": False,
+            "needs_recheck_spans": [],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._state["versions"].append(rec)
+        self._state["current_version_id"] = rec["version_id"]
+        self._save()
+        return rec
+
+    def create_proposal(
+        self,
+        *,
+        start: int,
+        end: int,
+        proposed_excerpt: str,
+        reason: str,
+        issue_id: str = "",
+        allowed_source_ids: list[str] | tuple[str, ...] = (),
+        origin: str = "assistant",
+    ) -> RevisionProposal:
+        """Create a revision proposal bound to the current version and exact character span."""
+        cur = self.current_version
+        if cur is None:
+            raise ValueError("Initialize draft history before creating a proposal.")
+        content = cur["content"]
+        if not (isinstance(start, int) and isinstance(end, int) and 0 <= start <= end <= len(content)):
+            raise ScopeViolationError(f"Invalid edit span [{start}, {end}] for manuscript length {len(content)}.")
+        prop = RevisionProposal(
+            proposal_id="prop-" + uuid4().hex[:12],
+            base_version_id=cur["version_id"],
+            base_sha256=cur["sha256"],
+            start=start,
+            end=end,
+            original_excerpt=content[start:end],
+            proposed_excerpt=_normalize(proposed_excerpt),
+            reason=reason.strip(),
+            issue_id=issue_id,
+            allowed_source_ids=tuple(allowed_source_ids),
+            origin=origin,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self._state["proposals"].append({**prop.to_dict(), "status": "pending"})
+        self._save()
+        return prop
+
+    def compare_proposal(self, proposal: RevisionProposal) -> dict:
+        return compare_excerpts(proposal.original_excerpt, proposal.proposed_excerpt)
+
+    def accept_proposal(
+        self,
+        proposal: RevisionProposal,
+        *,
+        lock_tables: bool = True,
+    ) -> dict:
+        """Apply a scoped proposal to create a new version; block stale or table-breaking edits."""
+        cur = self.current_version
+        if cur is None:
+            raise ValueError("No current draft version exists.")
+        if cur["version_id"] != proposal.base_version_id or cur["sha256"] != proposal.base_sha256:
+            raise StaleProposalError(
+                "Manuscript changed after this proposal was created; regenerate or re-verify before accepting."
+            )
+        content = cur["content"]
+        if content[proposal.start:proposal.end] != proposal.original_excerpt:
+            raise StaleProposalError("Target excerpt no longer matches the current manuscript.")
+
+        diff = self.compare_proposal(proposal)
+        if lock_tables and diff["tables_changed"]:
+            raise ScopeViolationError(
+                "Approved tables are locked during prose revision. Return to data approval to edit table values."
+            )
+
+        prefix = content[:proposal.start]
+        suffix = content[proposal.end:]
+        new_content = prefix + proposal.proposed_excerpt + suffix
+        # Verify strictly zero changes outside [start, end].
+        assert new_content[:proposal.start] == prefix
+        assert new_content[proposal.start + len(proposal.proposed_excerpt):] == suffix
+
+        next_id = f"v{len(self._state['versions']) + 1}"
+        new_end = proposal.start + len(proposal.proposed_excerpt)
+        rec = {
+            "version_id": next_id,
+            "parent_version_id": cur["version_id"],
+            "sha256": sha(new_content.encode("utf-8")),
+            "content": new_content,
+            "origin": proposal.origin,
+            "note": proposal.reason,
+            "proposal_id": proposal.proposal_id,
+            "reviewed_draft": False,  # Revisions never inherit whole-paper approval.
+            "needs_recheck_spans": [{"start": proposal.start, "end": new_end, "reason": "revised_excerpt"}],
+            "diff_summary": {k: v for k, v in diff.items() if k != "unified_diff"},
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._state["versions"].append(rec)
+        self._state["current_version_id"] = next_id
+        for p in self._state["proposals"]:
+            if p.get("proposal_id") == proposal.proposal_id:
+                p["status"] = "accepted"
+                p["result_version_id"] = next_id
+        self._save()
+        return rec
+
+    def reject_proposal(self, proposal: RevisionProposal, *, reason: str = "") -> dict:
+        """Record rejection without modifying the current draft version."""
+        for p in self._state["proposals"]:
+            if p.get("proposal_id") == proposal.proposal_id:
+                p["status"] = "rejected"
+                p["rejection_reason"] = reason.strip()
+        self._save()
+        return self.current_version
+
+    def edit_manually(self, *, start: int, end: int, replacement: str, note: str = "Manual edit") -> dict:
+        """Convenience wrapper for a manual scoped edit that still creates a tracked version."""
+        prop = self.create_proposal(
+            start=start,
+            end=end,
+            proposed_excerpt=replacement,
+            reason=note,
+            origin="manual",
+        )
+        return self.accept_proposal(prop, lock_tables=False)
+
+    def undo(self, *, note: str = "Undo last change") -> dict:
+        """Restore the parent version as a new traceable version (append-only history)."""
+        cur = self.current_version
+        if cur is None or not cur.get("parent_version_id"):
+            raise ValueError("Cannot undo: no parent version exists.")
+        parent = self.get_version(cur["parent_version_id"])
+        next_id = f"v{len(self._state['versions']) + 1}"
+        rec = {
+            "version_id": next_id,
+            "parent_version_id": cur["version_id"],
+            "restored_from_version_id": parent["version_id"],
+            "sha256": parent["sha256"],
+            "content": parent["content"],
+            "origin": "undo",
+            "note": note,
+            "proposal_id": "",
+            "reviewed_draft": False,
+            "needs_recheck_spans": [{"start": 0, "end": len(parent["content"]), "reason": "restored_version"}],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._state["versions"].append(rec)
+        self._state["current_version_id"] = next_id
+        self._save()
+        return rec

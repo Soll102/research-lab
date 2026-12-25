@@ -39,7 +39,7 @@ research_resources research_results research_reviews research_sharing research_w
 run_presentation run_record run_summary
 sandbox sandbox_experiments sandbox_files
 services skills storage token_hud ui_design ui_icons ui_main venue_profiles workers
-workspace workspace_branch workspace_ui
+workspace workspace_branch workspace_ui writing_assistant
 """.split())
 # Exact OCI maintenance resources; never copy the worker tree wholesale.
 EXPERIMENT_WORKER_FILES = (

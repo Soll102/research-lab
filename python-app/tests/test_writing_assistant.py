@@ -1,0 +1,150 @@
+"""R3: Scientific Writing Assistant tests — scoped edits, diff highlights, stale blocking, undo and reload."""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.writing_assistant import (
+    DraftVersionStore,
+    ScopeViolationError,
+    StaleProposalError,
+    compare_excerpts,
+)
+
+
+SAMPLE_DRAFT = (
+    "# Introduction\n\n"
+    "Latency matters for interactive systems [1].\n\n"
+    "# Results\n\n"
+    "| Trial | Value |\n"
+    "|---|---|\n"
+    "| T1 | 12.4 ms |\n\n"
+    "The measured runtime was 12.4 s in trial one [1].\n\n"
+    "# Conclusion\n\n"
+    "Further trials are needed.\n"
+)
+
+
+def test_scoped_revision_preserves_outside_sections_and_reloads_after_restart(tmp_path):
+    store = DraftVersionStore(tmp_path)
+    v1 = store.initialize(SAMPLE_DRAFT)
+    assert v1["version_id"] == "v1"
+    assert v1["reviewed_draft"] is False
+
+    target = "The measured runtime was 12.4 s in trial one [1]."
+    start = SAMPLE_DRAFT.index(target)
+    end = start + len(target)
+
+    prop = store.create_proposal(
+        start=start,
+        end=end,
+        proposed_excerpt="The measured runtime was 12.4 ms in trial one [1].",
+        reason="Fix unit mismatch s -> ms",
+        issue_id="L001",
+        allowed_source_ids=("S1",),
+    )
+    diff = store.compare_proposal(prop)
+    assert diff["changed"] is True
+    assert diff["units_changed"] is True
+    assert diff["tables_changed"] is False
+    assert diff["citations_changed"] is False
+
+    v2 = store.accept_proposal(prop)
+    assert v2["version_id"] == "v2"
+    assert v2["parent_version_id"] == "v1"
+    assert v2["reviewed_draft"] is False
+    assert len(v2["needs_recheck_spans"]) == 1
+    # Introduction, table, and Conclusion are byte-for-byte identical.
+    assert v2["content"].startswith(SAMPLE_DRAFT[:start])
+    assert v2["content"].endswith(SAMPLE_DRAFT[end:])
+    assert "| T1 | 12.4 ms |" in v2["content"]
+
+    # Reopen from disk (simulating app restart): compare and undo work cleanly.
+    reopened = DraftVersionStore(tmp_path)
+    assert reopened.current_version["version_id"] == "v2"
+    v3 = reopened.undo(note="Revert to inspect original")
+    assert v3["version_id"] == "v3"
+    assert v3["parent_version_id"] == "v2"
+    assert v3["restored_from_version_id"] == "v1"
+    assert v3["content"] == v1["content"]
+    assert len(reopened.versions) == 3  # append-only, history preserved
+
+
+def test_stale_proposal_is_blocked_after_manual_edit_and_locked_tables_protected(tmp_path):
+    store = DraftVersionStore(tmp_path)
+    store.initialize(SAMPLE_DRAFT)
+
+    target = "The measured runtime was 12.4 s in trial one [1]."
+    start = SAMPLE_DRAFT.index(target)
+    end = start + len(target)
+
+    # Proposal created against v1.
+    stale_prop = store.create_proposal(
+        start=start,
+        end=end,
+        proposed_excerpt="The measured runtime was 12.4 ms in trial one [1].",
+        reason="AI suggestion on v1",
+    )
+
+    # User manually edits the same sentence first -> creates v2.
+    store.edit_manually(
+        start=start,
+        end=end,
+        replacement="The measured runtime was 12.4 ms in T1 [1].",
+        note="User manual fix",
+    )
+    assert store.current_version["version_id"] == "v2"
+
+    # Accepting the stale proposal based on v1 must fail.
+    with pytest.raises(StaleProposalError):
+        store.accept_proposal(stale_prop)
+
+    # Attempting to alter an approved table row with lock_tables=True must fail.
+    table_row = "| T1 | 12.4 ms |"
+    t_start = store.current_version["content"].index(table_row)
+    t_end = t_start + len(table_row)
+    table_prop = store.create_proposal(
+        start=t_start,
+        end=t_end,
+        proposed_excerpt="| T1 | 99.9 ms |",
+        reason="Attempt to alter locked table",
+    )
+    with pytest.raises(ScopeViolationError):
+        store.accept_proposal(table_prop, lock_tables=True)
+
+    # Rejecting keeps current version unchanged.
+    cur_before = store.current_version
+    after_reject = store.reject_proposal(table_prop, reason="Do not touch approved data")
+    assert after_reject["version_id"] == cur_before["version_id"]
+    assert after_reject["sha256"] == cur_before["sha256"]
+
+
+def test_compare_excerpts_flags_claim_strength_numbers_and_formulas():
+    diff = compare_excerpts(
+        "Our method reduces latency by 10% ($x = 1$) [1].",
+        "Our method conclusively proves latency drops by 25% ($x = 2$) [1][2].",
+    )
+    assert diff["numbers_changed"] is True
+    assert diff["citations_changed"] is True
+    assert diff["formulas_changed"] is True
+    assert diff["claim_strength_increased"] is True
+    assert "proves" in diff["strong_terms_added"]
+
+
+def test_writing_assistant_has_no_qt_http_or_benchmark_imports():
+    path = ROOT / "core" / "writing_assistant.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    forbidden = {"PySide6", "PyQt5", "PyQt6", "qtpy", "httpx", "requests", "urllib", "benchmarks", "providers", "services"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[0] not in forbidden
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert node.module.split(".")[0] not in forbidden
