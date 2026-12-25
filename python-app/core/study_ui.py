@@ -5,7 +5,6 @@ from datetime import datetime
 from decimal import Decimal
 import json
 from pathlib import Path
-from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtWidgets import (
@@ -149,6 +148,9 @@ class NewStudy(QDialog):
             if base != self.win.workspace_panel.base:
                 self.win.workspace_panel.reload()
             self.win.labs_presenter.check_workspace(base)
+            if not self.name.text().strip():
+                self.name.setFocus()
+                raise ValueError("Enter a project ID such as response-time.")
             rel = create_project(base, self.name.text(), self.question.toPlainText(), route)
             self.win.workspace_panel.research_panel.load_project(rel)
         except (ValueError, OSError, RuntimeError) as exc:
@@ -630,7 +632,10 @@ class StudyDesk(QScrollArea):
         include = QCheckBox("Include project question")
         box.addWidget(include)
         question = self.panel.project["question"]
-        shown = label(question[:220], "hint")
+        shown = QPlainTextEdit()
+        shown.setPlainText(question)
+        shown.setReadOnly(True)
+        shown.setMaximumHeight(96)
         shown.hide()
         include.toggled.connect(shown.setVisible)
         box.addWidget(shown)
@@ -644,7 +649,8 @@ class StudyDesk(QScrollArea):
             dialog.accept()
             self.win._set_page("ai")
             chat = self.win.txt_chat
-            chat.setPlainText((chat.toPlainText().rstrip() + "\n\n" + message).strip())
+            original = chat.toPlainText()
+            chat.setPlainText(original + ("\n\n" if original else "") + message)
             chat.setFocus()
         actions(box, button("Open in AI Chat", transfer, "message-square", True), button("Cancel", dialog.reject))
         dialog.open()
@@ -821,11 +827,12 @@ class StudyDesk(QScrollArea):
 
     def _approved(self):
         if self.panel.registry and self.panel.inventory:
-            approval = self.panel.project_state.get("approval")
+            from .crew_research import _optional
             try:
+                approval = _optional(self.panel.base, "research_approval.json")
                 R.verify_approval(self.panel.registry, approval, self.panel.inventory["sha256"])
                 return set(approval["selected_ids"])
-            except (ValueError, TypeError, KeyError):
+            except (OSError, ValueError, TypeError, KeyError):
                 pass
         return set()
 
@@ -934,6 +941,7 @@ class StudyDesk(QScrollArea):
             with WS.metadata_update(base):
                 if not path.exists():
                     WS.atomic_write(path, ("\n\n".join(parts) + "\n").encode("utf8"), base=base)
+            self.has_outline = True
             self.flush("Created local outline from planning notes")
         text, _, _ = load_manuscript_and_sources(base, relative)
         self.win._show_labs_tool(studio)

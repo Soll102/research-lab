@@ -323,6 +323,39 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(desk.resume.text(), "Continue writing")
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_study_approved_table_reaches_local_draft_and_pdf_notes_stay_local(self):
+        from PySide6.QtWidgets import QDialog, QLineEdit
+        from core import research_results as results
+        win = self.window()
+        desk = win.study
+        self.load_results(win)
+        panel = desk.panel
+        panel.validate_inputs()
+        desk.go(3)
+        self.assertTrue(desk.transfer_table.isHidden())
+        panel.reviewer.setText("Researcher")
+        panel.observations.topLevelItem(0).setCheckState(0, Qt.Checked)
+        panel.approve_selected()
+        desk.go(3)
+        self.assertFalse(desk.transfer_table.isHidden())
+        desk.transfer_table.click()
+        table = results.render_observations(panel.registry, panel.project_state["approval"]["selected_ids"])
+        self.assertIn(table, desk.fields["interpretation"].toPlainText())
+        desk.go(1)
+        paper = panel.base / "paper.pdf"
+        ui_main.report_to_pdf("A research note.", str(paper), api_key="")
+        with patch.object(ui_main.QFileDialog, "getOpenFileName", return_value=(str(paper), "")):
+            desk.read_pdf()
+        reader = next(d for d in desk.findChildren(QDialog) if d.windowTitle() == "paper.pdf")
+        reader.findChild(QLineEdit).setText("Baseline evidence")
+        next(b for b in reader.findChildren(QPushButton) if b.text() == "Add to literature notes").click()
+        reader.close()
+        self.assertIn("p. 1", desk.fields["notes"].toPlainText())
+        desk.go(4)
+        self.assertIn("Baseline evidence", win.labs_studio_panel.w_reader.toPlainText())
+        self.assertIn(table, win.labs_studio_panel.w_reader.toPlainText())
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_study_analysis_groups_units_and_keeps_failed_trials(self):
         from core.study_ui import create_project
         win = self.window()
