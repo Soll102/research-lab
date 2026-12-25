@@ -964,12 +964,48 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+
+        # Collapsed reveal rail (visible only when sidebar is hidden)
+        self.sidebar_reveal_rail = QFrame()
+        self.sidebar_reveal_rail.setObjectName("sidebarRail")
+        self.sidebar_reveal_rail.setFixedWidth(36)
+        rail_v = QVBoxLayout(self.sidebar_reveal_rail)
+        rail_v.setContentsMargins(4, 12, 4, 12)
+        rail_v.setSpacing(6)
+        self.btn_sidebar_reveal = QPushButton("")
+        self.btn_sidebar_reveal.setObjectName("sidebarReveal")
+        self.btn_sidebar_reveal.setIcon(icon("panel-left-close"))
+        self.btn_sidebar_reveal.setIconSize(QSize(16, 16))
+        self.btn_sidebar_reveal.setToolTip("Show sidebar (Ctrl+B)")
+        self.btn_sidebar_reveal.setAccessibleName("Show sidebar")
+        self.btn_sidebar_reveal.clicked.connect(lambda: self._set_sidebar_mode("expanded"))
+        rail_v.addWidget(self.btn_sidebar_reveal, 0, Qt.AlignHCenter)
+        rail_v.addStretch(1)
+        self.sidebar_reveal_rail.setVisible(False)
+        layout.addWidget(self.sidebar_reveal_rail)
+
+        self._sidebar_mode = "expanded"
+        self._sidebar_expanded_width = 220
+        self.main_splitter = QSplitter(Qt.Horizontal)
+        self.main_splitter.setObjectName("mainSplitter")
+        self.main_splitter.setChildrenCollapsible(False)
+        self.main_splitter.setHandleWidth(2)
+
         self.sidebar = self._build_sidebar()
         self.sidebar_scroll = self._sidebar_area(self.sidebar)
-        layout.addWidget(self.sidebar_scroll)
+        self.main_splitter.addWidget(self.sidebar_scroll)
 
         self.stack = QStackedWidget()
-        layout.addWidget(self.stack, 1)
+        self.main_splitter.addWidget(self.stack)
+        self.main_splitter.setStretchFactor(0, 0)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([220, 1000])
+        self.main_splitter.splitterMoved.connect(self._on_sidebar_splitter_moved)
+        layout.addWidget(self.main_splitter, 1)
+
+        from PySide6.QtGui import QShortcut, QKeySequence
+        self._sc_toggle_sidebar = QShortcut(QKeySequence("Ctrl+B"), self)
+        self._sc_toggle_sidebar.activated.connect(self._toggle_sidebar_hidden)
         builders = {
             "news": self._build_news_page,
             "trend": self._build_trend_page,
@@ -1033,6 +1069,9 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if getattr(self, "_sidebar_mode", "expanded") == "expanded" and hasattr(self, "main_splitter"):
+            target = max(180, min(360, getattr(self, "_sidebar_expanded_width", 220)))
+            self.main_splitter.setSizes([target, max(200, self.width() - target)])
         if hasattr(self, "labs_gate_scroll"):
             self._fit_labs_gate()
 
@@ -1041,7 +1080,7 @@ class MainWindow(QMainWindow):
         # while preserving every line of the mandatory gate summary by scroll.
         self.labs_gate_scroll.setMaximumHeight(94 if self.height() < 540 else 160)
 
-    # ---------- sidebar ----------
+    # ---------- sidebar (Codex-style collapsible, compact & resizable) ----------
 
     @staticmethod
     def _sidebar_area(side):
@@ -1050,60 +1089,189 @@ class MainWindow(QMainWindow):
         scroll.setObjectName("sidebarScroll")
         side.setMinimumWidth(0)
         configure_labs_tool_scroll(scroll, side, "Application navigation")
-        scroll.setFixedWidth(220)
-        scroll.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Ignored)
+        scroll.setMinimumWidth(180)
+        scroll.setMaximumWidth(360)
+        scroll.resize(220, scroll.height())
+        scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         return scroll
 
     def _build_sidebar(self) -> QFrame:
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(220)
+        side.resize(220, side.height())
         v = QVBoxLayout(side)
-        v.setContentsMargins(12, 16, 12, 14)
-        v.setSpacing(5)
+        v.setContentsMargins(10, 14, 10, 12)
+        v.setSpacing(4)
 
+        # Header row: Brand + Compact toggle + Hide toggle (like Codex sidebar top controls)
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(9)
+        brand_row.setSpacing(6)
         mark = QFrame()
         mark.setObjectName("brandMark")
-        mark.setFixedSize(32, 32)
+        mark.setFixedSize(30, 30)
         mark_layout = QHBoxLayout(mark)
         mark_layout.setContentsMargins(5, 5, 5, 5)
         mark_layout.addWidget(IconView("flask-conical"), 0, Qt.AlignCenter)
         brand_row.addWidget(mark)
-        brand = QLabel(config.APP_DISPLAY_NAME)
+        brand = self._sidebar_brand_lbl = QLabel(config.APP_DISPLAY_NAME)
         brand.setObjectName("brand")
         brand_row.addWidget(brand, 1)
+
+        self.btn_sidebar_compact = QPushButton("")
+        self.btn_sidebar_compact.setObjectName("sidebarCtrl")
+        self.btn_sidebar_compact.setIcon(icon("ellipsis"))
+        self.btn_sidebar_compact.setIconSize(QSize(15, 15))
+        self.btn_sidebar_compact.setToolTip("Compact / Expand sidebar")
+        self.btn_sidebar_compact.setAccessibleName("Compact sidebar")
+        self.btn_sidebar_compact.clicked.connect(self._toggle_sidebar_compact)
+        brand_row.addWidget(self.btn_sidebar_compact)
+
+        self.btn_sidebar_hide = QPushButton("")
+        self.btn_sidebar_hide.setObjectName("sidebarCtrl")
+        self.btn_sidebar_hide.setIcon(icon("panel-left-close"))
+        self.btn_sidebar_hide.setIconSize(QSize(15, 15))
+        self.btn_sidebar_hide.setToolTip("Hide sidebar (Ctrl+B)")
+        self.btn_sidebar_hide.setAccessibleName("Hide sidebar")
+        self.btn_sidebar_hide.clicked.connect(self._toggle_sidebar_hidden)
+        brand_row.addWidget(self.btn_sidebar_hide)
         v.addLayout(brand_row)
-        sub = QLabel("Research Desk")
+
+        sub = self._sidebar_sub_lbl = QLabel("Research Desk · R0–R5")
         sub.setObjectName("brandsub")
         v.addWidget(sub)
+
         self.nav: dict[str, QPushButton] = {}
+        self._sidebar_group_labels: list[QLabel] = []
+        self._sidebar_labels = dict(NAV_ITEMS)
 
         def add_group(title: str, keys: tuple[str, ...]) -> None:
-            v.addSpacing(13)
+            v.addSpacing(10)
             heading = QLabel(title)
             heading.setObjectName("navGroup")
+            self._sidebar_group_labels.append(heading)
             v.addWidget(heading)
-            labels = dict(NAV_ITEMS)
             for key in keys:
-                button = QPushButton(labels[key])
+                button = QPushButton(self._sidebar_labels[key])
                 button.setCheckable(True)
-                button.setMinimumHeight(40)
+                button.setMinimumHeight(36)
                 button.setObjectName("nav")
                 button.setIcon(icon(NAV_ICONS[key]))
-                button.setIconSize(QSize(18, 18))
-                button.setAccessibleName(labels[key])
+                button.setIconSize(QSize(17, 17))
+                button.setToolTip(self._sidebar_labels[key])
+                button.setAccessibleName(self._sidebar_labels[key])
                 button.clicked.connect(lambda _=False, k=key: self._set_page(k))
                 self.nav[key] = button
                 v.addWidget(button)
 
+        # Roadmap-first ordering: Research Workspace (Labs, AI Chat, Saved) at top,
+        # followed by quick Projects/Studio shortcuts, Discover feeds, and Preferences.
+        add_group("WORKSPACE", ("crew", "ai", "saved"))
+
+        # Codex-style Projects & Studio quick-access section inside sidebar
+        self._sidebar_quick_box = QWidget()
+        qv = QVBoxLayout(self._sidebar_quick_box)
+        qv.setContentsMargins(0, 6, 0, 0)
+        qv.setSpacing(2)
+        q_head = QLabel("PROJECTS & STUDIO")
+        q_head.setObjectName("navGroup")
+        self._sidebar_group_labels.append(q_head)
+        qv.addWidget(q_head)
+        self._sidebar_quick_buttons: dict[str, QPushButton] = {}
+        for qkey, qlabel, qicon, target_cb in (
+            ("projects", "Projects & Library", "folder-open", lambda: self._open_labs_destination("projects")),
+            ("reviewer", "Reviewer (R2)", "check", lambda: self._open_labs_studio_tab(0)),
+            ("writer", "Writing Assistant (R3)", "pencil", lambda: self._open_labs_studio_tab(1)),
+            ("rerun", "Selective Rerun (R4)", "play", lambda: self._open_labs_studio_tab(2)),
+            ("agent", "Bounded Agent (R5)", "flask-conical", lambda: self._open_labs_studio_tab(3)),
+            ("runs", "Saved runs", "book-open", lambda: self._open_labs_destination("runs")),
+        ):
+            btn = QPushButton(qlabel)
+            btn.setObjectName("sidebarSubNav")
+            btn.setIcon(icon(qicon))
+            btn.setIconSize(QSize(15, 15))
+            btn.setToolTip(qlabel)
+            btn.setAccessibleName(qlabel)
+            btn.clicked.connect(target_cb)
+            self._sidebar_quick_buttons[qkey] = btn
+            qv.addWidget(btn)
+        v.addWidget(self._sidebar_quick_box)
+
         add_group("DISCOVER", ("news", "trend", "papers", "bench"))
-        add_group("WORKSPACE", ("ai", "crew", "saved"))
         v.addStretch(1)
         add_group("PREFERENCES", ("settings",))
 
         return side
+
+    def _open_labs_destination(self, key: str) -> None:
+        self._set_page("crew")
+        action = getattr(self, "labs_more_actions", {}).get(key)
+        if action is not None:
+            action.trigger()
+
+    def _open_labs_studio_tab(self, tab_index: int) -> None:
+        self._set_page("crew")
+        studio = getattr(self, "labs_studio_panel", None)
+        if studio is not None:
+            self._show_labs_tool(studio)
+            if 0 <= tab_index < studio.tabs.count():
+                studio.tabs.setCurrentIndex(tab_index)
+
+    def _on_sidebar_splitter_moved(self, _pos: int, _index: int) -> None:
+        if getattr(self, "_sidebar_mode", "expanded") == "expanded":
+            w = self.sidebar_scroll.width()
+            if w >= 180:
+                self._sidebar_expanded_width = w
+
+    def _toggle_sidebar_hidden(self) -> None:
+        if getattr(self, "_sidebar_mode", "expanded") == "hidden":
+            self._set_sidebar_mode("expanded")
+        else:
+            self._set_sidebar_mode("hidden")
+
+    def _toggle_sidebar_compact(self) -> None:
+        if getattr(self, "_sidebar_mode", "expanded") == "compact":
+            self._set_sidebar_mode("expanded")
+        else:
+            self._set_sidebar_mode("compact")
+
+    def _set_sidebar_mode(self, mode: str) -> None:
+        if mode not in ("expanded", "compact", "hidden"):
+            return
+        self._sidebar_mode = mode
+        if mode == "hidden":
+            self.sidebar_scroll.setVisible(False)
+            self.sidebar_reveal_rail.setVisible(True)
+            return
+
+        self.sidebar_reveal_rail.setVisible(False)
+        self.sidebar_scroll.setVisible(True)
+        compact = (mode == "compact")
+
+        if hasattr(self, "_sidebar_brand_lbl"):
+            self._sidebar_brand_lbl.setVisible(not compact)
+        if hasattr(self, "_sidebar_sub_lbl"):
+            self._sidebar_sub_lbl.setVisible(not compact)
+        if hasattr(self, "btn_sidebar_hide"):
+            self.btn_sidebar_hide.setVisible(not compact)
+        for lbl in getattr(self, "_sidebar_group_labels", []):
+            lbl.setVisible(not compact)
+        if hasattr(self, "_sidebar_quick_box"):
+            self._sidebar_quick_box.setVisible(not compact)
+
+        for key, btn in self.nav.items():
+            label = self._sidebar_labels.get(key, key)
+            btn.setText("" if compact else label)
+            btn.setToolTip(label)
+
+        if compact:
+            self.sidebar_scroll.setMinimumWidth(64)
+            self.sidebar_scroll.setMaximumWidth(64)
+            self.main_splitter.setSizes([64, max(400, self.width() - 64)])
+        else:
+            target = max(180, min(360, getattr(self, "_sidebar_expanded_width", 220)))
+            self.sidebar_scroll.setMinimumWidth(180)
+            self.sidebar_scroll.setMaximumWidth(360)
+            self.main_splitter.setSizes([target, max(400, self.width() - target)])
 
     def _set_page(self, key: str):
         if key != "crew" and hasattr(self, "_cancel_run_catalog"):

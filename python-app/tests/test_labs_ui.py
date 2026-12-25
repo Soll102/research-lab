@@ -1461,8 +1461,67 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(
             {label.text() for label in sidebar.findChildren(QLabel)
              if label.objectName() == "navGroup"},
-            {"DISCOVER", "WORKSPACE", "PREFERENCES"},
+            {"WORKSPACE", "PROJECTS & STUDIO", "DISCOVER", "PREFERENCES"},
         )
+
+    def test_codex_style_sidebar_compact_hide_reveal_and_studio_shortcuts(self):
+        with (patch.object(ui_main.MainWindow, "_start_background_work"),
+              patch.object(ui_main, "enable_dark_title_bar")):
+            win = ui_main.MainWindow()
+            self.windows.append(win)
+            win.resize(1280, 760)
+            win.show()
+            APP.processEvents()
+
+            # Default expanded mode on light theme (non-dark title bar)
+            self.assertEqual(win._sidebar_mode, "expanded")
+            self.assertTrue(win.sidebar_scroll.isVisible())
+            self.assertFalse(win.sidebar_reveal_rail.isVisible())
+            self.assertEqual(win.sidebar_scroll.width(), 220)
+
+            # Compact mode (icon rail)
+            win.btn_sidebar_compact.click()
+            APP.processEvents()
+            self.assertEqual(win._sidebar_mode, "compact")
+            self.assertEqual(win.sidebar_scroll.width(), 64)
+            self.assertEqual(win.nav["crew"].text(), "")
+            self.assertFalse(win._sidebar_quick_box.isVisible())
+
+            # Expand back
+            win.btn_sidebar_compact.click()
+            APP.processEvents()
+            self.assertEqual(win._sidebar_mode, "expanded")
+            self.assertTrue(win._sidebar_quick_box.isVisible())
+            self.assertNotEqual(win.nav["crew"].text(), "")
+
+            # Hide sidebar -> reveal rail appears
+            win.btn_sidebar_hide.click()
+            APP.processEvents()
+            self.assertEqual(win._sidebar_mode, "hidden")
+            self.assertFalse(win.sidebar_scroll.isVisible())
+            self.assertTrue(win.sidebar_reveal_rail.isVisible())
+
+            # Reveal sidebar
+            win.btn_sidebar_reveal.click()
+            APP.processEvents()
+            self.assertEqual(win._sidebar_mode, "expanded")
+            self.assertTrue(win.sidebar_scroll.isVisible())
+            self.assertFalse(win.sidebar_reveal_rail.isVisible())
+
+            # Quick shortcut to Reviewer (R2) and Bounded Agent (R5) opens Labs Studio on exact tab
+            win._sidebar_quick_buttons["reviewer"].click()
+            APP.processEvents()
+            self.assertIs(win.stack.currentWidget(), win.pages["crew"])
+            self.assertIs(win.labs_tools.currentWidget(), win.labs_studio_panel)
+            self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 0)
+
+            win._sidebar_quick_buttons["agent"].click()
+            APP.processEvents()
+            self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 3)
+
+            win._sidebar_quick_buttons["projects"].click()
+            APP.processEvents()
+            self.assertIs(win.labs_tools.currentWidget(), win.labs_projects_panel)
 
     def test_question_stays_inside_narrow_setup_viewport(self):
         from PySide6.QtCore import QPoint
