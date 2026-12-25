@@ -12,7 +12,11 @@
 
 **Khôi phục workspace.** Từ `23eb270`, Labs dùng tệp nhận diện `.labs-workspace` để phân biệt hai thư mục từng có cùng đường dẫn. Nếu chỉ chép thư mục runs sang nơi khác, hãy mở ở chế độ chỉ đọc. Khi cần tiếp tục, dùng **Restore as new run** sau khi kiểm tra nguồn và đích. Nhánh mới cần quyền gửi được cấp lại tại đích. Đã kiểm tra hủy quyền, thay dữ liệu, lưu và mở lại trên hồ sơ giả ở `fb1346b`.
 
-**Kiểm thử gần nhất.** Lượt toàn bộ ở `fb1346b` có 2.790 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Gói Windows một tệp đã qua tự kiểm và khởi động. Lần gần nhất kiểm tra cả hai kiểu gói ở `45c41d3`.
+**Ngày 25/12.** Từ `5adc523`, mã Trial viết hoa hoặc thường chỉ được bỏ qua khi chỉ số nằm trong nhóm phép thử đã duyệt. Phát lại phần Results ở nhánh khôi phục cho 4/4 mục khớp, không gọi thêm model. Từ `35e446d`, Polish đã bỏ bộ chọn ngôn ngữ ẩn và thông báo dùng tiếng Anh học thuật trước khi gửi. Hai bản thảo Paper5 và Survey4 vẫn cần duyệt.
+
+**Kiểm thử gần nhất.** Nhóm giao diện và số liệu ở `2018aed` có 137 ca đạt và 39 kiểm tra con đạt. Bộ Labs và Research hợp lệ. Lượt toàn bộ gần nhất ở `fb1346b` có 2.790 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua, gồm 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Chưa chạy lại toàn bộ sau sửa Trial và Polish.
+
+**Dữ liệu cục bộ.** Đã dọn trống `tmp` và gỡ 46 checkout tạm. Dung lượng tệp giảm ròng khoảng 18,40 GiB sau khi tính cả gói Windows trong `output/labs-35e446d` và dữ liệu giữ lại trong `output/labs-archive-20261225`. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip`. Dùng tệp ZIP đã kiểm tra khi cần tra cứu. Thư mục `qa-legacy` chỉ còn một phần bản sao. Các tệp QA không đưa vào Git.
 
 **Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
@@ -40,7 +44,7 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 | Mốc | Trạng thái | Bằng chứng và việc còn lại |
 |---|---|---|
-| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `00cb291` đã qua kiểm tra tài nguyên, khởi động, thoát và đối chiếu toàn bộ tệp với manifest. Chạy thử gói thư mục qua hai phiên bản rồi quay lại `554deb4` giữ nguyên 6 tệp run. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
+| M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `45c41d3` và gói một tệp ở `35e446d` qua kiểm tra tài nguyên, khởi động, thoát và đối chiếu manifest. Chạy thử gói thư mục qua hai phiên bản rồi quay lại `554deb4` giữ nguyên 6 tệp run. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đạt các phép đo Saved runs | Trên 250 run, cả hai gói tìm đúng 250/250 câu theo phần cuối và có p95 dưới 500 ms. Trên mã nguồn, đã kiểm tra mở bằng bàn phím, hủy tác vụ cũ và đối chiếu hai phiên bản ứng dụng. Còn kiểm tra workflow đầy đủ trong gói. |
 | DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Backup khôi phục hồ sơ sang B, không tự bật quyền cũ, không ghi về A. Đã thử khôi phục 2 lần và đối chiếu dữ liệu thay đổi, chưa kiểm tra mất điện trong lúc khôi phục. |
 | M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | 3 tiến trình khởi tạo nhất quán 10 workspace. Kiểm tra khôi phục nhánh khi A còn và khi A chuyển đi, sau đó cấp quyền mới, mở lại, thu hồi. Chưa chạy tiếp model trên một nhánh vừa khôi phục. |
@@ -361,3 +365,9 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | core25a • `5adc523` + dọn Polish | pytest trả 5 sau 55,34 giây, 0 ca thu thập | Tập lệnh cũ chứa các kiểm tra ở mức mô-đun, không có hàm test riêng. Chưa tính đạt. Tiếp theo chạy tập này cùng các ca số liệu và kiểm tra giao diện riêng. |
 | ui25b • `5adc523` + dọn Polish | 96 đạt, 39 kiểm tra con đạt | Giao diện Labs chạy riêng, lời nhắc tiếng Anh hiển thị trước xác nhận, thao tác dừng hoạt động. Chưa khắc phục phụ thuộc thứ tự khi chạy chung. Tiếp theo dùng lại QApplication hiện có trong tập kiểm tra cũ. |
 | ui25c • `35e446d` + sửa bộ kiểm thử | 137 đạt, 39 kiểm tra con đạt trong 136,93 giây | Đã chạy UI trước tập cũ, kèm hợp đồng số liệu. Dùng lại QApplication nên không lỗi thu thập. Chưa chạy toàn bộ ở bản này. Tiếp theo kiểm tra gói Windows và đối chiếu dung lượng thu hồi. |
+| vl25a • `2018aed` | Bộ Labs hợp lệ, 10 ca và 8 nguồn | Đã đối chiếu dữ liệu và mã băm ngoại tuyến. Chưa đánh giá chất lượng model. Tiếp theo đối chiếu bộ Research. |
+| vr25a • `2018aed` | Bộ Research hợp lệ, 12 ca thuộc 6 nhóm, 10 nguồn, 0 yêu cầu | Dữ liệu chuẩn đạt kiểm tra cấu trúc. Chưa chạy đánh giá model mới. Tiếp theo kiểm tra bản dựng một tệp. |
+| pkg25-onefile • `35e446d` sạch | Dựng Windows, kiểm tra mô-đun, tự kiểm và chạy thử khởi động đều đạt | Đã đóng gói bản có sửa Trial và Polish. `2018aed` chỉ thay bộ kiểm thử và nhật ký. Chưa chạy hết workflow bằng EXE hoặc ký số. Tiếp theo đối chiếu bản sao với manifest. |
+| manifest25 • `35e446d` sạch | Bản sao EXE 137.227.424 byte khớp manifest | Đã đối chiếu mã nguồn, mã băm danh sách tệp và tệp thực thi sau khi chép ra khỏi `tmp`. Chỉ kiểm tra gói một tệp ở lượt này. Tiếp theo lưu biên nhận và dọn môi trường tạm. |
+| archive25 • `2018aed` | 13.306 tệp lịch sử và 314 tệp kiểm tra khớp mã băm trong hai bản nén | Đã giữ biên nhận trình biên dịch riêng. Dọn bản sao giải nén dừng ở thư mục ẩn. Cơ chế phê duyệt tự động chặn xóa tiếp theo chính sách. Còn khoảng 155 MiB trong `output/labs-archive-20261225/qa-legacy`, đã tính vào dung lượng giữ lại. Tiếp theo đối chiếu dung lượng cuối. |
+| cleanup25 • `2018aed` | `tmp` từ 20.101.109.779 byte về 0, giảm ròng 19.752.614.110 byte | Đã gỡ 46 checkout tạm và dọn 12.508.626 byte cache ngoài `tmp`. Trừ 361.004.295 byte gói mới và dữ liệu QA giữ lại. Đây là dung lượng tệp, chưa đo RAM. Tiếp theo nghiệm thu mở lại và tiếp tục run từ EXE, chạy bộ kiểm thử đầy đủ trước phát hành. |
