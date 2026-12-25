@@ -297,6 +297,52 @@ def duration_instructions(slots, title=""):
     return guidance + "Leave numerical differences and equations to the Results section."
 
 
+_ABSTRACT_PARTS = {
+    "Question": "What decision motivates the question and why does the metric matter?",
+    "Approach": "What did the report examine and how does a supplied record limit the analysis?",
+    "Finding": "State the user-reported measurement using the token once. Interpret it in context.",
+    "Limits": "Explain why a comparison and an estimate of variability require different evidence.",
+    "Next": "Describe a concrete follow-up as a proposal and explain what it would clarify.",
+}
+
+
+def duration_abstract_guide(slots):
+    token, = slots
+    return (
+        "Draft a 150-220-word abstract in five labeled lines. The application joins them "
+        "into one paragraph. Write TWO complete sentences of about twenty words EACH "
+        "per line. Copy the labels exactly. Use only plain prose, no lists or subheadings. "
+        "The only numeric result belongs on the Finding line. Copy " + token +
+        " literally there. The application adds the value, unit and citation. Do not add "
+        "any observation markers or settings yourself. Do not infer replication or a gap.\n"
+        + "\n".join(f"{label}: {goal}" for label, goal in _ABSTRACT_PARTS.items())
+    )
+
+
+def render_duration_abstract(text, slots):
+    """Join only a complete structured draft. Also allow an ordinary Markdown abstract."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    token, = slots
+    parts = []
+    for line in lines[1:]:
+        label, sep, body = line.partition(":")
+        if sep and label.strip("* ") in _ABSTRACT_PARTS:
+            parts.append((label, body.strip()))
+    if parts:
+        if (lines[0] != "## Abstract" or len(lines) != len(parts) + 1
+                or [label for label, _ in parts] != list(_ABSTRACT_PARTS)
+                or any(not body for _, body in parts)):
+            raise ValueError("Return all five plain labeled lines in order under ## Abstract.")
+        if token not in dict(parts)["Finding"]:
+            raise ValueError(f"Place {token} in Finding.")
+        text = "## Abstract\n\n" + " ".join(body for _, body in parts)
+    rendered = render_duration_slots(text, slots)
+    if (not re.search(r"(?<![\w.+-])" + re.escape(slots[token]), rendered)
+            or rendered.casefold().count("[observation:") != 1):
+        raise ValueError(f"Use {token} exactly once and no other observation citations.")
+    return rendered
+
+
 def render_duration_slots(text, slots):
     if not slots:
         return text

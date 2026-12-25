@@ -390,6 +390,7 @@ def _literature_scope(crew, sec):
 
 
 def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = "") -> str:
+    from . import crew_results as RESULTS
     from . import crew_claims as CLAIMS
     from . import crew_report_contract as CONTRACT
     compact = getattr(crew, "editorial_profile", "") == "explainer"
@@ -406,9 +407,14 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
            "check its full supplied excerpt. Distinguish missing head-to-head comparisons from missing "
            "measurements: a paper may report speedups or sequence lengths without comparing methods "
            "under matched conditions.")
+    evidence = RESULTS.packet(crew)
+    slots = RESULTS.duration_slots(evidence, sec["title"])
+    single_abstract = sec["title"].casefold() == "abstract" and len(slots) == 1
+    render = RESULTS.render_duration_abstract if single_abstract else RESULTS.render_duration_slots
     if sec["title"].casefold() == "abstract":
+        guide = RESULTS.duration_abstract_guide(slots) if single_abstract else ARTICLE.ABSTRACT_GUIDE
         sys = (f"Write ONE section of a research report, in {crew.output_lang}, Markdown. "
-               f"Start with '## Abstract' and nothing before it. {ARTICLE.ABSTRACT_GUIDE} "
+               f"Start with '## Abstract' and nothing before it. {guide}\n"
                "Use only the supplied evidence; do not enumerate every measured cell. "
                "Leave tables, hashes, paths, code names, source-audit mechanics and figures to later sections. "
                "Do not summarize the entire methods section. Cite published findings by their registered "
@@ -509,10 +515,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
     process = {"code_executed": bool((getattr(crew, "results", {}) or {}).get("ran")),
                "verification_scope": "selected claims; quote matching is provenance, not semantic proof"}
     user += "\n\n[ACTUAL PROCESS FACTS]\n" + json.dumps(process)
-    from . import crew_results as RESULTS
-    evidence = RESULTS.packet(crew)
     user += RESULTS.prompt(crew, evidence=evidence)
-    slots = RESULTS.duration_slots(evidence, sec["title"])
     sys += ("\nEnglish prose only. Do not write any other section or bibliography. "
             "Describe the synthesis's actual methods, not imaginary validation or revision "
             "actions. Never claim every statement was mechanically verified. Cite paper "
@@ -540,11 +543,14 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
         if re.search(r"introduction|limitation|gap|conclusion", sec["title"], re.I):
             sys += ("\nFor this section omit numerical result lists and benchmark recaps. "
                     "Develop one distinct implication, constraint or decision instead.")
-    user += RESULTS.duration_instructions(slots, sec["title"])
+    if single_abstract:
+        user += "\n\n[ABSTRACT FORMAT]\n" + guide
+    else:
+        user += RESULTS.duration_instructions(slots, sec["title"])
     want = min(12000, int(words * 2.4) + 800)
     rejected = []
     def validate_response(raw):
-        raw = RESULTS.render_duration_slots(raw, slots)
+        raw = render(raw, slots)
         checked, _ = ARTICLE.clean_section(raw, sec["title"], getattr(crew, "task_kind", "research"))
         checked, repeated = ARTICLE.remove_duplicate_paragraphs(checked, prior_section)
         issues = ARTICLE.section_issues(checked, sec["title"], getattr(crew, "task_kind", "research"), prior_section)
@@ -570,7 +576,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
                                         + f"\nReturn only '## {sec['title']}' and its revised body.")
         raw = crew.ask("writer", "bao-cao", messages, want_tokens=want,
                        response_validator=validate_response) or ""
-        raw = RESULTS.render_duration_slots(raw, slots)
+        raw = render(raw, slots)
         text, notes = ARTICLE.clean_section(raw, sec["title"], getattr(crew, "task_kind", "research"))
         text, removed = ARTICLE.remove_duplicate_paragraphs(text, sec.get("_prior_section", ""))
         if removed:

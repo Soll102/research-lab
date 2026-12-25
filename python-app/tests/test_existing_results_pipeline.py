@@ -354,6 +354,41 @@ def test_restored_plan_gate_preserves_structured_receipt_and_approval_subject(tm
     assert crew_protocol.digest(context) == before
 
 
+def test_single_duration_abstract_is_validated_as_the_final_paragraph(tmp_path):
+    from core import crew_context, crew_deep, crew_graph, crew_results
+    crew = approved_crew(tmp_path, task_kind="paper")
+    crew_graph.node_imported_analysis(crew, {})
+    crew._deep_record = crew_context.research_record(crew)
+    token = "{{measurement:latency-1}}"
+    draft = """## Abstract
+Question: The question is whether a reported latency can inform a choice between implementations. A decision about response time requires evidence about the workload for which the choice is being made.
+Approach: This analysis examines the supplied record as a description of the reported trial. It distinguishes what the record shows about that trial from what a controlled comparison would need to establish.
+Finding: The user reported a latency of {{measurement:latency-1}}. This duration describes the particular observation and provides a reference point for interpreting future measurements under the same conditions.
+Limits: An isolated observation cannot show how much latency varies across repeated trials, even for the same implementation and workload. Comparing implementations would also require observations for an alternative measured under comparable conditions.
+Next: A follow-up could repeat the workload for each implementation while keeping the operating conditions fixed. Reporting the distribution of the measured durations would help readers assess whether any observed difference persists across repetitions."""
+    slots = crew_results.duration_slots(crew_results.packet(crew), "Abstract")
+    expected = "## Abstract\n\n" + " ".join(
+        line.split(": ", 1)[1] for line in draft.splitlines()[1:]).replace(token, slots[token])
+
+    def answer(role, stage, messages, response_validator, **kwargs):
+        assert "five labeled lines" in messages[-1]["content"]
+        for invalid in (draft.replace("Limits:", "Next:"), draft + "\n## Extra",
+                        draft.replace(token, "unknown"), draft + " [observation:latency-1]",
+                        draft.replace(token, token + " and " + token),
+                        expected.replace(slots[token], "9" + slots[token])):
+            with pytest.raises(ValueError):
+                response_validator(invalid)
+        with pytest.raises(ValueError, match="150"):
+            response_validator("## Abstract\n" + draft.splitlines()[3].removeprefix("Finding: "))
+        response_validator(expected)
+        response_validator(draft)
+        return draft
+
+    crew.ask = answer
+    section = {"title": "Abstract", "goal": "Describe the trial", "words": 180, "id": "abstract"}
+    assert crew_deep._section(crew, {"thesis": "Latency"}, section).strip() == expected
+
+
 def test_revision_renders_approved_measurements_and_preserves_table(tmp_path):
     from core import crew_graph, crew_revision, manuscript_contract, crew_results
     crew = approved_crew(tmp_path, task_kind="paper", pair=True)
