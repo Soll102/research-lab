@@ -148,3 +148,34 @@ def test_materials_default_folder_refresh_and_source_handoff(tmp_path):
     panel.btn_review_source.click()
     assert selected[-1] == ("notes.md", sha(b"13 ms"))
     panel.close()
+
+
+def test_inspector_notes_follow_selected_version_and_keep_older_notes(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QLineEdit, QPlainTextEdit, QPushButton
+    from core.research_workspace import load_project_notes
+
+    _app()
+    _seed_workspace(tmp_path, project_id="project-a", question="How long?",
+                    note_text="12 ms", grant_openrouter=False, run_id="run1")
+    panel = ResearchProjectsPanel()
+    panel.set_workspace(tmp_path)
+    previews = []
+
+    def inspect(dialog):
+        preview = dialog.findChild(QPlainTextEdit)
+        previews.append(preview.toPlainText())
+        dialog.findChild(QLineEdit).setText("Verify observation")
+        dialog.findChild(QPushButton).click()
+        previews.append(preview.toPlainText())
+
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    panel.btn_inspect.click()
+    assert "12 ms" in previews[0] and "Verify observation" in previews[1]
+    (tmp_path / "notes.md").write_text("13 ms")
+    panel.btn_refresh.click()
+    panel.btn_inspect.click()
+    assert "Historical" in previews[2] and "13 ms" in previews[2]
+    for value in (b"12 ms", b"13 ms"):
+        notes = load_project_notes(tmp_path, project_id="project-a", version_sha256=sha(value))
+        assert len(notes) == 1 and notes[0]["target_id"] == "notes"
+    panel.close()

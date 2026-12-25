@@ -192,23 +192,28 @@ def load_manuscript_and_sources(
     return text, ms_sha, tuple(sources)
 
 
-def _source_hits(source: ReviewSource, value: str, unit: str) -> list[dict]:
-    """Return one traceable occurrence per distinct unit, including conflicts."""
+def _source_hits(source: ReviewSource, values: set[str]) -> dict:
+    """Scan each source once. Keep one traceable occurrence per value and unit."""
     hits = {}
-    for m in _NUM_UNIT_RE.finditer(source.text):
-        if m.group(1) != value:
+    line = 1
+    offset = 0
+    for match in _NUM_UNIT_RE.finditer(source.text):
+        value = match.group(1)
+        if value not in values:
             continue
-        found_unit = _UNIT_CANON[m.group(2).lower()]
-        if found_unit in hits:
+        unit = _UNIT_CANON[match.group(2).lower()]
+        by_unit = hits.setdefault(value, {})
+        if unit in by_unit:
             continue
-        hits[found_unit] = {
+        line += source.text.count("\n", offset, match.start())
+        offset = match.start()
+        by_unit[unit] = {
             "source_id": source.source_id, "source_sha256": source.sha256,
-            "scope": source.scope, "matched_value": value, "matched_unit": found_unit,
-            "expected_unit": unit, "line": _line_number(source.text, m.start()),
-            "start": m.start(), "end": m.end(),
-            "quote": source.text[max(0, m.start() - 40):m.end() + 40].strip(),
+            "scope": source.scope, "matched_value": value, "matched_unit": unit,
+            "line": line, "start": match.start(), "end": match.end(),
+            "quote": source.text[max(0, match.start() - 40):match.end() + 40].strip(),
         }
-    return list(hits.values())
+    return hits
 
 
 def check_locally(
@@ -240,6 +245,8 @@ def check_locally(
             "but cannot verify factual or numeric claims against external evidence."
         )
 
+    values = {v for c in candidates[:120] for v, _ in _extract_measurements(c["claim"])}
+    matches = {id(src): _source_hits(src, values) for src in source_list} if values else {}
     for idx, cand in enumerate(candidates[:120], start=1):
         claim = cand["claim"]
         start = cand["start"]
@@ -293,7 +300,8 @@ def check_locally(
             unmatched_vals = []
             conflicts = []
             for val, unit in dict.fromkeys(measurements):
-                hits = [hit for src in search_pool for hit in _source_hits(src, val, unit)]
+                hits = [{**hit, "expected_unit": unit} for src in search_pool
+                        for hit in matches[id(src)].get(val, {}).values()]
                 if len({hit["matched_unit"] for hit in hits}) > 1:
                     conflicts.extend(hits)
                 elif not hits:

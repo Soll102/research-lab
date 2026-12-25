@@ -9,11 +9,11 @@ import os
 import stat
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 
 from . import config, profile_lock, storage
 from .atomic_io import atomic_write as _atomic_write
-from contextlib import contextmanager
 
 _LOCK = threading.RLock()
 MAX_READ_BYTES = 2 * 1024 * 1024

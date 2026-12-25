@@ -6,7 +6,7 @@ Wires the pure-Python R2-R5 engines directly into Labs without adding external n
 - Tab 2 (R3): Versioned draft history, scoped revision proposals, scientific risk comparison,
   Accept (with table lock), Reject, and append-only Undo.
 - Tab 3 (R4): Change impact analyzer and read-only selective rerun dry-run preview.
-- Tab 4 (R5): Bounded autonomous agent pilot Plan -> Approve -> Observe -> Pause/Stop.
+- Tab 4 (R5): Local pilot plan and approval only. No autonomous step is dispatched.
 """
 from __future__ import annotations
 
@@ -14,9 +14,8 @@ import csv
 from io import StringIO
 from pathlib import Path
 
-from PySide6.QtGui import QTextCursor
-
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -43,7 +42,7 @@ from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
 from . import workspace as WS
 from .research_project import read_bytes, sha, unlinked
-from .ui_design import configure_labs_tool_scroll
+from .ui_design import SLATE, configure_labs_tool_scroll
 
 
 def _paths(value):
@@ -73,9 +72,10 @@ def _save_copy(base, relative, data, *, reuse=False):
     raise ValueError("Too many copies. Move earlier exports first.")
 
 
-class _Replacement(QPlainTextEdit):
-    def setText(self, text):
-        self.setPlainText(text)
+class _DiffColors(QSyntaxHighlighter):
+    def highlightBlock(self, text):
+        if text.startswith(("+ ", "− ")):
+            self.setFormat(0, len(text), QColor(SLATE["success" if text.startswith("+") else "error"]))
 
 
 def _reader(name):
@@ -111,7 +111,7 @@ def _column(split):
 
 
 class ResearchStudioPanel(QWidget):
-    """Integrated R2-R5 desktop studio under Labs -> More -> Review & Assistant."""
+    """Desktop tools for manuscript review, revision and planning."""
 
     def __init__(self, *, recipient_fn=None, parent=None):
         super().__init__(parent)
@@ -136,8 +136,10 @@ class ResearchStudioPanel(QWidget):
 
         self.setObjectName("studio")
         self.lbl_ws = _hint()
+        self.lbl_ws.setWordWrap(False)
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setDrawBase(False)
         for title, build in (("Reviewer", self._build_review_tab), ("Writing", self._build_writing_tab),
                              ("Rerun preview", self._build_rerun_tab), ("Agent pilot", self._build_agent_tab)):
             scroll = QScrollArea()
@@ -260,7 +262,10 @@ class ResearchStudioPanel(QWidget):
         bar.addWidget(self.btn_check_locally)
         self.rev_filter = QComboBox()
         self.rev_filter.setAccessibleName("Filter findings")
-        self.rev_filter.addItems(["All findings", *REVIEWER.CLAIM_STATUSES[:-1]])
+        self.rev_filter.addItem("All findings")
+        for status in REVIEWER.CLAIM_STATUSES:
+            if status != "stale":
+                self.rev_filter.addItem(status.replace("_", " "), status)
         self.rev_filter.currentTextChanged.connect(self._render_review_findings)
         bar.addWidget(self.rev_filter)
         bar.addStretch(1)
@@ -328,6 +333,7 @@ class ResearchStudioPanel(QWidget):
         self._decisions = []
         self.rev_findings.clear()
         self.rev_inspector.clear()
+        self.rev_inspector.setToolTip("")
         self.rev_inspector.setPlaceholderText("Select a finding to inspect the claim, source lines and decisions.")
         self.rev_status.setText("Check citations and units on this device. No model requests.")
         self.rev_decision_reason.clear()
@@ -405,7 +411,7 @@ class ResearchStudioPanel(QWidget):
         self.rev_findings.clear()
         if not self._review_report:
             return
-        wanted = self.rev_filter.currentText()
+        wanted = self.rev_filter.currentData()
         for f in sorted(self._review_report["findings"], key=lambda row: row["start"]):
             if self.rev_filter.currentIndex() and f["status"] != wanted:
                 continue
@@ -441,7 +447,7 @@ class ResearchStudioPanel(QWidget):
         for d in self._decisions:
             if d.get("finding_id") == f["finding_id"]:
                 lines.extend(["", f"{d['decision']} by {d['reviewer']}   ·   {d['decided_at'][:10]}", d.get("reason", "")])
-        lines.extend(["", f"{f['finding_id']}   ·   {f['category']}"])
+        self.rev_inspector.setToolTip(f"{f['finding_id']} · {f['category']}")
         self.rev_inspector.setPlainText("\n".join(lines))
 
     def _record_review_decision(self, decision):
@@ -513,7 +519,7 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_load = QPushButton("Open history")
         self.btn_w_load.clicked.connect(self._load_writing_store)
         self.btn_w_undo = QPushButton("Undo")
-        self.btn_w_undo.clicked.connect(self._undo_writing_version)
+        self.btn_w_undo.clicked.connect(lambda: self._commit_edit("undo"))
         self.btn_w_export = QPushButton("Export Markdown")
         self.btn_w_export.clicked.connect(self._export_version)
         for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_export):
@@ -527,10 +533,12 @@ class ResearchStudioPanel(QWidget):
         lv.addWidget(_heading("Version history"))
         self.w_versions = QListWidget()
         self.w_versions.setAccessibleName("Draft versions")
-        self.w_versions.setMaximumHeight(116)
+        self.w_versions.setMaximumHeight(100)
+        self.w_versions.setMinimumHeight(60)
         self.w_versions.currentItemChanged.connect(self._preview_version)
         lv.addWidget(self.w_versions)
         self.w_reader = _reader("Select a passage in the current draft")
+        self.w_reader.setMinimumHeight(155)
         self.w_reader.setPlaceholderText("Open a draft and select the passage to revise.")
         self.w_reader.selectionChanged.connect(self._select_passage)
         lv.addWidget(self.w_reader, 1)
@@ -544,7 +552,7 @@ class ResearchStudioPanel(QWidget):
         self.w_target_text.setPlaceholderText("Select in the draft or enter a unique excerpt")
         self.w_target_text.setAccessibleName("Original passage")
         rv.addWidget(self.w_target_text)
-        self.w_proposed_text = _Replacement()
+        self.w_proposed_text = QPlainTextEdit()
         self.w_proposed_text.setMinimumHeight(90)
         self.w_proposed_text.setAccessibleName("Replacement")
         self.w_proposed_text.setPlaceholderText("Write your replacement here")
@@ -557,13 +565,14 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_compare.clicked.connect(self._compare_writing_proposal)
         self.btn_w_accept = QPushButton("Accept edit")
         self.btn_w_accept.setObjectName("primary")
-        self.btn_w_accept.clicked.connect(self._accept_writing_proposal)
+        self.btn_w_accept.clicked.connect(lambda: self._commit_edit("accept"))
         self.btn_w_reject = QPushButton("Reject")
-        self.btn_w_reject.clicked.connect(self._reject_writing_proposal)
+        self.btn_w_reject.clicked.connect(lambda: self._commit_edit("reject"))
         for button in (self.btn_w_compare, self.btn_w_accept, self.btn_w_reject):
             actions.addWidget(button)
         rv.addLayout(actions)
         self.w_diff = _reader("Comparison and risk indicators")
+        self._diff_colors = _DiffColors(self.w_diff.document())
         self.w_diff.setPlaceholderText("Compare to see changes in numbers, units, citations and claims.")
         rv.addWidget(self.w_diff, 1)
         split.setSizes([420, 460])
@@ -640,8 +649,15 @@ class ResearchStudioPanel(QWidget):
         flags = [key for key in ("numbers_changed", "units_changed", "citations_changed",
                  "tables_changed", "formulas_changed", "claim_strength_increased") if diff[key]]
         summary = " · ".join(key.replace("_", " ").capitalize() for key in flags)
-        self.w_diff.setPlainText((summary or "No risk flags detected") + "\n\n" + diff["unified_diff"]
-                                 + "\n\n" + "   ".join(f"{key}=True" for key in flags))
+        lines = [summary or "No risk flags detected"]
+        for line in diff["unified_diff"].splitlines()[2:]:
+            if line.startswith("@@"):
+                lines.append("")
+            elif line.startswith(("-", "+")):
+                lines.append(("− " if line[0] == "-" else "+ ") + line[1:])
+            else:
+                lines.append(line)
+        self.w_diff.setPlainText("\n".join(lines))
 
     def _select_passage(self):
         cursor = self.w_reader.textCursor()
@@ -729,15 +745,6 @@ class ResearchStudioPanel(QWidget):
         if self._review_report and self._review_report["manuscript_path"] == self.w_ms_path.text().strip():
             self._clear_review()
             self.rev_status.setText("Draft changed. Check the latest edit to refresh findings.")
-
-    def _accept_writing_proposal(self):
-        self._commit_edit("accept")
-
-    def _reject_writing_proposal(self):
-        self._commit_edit("reject")
-
-    def _undo_writing_version(self):
-        self._commit_edit("undo")
 
     def _recheck(self):
         path = self.w_ms_path.text().strip()
@@ -896,7 +903,7 @@ class ResearchStudioPanel(QWidget):
         self.a_goal = QLineEdit("Synthesize approved sources into a Related Work draft")
         form.addRow("Pilot goal:", self.a_goal)
         self.a_sources = QLineEdit("")
-        self.a_sources.setPlaceholderText("Comma-separated approved source paths (max 10; no web search)")
+        self.a_sources.setPlaceholderText("Up to 10 local files, separated by commas")
         self._file_row(form, "Local sources", self.a_sources, sources=True)
 
         caps = QHBoxLayout()
@@ -929,7 +936,7 @@ class ResearchStudioPanel(QWidget):
         self.btn_a_approve.setObjectName("primary")
         self.btn_a_approve.clicked.connect(self._approve_agent_plan)
         self.btn_a_stop = QPushButton("Clear plan")
-        self.btn_a_stop.clicked.connect(self._stop_agent)
+        self.btn_a_stop.clicked.connect(self._clear_plan)
         bar.addWidget(self.btn_a_plan)
         bar.addWidget(self.btn_a_approve)
         bar.addWidget(self.btn_a_stop)
@@ -988,7 +995,7 @@ class ResearchStudioPanel(QWidget):
             return
         lines = [
             plan["goal"], "", "Planning only   ·   Outside web search: False",
-            f"{len(hashes)} sources   ·   {limits.max_requests} requests   ·   {limits.max_tokens:,} tokens"
+            f"Sources · {len(hashes)}   ·   Requests · {limits.max_requests}   ·   {limits.max_tokens:,} tokens"
             f"   ·   {limits.max_seconds} seconds",
             f"Up to {limits.max_revision_rounds} revisions and {limits.max_retries_per_step} retry per step",
             "", *[f"{name}   ·   {digest[:12]}" for name, digest in hashes.items()],
@@ -1000,7 +1007,7 @@ class ResearchStudioPanel(QWidget):
         self.btn_a_approve.setEnabled(True)
         self.btn_a_stop.setEnabled(True)
         self.a_plan_out.setPlainText("\n".join(lines))
-        self.a_status.setText("Plan built. Status: awaiting_plan_approval.")
+        self.a_status.setText("Awaiting approval · Review the limits, inputs and steps. No model requests.")
 
     def _pilot_hashes(self):
         paths = _paths(self.a_sources.text())
@@ -1023,6 +1030,3 @@ class ResearchStudioPanel(QWidget):
         self.btn_a_approve.setEnabled(False)
         self.a_status.setText(f"Plan approved by {self.a_reviewer.text().strip()} · Status: {st['status']}. "
                               "No steps started or files sent.")
-
-    def _stop_agent(self) -> None:
-        self._clear_plan()

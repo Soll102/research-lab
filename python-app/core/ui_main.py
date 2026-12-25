@@ -2687,7 +2687,8 @@ class MainWindow(QMainWindow):
         self.labs_projects_panel.openMaterialsRequested.connect(self._labs_open_project_in_materials)
         self.labs_projects_panel.openRunRequested.connect(self._labs_open_run_path)
         self.labs_projects_panel.resumeRunRequested.connect(self._labs_resume_run_path)
-        self.labs_projects_panel.openSetupRequested.connect(lambda: self._show_labs_tool(self.labs_setup_scroll))
+        self.labs_projects_panel.openSetupRequested.connect(
+            lambda path: self._labs_open_project_in_materials(path, setup=True))
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_projects_panel.set_workspace(base))
         self.labs_tools.addTab(self.labs_projects_panel, "Projects")
 
@@ -3437,7 +3438,7 @@ class MainWindow(QMainWindow):
             self._isolated_experiment_dialog = None
             dialog.deleteLater()
 
-    def _labs_open_project_in_materials(self, relative_path: str):
+    def _labs_open_project_in_materials(self, relative_path: str, *, setup=False):
         panel = self.workspace_panel.research_panel
         try:
             if self._workspace_busy():
@@ -3446,7 +3447,7 @@ class MainWindow(QMainWindow):
                 self._labs_open_materials()
                 return
             panel.load_project(relative_path)
-            self._show_labs_tool(panel)
+            self._show_labs_tool(self.labs_setup_scroll if setup and panel.project["mode"] != "new_experiment" else panel)
         except (ValueError, OSError) as exc:
             self.labs_projects_panel.lbl_notice.setText(str(exc))
             self.labs_projects_panel.lbl_notice.show()

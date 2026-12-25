@@ -73,7 +73,8 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     assert panel.rev_findings.count() >= 1
     panel.rev_filter.setCurrentText("contradicted")
     assert panel.rev_findings.count() == 1
-    assert "unit_mismatch" in panel.rev_inspector.toPlainText()
+    assert "unit_mismatch" in panel.rev_inspector.toolTip()
+    assert "Unit mismatch" in panel.rev_findings.currentItem().text()
     assert "14.2 ms" in panel.rev_inspector.toPlainText()
 
     panel.rev_reviewer_name.setText("dr-lin")
@@ -88,10 +89,12 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     panel.btn_w_load.click()
     assert panel.w_versions.count() == 1
     panel.w_target_text.setText("The baseline latency measured 14.2 s under load [1].")
-    panel.w_proposed_text.setText("The baseline latency measured 14.2 ms under load [1].")
+    panel.w_proposed_text.setPlainText("The baseline latency measured 14.2 ms under load [1].")
     panel.w_reason.setText("Fix unit mismatch")
     panel.btn_w_compare.click()
-    assert "units_changed=True" in panel.w_diff.toPlainText()
+    assert "Units changed" in panel.w_diff.toPlainText()
+    assert "− The baseline latency measured 14.2 s" in panel.w_diff.toPlainText()
+    assert "+ The baseline latency measured 14.2 ms" in panel.w_diff.toPlainText()
     panel.btn_w_accept.click()
     assert panel.w_versions.count() == 2
     panel.btn_w_undo.click()
@@ -109,7 +112,8 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     panel.a_sources.setText("source1.csv")
     panel.a_reviewer.setText("dr-lin")
     panel.btn_a_plan.click()
-    assert "awaiting_plan_approval" in panel.a_status.text()
+    assert panel._agent_runner.state["status"] == "awaiting_plan_approval"
+    assert "Awaiting approval" in panel.a_status.text()
     assert "Outside web search: False" in panel.a_plan_out.toPlainText()
     panel.btn_a_approve.click()
     assert "Status: ready" in panel.a_status.text()
@@ -185,7 +189,7 @@ def test_changed_evidence_blocks_review_and_workspace_switch_scrubs_inputs(tmp_p
     panel.btn_check_locally.click()
     assert "request_revision" not in panel.rev_inspector.toPlainText()
     panel.btn_rev_edit.click()
-    panel.w_proposed_text.setText("The result was 22 ms [1].")
+    panel.w_proposed_text.setPlainText("The result was 22 ms [1].")
     panel.btn_w_compare.click()
     source.write_text("22 ms")
     panel.btn_w_accept.click()

@@ -209,6 +209,11 @@ class LabsUiTests(unittest.TestCase):
             "mode": "literature_synthesis", "materials": [],
         }))
         win.labs_setup.projects.click()
+        win.labs_projects_panel.btn_next_action.click()
+        self.assertIs(win.labs_tools.currentWidget(), win.labs_setup_scroll)
+        self.assertEqual(win.txt_question.toPlainText(), "What is the duration?")
+        self.assertTrue(win.txt_question.isReadOnly())
+        win.labs_setup.projects.click()
         win.labs_projects_panel.btn_open_materials.click()
         panel = win.workspace_panel.research_panel
         self.assertIs(win.labs_tools.currentWidget(), panel)

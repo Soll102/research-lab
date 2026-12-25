@@ -36,7 +36,7 @@ class ResearchProjectsPanel(QWidget):
     openMaterialsRequested = Signal(str)  # relative project path
     openRunRequested = Signal(str)        # absolute run directory
     resumeRunRequested = Signal(str)      # absolute run directory
-    openSetupRequested = Signal()
+    openSetupRequested = Signal(str)
     reviewSourceRequested = Signal(str, str)
 
     def __init__(self, *, recipient_fn=None, parent=None):
@@ -464,7 +464,7 @@ class ResearchProjectsPanel(QWidget):
     def _trigger_next_action(self) -> None:
         ov = self._current_overview()
         if not ov or self._base is None:
-            self.openSetupRequested.emit()
+            self.openSetupRequested.emit("")
             return
         action = ov.get("next_action")
         target_id = ov.get("next_action_run_id")
@@ -474,4 +474,4 @@ class ResearchProjectsPanel(QWidget):
         elif action == "review_issues" and target_run:
             self.openRunRequested.emit(str((self._base / target_run["rel_dir"]).resolve()))
         else:
-            self.openSetupRequested.emit()
+            self.openSetupRequested.emit(ov["project"]["relative_path"])

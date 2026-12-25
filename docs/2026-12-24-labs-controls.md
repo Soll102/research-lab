@@ -12,6 +12,21 @@
 
 **Phiên bản và phạm vi.** Đối chiếu mã ứng dụng ở `8d5f7cc` và kiểm tra bổ sung tại `e5f913d`, hai mốc có cùng mã Labs. Kiểm tra Qt trên dữ liệu giả xác nhận 9 trang đích trong More kể cả các mục con ở bản thường, 24 bộ chọn model và một số đường thao tác trọng yếu. Các hàng còn lại mô tả điều kiện trong mã. Chưa chạy thủ công từng tùy chọn trên mọi gói hoặc hệ điều hành. Xem [review kỹ thuật](2026-12-24-labs-senior-review.md) và [nhật ký kiểm thử](WORKFLOW_PROGRESS.md).
 
+## Dùng Labs và Research Studio trên mã nguồn ngày 25/12
+
+Ứng dụng mở vào Labs. **Setup** giữ hai workflow tạo bài. **Review existing manuscript** mở trình kiểm tra cục bộ độc lập, không khởi chạy workflow viết. Có thể quay lại bản nháp câu hỏi bằng **Setup**. Thanh bên mở thẳng từng công cụ. Khi thu gọn, dùng **More → Research Studio**.
+
+| Việc cần làm | Thao tác | Kết quả và giới hạn |
+|---|---|---|
+| Mở lại dự án | Projects & Library → Refresh → chọn dự án → Open in Materials hoặc Open Setup | Đọc tệp dự án ở thư mục gốc, `research/` hoặc `projects/`. Open Setup nạp câu hỏi đã lưu. Chỉ bấm Start khi đã kiểm tra đầu vào. |
+| Đối chiếu nguồn | Chọn nguồn → Inspect source hoặc Add to Reviewer | Xem các phiên bản, tiền tố mã băm, quyền theo bên nhận và tối đa 4.000 ký tự đầu tệp chữ hiện tại. Ghi chú cần workspace có định danh. Thêm nguồn vào Reviewer không cấp quyền gửi. |
+| Kiểm tra bài có sẵn | Reviewer → Browse → chọn bản Markdown hoặc văn bản UTF-8 → xếp nguồn theo thứ tự trích dẫn → Check locally | Tệp bên ngoài được sao chép vào `notes/review/` sau khi đồng ý. Kiểm tra tối đa 120 đoạn, đối chiếu chỉ số trích dẫn và một số đơn vị. Giá trị khớp vẫn cần người đọc đánh giá lập luận. |
+| Kiểm tra báo cáo đã lưu | Saved runs → Open → chọn Original draft hoặc Revised draft → Open in Reviewer | Mở đúng tệp của bản đang xem trong workspace hiện tại. Chọn lại nguồn theo số trích dẫn. Quyết định trong Reviewer tách khỏi cổng duyệt cuối của workflow. |
+| Sửa và kiểm tra lại | Chọn nhận xét → Edit passage → sửa → Compare → Accept edit → Recheck latest edit | Chọn đúng đoạn nếu có câu trùng. Reject giữ bản hiện hành. Undo thêm một mốc khôi phục. Chọn phiên bản trong Writing để xem thay đổi và xuất Markdown vào `exports/`. Tệp gốc được giữ nguyên. |
+| Mở lại lịch sử | Writing → chọn lại tệp gốc → Open history | Đường dẫn tương đối và nội dung tệp gốc xác định lịch sử. Đổi tên hoặc đổi nội dung tạo lịch sử riêng. Tệp lịch sử chung cũ được giữ nguyên, chưa tự chuyển sang từng bài. |
+| Xem chi phí chạy lại | Rerun preview → chọn thay đổi, run và bước bắt đầu → Preview rerun | Đọc checkpoint và biên nhận mới hơn nếu có. Tách HTTP đã xác nhận khỏi số chỗ đã dùng. Chưa áp dụng sửa đổi hoặc gửi yêu cầu. |
+| Lập kế hoạch thử | Agent pilot → chọn nguồn, giới hạn → Build pilot plan → Approve plan | Chỉ lưu kế hoạch và quyết định cục bộ. Chưa chạy tác vụ tự động. Clear plan xóa nội dung đang hiển thị, vẫn giữ bản lưu. |
+
 ## Thay đổi sau review ngày 24/12
 
 Bảng 162 mục bên dưới giữ quyết định ban đầu để đối chiếu. Khi dùng bản mới, áp dụng các thay đổi sau cho mục 79, 88–91 và 114–126. Hai điều khiển mới là **Regenerate locally** và **Container runtime**.
