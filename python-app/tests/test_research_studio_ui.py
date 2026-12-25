@@ -227,3 +227,24 @@ def test_review_respects_library_selection_and_external_copy_consent(tmp_path, m
     assert panel._review_report is None
     assert "Library source changed" in panel.rev_status.text()
     panel.close()
+
+
+def test_pilot_approval_is_bound_to_source_contents_and_limits(tmp_path):
+    _app()
+    source = tmp_path / "source.txt"
+    source.write_text("First")
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.a_sources.setText("source.txt")
+    panel.btn_a_plan.click()
+    panel.a_max_req.setValue(10)
+    assert not panel.btn_a_approve.isEnabled()
+    panel.btn_a_plan.click()
+    source.write_text("Changed")
+    panel.btn_a_approve.click()
+    assert not panel.btn_a_approve.isEnabled()
+    assert "changed" in panel.a_status.text()
+    panel.btn_a_plan.click()
+    panel.btn_a_stop.click()
+    assert not panel.btn_a_approve.isEnabled()
+    panel.close()

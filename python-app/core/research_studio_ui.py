@@ -769,16 +769,17 @@ class ResearchStudioPanel(QWidget):
 
         form = QFormLayout()
         self.r_change_kind = QComboBox()
-        self.r_change_kind.addItems(list(RERUN.CHANGE_KINDS))
-        self.r_change_kind.currentTextChanged.connect(self._update_change_impact)
-        form.addRow("Change kind:", self.r_change_kind)
+        for key in RERUN.CHANGE_KINDS:
+            self.r_change_kind.addItem(key.replace("_", " ").capitalize(), key)
+        self.r_change_kind.currentIndexChanged.connect(self._update_change_impact)
+        form.addRow("What changed?", self.r_change_kind)
 
         self.r_run_combo = QComboBox()
         form.addRow("Saved run:", self.r_run_combo)
 
         self.r_node_combo = QComboBox()
         self.r_node_combo.addItems(list(RERUN.SUPPORTED_RERUN_NODES))
-        form.addRow("Retry entry node:", self.r_node_combo)
+        form.addRow("Restart from", self.r_node_combo)
         v.addLayout(form)
 
         self.lbl_r_impact = QLabel("")
@@ -788,62 +789,101 @@ class ResearchStudioPanel(QWidget):
         v.addWidget(self.lbl_r_impact)
 
         bar = QHBoxLayout()
-        self.btn_r_preview = QPushButton("Preview selective rerun (read-only)")
+        self.btn_r_preview = QPushButton("Preview rerun")
         self.btn_r_preview.setObjectName("primary")
         self.btn_r_preview.clicked.connect(self._run_rerun_preview)
         bar.addWidget(self.btn_r_preview)
+        bar.addWidget(QLabel("Read only · No steps will run or consume quota."))
         bar.addStretch(1)
         v.addLayout(bar)
 
         self.r_preview_out = QPlainTextEdit()
         self.r_preview_out.setReadOnly(True)
         v.addWidget(self.r_preview_out, 1)
-        self._update_change_impact(self.r_change_kind.currentText())
+        self.r_node_combo.currentIndexChanged.connect(self.r_preview_out.clear)
+        self.r_run_combo.currentIndexChanged.connect(self.r_preview_out.clear)
+        self._update_change_impact()
         return w
 
     def _refresh_rerun_runs(self) -> None:
+        previous = self.r_run_combo.currentData()
         self.r_run_combo.clear()
+        self.r_preview_out.setPlaceholderText("No runs with saved checkpoints in this workspace.")
+        self.btn_r_preview.setEnabled(False)
         if self._base is None:
             return
-        runs_root = self._base / "runs"
-        if not runs_root.is_dir():
+        try:
+            runs_root = unlinked(self._base, "runs")
+            if not runs_root.is_dir():
+                return
+            for entry in sorted(runs_root.iterdir(), key=lambda p: p.name):
+                try:
+                    checkpoint = unlinked(runs_root, f"{entry.name}/context/checkpoint.json")
+                    if checkpoint.is_file():
+                        self.r_run_combo.addItem(entry.name, str(entry))
+                except OSError:
+                    continue
+        except OSError as exc:
+            self.r_preview_out.setPlainText(f"Could not read saved runs · {exc}")
             return
-        for entry in sorted(runs_root.iterdir(), key=lambda p: p.name):
-            if entry.is_dir() and (entry / "context" / "checkpoint.json").is_file():
-                self.r_run_combo.addItem(entry.name, str(entry.resolve()))
+        if self.r_run_combo.count():
+            self.r_run_combo.setCurrentIndex(max(0, self.r_run_combo.findData(previous)))
+            self.btn_r_preview.setEnabled(True)
+            self.r_preview_out.setPlaceholderText("Choose a saved run to check permissions, steps and remaining budget.")
 
-    def _update_change_impact(self, kind: str) -> None:
-        impact = RERUN.analyze_change_impact(kind)
-        rec = impact.recommended_node or "stop / re-consent"
-        notice = f" Note: {impact.uncertainty_notice}" if impact.uncertainty_notice else ""
-        self.lbl_r_impact.setText(
-            f"Retained: {', '.join(impact.retained) or 'none'} · "
-            f"Recheck: {', '.join(impact.recheck)} · "
-            f"Recommended entry: {rec} · Re-consent: {impact.requires_reconsent}{notice}"
-        )
+    def _update_change_impact(self):
+        self.r_preview_out.clear()
+        impact = RERUN.analyze_change_impact(self.r_change_kind.currentData())
+        if impact.recommended_node:
+            self.r_node_combo.setCurrentText(impact.recommended_node)
+        self.r_node_combo.setEnabled(bool(impact.recommended_node))
+        retained = ", ".join(impact.retained).replace("_", " ") or "none"
+        checks = ", ".join(impact.recheck).replace("_", " ")
+        self.lbl_r_impact.setText(f"Keep · {retained}\nRecheck · {checks} {impact.uncertainty_notice}")
 
-    def _run_rerun_preview(self) -> None:
+    def _run_rerun_preview(self):
         run_dir = self.r_run_combo.currentData()
         if not run_dir:
-            self.r_preview_out.setPlainText("No saved run with a checkpoint found in this workspace.")
             return
         node = self.r_node_combo.currentText()
-        plan = RERUN.preview_selective_rerun(
-            run_dir,
-            node,
-            workspace_base=self._base,
-            recipient=self._recipient(),
-        )
+        impact = RERUN.analyze_change_impact(self.r_change_kind.currentData())
+        recipient = self._recipient()
+        try:
+            base = unlinked(self._base, f"runs/{self.r_run_combo.currentText()}")
+            unlinked(base, "context/checkpoint.json")
+            plan = RERUN.preview_selective_rerun(base, node, workspace_base=self._base, recipient=recipient)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.r_preview_out.setPlainText(f"Cannot verify the saved checkpoint · {exc}")
+            return
+        blockers = list(plan["blockers"])
+        if impact.requires_reconsent or not recipient:
+            blockers.append("Confirm the recipient and sharing permissions in Materials.")
+        if impact.requires_data_reapproval:
+            blockers.append("Approve the changed measurements before writing.")
+        if node == "reviewer" and impact.recommended_node == "writer":
+            blockers.append("This change requires a new writing step.")
+        if impact.uncertainty_notice:
+            blockers.append(impact.uncertainty_notice)
+        budget = plan["budget"]
+
+        def amount(key):
+            value = budget.get(key)
+            return "unknown" if value is None else f"{value:,}"
+
         lines = [
-            f"Can rerun: {plan['can_rerun']} (entry node: {plan['node_name']})",
-            f"Retained nodes: {', '.join(plan['retained_nodes']) or 'none'}",
-            f"Rerun nodes: {', '.join(plan['rerun_nodes']) or 'none'}",
-            f"Budget: {plan['budget']}",
+            f"Can rerun: {not blockers}   ·   Start at {node}   ·   Recipient {recipient or 'unknown'}",
+            *[f"• {blocker}" for blocker in blockers], "",
+            "Saved checkpoint",
+            "Keep   ·   " + (", ".join(plan["retained_nodes"]) or "none"),
+            "Repeat   ·   " + (", ".join(plan["rerun_nodes"]) or "none"),
+            "", "Run budget",
+            f"HTTP confirmed   ·   {amount('confirmed_http_attempts')}",
+            f"Request slots used   ·   {amount('reserved_requests')} of {amount('max_requests')}",
+            f"Requests remaining   ·   {amount('remaining_requests')}",
+            f"Tokens used   ·   {amount('actual_tokens')}   ·   Remaining {amount('remaining_tokens')}",
+            f"Active seconds remaining   ·   {amount('remaining_seconds')}",
+            "", "This preview checks the saved run only. Changes to drafts or evidence are not applied.",
         ]
-        if plan["blockers"]:
-            lines.append("Blockers:")
-            for b in plan["blockers"]:
-                lines.append(f"  - {b}")
         self.r_preview_out.setPlainText("\n".join(lines))
 
     # ========================= R5: Bounded Agent Tab =========================
@@ -857,7 +897,7 @@ class ResearchStudioPanel(QWidget):
         form.addRow("Pilot goal:", self.a_goal)
         self.a_sources = QLineEdit("")
         self.a_sources.setPlaceholderText("Comma-separated approved source paths (max 10; no web search)")
-        form.addRow("Approved sources:", self.a_sources)
+        self._file_row(form, "Local sources", self.a_sources, sources=True)
 
         caps = QHBoxLayout()
         self.a_max_req = QSpinBox()
@@ -870,11 +910,11 @@ class ResearchStudioPanel(QWidget):
         self.a_max_sec = QSpinBox()
         self.a_max_sec.setRange(60, 1800)
         self.a_max_sec.setValue(1800)
-        caps.addWidget(QLabel("Max req:"))
+        caps.addWidget(QLabel("Requests"))
         caps.addWidget(self.a_max_req)
-        caps.addWidget(QLabel("Max tokens:"))
+        caps.addWidget(QLabel("Tokens"))
         caps.addWidget(self.a_max_tok)
-        caps.addWidget(QLabel("Max sec:"))
+        caps.addWidget(QLabel("Seconds"))
         caps.addWidget(self.a_max_sec)
         form.addRow("Pilot limits:", caps)
 
@@ -888,7 +928,7 @@ class ResearchStudioPanel(QWidget):
         self.btn_a_approve = QPushButton("Approve plan")
         self.btn_a_approve.setObjectName("primary")
         self.btn_a_approve.clicked.connect(self._approve_agent_plan)
-        self.btn_a_stop = QPushButton("Pause / Stop")
+        self.btn_a_stop = QPushButton("Clear plan")
         self.btn_a_stop.clicked.connect(self._stop_agent)
         bar.addWidget(self.btn_a_plan)
         bar.addWidget(self.btn_a_approve)
@@ -904,6 +944,12 @@ class ResearchStudioPanel(QWidget):
 
         self.a_plan_out = QPlainTextEdit()
         self.a_plan_out.setReadOnly(True)
+        self.a_plan_out.setPlaceholderText(
+            "Planning only · Build and approve a plan here. This pilot does not send files or start a model.")
+        for field in (self.a_goal, self.a_sources, self.a_reviewer):
+            field.textChanged.connect(self._clear_plan)
+        for field in (self.a_max_req, self.a_max_tok, self.a_max_sec):
+            field.valueChanged.connect(self._clear_plan)
         v.addWidget(self.a_plan_out, 1)
         return w
 
@@ -920,17 +966,8 @@ class ResearchStudioPanel(QWidget):
         if self._base is None:
             self.a_status.setText("Select a workspace first.")
             return
-        rels = [s.strip() for s in self.a_sources.text().split(",") if s.strip()]
-        if not rels:
-            self.a_status.setText("Provide at least 1 approved source file inside the workspace.")
-            return
         try:
-            hashes = {}
-            for idx, rel in enumerate(rels, start=1):
-                path = unlinked(self._base, rel)
-                if not path.is_file():
-                    raise FileNotFoundError(f"Source file not found: {rel}")
-                hashes[f"S{idx}:{rel}"] = sha(path.read_bytes())
+            hashes = self._pilot_hashes()
             limits = AGENT.AgentLimits(
                 max_sources=min(10, len(hashes)),
                 max_requests=self.a_max_req.value(),
@@ -941,37 +978,51 @@ class ResearchStudioPanel(QWidget):
             self._agent_stop_flag = {"stop": False}
             self._agent_plan = plan
             self._agent_runner = AGENT.BoundedAgentRunner(
-                self._base / "agent_pilot",
+                unlinked(self._base, f"agent_pilot/{plan['plan_id']}"),
                 plan,
                 stop_flag=self._agent_stop_flag,
+                read_source_hashes=self._pilot_hashes,
             )
         except Exception as exc:  # noqa: BLE001
             self.a_status.setText(f"Could not build plan: {exc}")
             return
         lines = [
-            f"Plan ID: {plan['plan_id']} · SHA: {plan['plan_sha256'][:12]}",
-            f"Mode: {plan['mode']} · Outside web search: {plan['outside_web_search']}",
-            f"Limits: {plan['limits']}",
-            "Steps:",
-            *[f"  {i}. {s['step_id']} [{s['tool']}] -> {s['outputs']} (stop: {', '.join(s['stop_conditions'])})"
-              for i, s in enumerate(plan["steps"], start=1)],
+            plan["goal"], "", "Planning only   ·   Outside web search: False",
+            f"{len(hashes)} sources   ·   {limits.max_requests} requests   ·   {limits.max_tokens:,} tokens"
+            f"   ·   {limits.max_seconds} seconds",
+            f"Up to {limits.max_revision_rounds} revisions and {limits.max_retries_per_step} retry per step",
+            "", *[f"{name}   ·   {digest[:12]}" for name, digest in hashes.items()],
         ]
+        for index, step in enumerate(plan["steps"], 1):
+            lines.extend(["", f"{index}. {step['title']}", step["done_criteria"],
+                          "Output   ·   " + ", ".join(step["outputs"]),
+                          "Stop on   ·   " + ", ".join(step["stop_conditions"]).replace("_", " ")])
         self.btn_a_approve.setEnabled(True)
         self.btn_a_stop.setEnabled(True)
         self.a_plan_out.setPlainText("\n".join(lines))
         self.a_status.setText("Plan built. Status: awaiting_plan_approval.")
+
+    def _pilot_hashes(self):
+        paths = _paths(self.a_sources.text())
+        if not 1 <= len(paths) <= 10 or len(set(paths)) != len(paths):
+            raise ValueError("Choose 1–10 distinct source files.")
+        return {f"S{i}:{rel}": sha(read_bytes(unlinked(self._base, rel))) for i, rel in enumerate(paths, 1)}
 
     def _approve_agent_plan(self) -> None:
         if self._agent_runner is None:
             self.a_status.setText("Build a pilot plan first.")
             return
         try:
+            if self._pilot_hashes() != self._agent_plan["source_hashes"]:
+                raise ValueError("Source changed. Build a new plan before approval.")
             st = self._agent_runner.approve_plan(reviewer=self.a_reviewer.text().strip())
         except Exception as exc:  # noqa: BLE001
+            self._clear_plan()
             self.a_status.setText(f"Approval failed: {exc}")
             return
-        self.a_status.setText(f"Plan approved by {self.a_reviewer.text().strip()} · Status: {st['status']}.")
+        self.btn_a_approve.setEnabled(False)
+        self.a_status.setText(f"Plan approved by {self.a_reviewer.text().strip()} · Status: {st['status']}. "
+                              "No steps started or files sent.")
 
     def _stop_agent(self) -> None:
-        self._agent_stop_flag["stop"] = True
-        self.a_status.setText("Stop requested for bounded agent pilot.")
+        self._clear_plan()

@@ -144,3 +144,37 @@ def test_selective_rerun_has_no_qt_http_or_benchmark_imports():
                 assert alias.name.split(".")[0] not in forbidden
         elif isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in forbidden
+
+
+def test_latest_usage_receipt_preserves_pending_request_and_token_reservations(tmp_path):
+    from core.run_budget import RunBudget
+
+    path = _make_checkpoint(tmp_path, max_requests=2)
+    record = json.loads(path.read_bytes())
+    budget = RunBudget(max_tokens=100, max_requests=2)
+    budget.reserve("settled", 20, 10)
+    budget.settle("settled", {"usage_complete": True, "prompt": 12, "total": 8})
+    record["production_budget"] = budget.snapshot()
+    path.write_text(json.dumps(record))
+    budget.reserve("pending", 30, 20)
+    usage = path.with_name("usage_checkpoint.json")
+    usage.write_text(json.dumps({"production_budget": budget.snapshot()}))
+    result = preview_selective_rerun(tmp_path, "reviewer")
+    assert not result["can_rerun"]
+    assert result["budget"]["confirmed_http_attempts"] == 1
+    assert result["budget"]["remaining_requests"] == 0
+    assert result["budget"]["remaining_tokens"] == 30
+    assert result["budget"]["actual_tokens"] is None
+    usage.write_text("{}")
+    assert not preview_selective_rerun(tmp_path, "reviewer")["can_rerun"]
+
+
+def test_unknown_usage_is_never_shown_as_zero_http(tmp_path):
+    path = _make_checkpoint(tmp_path)
+    record = json.loads(path.read_bytes())
+    del record["production_budget"]
+    path.write_text(json.dumps(record))
+    result = preview_selective_rerun(tmp_path, "writer")
+    assert result["budget"]["confirmed_http_attempts"] is None
+    assert result["budget"]["remaining_requests"] is None
+    assert not result["can_rerun"]

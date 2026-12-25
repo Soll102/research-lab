@@ -20,6 +20,8 @@ from . import crew_protocol as PROTOCOL
 from . import crew_state as CS
 from . import research_sharing as SHARING
 from . import sharing_store as SHARING_STORE
+from .research_project import unlinked
+from .run_budget import restore_limits
 
 SUPPORTED_RERUN_NODES = ("writer", "reviewer")
 CHANGE_KINDS = (
@@ -122,7 +124,7 @@ def _check_permissions_for_rerun(
 ) -> list[str]:
     missing: list[str] = []
     if not recipient:
-        return missing
+        return ["Select a recipient and verify sharing first."] if checkpoint.get("research_project") else []
     if workspace_base is None:
         return missing
     try:
@@ -143,6 +145,44 @@ def _check_permissions_for_rerun(
         except PermissionError as exc:
             missing.append(str(exc))
     return missing
+
+
+def _preview_budget(base: Path, record: dict) -> dict:
+    """Use the same validated receipts as resume. Keep unknown legacy usage unknown."""
+    path = "context/usage_checkpoint.json"
+    latest = CS.read_json(base, path) if unlinked(base, path).is_file() else None
+    prod = record.get("production_budget") or {}
+    if not isinstance(prod, dict):
+        raise ValueError("Invalid production budget")
+    if "receipts" in prod or "schema" in prod or latest is not None:
+        budget, seconds = restore_limits(record, latest)
+        if budget is None:
+            raise ValueError("No request receipts in the usage checkpoint.")
+        prod = budget.snapshot()
+        confirmed = sum(r["settled"] for r in prod["receipts"])
+        slots = prod["requests"]
+        if "max_run_seconds" not in record:
+            seconds = None
+    else:
+        confirmed = prod.get("confirmed_http_attempts")
+        slots = prod.get("requests", confirmed)
+        seconds = None
+
+    cap = prod.get("max_requests", record.get("max_requests"))
+    if cap is not None and record.get("max_requests", cap) != cap:
+        raise ValueError("Request caps disagree.")
+    for value in (confirmed, slots, cap, prod.get("actual_tokens"), prod.get("remaining_tokens")):
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError("Invalid budget counter.")
+    if slots is not None and confirmed is not None and confirmed > slots:
+        raise ValueError("Confirmed requests exceed reservations.")
+    remaining = max(0, cap - slots) if cap is not None and slots is not None else None
+    return {
+        "max_requests": cap, "confirmed_http_attempts": confirmed,
+        "reserved_requests": slots, "remaining_requests": remaining,
+        "actual_tokens": prod.get("actual_tokens"), "remaining_tokens": prod.get("remaining_tokens"),
+        "remaining_seconds": seconds, "usage_complete": prod.get("usage_complete") is True,
+    }
 
 
 def preview_selective_rerun(
@@ -240,22 +280,20 @@ def preview_selective_rerun(
     if missing_perms:
         blockers.extend(missing_perms)
 
-    prod = original.get("production_budget") or {}
-    max_requests = original.get("max_requests") or prod.get("max_requests") or 0
-    used_requests = prod.get("confirmed_http_attempts")
-    if used_requests is None:
-        used_requests = original.get("usage", {}).get("calls", 0)
-    remaining_requests = max(0, int(max_requests) - int(used_requests)) if max_requests else None
-    if remaining_requests is not None and remaining_requests <= 0:
-        blockers.append("Run request limit reached (0 requests remaining); selective rerun will not reset quota.")
-
-    budget_info = {
-        "max_requests": max_requests,
-        "confirmed_http_attempts": used_requests,
-        "remaining_requests": remaining_requests,
-        "actual_tokens": prod.get("actual_tokens"),
-        "usage_complete": bool(prod.get("usage_complete", False)),
-    }
+    budget_info = {}
+    try:
+        budget_info = _preview_budget(base, original)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        blockers.append(f"Could not verify budget receipts: {exc}")
+    else:
+        if budget_info["remaining_requests"] is None:
+            blockers.append("Request budget unknown. Verify the saved usage before rerunning.")
+        elif not budget_info["remaining_requests"]:
+            blockers.append("Run request limit reached (0 requests remaining).")
+        if budget_info["remaining_tokens"] == 0:
+            blockers.append("Run token limit reached.")
+        if budget_info["remaining_seconds"] == 0:
+            blockers.append("Run time limit reached.")
 
     ordered_retained = [n.name for layer in layers for n in layer if n.name in retained]
     ordered_rerun = [n.name for layer in layers for n in layer if n.name in affected]
