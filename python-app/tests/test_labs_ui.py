@@ -860,6 +860,15 @@ class LabsUiTests(unittest.TestCase):
         win.crew_tabs.setCurrentIndex(1)
         self.assertTrue(win.lbl_crew_run_status.isVisible())
 
+    def test_labs_styles_work_before_the_application_stylesheet_is_loaded(self):
+        import runpy
+
+        # Startup falls back to inline styling if the bundled QSS is missing.
+        # Load a fresh palette without disturbing the running Qt application.
+        design = runpy.run_path(ui_design.__file__)
+        self.assertIn(design["SLATE"]["ink"], design["question_stylesheet"]())
+        self.assertEqual(design["SLATE"], ui_design.SLATE)
+
     def test_light_theme_is_the_white_formal_default(self):
         from PySide6.QtGui import QColor
 

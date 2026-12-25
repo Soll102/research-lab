@@ -61,18 +61,6 @@ def configure_typography(app):
     app.setFont(font)
     return font.family()
 
-SLATE = {
-    "canvas": "#0F1013", "surface": "#16181C", "raised": "#2E3138",
-    "rule": "#26282E", "ink": "#E8EAED", "strong": "#F2F4F8",
-    "muted": "#A6ACB8", "disabled": "#606572", "accent": "#B7BDC6",
-    "accent_hover": "#D3D7DD", "accent_ink": "#17191C", "error": "#DBADAD",
-    "success": "#82B58E", "working": "#88AFC9", "warning": "#D0AC75",
-    "sidebar": "#0B0C0E", "well": "#111216", "selected": "#1E2025",
-    "hover_rule": "#4A4E58", "secondary": "#BBC0C8", "primary": "#D6D9DE",
-    "primary_hover": "#E6E8EC", "chart_input": "#929BA7", "chart_output": "#D9DDE3",
-}
-
-_DARK = dict(SLATE)
 _LIGHT = {
     # Neutral paper and subtle blue-gray chrome. Accent is for action or state.
     "canvas": "#F5F7F9", "surface": "#FFFFFF", "raised": "#E4EBF0",
@@ -86,7 +74,10 @@ _LIGHT = {
     "secondary": "#364A59", "primary": "#23485E", "primary_hover": "#1B3B50",
     "primary_pressed": "#142D3E", "chart_input": "#708698", "chart_output": "#385570",
 }
-# Canonical QSS literals are mapped once to semantic roles for either theme.
+# Labs widgets can be built before Qt loads the application stylesheet.
+SLATE = dict(_LIGHT)
+
+# Canonical QSS literals are mapped once to semantic roles.
 # A single substitution avoids replacing a light value a second time when it
 # happens to match another dark token.
 _QSS_COLOR_ROLES = {
