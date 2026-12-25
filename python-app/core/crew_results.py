@@ -297,11 +297,11 @@ def duration_instructions(slots, title=""):
     return guidance + "Leave numerical differences and equations to the Results section."
 
 
+_ABSTRACT_KEYS = ("question", "motivation", "approach", "interpretation", "limitations", "follow_up")
 DURATION_ABSTRACT_GUIDE = (
-    "Return only a JSON object with exactly four string fields: question, approach, "
-    "interpretation, limitations. Write three concise English sentences per field, "
-    "about fifteen words per sentence. Aim for 45 words per field and 180 words overall. "
-    "Explain the research question and why the metric matters, then what the report examined "
+    f"Return only a JSON object with exactly six string fields: {', '.join(_ABSTRACT_KEYS)}. "
+    "Write two complete English sentences per field, about thirty words per field. "
+    "Explain the research question, why the metric matters, then what the report examined "
     "and the provenance of the record. The application inserts the exact user-reported duration "
     "and its citation immediately after approach. Interpret the scope of that single result. "
     "End with limitations, a proposed follow-up and what it could resolve. "
@@ -312,27 +312,25 @@ DURATION_ABSTRACT_GUIDE = (
 
 def _abstract_fields(pairs):
     fields = dict(pairs)
-    keys = ("question", "approach", "interpretation", "limitations")
-    if len(pairs) != len(keys) or set(fields) != set(keys):
-        raise ValueError("Return each of the four requested abstract fields exactly once.")
-    parts = []
-    for key in keys:
+    if len(pairs) != len(_ABSTRACT_KEYS) or set(fields) != set(_ABSTRACT_KEYS):
+        raise ValueError("Return each of the six requested abstract fields exactly once.")
+    for key in _ABSTRACT_KEYS:
         value = fields[key]
         if (not isinstance(value, str) or not value.strip().endswith(".")
                 or re.search(r"[\d\[\]{}#|*_~\x60\r\n]|^\s*(?:[-+>]|[A-Za-z ]+:)", value)):
             raise ValueError(f"Write {key} as complete plain sentences without labels, digits or citations.")
-        parts.append(value.strip())
-    if len({" ".join(p.casefold().split()) for p in parts}) != len(parts):
+        fields[key] = value.strip()
+    if len({" ".join(p.casefold().split()) for p in fields.values()}) != len(fields):
         raise ValueError("Do not repeat abstract fields.")
-    return dict(zip(keys, parts))
+    return fields
 
 
 def _assemble_duration_abstract(text, binding):
     fields = json.loads(text, object_pairs_hook=_abstract_fields)
     if not isinstance(fields, dict):
         raise ValueError("Return a single abstract object.")
-    parts = [fields["question"], fields["approach"], f"The user reported a duration of {binding}.",
-             fields["interpretation"], fields["limitations"]]
+    parts = [fields[key] for key in _ABSTRACT_KEYS]
+    parts.insert(_ABSTRACT_KEYS.index("approach") + 1, f"The user reported a duration of {binding}.")
     return "## Abstract\n\n" + " ".join(parts)
 
 

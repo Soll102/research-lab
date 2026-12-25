@@ -374,8 +374,8 @@ A follow-up could repeat the workload for each implementation while keeping the 
     expected = draft.replace("\n\n", " ").replace("## Abstract\n", "## Abstract\n\n").replace(token, slots[token])
 
     def answer(role, stage, messages, response_validator, **kwargs):
-        assert "four string fields" in messages[-1]["content"]
-        assert "four string fields" in kwargs["validation_feedback"]
+        assert "six string fields" in messages[-1]["content"]
+        assert "six string fields" in kwargs["validation_feedback"]
         with pytest.raises(ValueError, match=r"Abstract has 230 words.*Keep .* together"):
             response_validator("## Abstract\n" + "duration " * 230)
         for invalid in (draft.replace("An isolated", "Limits: An isolated"), draft + "\n## Extra",
@@ -402,7 +402,9 @@ A follow-up could repeat the workload for each implementation while keeping the 
         return json.dumps(fields)
 
     question, approach, finding, limits, proposal = draft.split("\n", 1)[1].split("\n\n")
-    fields = {"limitations": limits + " " + proposal, "approach": approach, "question": question,
+    question, motivation = question.split(". ", 1)
+    fields = {"limitations": limits, "follow_up": proposal, "approach": approach,
+              "question": question + ".", "motivation": motivation,
               "interpretation": finding.split(". ", 1)[1]}
     crew.ask = answer
     section = {"title": "Abstract", "goal": "Describe the trial", "words": 180, "id": "abstract"}
