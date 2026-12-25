@@ -1,6 +1,6 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
-**Cập nhật ngày 24/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
+**Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
@@ -10,7 +10,9 @@
 
 **Xuất và biên dịch.** Review tạo được BibTeX, RIS và ZIP LaTeX từ phiên bản đang xem mà không gọi Polish. Hai lượt kiểm tra qua Qt xác nhận mã băm 625 tệp của hai bản sao run không đổi. Sau khi chỉnh bố cục bảng rộng, cả 6 PDF ICLR và CVPR từ bản thử, Paper5 và Survey4 đều biên dịch được ở `8fb7894`. Không còn cảnh báo tràn mà trình kiểm phát hiện. Duyệt khoa học và cấp quyền công bố vẫn là hai việc riêng. Lượt này không gọi thêm API.
 
-**Kiểm thử gần nhất.** Lượt toàn bộ ở `318713e` có 2.768 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Đang kiểm tra gói Windows `45c41d3` có thêm phần biên dịch qua WSL, sửa bảng rộng và hủy khi chờ Docker.
+**Khôi phục workspace.** Từ `23eb270`, Labs dùng tệp nhận diện `.labs-workspace` để phân biệt hai thư mục từng có cùng đường dẫn. Nếu chỉ chép thư mục runs sang nơi khác, hãy mở ở chế độ chỉ đọc. Khi cần tiếp tục, dùng **Restore as new run** sau khi kiểm tra nguồn và đích. Nhánh mới cần quyền gửi được cấp lại tại đích. Đã kiểm tra hủy quyền, thay dữ liệu, lưu và mở lại trên hồ sơ giả ở `fb1346b`.
+
+**Kiểm thử gần nhất.** Lượt toàn bộ ở `fb1346b` có 2.790 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua. Trong đó 17 ca thiếu dữ liệu cục bộ và 2 ca cần quyền tạo liên kết tượng trưng. Gói Windows một tệp đã qua tự kiểm và khởi động. Lần gần nhất kiểm tra cả hai kiểu gói ở `45c41d3`.
 
 **Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
@@ -24,6 +26,7 @@
 |---|---|---|
 | More → Saved runs | Từ `6ead0bb`, tìm được cả cuối câu dài mà không lưu toàn văn vào header. Từ `d2bb0a9`, phần thiếu của hồ sơ cũ được tải nền, bỏ kết quả của lần đọc cũ khi đổi danh sách hoặc chuyển tab. | Hồ sơ cũ có thể cần chờ khi tìm lần đầu. Dữ liệu lỗi, thiếu hoặc quá giới hạn có thể không tìm được bằng nội dung. Thử tìm theo tên thư mục. |
 | Open và Writing evaluation | Qua hai tiến trình Qt, mở lại bản sao Survey4 và Paper5, đối chiếu đúng câu hỏi, trạng thái, mã băm bài, số yêu cầu và tình trạng ghi nhận token. | Không thể suy ra tổng token thực tế khi có yêu cầu thiếu số liệu. Thời gian mở danh sách chưa gồm thời gian hiển thị toàn văn. |
+| Restore as new run | Đối chiếu định danh, checkpoint, phiên bản, dữ liệu, phê duyệt, quyền và ngân sách trước khi chuyển. Tạo nhánh mới, giữ biên nhận lịch sử và không tự cấp quyền gửi. | Run thiếu định danh như Survey4 chỉ đọc. Với định danh kiểu cũ theo đường dẫn, chỉ cho khôi phục từ dự án có đủ bằng chứng. Để chuyển cả dữ liệu dự án, cần sao lưu đầy đủ các tệp vật liệu. |
 | Review draft, Review later | Chỉ duyệt cổng cuối thì không cần khóa hay quota. Duyệt sau giữ quyết định ở trạng thái chờ. | Phê duyệt bản thảo không đồng nghĩa với chấp thuận công bố. |
 | Claim evidence | Trong Review, lọc theo nội dung hoặc trạng thái. Xem số dòng, lý do và đoạn trích khớp vị trí trong nguồn. | Cần hồ sơ đánh giá khớp bản đang xem. Chưa sửa từng câu trong cửa sổ này. |
 | Resume | Từ `622def4`, khôi phục hợp đồng do dàn ý đã lưu tạo ra và dùng lại phần viết khớp đầu vào. Đổi hợp đồng sẽ phải kiểm tra lại. | Đã kiểm tra phục hồi ngoại tuyến. Kiểm tra API mới chỉ xác nhận dùng lại phần sửa Results. |
@@ -39,16 +42,16 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 |---|---|---|
 | M1 • Đóng gói và kiểm tra Windows | Đã kiểm tra cục bộ | Hai kiểu gói ở `00cb291` đã qua kiểm tra tài nguyên, khởi động, thoát và đối chiếu toàn bộ tệp với manifest. Chạy thử gói thư mục qua hai phiên bản rồi quay lại `554deb4` giữ nguyên 6 tệp run. Chưa chạy hết workflow từ EXE, chưa ký hoặc phát hành. |
 | M2 • Lưu kết quả, lịch sử, câu hỏi | Đạt các phép đo Saved runs | Trên 250 run, cả hai gói tìm đúng 250/250 câu theo phần cuối và có p95 dưới 500 ms. Trên mã nguồn, đã kiểm tra mở bằng bàn phím, hủy tác vụ cũ và đối chiếu hai phiên bản ứng dụng. Còn kiểm tra workflow đầy đủ trong gói. |
-| DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Đã kiểm tra chặn Polish, hủy xác nhận Start, thay đổi tệp và mở lại nhánh Restore. Chưa hoàn tất chuyển dự án kết quả sang workspace mới với đầy đủ tệp và quyền. |
-| M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | Quyền ghi prompt `1edfba9`, chặn Resume `5bcfd6f`, bảo vệ tệp đích `0500f31`, nhất quán biên nhận `7310060`. Định danh workspace vẫn phụ thuộc đường dẫn. |
+| DATA-01, PRIV-01, DATA-02a | Đã kiểm thử theo nhóm | Backup khôi phục hồ sơ sang B, không tự bật quyền cũ, không ghi về A. Đã thử khôi phục 2 lần và đối chiếu dữ liệu thay đổi, chưa kiểm tra mất điện trong lúc khôi phục. |
+| M3 • PRIV-02, DATA-03 | Đạt kiểm thử theo nhóm | 3 tiến trình khởi tạo nhất quán 10 workspace. Kiểm tra khôi phục nhánh khi A còn và khi A chuyển đi, sau đó cấp quyền mới, mở lại, thu hồi. Chưa chạy tiếp model trên một nhánh vừa khôi phục. |
 | DATA-02b • Cache riêng | Đạt kiểm thử theo nhóm | Tách cache, giới hạn 64 MiB hoặc 1.000 mục, bảo vệ bookmark, TTL và dữ liệu offline tối đa 30 ngày. p95 lưu thiết lập 4,136 ms với cache 20 MiB. Đã đóng gói tại `56ce885`. |
 | Hai workflow dùng model miễn phí | Chạy xong, chưa đạt chất lượng | Survey4, paper4 và paper5 đã lưu, đều cần rà soát. Đã thử riêng sửa phần Results của bài giả lập tại `554deb4`. Chưa chạy lại toàn bài trên phiên bản này. |
 | M4–M6 và phát hành | Chưa nghiệm thu | Kiến trúc, truy nguồn từng câu, lịch sử phiên bản, ma trận AT-01–10, CI trên máy chủ, ký gói và thử quay lui. |
 
 ## Kế hoạch tiếp theo
 
-1. **Xuất bản thảo.** Đã kiểm tra tạo tệp cục bộ, biên dịch và quyền trên hai mẫu. Tiếp tục kiểm tra hủy khi WSL khởi động chậm, đóng gói cùng phiên bản và xác nhận các nút trong bản Windows.
-2. **Chốt M3 và lịch sử.** Tách định danh workspace khỏi đường dẫn, đối chiếu dữ liệu và quyền khi di chuyển hoặc tạo lại thư mục. Đo riêng thời gian Open bản thảo lớn. Xem xét chuyển phần quét thư mục còn lại sang nền khi mở workspace lớn.
+1. **Hoàn tất kiểm tra bản Windows.** Kiểm tra bộ mã mới nhất, cả hai gói, mã băm và Saved runs. Ghi riêng phép thử qua giao diện Qt từ mã nguồn và phép thử chạy EXE.
+2. **Chốt M3 và lịch sử.** Kiểm tra một nhánh đã cấp quyền lại bằng dữ liệu giả và API miễn phí. Rà trường hợp mất điện và hết dung lượng. Đo riêng thời gian Open bản thảo lớn. Xem xét chuyển phần quét thư mục còn lại sang nền khi mở workspace lớn.
 3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
@@ -339,3 +342,16 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | branch24c • `0211a1c` + cấp quyền mới tại B | 2/2 kịch bản tích hợp đạt | Khi A còn hoặc đã chuyển đi, cấp quyền mới cho phép khôi phục trạng thái Resume tại B. Đổi một byte đầu vào hoặc thu hồi quyền đều bị chặn. Không chạy tiếp model, không ghi về A. Tiếp theo rà cấp quyền đã tồn tại ở B và chạy hồi quy. |
 | branch24d • `6ad8683` + B có sẵn quyền | 2 lỗi tái hiện | Nếu B có bản sao các quyền gửi đã tồn tại ở A, Resume không yêu cầu quyền mới. Đã tái hiện ở cả hai tình huống nguồn, không gọi API. Tiếp theo loại các quyền cũ theo nhánh và kiểm lại sau lưu, mở lại và thu hồi. |
 | branch24e • `6ad8683` + loại quyền có trước | 2/2 ca đạt | Dù B có sẵn quyền cũ, nhánh mới cần cấp quyền gửi lại. Sau lưu checkpoint và mở lại vẫn chỉ có quyền mới. Đổi dữ liệu và thu hồi đều bị chặn. Tiếp theo kiểm tra toàn bộ. |
+| full24l • `45c41d3` sạch | 2.779 ca và 88 kiểm tra con đạt, 19 bỏ qua | Đã chạy toàn bộ trên đúng bản hai gói đã kiểm mã băm. 17 ca thiếu dữ liệu cục bộ, 2 ca cần quyền tạo liên kết. 1.123,94 giây. Chưa gồm định danh workspace mới. Tiếp theo chạy trên `fb1346b`. |
+| identity24e • `fb1346b` sạch | 3 tiến trình độc lập, 10 workspace, 30/30 kết quả khớp | Cùng khởi tạo lần đầu, mỗi workspace chỉ có một tệp nhận diện hoàn chỉnh và không còn tệp tạm. Mười mã khác nhau. Chưa mô phỏng mất điện hoặc hết dung lượng. Tiếp theo kiểm tra hai gói Windows. |
+| live24branchA • `fb1346b` sạch | Dừng trước khi gửi, 0 yêu cầu model | Trình thử chỉ tạo checkpoint, thiếu biên nhận run và header. Restore từ chối. Đã kiểm tra quota riêng. Tiếp theo tạo dữ liệu mẫu mới bằng quy trình lưu biên nhận chuẩn. |
+| live24branchB • `fb1346b` sạch | Trình thử dừng, 0 yêu cầu model | Thiếu import cho bước cô lập chỉ mục, chưa đến Restore. Đã kiểm tra quota riêng. Tiếp theo bổ sung import và chạy lại dữ liệu giả. |
+| live24branchC • `fb1346b` sạch | API miễn phí trả 200, chưa đạt tiêu chí số liệu | Từ chối trước khi cấp quyền, sau 4 quyền mới gửi 1 yêu cầu và ghi nhận 5.362 token. Sửa được 1 mục Results, giữ bảng và phép trừ. Khớp 4/5 mục, còn 1 mục dù bộ kiểm tổng trả đạt. Trình thử dừng theo tiêu chí chặt hơn trước khi thử mở lại. 19 tệp A không đổi. Tiếp theo rà cảnh báo và mở lại không gửi thêm. |
+| replay24branchC • `fb1346b` sạch | Mở lại ngoại tuyến khớp bài, 0 yêu cầu mới | Biên nhận lũy kế giữ nguyên 1 yêu cầu, 5.362 token, 54 tệp ở B không đổi. Cảnh báo còn lại liên quan một mã Trial. Chưa biết mã này có trong hồ sơ hay không. Tiếp theo đối chiếu với sổ phép thử trước khi kết luận. |
+
+### 25/12/2026
+
+| Lượt và phiên bản | Kết quả | Đã làm, còn thiếu và bước tiếp |
+| --- | --- | --- |
+| full24m • `fb1346b` sạch | 2.790 đạt, 88 kiểm tra con đạt, 19 bỏ qua trong 899,22 giây | Đã kiểm tra toàn bộ ngoại tuyến sau sửa Restore. Thiếu 17 bộ dữ liệu cục bộ và quyền liên kết tượng trưng cho 2 ca. Tiếp theo đối chiếu cảnh báo Trial trên bản đã lưu. |
+| pkg24k-onefile • `fb1346b` sạch | Dựng gói, kiểm tra mô-đun, tự kiểm và khởi động đều đạt | Chưa chạy toàn quy trình từ EXE hoặc dựng lại gói thư mục ở phiên bản này. Tiếp theo dọn các bản dựng cũ, giữ biên nhận và kiểm tra lại sau sửa. |

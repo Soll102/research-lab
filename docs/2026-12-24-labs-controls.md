@@ -14,10 +14,11 @@
 
 ## Thay đổi sau review ngày 24/12
 
-Bảng 162 mục bên dưới giữ quyết định ban đầu để đối chiếu. Khi dùng bản mới, áp dụng các thay đổi sau cho các mục 88–91 và 114–126. Hai điều khiển mới là **Regenerate locally** và **Container runtime**.
+Bảng 162 mục bên dưới giữ quyết định ban đầu để đối chiếu. Khi dùng bản mới, áp dụng các thay đổi sau cho mục 79, 88–91 và 114–126. Hai điều khiển mới là **Regenerate locally** và **Container runtime**.
 
 | Thao tác hiện tại | Khi nào dùng | Giới hạn |
 |---|---|---|
+| Saved runs → Restore as new run | Đối chiếu đường dẫn, dữ liệu và ngân sách trước khi tạo nhánh trong workspace đang mở. Giữ tệp `.labs-workspace` cùng thư mục gốc. Nếu chuyển dự án, cần có đủ tệp đầu vào tại đích. | Khi chỉ chép runs hoặc tạo lại đường dẫn cũ, không được ghi vào bản gốc. Sau khi tạo nhánh mới, cấp lại quyền gửi ở đích trước khi Resume. Bản cũ thiếu định danh vẫn chỉ đọc. |
 | Review → Original draft hoặc Revised draft → BibTeX, RIS | Lưu các công bố được trích dẫn trong đúng bản đang xem. Tạo được từ nguồn khi chưa từng Polish, kể cả với run chỉ đọc. | Không có trích dẫn đánh số thì hai nút tắt. Nếu số trích dẫn không khớp nguồn có tiêu đề thì dừng và báo lỗi. |
 | Review → LaTeX template → LaTeX | ZIP cục bộ mới có `main.tex`, `references.bib`, `manifest.json` và hình đã xác nhận nếu có. ICLR 2026 và CVPR 2027 có bộ định dạng đi kèm. Plain, NeurIPS và ICML dùng bố cục bài báo cơ bản. | Không tự biên dịch. Mỗi hình Markdown cần một dòng riêng. Bảng từ 7 cột có 1–3 dòng dữ liệu được chuyển tên trường sang bên trái khi dựng dự án mới. |
 | Regenerate locally | Chỉ hiện khi có biên nhận định dạng khớp bản đang xem. Bật để tạo tệp mới từ nguồn, kể cả khi bản xuất cũ đã hỏng. | Mặc định dùng bản lưu đã xác minh nếu khớp định dạng và mẫu. Bản lưu LaTeX cũ có thể chỉ là tệp .tex. Nếu tệp đã thay đổi thì không thể chép trực tiếp. |
