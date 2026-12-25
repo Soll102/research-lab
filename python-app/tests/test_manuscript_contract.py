@@ -135,6 +135,40 @@ def test_unbound_trial_numbers_are_not_hidden(marker):
     assert check_numeric_bindings("Limited scope [Trial:1].", registry, contract)["detected"] == 0
 
 
+def test_single_duration_token_keeps_precision_and_never_offers_subtraction():
+    from core import crew_results as results, manuscript_contract as M, research_results as R
+    row = observation(value="12.00", unit="ms")
+    evidence = {"imported_observations": [row], "difference_sentence": None,
+                "observation_markers": {"latency-1": "[observation:latency-1]"}}
+    slots = results.duration_slots(evidence, "Results")
+    assert slots == {"{{measurement:latency-1}}": "12.00 ms [observation:latency-1]"}
+    assert slots == results.duration_slots(evidence, "Abstract")
+    assert not results.duration_slots({**evidence, "observation_markers": {}}, "Results")
+    assert not results.duration_slots({**evidence, "difference_sentence": "stale"}, "Results")
+    assert "{{difference}}" not in results.duration_instructions(slots)
+    with pytest.raises(ValueError):
+        results.render_duration_slots("{{difference}}", slots)
+    with pytest.raises(ValueError):
+        results.render_duration_slots("{{measurement:other}}", slots)
+    prose = results.render_duration_slots("Latency was {{measurement:latency-1}}.", slots)
+    registry = R.validate_registry([row])
+    contract = {"selected_ids": [row["id"]]}
+    assert M.check_numeric_bindings(prose, registry, contract)["checked"] == 1
+    assert not M.check_numeric_bindings(prose.replace(" ms ", " s "), registry, contract)["passed"]
+
+
+@pytest.mark.parametrize("change", [
+    {"trial_status": "failed"}, {"aggregation": "mean"}, {"value": None}, {"value": "nan"},
+    {"unit": "ms/s"}, {"id": "bad--id"}, {"value": "1e4"},
+])
+def test_single_duration_token_requires_an_eligible_measurement(change):
+    from core import crew_results as results
+    row = observation(**change)
+    packet = {"imported_observations": [row], "difference_sentence": None,
+              "observation_markers": {row["id"]: f"[observation:{row['id']}]"}}
+    assert not results.duration_slots(packet, "Results")
+
+
 def test_section_tokens_render_only_approved_pair_before_numeric_validation():
     from core import crew_results as results, research_results as R, manuscript_contract as M
     rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]

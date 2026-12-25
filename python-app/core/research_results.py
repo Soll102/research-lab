@@ -23,19 +23,24 @@ def decimal_value(value) -> Decimal:
     return result
 
 
+def is_raw_duration(row):
+    """Only values that can be rendered literally with a valid observation ID."""
+    return (isinstance(row, dict)
+            and row.get("trial_status") == "succeeded" and row.get("aggregation") == "raw"
+            and row.get("unit") in ("s", "ms", "us", "seconds", "milliseconds", "microseconds")
+            and isinstance(row.get("id"), str) and len(row["id"]) <= 64
+            and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", row["id"]) is not None
+            and re.fullmatch(r"-?\d{1,48}(?:\.\d{1,48})?", str(row.get("value", ""))) is not None)
+
+
 def difference_sentence(rows):
     """Render one descriptive subtraction from two comparable supplied durations."""
-    if len(rows) != 2:
+    if len(rows) != 2 or not all(is_raw_duration(row) for row in rows):
         return None
     left, right = rows
     if (left.get("id") == right.get("id") or left.get("run_id") == right.get("run_id")
-            or left.get("unit") not in ("s", "ms", "us", "seconds", "milliseconds", "microseconds")
             or any(left.get(k) != right.get(k) or not left.get(k)
-                   for k in ("unit", "metric", "experiment_id", "dataset", "split", "conditions"))
-            or any(row.get("trial_status") != "succeeded" or row.get("aggregation") != "raw"
-                   or not re.fullmatch(r"[a-z0-9-]{1,64}", str(row.get("id", "")))
-                   or not re.fullmatch(r"-?\d{1,48}(?:\.\d{1,48})?", str(row.get("value", "")))
-                   for row in rows)):
+                   for k in ("unit", "metric", "experiment_id", "dataset", "split", "conditions"))):
         return None
     with localcontext() as ctx:
         ctx.prec = 100

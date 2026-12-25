@@ -248,15 +248,21 @@ def packet(crew) -> dict:
 
 
 def duration_slots(evidence, title):
-    """Use only the approved projection and the same exact pair as the subtraction."""
-    from .research_results import difference_sentence
+    """Offer a bound measurement or an independently validated comparable pair."""
+    from .research_results import difference_sentence, is_raw_duration
     rows = evidence.get("imported_observations", [])
     difference = difference_sentence(rows)
-    if not difference or difference != evidence.get("difference_sentence"):
+    if difference != evidence.get("difference_sentence"):
         return {}
+    if not difference:
+        if len(rows) != 1 or not is_raw_duration(rows[0]):
+            return {}
+        sid = rows[0]["id"]
+        if evidence.get("observation_markers") != {sid: f"[observation:{sid}]"}:
+            return {}
     slots = {"{{measurement:" + row["id"] + "}}":
              f"{row['value']} {row['unit']} [observation:{row['id']}]" for row in rows}
-    if "result" in title.casefold():
+    if difference and "result" in title.casefold():
         slots["{{difference}}"] = difference
     return slots
 
@@ -272,6 +278,12 @@ def duration_instructions(slots):
                 + ", ".join(measurements) + ". Example: The reported latency was " + measurements[0]
                 + ". Never append another unit or observation citation. Leave detailed settings, "
                 "run IDs and seeds in the table. Explain implications and limitations in words. ")
+    if len(measurements) == 1:
+        return guidance + (
+            "Only one approved raw measurement is available. Do not calculate a gap or infer "
+            "replication. State the measurement once in Results. Elsewhere discuss the scope "
+            "without repeating the value or listing setup details. Cite status with a supplied "
+            "trial marker. Keep limitations separate from reported measurements.")
     if "{{difference}}" in slots:
         return guidance + "For a numerical gap use {{difference}} alone in a paragraph with no punctuation."
     return guidance + "Leave numerical differences and equations to the Results section."
