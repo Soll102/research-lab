@@ -300,8 +300,8 @@ def duration_instructions(slots, title=""):
 _ABSTRACT_KEYS = ("question", "motivation", "approach", "interpretation", "limitations", "follow_up")
 DURATION_ABSTRACT_GUIDE = (
     f"Return only a JSON object with exactly six keys: {', '.join(_ABSTRACT_KEYS)}. "
-    "Each value is a JSON array of two strings. Each string is one English sentence "
-    "of about fifteen words ending with a period. Target 180 words across all twelve sentences. "
+    "Each value is a JSON array of two or three strings. Each string is one English sentence "
+    "ending with a period. Target thirty words per field and 180 words overall. "
     "Explain the research question, why the metric matters, then what the report examined "
     "and the provenance of the record. Interpret the scope of the single user-reported result. "
     "End with limitations, a proposed follow-up and what it could resolve. "
@@ -329,8 +329,8 @@ def _abstract_fields(pairs):
     seen = set()
     for key in _ABSTRACT_KEYS:
         value = fields[key]
-        if isinstance(value, list) and len(value) != 2:
-            raise ValueError(f"Return two sentences for {key}.")
+        if isinstance(value, list) and len(value) not in (2, 3):
+            raise ValueError(f"Return two or three sentences for {key}.")
         sentences = value if isinstance(value, list) else [value]
         for sentence in sentences:
             if (not isinstance(sentence, str) or not sentence.strip().endswith(".")

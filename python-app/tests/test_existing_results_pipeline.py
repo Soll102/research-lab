@@ -375,7 +375,7 @@ A follow-up could repeat the workload for each implementation while keeping the 
 
     def answer(role, stage, messages, response_validator, **kwargs):
         assert "six keys" in messages[-1]["content"]
-        assert "array of two strings" in kwargs["validation_feedback"]
+        assert "array of two or three strings" in kwargs["validation_feedback"]
         with pytest.raises(ValueError, match=r"Abstract has 230 words.*Keep .* together"):
             response_validator("## Abstract\n" + "duration " * 230)
         for invalid in (draft.replace("An isolated", "Limits: An isolated"), draft + "\n## Extra",
@@ -407,6 +407,7 @@ A follow-up could repeat the workload for each implementation while keeping the 
         with pytest.raises(ValueError):
             response_validator('{"question":"Extra.",' + json.dumps(fields)[1:])
         first, second = fields["approach"].split(". ", 1)
+        response_validator(json.dumps(dict(fields, approach=[first + ".", second, "Its scope is descriptive."])))
         return json.dumps(dict(fields, approach=[first + ".", second]))
 
     question, approach, finding, limits, proposal = draft.split("\n", 1)[1].split("\n\n")
