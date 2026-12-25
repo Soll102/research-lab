@@ -20,7 +20,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QPoint, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal,
+    QEasingCurve, QEvent, QPoint, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, Slot,
 )
 from PySide6.QtGui import QDesktopServices, QTextOption
 from PySide6.QtWidgets import (
@@ -4238,10 +4238,21 @@ class MainWindow(QMainWindow):
         w.done.connect(self._on_crew_done)
         self._crew_worker = w
         self._workers.append(w)
-        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        w.finished.connect(self._release_labs_worker)
         self._set_crew_run_status("running", "Agents are working on the research task…")
         w.start()
         self.statusBar().showMessage("Labs is running — watch the progress below.")
+
+    @Slot()
+    def _release_labs_worker(self):
+        # A previous thread can finish after its replacement has already started.
+        worker = self.sender()
+        if worker in self._workers:
+            self._workers.remove(worker)
+        if self._crew_worker is worker:
+            self._crew_worker = None
+        if self._polish_worker is worker:
+            self._polish_worker = None
 
     def _on_crew_stop(self):
         if hasattr(self,'_quality'):self._quality.cancel()
@@ -4478,7 +4489,7 @@ class MainWindow(QMainWindow):
         w.done.connect(self._on_polish_done)
         self._polish_worker = w
         self._workers.append(w)
-        w.finished.connect(lambda: self._workers.remove(w) if w in self._workers else None)
+        w.finished.connect(self._release_labs_worker)
         w.start()
 
     def _on_polish_done(self, result: dict):

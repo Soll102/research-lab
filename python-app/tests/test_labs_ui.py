@@ -548,6 +548,30 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(win.txt_question.toPlainText(), text)
         self.assertEqual(FakeCrewWorker.instances, [])
 
+    def test_finished_crew_releases_inputs_without_clearing_a_new_run(self):
+        import gc
+        import weakref
+
+        win = self.window()
+        win.txt_question.setPlainText("Compare published evidence for two methods.")
+        win._on_crew_start()
+        previous = FakeCrewWorker.instances.pop()
+        previous.running = False
+        win._on_crew_start()
+        current = FakeCrewWorker.instances.pop()
+        previous.finished.emit()
+        self.assertIs(win._crew_worker, current)
+        self.assertNotIn(previous, win._workers)
+        self.assertIn(current, win._workers)
+        current.running = False
+        current.finished.emit()
+        self.assertIsNone(win._crew_worker)
+        self.assertNotIn(current, win._workers)
+        refs = [weakref.ref(previous), weakref.ref(current)]
+        del previous, current
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in refs))
+
     def test_only_current_worker_can_open_a_live_gate(self):
         win = self.window()
         win.txt_question.setPlainText("Compare published evidence for two methods.")
@@ -1809,6 +1833,10 @@ class LabsUiTests(unittest.TestCase):
         worker.done.emit({"status": "cancelled", "requests": 1, "tokens": 123})
         self.assertIn("1 model requests", win.lbl_qc.text())
         self.assertIn("saved drafts are kept", win.lbl_qc.text())
+        self.assertIs(win._polish_worker, worker)
+        worker.finished.emit()
+        self.assertIsNone(win._polish_worker)
+        self.assertNotIn(worker, win._workers)
 
     def test_ai_polish_stops_before_reviewer_after_first_mocked_model_call(self):
         from core import crew_citations, crew_polish as P
