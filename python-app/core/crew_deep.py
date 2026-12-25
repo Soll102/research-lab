@@ -566,6 +566,13 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
                 issues.append(f"Section is too long: shorten to at most {int(words * 1.3)} words "
                               "while preserving source-supported findings and limitations.")
         if issues:
+            if single_abstract and any(issue.startswith("Abstract has ") for issue in issues):
+                count = ARTICLE.word_count(checked.partition("\n")[2])
+                if count < 150:
+                    issues.append(f"Add about {180 - count} words across approach and limitations. "
+                                  "Explain what a controlled comparison could establish and why.")
+                elif count > 220:
+                    issues.append(f"Cut about {count - 180} words. Remove repeated caveats and background.")
             if repeated:
                 issues.insert(0, "The response repeats accepted continuation paragraphs; write substantive new prose.")
             raise ValueError("; ".join(issues))

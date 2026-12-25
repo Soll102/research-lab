@@ -389,6 +389,10 @@ A follow-up could repeat the workload for each implementation while keeping the 
         response_validator(expected)
         response_validator(draft)
         response_validator(json.dumps(fields))
+        with pytest.raises(ValueError, match="Add about .* across approach and limitations"):
+            response_validator(json.dumps(dict(fields, limitations="Comparisons remain uncertain.")))
+        with pytest.raises(ValueError, match="Cut about"):
+            response_validator(json.dumps(dict(fields, approach="Additional detail. " * 80)))
         for bad in (dict(fields, approach="The latency was 8 s."), dict(fields, extra="Extra."),
                     dict(fields, question=fields["approach"]), dict(fields, limitations=None)):
             with pytest.raises(ValueError):

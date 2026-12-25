@@ -299,12 +299,13 @@ def duration_instructions(slots, title=""):
 
 DURATION_ABSTRACT_GUIDE = (
     "Return only a JSON object with exactly four string fields: question, approach, "
-    "interpretation, limitations. Each field is about forty words in two complete English "
-    "sentences. Write prose for a scientific abstract with a combined target of 165 words. "
+    "interpretation, limitations. Write three concise English sentences per field, "
+    "about fifteen words per sentence. Aim for 45 words per field and 180 words overall. "
     "Explain the research question and why the metric matters, then what the report examined "
     "and the provenance of the record. The application inserts the exact user-reported duration "
     "and its citation immediately after approach. Interpret the scope of that single result. "
-    "End with limitations and a proposed follow-up. Do not imply replication. Use no digits, "
+    "End with limitations, a proposed follow-up and what it could resolve. "
+    "Do not imply replication. Use no digits, "
     "measurement values, citations, placeholders, Markdown, labels or headings in your text."
 )
 
