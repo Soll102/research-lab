@@ -423,6 +423,24 @@ class RunsAndArtifactsTests(unittest.TestCase):
         self.assertEqual(win.cbo_labs_runs.count(), 1)
         self.assertEqual(Path(win.cbo_labs_runs.currentData()).name, "run-034")
 
+    def test_filter_scope_is_the_current_workspace(self):
+        self.make_run("run-001", question="Old topic", project_id="proj-a")
+        win = self.window()
+        self.open_runs_tab(win)
+        win.txt_labs_runs_search.setText("Old topic")
+        win.cbo_labs_runs_project.setCurrentIndex(1)
+        win.cbo_labs_runs_status.setCurrentIndex(1)
+        win._refresh_labs_runs()
+        self.assertEqual(win.txt_labs_runs_search.text(), "Old topic")
+        self.assertEqual(win.cbo_labs_runs_project.currentData(), "project:proj-a")
+        self.assertEqual(win.cbo_labs_runs_status.currentIndex(), 1)
+        workspace.create(self.base / "other")
+        win._workspace_changed()
+        self.assertEqual(win.txt_labs_runs_search.text(), "")
+        self.assertEqual(win.cbo_labs_runs_project.count(), 1)
+        self.assertEqual(win.cbo_labs_runs_status.count(), 1)
+        self.assertFalse(win.btn_labs_open_run.isEnabled())
+
     def test_large_catalog_drops_old_success_and_error_after_workspace_switch(self):
         for i in range(55):
             self.make_run(f"run-{i:03}", question="Former workspace")
@@ -431,12 +449,15 @@ class RunsAndArtifactsTests(unittest.TestCase):
             self.open_runs_tab(win)
             _, loaded, _, cancel = start.call_args.args
             failed = start.call_args.kwargs["on_error"]
+            win.txt_labs_runs_search.setText("Former workspace")
             other = workspace.create(self.base / "other")
             folder = other / "runs" / "run-001"
             folder.mkdir()
             (folder / "run.json").write_text(json.dumps({"schema": 1, "question": "New workspace"}))
             win._workspace_changed()
             self.assertTrue(cancel.is_set())
+            self.assertEqual(win.txt_labs_runs_search.text(), "")
+            self.assertEqual(win.cbo_labs_runs.currentData(), str(folder))
             win._show_labs_tool(win.labs_runs_page)
             loaded({"old": {"question": "Former workspace"}})
             failed("obsolete")
@@ -445,6 +466,8 @@ class RunsAndArtifactsTests(unittest.TestCase):
             self.assertTrue(win.btn_labs_open_run.isEnabled())
 
     def test_250_runs_pagination_filter_and_search_find_1_101_250(self):
+        from core import run_history
+
         for i in range(1, 251):
             values = {
                 "question": f"Question number {i} unique topic {i}",
@@ -459,10 +482,10 @@ class RunsAndArtifactsTests(unittest.TestCase):
             self.base / "workspace" / "runs" / "run-0001",
         )
         win = self.window()
-        with patch.object(ui_main.MainWindow, "_labs_run_header",
-                          wraps=ui_main.MainWindow._labs_run_header) as header_spy:
+        with patch.object(run_history, "read_run_header", wraps=run_history.read_run_header) as header_spy:
             self.open_runs_tab(win)
             self.assertTrue(wait_until(lambda: not win._catalog_loading))
+            self.assertEqual(header_spy.call_count, 250)
             self.assertEqual(len(win._labs_runs_all), 250)
             self.assertEqual(win.cbo_labs_runs.count(), 50)
             self.assertEqual(win.lbl_labs_runs_page.text(), "Page 1 of 5 · 250 matching runs")

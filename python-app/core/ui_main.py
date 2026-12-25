@@ -3984,6 +3984,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Workspace", f"Could not use that folder: {e}")
 
     def _workspace_changed(self):
+        self._cancel_run_catalog()
+        self._display_run_catalog({}, None, None)
+        self.txt_labs_runs_search.clear()
         self._bind_labs_run("")
         self._crew_question = ""
         self.lbl_crew_dir.clear()

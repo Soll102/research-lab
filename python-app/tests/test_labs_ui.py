@@ -615,6 +615,27 @@ class LabsUiTests(unittest.TestCase):
         win._on_crew_start(resume_from=str(run))
         self.assertTrue(FakeCrewWorker.instances[-1].options["gates_enabled"])
 
+    def test_stop_reaches_research_worker_while_saved_runs_are_loading(self):
+        win = self.window()
+        win.txt_question.setPlainText("Compare published evidence for two methods.")
+        win._on_crew_start()
+        worker = FakeCrewWorker.instances[-1]
+        for index in range(win._LABS_RUNS_PAGE_SIZE + 1):
+            self.saved_run(f"run-{index:03}", None)
+        with patch.object(win, "_run") as scheduled:
+            win._show_labs_tool(win.labs_runs_page)
+            self.assertTrue(win._catalog_loading)
+            _, loaded, _, _ = scheduled.call_args.args
+            self.assertTrue(win.btn_crew_stop.isEnabled())
+            win.btn_crew_stop.click()
+            self.assertTrue(worker.stop_flag["stop"])
+            loaded({})
+            self.assertFalse(win.btn_crew_stop.isEnabled())
+            self.assertFalse(win.btn_labs_resume.isEnabled())
+        worker.running = False
+        worker.done.emit({"status": "stopped", "calls": 0, "tokens": 0})
+        worker.finished.emit()
+
     def test_close_cancels_active_research_and_waits_for_saved_progress(self):
         from PySide6.QtGui import QCloseEvent
         win = self.window()
