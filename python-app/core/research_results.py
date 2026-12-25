@@ -197,16 +197,22 @@ def render_observations(registry: dict, selected_ids: list[str]) -> str:
     return '\n'.join(lines)
 
 
+TRIAL_GROUP_FIELDS = ('experiment_id', 'dataset', 'split', 'metric')
+
+
+def trial_group(row):
+    return tuple(row[field] for field in TRIAL_GROUP_FIELDS)
+
+
 def trial_context(registry, selected_ids):
     selected = selected_rows(registry, selected_ids)
-    fields = ('experiment_id', 'dataset', 'split', 'metric')
-    groups = sorted({tuple(r[k] for k in fields) for r in selected})
+    groups = sorted({trial_group(row) for row in selected})
     contexts = []
     for group in groups:
-        supplied = [r for r in registry['observations'] if tuple(r[k] for k in fields) == group]
-        context = {'group':dict(zip(fields,group)),
+        supplied = [r for r in registry['observations'] if trial_group(r) == group]
+        context = {'group':dict(zip(TRIAL_GROUP_FIELDS,group)),
                    'scope':'Supplied snapshots only; completeness of original experiments is unverified.',
-                   'selected_ids':[r['id'] for r in selected if tuple(r[k] for k in fields) == group],
+                   'selected_ids':[r['id'] for r in selected if trial_group(r) == group],
                    'trials':[{'id':r['id'],'run_id':r['run_id'],'status':r['trial_status'],
                               'reason':r.get('reason')} for r in supplied]}
         for status in ('succeeded','failed','excluded'):

@@ -114,6 +114,27 @@ def test_trial_marker_is_not_a_number_or_support_for_a_measurement():
     assert check_numeric_bindings("Latency was 0.125 s [trial:0].", registry, approval)["unresolved"] == 1
 
 
+@pytest.mark.parametrize("marker", ["[Trial:0]", "[TRIAL:0]", "[tRiAl:0]"])
+def test_trial_marker_case_does_not_hide_nearby_numbers(marker):
+    from core.manuscript_contract import check_numeric_bindings
+    registry, approval = approved()
+    assert check_numeric_bindings(f"Limited scope {marker}.", registry, approval)["detected"] == 0
+    assert check_numeric_bindings(f"Latency was 42 ms {marker}.", registry, approval)["unresolved"] == 1
+
+
+@pytest.mark.parametrize("marker", ["[trial:1]", "[Trial:2]", "[trial:00]", "[trial:0](link)"])
+def test_unbound_trial_numbers_are_not_hidden(marker):
+    from core.manuscript_contract import check_numeric_bindings
+    from core.research_results import validate_registry
+    rows = [observation(), observation(id="latency-2", run_id="run-2"),
+            observation(id="latency-3", run_id="run-3", dataset="another")]
+    registry = validate_registry(rows)
+    contract = {"selected_ids": ["latency-1", "latency-2"]}
+    assert check_numeric_bindings(f"Limited scope {marker}.", registry, contract)["unresolved"] == 1
+    contract["selected_ids"].append("latency-3")
+    assert check_numeric_bindings("Limited scope [Trial:1].", registry, contract)["detected"] == 0
+
+
 def test_section_tokens_render_only_approved_pair_before_numeric_validation():
     from core import crew_results as results, research_results as R, manuscript_contract as M
     rows = [observation(), observation(id="latency-2", run_id="run-2", value="0.100")]

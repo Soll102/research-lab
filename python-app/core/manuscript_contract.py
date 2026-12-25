@@ -244,9 +244,14 @@ def _match_measurements(clean, ids, bank, add):
     return valid
 
 
+_TRIAL_MARKER = re.compile(r'\[trial:(0|[1-9][0-9]{0,3})\](?![ \t]*\()', re.I | re.ASCII)
+
+
 def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
     R.verify_registry(registry)
     allowed=set(contract.get('selected_ids',[])); bank={r['id']:r for r in registry['observations'] if r['id'] in allowed}
+    # Trial markers index approved groups, even when several observations share one group.
+    trial_count = len({R.trial_group(row) for row in bank.values()})
     fixed={sid:r for sid,r in bank.items() if isinstance(r['binding']['location'].get('fixed_regression'),dict)}
     issues=[]; checked=0; detected=0
     def add(code,excerpt,severity='error'):
@@ -292,7 +297,8 @@ def check_numeric_bindings(document:str,registry:dict,contract:dict)->dict:
                     add("unverified_difference", paragraph)
                 continue
         ids=re.findall(r'\[observation:([a-z0-9-]+)\]',paragraph)
-        clean=re.sub(r'\[observation:[^\]]+\]|\[trial:(?:0|[1-9][0-9]{0,3})\]|\[\d+(?:,\s*\d+)*\]','',paragraph)
+        clean = _TRIAL_MARKER.sub(lambda m: ' ' if int(m[1]) < trial_count else m[0], paragraph)
+        clean = re.sub(r'\[observation:[^\]]+\]|\[\d+(?:,\s*\d+)*\]', '', clean)
         check=None
         if fixed and not re.search(r'\b(?:references|bibliography|related work)\b',scope):
             check=_fixed_prose(paragraph,clean,fixed,bool(re.search(r'\bresults\b',scope)),add)
