@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 from . import config, profile_lock, storage
 from .atomic_io import atomic_write as _atomic_write
+from contextlib import contextmanager
 
 _LOCK = threading.RLock()
 MAX_READ_BYTES = 2 * 1024 * 1024
@@ -172,6 +173,13 @@ def _workspace_lock_base(path: Path, base: Path | None = None) -> Path | None:
             break
         candidate = parent
     return None
+
+
+@contextmanager
+def metadata_update(base: Path):
+    """Hold the same locks as atomic_write across a short read/modify/write."""
+    with _LOCK, profile_lock.workspace_write_lock(base):
+        yield
 
 
 def atomic_write(path: Path, data: bytes, *, base: Path | None = None) -> Path:

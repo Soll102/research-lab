@@ -23,6 +23,31 @@ from core.manuscript_reviewer import (
 from core.research_project import sha
 
 
+def test_review_identity_includes_version_sources_and_relative_path(tmp_path):
+    (tmp_path / "a.md").write_text("The result was 20% [1].")
+    (tmp_path / "source.txt").write_text("Trial one\n20%")
+    text, digest, sources = load_manuscript_and_sources(tmp_path, "a.md", ["source.txt"])
+    report = check_locally(text, sources, manuscript_path="a.md", version_id="v1")
+    assert report["findings"][0]["source_quotes"][0]["line"] == 2
+    decision = record_human_decision(
+        tmp_path, manuscript_sha256=digest, finding_id="L001", reviewer="reviewer",
+        decision="confirm", review_id=report["review_id"])
+    assert decision in json.loads(export_review_report(report, [decision], fmt="json"))["human_decisions"]
+    for path, version, refs in [("b.md", "v1", sources), ("a.md", "v2", sources), ("a.md", "v1", ())]:
+        other = check_locally(text, refs, manuscript_path=path, version_id=version)
+        assert not json.loads(export_review_report(other, [decision], fmt="json"))["human_decisions"]
+
+
+def test_conflicting_units_across_cited_sources_are_not_silently_supported(tmp_path):
+    (tmp_path / "a.md").write_text("The result was 20 ms [1, 2].")
+    (tmp_path / "one.txt").write_text("20 ms")
+    (tmp_path / "two.txt").write_text("20 s")
+    text, _, sources = load_manuscript_and_sources(tmp_path, "a.md", ["one.txt", "two.txt"])
+    finding = check_locally(text, sources)["findings"][0]
+    assert finding["status"] == "uncertain"
+    assert finding["source_ids"] == ["S1", "S2"]
+
+
 def test_local_review_detects_unit_mismatch_and_out_of_range_citation(tmp_path):
     (tmp_path / "source1.csv").write_text(
         "trial,metric,value\ntrial-1,latency,14.2 ms\n",

@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from . import crew_evidence as EVIDENCE
 from . import workspace as WS
-from .research_project import canonical, json_bytes, read_bytes, sha, unlinked
+from .research_project import json_bytes, read_bytes, read_record, sha, unlinked
 
 REVIEW_STATE_FILE = ".labs-manuscript-review.json"
 REVIEW_SCHEMA = 1
@@ -42,7 +42,7 @@ HUMAN_DECISIONS = ("confirm", "dismiss", "request_revision")
 
 _CITE_RE = re.compile(r"\[(\d+(?:\s*[-–,]\s*\d+)*)\]")
 _NUM_UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)\b",
+    r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)(?!\w)",
     re.IGNORECASE,
 )
 _UNIT_CANON = {
@@ -67,7 +67,6 @@ _UNIT_CANON = {
     "kb": "kb",
     "kib": "kib",
 }
-_TIME_UNITS = {"ns", "us", "ms", "s"}
 
 
 @dataclass(frozen=True)
@@ -193,24 +192,23 @@ def load_manuscript_and_sources(
     return text, ms_sha, tuple(sources)
 
 
-def _find_source_quote(source: ReviewSource, value: str, unit: str) -> dict | None:
-    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(value)}\s*([A-Za-zµ%]+)", re.IGNORECASE)
-    for m in pattern.finditer(source.text):
-        found_unit = _UNIT_CANON.get(m.group(1).lower(), m.group(1).lower())
-        lo = max(0, m.start() - 40)
-        hi = min(len(source.text), m.end() + 40)
-        return {
-            "source_id": source.source_id,
-            "source_sha256": source.sha256,
-            "scope": source.scope,
-            "matched_value": value,
-            "matched_unit": found_unit,
-            "expected_unit": unit,
-            "start": m.start(),
-            "end": m.end(),
-            "quote": source.text[lo:hi].strip(),
+def _source_hits(source: ReviewSource, value: str, unit: str) -> list[dict]:
+    """Return one traceable occurrence per distinct unit, including conflicts."""
+    hits = {}
+    for m in _NUM_UNIT_RE.finditer(source.text):
+        if m.group(1) != value:
+            continue
+        found_unit = _UNIT_CANON[m.group(2).lower()]
+        if found_unit in hits:
+            continue
+        hits[found_unit] = {
+            "source_id": source.source_id, "source_sha256": source.sha256,
+            "scope": source.scope, "matched_value": value, "matched_unit": found_unit,
+            "expected_unit": unit, "line": _line_number(source.text, m.start()),
+            "start": m.start(), "end": m.end(),
+            "quote": source.text[max(0, m.start() - 40):m.end() + 40].strip(),
         }
-    return None
+    return list(hits.values())
 
 
 def check_locally(
@@ -218,6 +216,8 @@ def check_locally(
     sources: list[ReviewSource] | tuple[ReviewSource, ...] = (),
     *,
     kind: str = "research",
+    manuscript_path: str = "",
+    version_id: str = "",
 ) -> dict:
     """Deterministic local review: citations, numeric/unit consistency, and missing-source limits.
 
@@ -228,17 +228,19 @@ def check_locally(
     source_list = tuple(sources)
     by_cite_idx = {s.citation_index: s for s in source_list if s.citation_index is not None}
 
-    candidates = EVIDENCE.document_candidates(text, kind=kind, limit=120)
+    candidates = EVIDENCE.document_candidates(text, kind=kind, limit=121)
     findings: list[ReviewFinding] = []
     limitations: list[str] = []
 
+    if len(candidates) > 120:
+        limitations.append("Only 120 selected passages were checked.")
     if not source_list:
         limitations.append(
             "No sources were attached. Local check can flag uncited or out-of-range citations, "
             "but cannot verify factual or numeric claims against external evidence."
         )
 
-    for idx, cand in enumerate(candidates, start=1):
+    for idx, cand in enumerate(candidates[:120], start=1):
         claim = cand["claim"]
         start = cand["start"]
         end = cand["end"]
@@ -285,31 +287,32 @@ def check_locally(
                 )
                 continue
 
-            search_pool = [by_cite_idx[c] for c in cites] if cites else list(source_list)
+            search_pool = [by_cite_idx[c] for c in dict.fromkeys(cites)] if cites else list(source_list)
             unit_mismatch_quotes = []
             exact_quotes = []
             unmatched_vals = []
-            for val, unit in measurements:
-                found_exact = None
-                found_mismatch = None
-                for src in search_pool:
-                    hit = _find_source_quote(src, val, unit)
-                    if hit is None:
-                        continue
-                    if hit["matched_unit"] == unit:
-                        found_exact = hit
-                        break
-                    if unit in _TIME_UNITS and hit["matched_unit"] in _TIME_UNITS:
-                        found_mismatch = hit
-                    elif hit["matched_unit"] != unit:
-                        found_mismatch = hit
-                if found_exact is not None:
-                    exact_quotes.append(found_exact)
-                elif found_mismatch is not None:
-                    unit_mismatch_quotes.append(found_mismatch)
-                else:
+            conflicts = []
+            for val, unit in dict.fromkeys(measurements):
+                hits = [hit for src in search_pool for hit in _source_hits(src, val, unit)]
+                if len({hit["matched_unit"] for hit in hits}) > 1:
+                    conflicts.extend(hits)
+                elif not hits:
                     unmatched_vals.append(f"{val} {unit}")
+                elif hits[0]["matched_unit"] == unit:
+                    exact_quotes.extend(hits)
+                else:
+                    unit_mismatch_quotes.extend(hits)
 
+            if conflicts:
+                findings.append(ReviewFinding(
+                    finding_id=fid, claim=claim, start=start, end=end, line=line,
+                    status="uncertain", severity="medium", category="conflicting_units",
+                    reason="The same value occurs with different units in the selected evidence.",
+                    suggestion="Check which observation the sentence describes.",
+                    source_ids=tuple(dict.fromkeys(q["source_id"] for q in conflicts)),
+                    source_quotes=tuple(conflicts),
+                ))
+                continue
             if unit_mismatch_quotes:
                 q = unit_mismatch_quotes[0]
                 findings.append(
@@ -406,11 +409,16 @@ def check_locally(
     for f in findings:
         counts[f.status] = counts.get(f.status, 0) + 1
 
+    evidence = [s.to_dict() for s in source_list]
+    identity = sha([REVIEW_SCHEMA, manuscript_path, version_id, ms_sha, kind, evidence])
     return {
         "schema": REVIEW_SCHEMA,
+        "manuscript_path": manuscript_path,
+        "version_id": version_id,
+        "review_id": identity if manuscript_path or version_id else "",
         "mode": "local_check",
         "manuscript_sha256": ms_sha,
-        "sources": [s.to_dict() for s in source_list],
+        "sources": evidence,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "limitations": limitations,
         "summary": {
@@ -453,6 +461,7 @@ def record_human_decision(
     reviewer: str,
     reason: str = "",
     decided_at: str | None = None,
+    review_id: str = "",
 ) -> dict:
     """Persist a human reviewer decision separately from AI/local review results."""
     if decision not in HUMAN_DECISIONS:
@@ -465,9 +474,9 @@ def record_human_decision(
         raise ValueError("manuscript_sha256 and finding_id are required")
 
     root = Path(base).expanduser().resolve()
-    existing = load_human_decisions(root)
     entry = {
         "id": uuid4().hex,
+        "review_id": review_id,
         "manuscript_sha256": manuscript_sha256,
         "finding_id": finding_id,
         "decision": decision,
@@ -475,14 +484,13 @@ def record_human_decision(
         "reason": reason.strip(),
         "decided_at": decided_at or datetime.now(timezone.utc).isoformat(),
     }
-    envelope = {
-        "schema": REVIEW_SCHEMA,
-        "decisions": [*existing, entry],
-    }
-    WS.atomic_write(
-        unlinked(root, REVIEW_STATE_FILE),
-        json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8"),
-    )
+    with WS.metadata_update(root):
+        existing = load_human_decisions(root)
+        envelope = {"schema": REVIEW_SCHEMA, "decisions": [*existing, entry]}
+        raw = json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8")
+        if len(raw) > 32 * 1024 * 1024:
+            raise ValueError("Review history exceeds 32 MiB.")
+        WS.atomic_write(unlinked(root, REVIEW_STATE_FILE), raw, base=root)
     return entry
 
 
@@ -490,22 +498,21 @@ def load_human_decisions(
     base: str | Path,
     *,
     manuscript_sha256: str | None = None,
+    review_id: str | None = None,
 ) -> list[dict]:
     """Read human reviewer decisions, optionally filtered to one manuscript version."""
     root = Path(base).expanduser().resolve()
-    try:
-        path = unlinked(root, REVIEW_STATE_FILE)
-        if not path.is_file():
-            return []
-        envelope = json_bytes(read_bytes(path))
-        if not isinstance(envelope, dict) or envelope.get("schema") != REVIEW_SCHEMA:
-            return []
-        rows = [d for d in (envelope.get("decisions") or []) if isinstance(d, dict)]
-        if manuscript_sha256 is not None:
-            rows = [d for d in rows if d.get("manuscript_sha256") == manuscript_sha256]
-        return rows
-    except Exception:  # noqa: BLE001
+    path = unlinked(root, REVIEW_STATE_FILE)
+    if not path.is_file():
         return []
+    envelope = json_bytes(read_record(path))
+    if (not isinstance(envelope, dict) or envelope.get("schema") != REVIEW_SCHEMA
+            or not isinstance(envelope.get("decisions"), list)
+            or not all(isinstance(d, dict) for d in envelope["decisions"])):
+        raise ValueError("Invalid review decision history. Restore a valid copy first.")
+    return [d for d in envelope["decisions"]
+            if (manuscript_sha256 is None or d.get("manuscript_sha256") == manuscript_sha256)
+            and (review_id is None or d.get("review_id", "") == review_id)]
 
 
 def export_review_report(
@@ -516,7 +523,8 @@ def export_review_report(
 ) -> str:
     """Export a review report keeping automated findings and human decisions separate."""
     ms_sha = review_report.get("manuscript_sha256", "")
-    matching_decisions = [d for d in human_decisions if d.get("manuscript_sha256") == ms_sha]
+    matching_decisions = [d for d in human_decisions if d.get("manuscript_sha256") == ms_sha
+                          and d.get("review_id", "") == review_report.get("review_id", "")]
     if fmt == "json":
         return json.dumps(
             {
@@ -538,6 +546,7 @@ def export_review_report(
         "# Manuscript Review Report",
         "",
         f"- Manuscript SHA-256: `{ms_sha}`",
+        f"- Draft: {review_report.get('manuscript_path', '')} {review_report.get('version_id', '')}",
         f"- Mode: `{review_report.get('mode', 'local_check')}`",
         f"- Stale: `{bool(review_report.get('stale', False))}`",
         f"- Total claims checked: {review_report.get('summary', {}).get('total_claims', 0)}",
@@ -561,6 +570,9 @@ def export_review_report(
         lines.append(f"- Reason: {f.get('reason', '')}")
         if f.get("source_ids"):
             lines.append(f"- Sources: {', '.join(f['source_ids'])}")
+        for q in f.get("source_quotes", ()):
+            lines.append(f"- {q['source_id']} · {q['scope']} · line {q.get('line', '?')} "
+                         f"· SHA-256 {q['source_sha256']} — {q['quote']}")
         if f.get("suggestion"):
             lines.append(f"- Suggestion: {f['suggestion']}")
         decs = by_finding.get(fid, [])

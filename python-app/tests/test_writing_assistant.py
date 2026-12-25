@@ -19,6 +19,41 @@ from core.writing_assistant import (
 )
 
 
+def test_histories_follow_relative_path_and_imported_content(tmp_path):
+    for folder in ("alpha", "beta"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "draft.md").write_text("Same text")
+    first = DraftVersionStore.for_manuscript(tmp_path, "alpha/draft.md", "Same text")
+    first.initialize("Same text")
+    first.edit_manually(start=0, end=4, replacement="New")
+    assert not DraftVersionStore.for_manuscript(tmp_path, "beta/draft.md", "Same text").versions
+    assert not DraftVersionStore.for_manuscript(tmp_path, "alpha/draft.md", "Changed").versions
+    reopened = DraftVersionStore.for_manuscript(tmp_path, "alpha/draft.md", "Same text")
+    assert reopened.current_version["content"] == "New text"
+
+
+def test_protected_cell_cannot_be_changed_by_selecting_only_its_value(tmp_path):
+    store = DraftVersionStore(tmp_path)
+    store.initialize(SAMPLE_DRAFT)
+    start = SAMPLE_DRAFT.index("12.4")
+    proposal = store.create_proposal(start=start, end=start + 4, proposed_excerpt="2", reason="edit")
+    with pytest.raises(ScopeViolationError):
+        store.accept_proposal(proposal)
+    store.reject_proposal(proposal)
+    with pytest.raises(StaleProposalError):
+        store.accept_proposal(proposal)
+
+
+def test_stale_store_cannot_overwrite_newer_history(tmp_path):
+    first = DraftVersionStore(tmp_path)
+    first.initialize("Hello")
+    second = DraftVersionStore(tmp_path)
+    first.edit_manually(start=0, end=5, replacement="Updated")
+    with pytest.raises(StaleProposalError):
+        second.edit_manually(start=0, end=5, replacement="Older")
+    assert DraftVersionStore(tmp_path).current_version["content"] == "Updated"
+
+
 SAMPLE_DRAFT = (
     "# Introduction\n\n"
     "Latency matters for interactive systems [1].\n\n"

@@ -23,13 +23,13 @@ import re
 from uuid import uuid4
 
 from . import workspace as WS
-from .research_project import json_bytes, read_bytes, sha, unlinked
+from .research_project import json_bytes, read_record, sha, unlinked
 
 HISTORY_FILE = ".labs-draft-versions.json"
 HISTORY_SCHEMA = 1
 
 _NUM_UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)\b",
+    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)(?!\w)",
     re.IGNORECASE,
 )
 _BARE_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?![A-Za-z0-9_])")
@@ -141,23 +141,51 @@ class DraftVersionStore:
         self._filename = filename
         self._state = self._load()
 
+    @classmethod
+    def for_manuscript(cls, base: Path, relative: str, content: str):
+        """A changed import starts a separate history, even at the same path."""
+        path = unlinked(base, relative).relative_to(base.resolve()).as_posix()
+        digest = sha(_normalize(content).encode("utf-8"))
+        identity = sha([path, digest])
+        store = cls(base, filename=f".labs-draft-{identity}.json")
+        if store.versions and store.versions[0]["sha256"] != digest:
+            raise ValueError("Draft history does not match the imported manuscript.")
+        return store
+
     def _path(self) -> Path:
         return unlinked(self._base, self._filename)
 
     def _load(self) -> dict:
         path = self._path()
-        if not path.is_file():
+        self._snapshot = read_record(path) if path.is_file() else None
+        if self._snapshot is None:
             return {"schema": HISTORY_SCHEMA, "current_version_id": "", "versions": [], "proposals": []}
-        data = json_bytes(read_bytes(path))
+        data = json_bytes(self._snapshot)
         if not isinstance(data, dict) or data.get("schema") != HISTORY_SCHEMA:
             raise ValueError("Unsupported draft version history schema")
+        for index, version in enumerate(data["versions"], 1):
+            if (version["version_id"] != f"v{index}"
+                    or sha(version["content"].encode("utf-8")) != version["sha256"]):
+                raise ValueError("Draft version integrity check failed.")
+        if not data["versions"] or data["current_version_id"] != data["versions"][-1]["version_id"]:
+            raise ValueError("Invalid current draft version.")
         return data
 
     def _save(self) -> None:
-        WS.atomic_write(
-            self._path(),
-            json.dumps(self._state, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
+        try:
+            raw = json.dumps(self._state, ensure_ascii=False, indent=2).encode("utf-8")
+            if len(raw) > 32 * 1024 * 1024:
+                raise ValueError("Draft history exceeds 32 MiB. Export and start a new history.")
+            with WS.metadata_update(self._base):
+                path = self._path()
+                if self._snapshot != (read_record(path) if path.is_file() else None):
+                    raise StaleProposalError("History changed elsewhere. Reopen the draft before editing.")
+                WS.atomic_write(path, raw, base=self._base)
+                self._snapshot = raw
+        except Exception:
+            self._state = (json_bytes(self._snapshot) if self._snapshot is not None else
+                           {"schema": HISTORY_SCHEMA, "current_version_id": "", "versions": [], "proposals": []})
+            raise
 
     @property
     def versions(self) -> list[dict]:
@@ -235,7 +263,17 @@ class DraftVersionStore:
         return prop
 
     def compare_proposal(self, proposal: RevisionProposal) -> dict:
-        return compare_excerpts(proposal.original_excerpt, proposal.proposed_excerpt)
+        diff = compare_excerpts(proposal.original_excerpt, proposal.proposed_excerpt)
+        before = self.get_version(proposal.base_version_id)["content"]
+        after = before[:proposal.start] + proposal.proposed_excerpt + before[proposal.end:]
+        diff["tables_changed"] = _extract_table_lines(before) != _extract_table_lines(after)
+        return diff
+
+    def _pending(self, proposal: RevisionProposal) -> dict:
+        for saved in self._state["proposals"]:
+            if saved == {**proposal.to_dict(), "status": "pending"}:
+                return saved
+        raise StaleProposalError("Proposal is no longer pending in this history.")
 
     def accept_proposal(
         self,
@@ -255,6 +293,7 @@ class DraftVersionStore:
         if content[proposal.start:proposal.end] != proposal.original_excerpt:
             raise StaleProposalError("Target excerpt no longer matches the current manuscript.")
 
+        pending = self._pending(proposal)
         diff = self.compare_proposal(proposal)
         if lock_tables and diff["tables_changed"]:
             raise ScopeViolationError(
@@ -285,19 +324,13 @@ class DraftVersionStore:
         }
         self._state["versions"].append(rec)
         self._state["current_version_id"] = next_id
-        for p in self._state["proposals"]:
-            if p.get("proposal_id") == proposal.proposal_id:
-                p["status"] = "accepted"
-                p["result_version_id"] = next_id
+        pending.update(status="accepted", result_version_id=next_id)
         self._save()
         return rec
 
     def reject_proposal(self, proposal: RevisionProposal, *, reason: str = "") -> dict:
         """Record rejection without modifying the current draft version."""
-        for p in self._state["proposals"]:
-            if p.get("proposal_id") == proposal.proposal_id:
-                p["status"] = "rejected"
-                p["rejection_reason"] = reason.strip()
+        self._pending(proposal).update(status="rejected", rejection_reason=reason.strip())
         self._save()
         return self.current_version
 
@@ -310,7 +343,7 @@ class DraftVersionStore:
             reason=note,
             origin="manual",
         )
-        return self.accept_proposal(prop, lock_tables=False)
+        return self.accept_proposal(prop, lock_tables=True)
 
     def undo(self, *, note: str = "Undo last change") -> dict:
         """Restore the parent version as a new traceable version (append-only history)."""
