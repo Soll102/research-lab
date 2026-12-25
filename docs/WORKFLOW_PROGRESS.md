@@ -2,6 +2,8 @@
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
+**[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đề xuất thứ tự phát triển Workspace, Reviewer, Writing Assistant và Agent trên cùng dự án. Mốc thử đầu tiên là nhập bản thảo, kiểm tra bằng chứng và lưu quyết định phản biện. Xem mục 7 của lộ trình để bắt đầu sprint đầu tiên.
+
 Đây là nơi theo dõi chung sau mỗi lượt chạy. Dùng [bảng quyết định Labs](2026-12-24-labs-controls.md) để tra từng nút và [review kỹ thuật](2026-12-24-labs-senior-review.md) để tra lỗi. [Kế hoạch 23/12](2026-12-23-research-lab-plan.md) giữ các tiêu chí nghiệm thu.
 
 **Tổng kết 24/12.** Hai workflow đều tạo được bản thảo bằng API miễn phí, vẫn cần duyệt. Paper5 đã chạy xong và lưu sau nhiều lần tiếp tục, lũy kế 67/80 yêu cầu. Đối chiếu biên nhận có 374.181 token ghi nhận từ 64 yêu cầu. Ba yêu cầu thiếu số token thực tế, trong đó hai yêu cầu hết thời gian. Tổng thực tế chưa biết. Bản cuối có 26/38 câu được model đánh giá có nguồn ủng hộ, 6 chưa chắc chắn và 6 thiếu nguồn. Cửa sổ Claim evidence lọc và tô sáng đúng 38/38 câu.
@@ -407,3 +409,4 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | full25b • `da28d37` sạch | 2.800 đạt, 88 kiểm tra con đạt và 19 bỏ qua trong 787,57 giây | Chạy toàn bộ ngoại tuyến, có vùng đọc mới và ca QThread. Thiếu dữ liệu lịch sử cho 17 ca, máy không cho tạo liên kết tượng trưng ở 2 ca. Chưa nghiệm thu từ đầu tới cuối với API trong EXE. Tiếp theo kiểm tra lại tệp phát hành cục bộ và dọn tệp tạm. |
 | cleanup25b • `da28d37` | `tmp` trống, còn 0 checkout trong dự án ngoài repo chính | Đã dọn 2 checkout và 2 môi trường của lượt mới. EXE còn lại khớp mã băm và commit trong manifest. Tính lại lũy kế từ mốc trước cleanup25, giảm 19.615.335.638 byte sau khi giữ thêm bản mới 137.278.472 byte. Không cộng hai mốc. Còn kiểm tra quy trình đầy đủ từ EXE và độ trễ danh sách dưới tải. |
 | catalog26a • `e9cf78e` nguồn | 250 hồ sơ, 12 mẫu không đo từng hàm, trung vị 181,9 ms, tối đa 238,4 ms | Đo riêng 3 lần làm mới ghi nhận đọc metadata 717/829 ms trên luồng giao diện. Không có tải song song. Tiếp theo giảm đọc lặp, kiểm tra đổi lần thử và chuyển thư mục. |
+| roadmap25 • nền ứng dụng `da28d37` | Đã viết đề xuất R0–R5 và kiểm tra 20 liên kết, 0 liên kết nội bộ bị thiếu | Đã nối lộ trình với kế hoạch kỹ thuật và nhật ký. Các ước tính và ngưỡng pilot là đề xuất. Chưa chạy workflow hay model mới. Tiếp theo đối chiếu AT-01–10. |

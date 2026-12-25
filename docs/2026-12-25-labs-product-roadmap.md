@@ -1,0 +1,191 @@
+# Research Lab — Lộ trình từ dự án nghiên cứu đến agent tự chủ có giới hạn
+
+**Đề xuất ngày 25/12/2026** · Nền ứng dụng `da28d37` · Phạm vi Labs trên desktop · Chưa phải lịch phát hành
+
+## 1. Sản phẩm cần đạt
+
+Một nhà nghiên cứu mở lại dự án sau một tuần, thấy câu hỏi đang giải quyết, các nguồn đã chọn, bản thảo hiện hành và những nhận định còn thiếu căn cứ. Họ có thể yêu cầu AI kiểm tra một câu, sửa một đoạn hoặc tiếp tục một chuỗi công việc đã duyệt. Sau mỗi lần chạy, họ biết nội dung nào thay đổi, dựa trên nguồn nào và đã dùng bao nhiêu ngân sách.
+
+**Quyết định sản phẩm** là dùng chung một dự án, một kho bằng chứng và một lịch sử phiên bản cho bốn năng lực.
+
+| Năng lực | Người dùng muốn làm gì? | Kết quả phải giữ được khi mở lại |
+|---|---|---|
+| AI Research Workspace | Tổ chức câu hỏi, nguồn, ghi chú, số liệu và các lần chạy | Biết nguồn nào thuộc dự án nào, bản nào đang dùng và bước nào còn dang dở |
+| AI Research Reviewer | Kiểm tra bài có sẵn hoặc bài do Labs tạo | Danh sách vấn đề gắn đúng câu, nguồn, mức nghiêm trọng và quyết định của người duyệt |
+| Scientific Writing Assistant | Viết và sửa có chọn lọc, giữ số liệu và trích dẫn | Bản đề xuất, so sánh thay đổi, lý do sửa và kết quả kiểm tra lại |
+| Autonomous Research Agent | Giao mục tiêu, giới hạn và các bước được phép thực hiện | Kế hoạch, kết quả từng bước, chi phí, lý do dừng và điểm có thể tiếp tục |
+
+**Bản thử nghiệm đầu tiên nên cho phép mang bài vào để review.** Người dùng nhận giá trị ngay cả khi chưa muốn giao cho AI viết bài. Các ca sửa sai do người dùng xác nhận sẽ giúp kiểm tra chất lượng của trợ lý viết và agent sau này. Chỉ dùng dữ liệu riêng để đánh giá khi có đồng ý riêng.
+
+### Ba lối vào, một nơi xem kết quả
+
+- **Tổng quan tài liệu** đi từ câu hỏi → sàng lọc nguồn → tổng hợp bằng chứng → bản thảo.
+- **Viết từ kết quả có sẵn** đi từ dữ liệu → duyệt phép đo và phạm vi → viết → đối chiếu số liệu.
+- **Review bài có sẵn** đi từ bản thảo và nguồn đi kèm → phát hiện vấn đề → đề xuất sửa → kiểm tra lại. Không bắt chạy tìm kiếm hay viết lại toàn văn.
+
+Cả ba dùng chung trang bản thảo và phần Review. Mức tự động được chọn khi giao việc. Người dùng có thể giữ toàn bộ quy trình ở chế độ thủ công.
+
+## 2. Xuất phát điểm
+
+| Đã có bằng chứng trên bản hiện tại | Phần còn thiếu |
+|---|---|
+| Hai workflow đã tạo bản thảo qua model miễn phí. Paper5 có 26/38 câu được model đánh giá có hỗ trợ, 6 chưa chắc, 6 thiếu nguồn. | Đó là kết quả một bài. Cần bộ nhãn do người đọc chấm để đo Reviewer và xử lý 12 câu còn vướng. |
+| Có Saved runs, nhận diện workspace, sao lưu, khôi phục nhánh, cấp lại quyền và duyệt cuối cục bộ. | Cần liên kết nhiều lần chạy với một dự án, thư viện và lịch sử quyết định. Cần kiểm chứng toàn luồng từ EXE. |
+| Có Claim evidence, kiểm tra số liệu, Original/Revised, Polish và xuất theo bản đang xem. | Cần đi từ câu sang nguồn trong trình soạn thảo, sửa từng đoạn, lưu nhiều phiên bản và vô hiệu hóa đánh giá cũ khi nội dung đổi. |
+| Hai gói Windows đã mở đúng 250 hồ sơ và chuyển bản thảo. P95 danh sách đạt dưới 500 ms khi đo riêng, vượt 500 ms khi chạy cùng bộ kiểm thử. | Cần giữ giao diện phản hồi khi tải cao, kiểm tra nâng cấp, quay lui và các ca phát hành còn lại. |
+
+Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt. [Kế hoạch kỹ thuật 23/12](2026-12-23-research-lab-plan.md) tiếp tục giữ các điều kiện M1–M6 và AT-01–10. [Bảng chức năng Labs](2026-12-24-labs-controls.md) giữ chi tiết từng nút. Các mốc R dưới đây dùng để tổ chức sản phẩm, không thay thế các điều kiện nghiệm thu kỹ thuật.
+
+## 3. Thứ tự triển khai
+
+Ước lượng ban đầu cho một kỹ sư toàn thời gian, có người am hiểu nghiên cứu tham gia gán nhãn và dùng thử. Mỗi sprint kéo dài hai tuần. Tổng khoảng **10–13 sprint, tương đương 20–26 tuần** đến bản thử nghiệm có agent giới hạn. Ước lượng chưa gồm thời gian chờ người đánh giá, cấp hạ tầng hoặc ký bản phát hành. Hiệu chỉnh sau hai sprint đầu.
+
+| Mốc | Thời lượng | Bản có thể trình diễn | Phụ thuộc chính |
+|---|---:|---|---|
+| R0 · Ổn định | 1–2 sprint | Dừng, đóng EXE, mở lại đúng bước và giữ đúng chi phí | M1–M3, AT-01–10 |
+| R1 · Workspace | 2 sprint | Chuyển giữa hai dự án, chọn nguồn, mở lại đúng bản và việc cần làm | R0, ARC-01, DATA-03 |
+| R2 · Reviewer | 2 sprint | Nhập bài, bấm một câu để xem bằng chứng, lưu quyết định | R1, EVID-01 |
+| R3 · Writing Assistant | 2 sprint | Sửa một đoạn, so sánh, chấp nhận hoặc hoàn tác, kiểm tra lại | R2, lịch sử phiên bản |
+| R4 · Chạy lại có chọn lọc | 1–2 sprint | Thay một nguồn, thấy phần bị ảnh hưởng và chỉ chạy lại phần cần thiết | R3, RUN-04, ARC-02 |
+| R5 · Autonomous Agent | 2–3 sprint | Giao một nhiệm vụ có giới hạn, dừng an toàn và xem toàn bộ quyết định | R4, kiểm tra quyền, ngân sách và phục hồi |
+
+**Điểm phát hành thử** sau R2 là Workspace + Reviewer. Sau R3, người dùng có thể hoàn thành vòng đọc → sửa → kiểm tra. Sau R5 mới thử cho agent tự thực hiện nhiều bước. Nếu thiếu nguồn lực, giữ R0–R3 và hoãn R5.
+
+## 4. Công việc và cách nghiệm thu
+
+### R0 — Nền chạy ổn định
+
+- [ ] Chạy từ EXE trên hồ sơ sạch với dữ liệu tổng hợp cho cả hai workflow. Thử API miễn phí riêng với trần request, token và thời gian. Ghi nhận khi nhà cung cấp không sẵn sàng.
+- [ ] Đưa phần đọc danh sách tốn thời gian ra khỏi luồng giao diện. Hủy tác vụ cũ khi chuyển workspace. Xác minh lại hồ sơ khi Open và Resume.
+- [ ] Mô phỏng lỗi ghi chỉ mục, hết dung lượng, đóng đột ngột và quay lui. Dọn tệp tạm chỉ khi xác định được nguồn tạo và không còn tham chiếu.
+- [ ] Ghi lại hành vi Start, Stop, Approve, Resume và Finalize trước khi tách điều phối khỏi Qt.
+
+**Qua mốc khi** mở được hồ sơ 1, 101 và 250, không đọc nội dung đính kèm trước khi cần, không lẫn dữ liệu khi chuyển nhanh A → B. Đo 50 lần trên cùng máy và cùng 250 hồ sơ, báo riêng p95 lúc rảnh và khi chạy cùng tải kiểm thử. Mục tiêu mỗi chế độ ≤ 500 ms. Đóng rồi mở lại không lặp bước hợp lệ, không mất số chi phí đã xác nhận. Kiểm tra và ghi trạng thái từng AT-01–10, giữ các điều kiện chặn phát hành đang áp dụng.
+
+### R1 — AI Research Workspace
+
+- [ ] Đặt **Projects**, **Library** và **Saved runs** ở vị trí dễ thấy. Mỗi dự án hiển thị câu hỏi, việc tiếp theo, bản hiện hành, ngân sách và số vấn đề đang mở.
+- [ ] Gắn lần chạy với dự án. Giữ lịch sử cũ ở chế độ đọc khi chưa xác minh được danh tính. Cho người dùng chủ động nhập hoặc tạo nhánh.
+- [ ] Bản đầu nhận Markdown, văn bản, BibTeX, DOI và bảng số liệu theo luồng hiện có. Với PDF có lớp chữ, thử trích trang và vị trí. Nếu không xác định được trang, hiển thị giới hạn. Hoãn OCR.
+- [ ] Chống trùng theo mã định danh và dấu vân tay nội dung. Hai phiên bản một công bố phải còn truy được riêng. Phân biệt quyền lưu cục bộ với quyền gửi cho từng bên nhận.
+- [ ] Tách điều phối thành phần không phụ thuộc Qt theo ARC-01. Chỉ mục tìm kiếm phải dựng lại được từ hồ sơ gốc.
+
+**Qua mốc khi** chuyển A → B → A, đóng và mở lại vẫn đúng bản đã lưu, nguồn, ghi chú và quyền. Cùng một tên tệp ở hai dự án không gây lẫn dữ liệu. Xóa chỉ mục thử nghiệm rồi dựng lại vẫn tìm được mọi hồ sơ. Khôi phục sang nơi khác không tự cấp quyền gửi.
+
+### R2 — AI Research Reviewer
+
+- [ ] Thêm **Review existing manuscript**. Bắt đầu với Markdown hoặc văn bản và danh mục nguồn. PDF ở chế độ đọc khi trích xuất tin cậy. Thiếu nguồn vẫn cho xem lỗi cục bộ và ghi rõ phần chưa thể đánh giá.
+- [ ] **Check locally** kiểm tra trích dẫn, bảng, đơn vị, số liệu và phép tính có thể xác minh. **Review with AI** đánh giá lập luận, phương pháp, bằng chứng và khả năng tái lập theo phạm vi đã duyệt.
+- [ ] **Evidence Inspector** mở từ câu tới đoạn nguồn hoặc hàng số liệu, hiển thị phạm vi tóm tắt/toàn văn, vị trí, đơn vị và lý do. Tách việc tìm được đoạn nguồn khỏi kết luận đoạn đó có ủng hộ nhận định hay không.
+- [ ] Phân loại nhận định thành được hỗ trợ, mâu thuẫn, chưa chắc, chưa có nguồn hoặc chưa kiểm tra. Đánh dấu riêng khi đánh giá hết hiệu lực do đổi bản. Cho phép xác nhận vấn đề, bác bỏ có lý do hoặc yêu cầu sửa.
+- [ ] Xuất báo cáo review chứa mức độ nghiêm trọng, vị trí, nguồn, đề xuất và quyết định. Đánh giá của model và người dùng được lưu riêng.
+
+**Qua mốc khi** đạt EVID-01 trên ít nhất 30 ca gán nhãn tay, trong đó có câu trùng, Unicode, nhiều nguồn, sai đơn vị và đổi phiên bản. Mọi ca xác định được phải mở đúng vị trí. Mọi ca hết hiệu lực phải được báo rõ. Trên 10 tác vụ có đảo thứ tự, mục tiêu giảm ít nhất 30% thời gian trung vị tìm bằng chứng. Báo số người thử và tách riêng độ chính xác phán định. Kiểm tra cục bộ không phát sinh yêu cầu model.
+
+### R3 — Scientific Writing Assistant
+
+- [ ] Cho chọn câu hoặc đoạn rồi dùng **Edit manually**, **Suggest revision**, **Compare**, **Accept**, **Reject**, **Undo**. Giữ chế độ đọc nhanh cho bài dài, chỉ mở trình sửa ở phần được chọn.
+- [ ] Hỗ trợ viết theo dàn ý, rút gọn, làm rõ giới hạn và đáp lại nhận xét. Mỗi đề xuất trỏ về vấn đề, phiên bản đầu vào và tập nguồn được phép.
+- [ ] Hiển thị riêng thay đổi về số, đơn vị, bảng, công thức, trích dẫn và mức độ khẳng định. Khóa dữ liệu đã duyệt. Nếu cần đổi phép đo, quay lại bước duyệt dữ liệu.
+- [ ] Chấp nhận tạo phiên bản mới. Bác bỏ giữ nguyên bản gốc. Hoàn tác tạo mốc có thể truy lại. Giữ nhận xét bất lợi trong lịch sử và đánh dấu phần cần đánh giá lại.
+- [ ] Xuất Markdown, PDF, LaTeX và danh mục trích dẫn từ đúng phiên bản. Chỉ bật định dạng được hỗ trợ và cho biết lý do khi bị khóa.
+
+**Qua mốc khi** sửa một đoạn Results, các đoạn ngoài phạm vi giữ nguyên, bảng và phép tính vẫn khớp. Đề xuất dựa trên bản cũ bị chặn nếu người dùng vừa sửa cùng đoạn. Mở lại sau khi đóng ứng dụng vẫn so sánh, hoàn tác và xuất đúng bản. Bản sửa không thừa hưởng trạng thái duyệt toàn bài.
+
+### R4 — Chạy lại có chọn lọc và kiểm soát chi phí
+
+- [ ] Trước khi chạy, hiển thị bước giữ lại, bước làm lại, dữ liệu sẽ gửi, người nhận, quyền còn thiếu, giới hạn còn lại và chi phí ước tính nếu có căn cứ.
+- [ ] Dùng lại cơ chế `retry_from` trong [crew_state.py](../python-app/core/crew_state.py). Mở từ reviewer và writer trước. Chỉ tái sử dụng kết quả khi đúng phiên bản đầu vào, cấu hình, đồ thị và biên nhận.
+- [ ] Tách phần gửi model theo ARC-02. Mọi lần thử lại đều kiểm tra quyền và giữ hạn mức trước khi gửi. Nếu model miễn phí không khả dụng, cho chờ hoặc đổi sang model miễn phí đã được duyệt.
+- [ ] Lưu số lần gửi thực tế, phần ngân sách giữ trước, token đã biết và phần chưa biết. Tổng chi phí được tính lũy kế qua các lần tiếp tục.
+
+| Thay đổi | Có thể giữ | Phải kiểm tra lại |
+|---|---|---|
+| Sửa diễn đạt một đoạn | Nguồn, phép đo, các đoạn không đổi | Nhận định và trích dẫn của đoạn sửa, mức duyệt toàn bài |
+| Đổi giá trị hoặc đơn vị | Tài liệu không phụ thuộc phép đo | Duyệt dữ liệu, phép tính, bảng, biểu đồ và mọi kết luận phụ thuộc |
+| Thay hoặc rút một nguồn | Các nguồn khác còn hợp lệ | Câu dùng nguồn cũ, tổng hợp liên quan và danh mục trích dẫn |
+| Chỉ yêu cầu review lại | Toàn văn đã chọn | Nhận xét và quyết định của lần đánh giá mới |
+| Đổi bên nhận hoặc thu hồi quyền | Bản cục bộ đã lưu | Dừng gửi, xác nhận lại phạm vi trước lần gửi tiếp theo |
+
+**Qua mốc khi** cùng một đầu vào, review lại không viết lại bài, sửa đoạn không gọi lại tìm kiếm nếu nguồn hợp lệ. Đo chênh lệch request thực tế với chạy lại toàn bộ. Không đặt lại quota, không gửi khi quyền đã mất, không dùng đánh giá cũ cho bản mới. Khi không xác định được phụ thuộc, báo rõ và đề nghị mở rộng phạm vi để người dùng chọn.
+
+### R5 — Autonomous Research Agent
+
+Bắt đầu bằng một nhiệm vụ hẹp có thể kiểm chứng. Ví dụ, người dùng giao tổng hợp tối đa 10 nguồn đã chọn về một câu hỏi, lập bảng kết quả đồng thuận và mâu thuẫn, viết phần Related Work, rồi dừng ở Review. Không mở tìm kiếm bên ngoài trong lần thử này.
+
+| Chế độ | Agent được làm | Điểm dừng |
+|---|---|---|
+| Thủ công | Kiểm tra cục bộ, hiển thị kế hoạch | Người dùng gọi từng thao tác |
+| Có trợ giúp | Đề xuất sửa hoặc đánh giá phần đã chọn | Trước khi áp dụng đề xuất |
+| Bán tự động | Thực hiện chuỗi bước trong phạm vi được cấp | Bốn bước duyệt hiện có, hoặc sớm hơn khi có lỗi, thay đổi quyền hay thiếu ngân sách |
+| Tự chủ có giới hạn | Tự chọn thứ tự các tác vụ được phép, thử lại có giới hạn và tạo bản nháp riêng | Khi đạt mục tiêu, cần quyết định của người dùng, hết hạn mức hoặc hết khả năng tiến triển |
+
+- [ ] **Plan** chuyển mục tiêu thành các bước có đầu vào, đầu ra, công cụ được phép, điều kiện hoàn tất và lý do phải dừng. Người dùng xem và chỉnh trước khi cho chạy.
+- [ ] **Run** dùng bộ điều phối chung. Giới hạn số nguồn, lượt gửi, token, thời gian làm việc, số lần thử lại và số vòng sửa. Không nhận lệnh thay đổi quyền từ tài liệu tải về.
+- [ ] **Observe** hiển thị bước đang chạy, nguồn đã dùng, phần chưa chắc, chi phí và nút Pause/Stop. Hết thời gian chờ duyệt thì lưu trạng thái chờ.
+- [ ] **Recover** tiếp tục từ bước hợp lệ cuối sau khi kiểm tra lại phiên bản, quyền và ngân sách. Khi chưa biết yêu cầu trước đã được xử lý hay chưa, không tự gửi trùng.
+- [ ] **Review** giao bản nháp riêng, bảng bằng chứng, thay đổi, chi phí và câu hỏi còn mở. Người dùng quyết định nhập thay đổi vào bản chính.
+
+**Mặc định đề xuất cho pilot** là tối đa 10 nguồn, 20 lượt gửi tính cả retry, 30 phút xử lý, 2 vòng sửa và 1 lần thử lại mỗi bước. Bắt buộc đặt trần token trước khi chạy. Những số này dùng để thử một nhiệm vụ hẹp và cần hiệu chỉnh theo dữ liệu thực tế. Không áp ngược cho workflow viết cả bài.
+
+**Luôn cần người dùng quyết định** khi mở rộng phạm vi, gửi thêm dữ liệu riêng, đổi bên nhận, tăng ngân sách, chạy thí nghiệm cách ly hoặc duyệt bản cuối. Không tự chuyển sang dịch vụ tính phí, chạy mã trực tiếp trên máy hay tự công bố. Quyền chạy tự động không bỏ qua các cổng duyệt đang có.
+
+**Qua mốc khi** thử cả thành công, mất mạng, hết quota, thu hồi quyền, nguồn thay đổi, hết thời gian, dừng giữa bước và khởi động lại. Mỗi ca phải có đúng lý do dừng, không gửi ngoài phạm vi, không nhân đôi bước đã hoàn tất và giữ bản gốc. Chạy riêng ít nhất một nhiệm vụ với model miễn phí thật từ EXE trên dữ liệu tổng hợp. Nếu chưa có lượt thật hợp lệ, giữ trạng thái thử nghiệm.
+
+## 5. Kiến trúc triển khai
+
+Giữ Python, PySide6 và đồ thị hiện có. Tách dần logic khỏi giao diện theo từng lệnh đã có kiểm thử. Không đổi đồng thời thuật toán, định dạng lưu và UI trong một lần tái cấu trúc.
+
+| Phần | Nơi bắt đầu trong mã hiện tại | Hướng phát triển |
+|---|---|---|
+| Dự án và phiên bản | [research_project.py](../python-app/core/research_project.py), [workspace_branch.py](../python-app/core/workspace_branch.py), [run_history.py](../python-app/core/run_history.py) | Tách danh tính dự án khỏi đường dẫn. Tệp gốc và biên nhận là căn cứ phục hồi. Chỉ cân nhắc SQLite sau khi đo nút thắt. |
+| Bằng chứng và review | [crew_evidence.py](../python-app/core/crew_evidence.py), [manuscript_contract.py](../python-app/core/manuscript_contract.py), [research_reviews.py](../python-app/core/research_reviews.py) | Gắn nhận định với phiên bản bài, vị trí, nguồn và phiên bản nguồn. Tách phán định AI khỏi quyết định của người duyệt. |
+| Sửa và xuất | [crew_revision.py](../python-app/core/crew_revision.py), [crew_polish.py](../python-app/core/crew_polish.py), [research_export.py](../python-app/core/research_export.py) | Lưu đề xuất sửa riêng, kiểm tra phạm vi trước khi áp dụng, xuất từ bản đã chọn. |
+| Điều phối | [labs_presenter.py](../python-app/core/labs_presenter.py), [workers.py](../python-app/core/workers.py), [crew_graph.py](../python-app/core/crew_graph.py) | Đưa lệnh chạy vào `RunCoordinator` độc lập Qt. Worker chuyển sự kiện về giao diện. |
+| Quyền và ngân sách | [run_spec.py](../python-app/core/run_spec.py), [run_budget.py](../python-app/core/run_budget.py), [research_sharing.py](../python-app/core/research_sharing.py) | Kiểm tra ngay trước mỗi lần gửi. Dùng chung một đường gọi model và một sổ chi phí cho cả bốn năng lực. |
+
+### Dữ liệu dùng chung
+
+Một dự án có nhiều nguồn, bản thảo và lần chạy. Mỗi đề xuất sửa gắn với một phiên bản đầu vào. Mỗi đánh giá gắn với đúng phiên bản bản thảo và nguồn. Tối thiểu cần truy được chuỗi sau.
+
+```text
+Dự án → Phiên bản bản thảo → Nhận định → Đoạn nguồn hoặc phép đo
+                          ↘ Nhận xét → Đề xuất sửa → Quyết định → Phiên bản mới
+Lần chạy → Lần thử → Bước → Biên nhận quyền và chi phí
+```
+
+Dự án cũ chưa thể xác minh được mở chỉ đọc. Tạo bản sao trước khi đổi định dạng lưu. Kiểm tra đọc lại bằng bản trước hoặc chuyển sang chỉ đọc có giải thích. Phải chứng minh khôi phục được trước khi cho nâng cấp dữ liệu thật.
+
+## 6. Đo chất lượng và quyết định phát hành
+
+| Câu hỏi | Cách đo | Điều kiện đề xuất |
+|---|---|---|
+| Reviewer có dẫn đúng bằng chứng? | Bộ EVID-01 tối thiểu 30 ca, có ca không xác định được | 100% vị trí xác minh được mở đúng, 0 trường hợp hết hiệu lực bị coi là còn đúng |
+| Reviewer có đánh giá đúng? | Bộ riêng ít nhất 100 nhận định được người am hiểu gán nhãn, có ví dụ trái chiều, tách bài dùng để chỉnh prompt khỏi bài nghiệm thu | Mục tiêu pilot ≥ 95% độ chính xác trong các câu được gắn nhãn có hỗ trợ, ≥ 90% khả năng phát hiện mâu thuẫn. Báo tử số, mẫu số, số ca bỏ qua và phân bố nhãn. Thiếu mẫu thì chưa kết luận. |
+| Trợ lý viết có giữ nguyên dữ liệu? | So sánh bản trước và sau bằng kiểm tra cục bộ và đọc tay | 0 thay đổi ngoài phạm vi ở ca chuẩn, 0 số liệu mới thiếu căn cứ được tự chấp nhận |
+| Agent có tiết kiệm và dừng đúng? | So cùng đầu vào, model và giới hạn giữa chạy lại chọn lọc và chạy từ đầu. Ghi cả retry, timeout và usage thiếu. | Không vượt trần, không gửi sau thu hồi, không tái chạy bước hợp lệ. Báo số lượt và token tiết kiệm thực đo. |
+| Người dùng có hoàn thành công việc? | Đo thời gian tìm bằng chứng, sửa một câu và mở lại bản đúng sau khi đóng ứng dụng | Giảm trung vị thời gian tìm bằng chứng ≥ 30% trên 10 tác vụ đối chiếu. Báo số người tham gia và lỗi còn lại. |
+
+**Quy tắc báo cáo** tách trạng thái thực thi, trạng thái kiểm chứng và quyết định công bố. Một lượt chạy xong có thể tạo bản thảo chưa đạt. Không lấy model tự chấm làm bằng chứng duy nhất cho chất lượng.
+
+**Mỗi mốc** chạy hồi quy ngoại tuyến và kiểm tra giao diện bị ảnh hưởng. Khi thay đổi đường gọi model, chạy thêm lượt thật có kiểm soát với API miễn phí. Ghi phiên bản, kết quả, số lũy kế, phần chưa đạt và bước tiếp theo vào [nhật ký chung](WORKFLOW_PROGRESS.md). Không đưa khóa, prompt riêng hoặc dữ liệu gốc vào Git. Commit bằng tiếng Anh sau mỗi bản sửa và mỗi mốc.
+
+## 7. Sprint đầu tiên có thể bắt đầu ngay
+
+| Thứ tự | Việc làm | Đầu ra có thể kiểm tra |
+|---|---|---|
+| 1 | Đối chiếu M1–M3 và AT-01–10 với bằng chứng hiện có | Bảng từng ca đạt, chưa đạt hoặc chưa thử, gắn phiên bản và lý do |
+| 2 | Tạo hai dự án mẫu có tên tệp trùng, một bài có câu lặp, một bài có số đúng nhưng sai đơn vị | Dữ liệu tổng hợp dùng lại cho Workspace, Reviewer và Writing |
+| 3 | Xử lý Saved runs khi máy bận, kiểm tra đổi workspace và phản hồi muộn | So sánh trước/sau trên 250 hồ sơ. Không hiển thị dữ liệu của dự án trước. |
+| 4 | Chạy từ EXE, dừng ở mốc duyệt, đóng, mở lại và tiếp tục cả hai workflow | Biên nhận lũy kế đúng, không gửi lại bước hợp lệ. Ghi riêng ca lỗi chỉ mục. |
+| 5 | Đóng khung chức năng và dữ liệu của R1, bắt đầu gán nhãn EVID-01 | Sơ đồ màn hình dự án, quy tắc liên kết nguồn và 10 ca mẫu đầu tiên có đáp án |
+
+Nếu hết sprint mà R0 chưa đạt, mang các lỗi chặn sang sprint tiếp theo. Không nâng mức tự động chỉ vì đã qua ngày dự kiến.
+
+## 8. Những phần chủ động hoãn
+
+- Đồng bộ đám mây, cộng tác thời gian thực, tài khoản tổ chức và viết lại bằng web.
+- OCR hàng loạt, cơ sở dữ liệu vector và định tuyến nhiều model trước khi có phép đo cho thấy cần thiết.
+- Nhiều agent tranh luận, tự chạy thí nghiệm và tự nộp bài. Nếu thử nghiệm về sau, đánh giá riêng từng năng lực và giữ quyền phê duyệt cuối ở người dùng.
+
+**Kịch bản demo cuối lộ trình** là nhập bài có một nhận định sai đơn vị, truy đến bảng nguồn, nhận đề xuất sửa, bác bỏ một đề xuất không phù hợp, chấp nhận bản đúng và kiểm tra lại. Sau đó giao agent tổng hợp các nguồn đã duyệt, dừng giữa chừng, mở lại và xem bản nháp cùng chi phí lũy kế. Bản gốc, lịch sử phản biện và quyết định của người dùng vẫn truy được.

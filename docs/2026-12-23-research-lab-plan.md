@@ -1,6 +1,8 @@
 # Research Lab — Kế hoạch sửa lỗi và phát triển bản desktop lâu dài
 
 > Bản kế hoạch này giữ các tiêu chí nghiệm thu ban đầu. Xem [trạng thái theo từng phiên bản](WORKFLOW_PROGRESS.md) để biết việc đã xong và việc còn thiếu.
+>
+> [Lộ trình sản phẩm Labs ngày 25/12](2026-12-25-labs-product-roadmap.md) sắp xếp các việc kỹ thuật này theo sáu mốc sản phẩm, từ ổn định desktop tới agent tự chủ có giới hạn.
 
 **Ngày lập: 23/12/2026 · Nền đối chiếu: `openrouter-free`, `d89b72c` + thay đổi tại máy · Trạng thái: kế hoạch triển khai, chưa phát hành.**
 
