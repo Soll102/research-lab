@@ -411,10 +411,11 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
     slots = RESULTS.duration_slots(evidence, sec["title"])
     single_abstract = sec["title"].casefold() == "abstract" and len(slots) == 1
     render = RESULTS.render_duration_abstract if single_abstract else RESULTS.render_duration_slots
-    if sec["title"].casefold() == "abstract":
-        guide = RESULTS.duration_abstract_guide(slots) if single_abstract else ARTICLE.ABSTRACT_GUIDE
+    if single_abstract:
+        sys = RESULTS.DURATION_ABSTRACT_GUIDE + " Use only supplied evidence. Do not invent facts."
+    elif sec["title"].casefold() == "abstract":
         sys = (f"Write ONE section of a research report, in {crew.output_lang}, Markdown. "
-               f"Start with '## Abstract' and nothing before it. {guide}\n"
+               f"Start with '## Abstract' and nothing before it. {ARTICLE.ABSTRACT_GUIDE}\n"
                "Use only the supplied evidence; do not enumerate every measured cell. "
                "Leave tables, hashes, paths, code names, source-audit mechanics and figures to later sections. "
                "Do not summarize the entire methods section. Cite published findings by their registered "
@@ -544,7 +545,7 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
             sys += ("\nFor this section omit numerical result lists and benchmark recaps. "
                     "Develop one distinct implication, constraint or decision instead.")
     if single_abstract:
-        user += "\n\n[ABSTRACT FORMAT]\n" + guide
+        user += "\n\n[ABSTRACT FORMAT]\n" + RESULTS.DURATION_ABSTRACT_GUIDE
     else:
         user += RESULTS.duration_instructions(slots, sec["title"])
     want = min(12000, int(words * 2.4) + 800)
@@ -573,8 +574,9 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
         if rejected:
             messages[-1]["content"] += ("\n\n[CORRECT THE REJECTED RESPONSE]\n"
                                         + "\n".join(rejected)
-                                        + f"\nReturn only '## {sec['title']}' and its revised body.")
-        repair = {"validation_feedback": "Return only ## Abstract and its body. " + guide} if single_abstract else {}
+                                        + ("\n" + RESULTS.DURATION_ABSTRACT_GUIDE if single_abstract
+                                           else f"\nReturn only '## {sec['title']}' and its revised body."))
+        repair = {"validation_feedback": RESULTS.DURATION_ABSTRACT_GUIDE} if single_abstract else {}
         raw = crew.ask("writer", "bao-cao", messages, want_tokens=want,
                        response_validator=validate_response, **repair) or ""
         raw = render(raw, slots)

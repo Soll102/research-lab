@@ -374,8 +374,8 @@ A follow-up could repeat the workload for each implementation while keeping the 
     expected = draft.replace("\n\n", " ").replace("## Abstract\n", "## Abstract\n\n").replace(token, slots[token])
 
     def answer(role, stage, messages, response_validator, **kwargs):
-        assert "five short prose paragraphs" in messages[-1]["content"]
-        assert slots[token] in kwargs["validation_feedback"]
+        assert "four string fields" in messages[-1]["content"]
+        assert "four string fields" in kwargs["validation_feedback"]
         with pytest.raises(ValueError, match=r"Abstract has 230 words.*Keep .* together"):
             response_validator("## Abstract\n" + "duration " * 230)
         for invalid in (draft.replace("An isolated", "Limits: An isolated"), draft + "\n## Extra",
@@ -388,11 +388,22 @@ A follow-up could repeat the workload for each implementation while keeping the 
             response_validator("## Abstract\n" + draft.splitlines()[5])
         response_validator(expected)
         response_validator(draft)
-        return draft
+        response_validator(json.dumps(fields))
+        for bad in (dict(fields, approach="The latency was 8 s."), dict(fields, extra="Extra."),
+                    dict(fields, question=fields["approach"]), dict(fields, limitations=None)):
+            with pytest.raises(ValueError):
+                response_validator(json.dumps(bad))
+        with pytest.raises(ValueError):
+            response_validator('{"question":"Extra.",' + json.dumps(fields)[1:])
+        return json.dumps(fields)
 
+    question, approach, finding, limits, proposal = draft.split("\n", 1)[1].split("\n\n")
+    fields = {"limitations": limits + " " + proposal, "approach": approach, "question": question,
+              "interpretation": finding.split(". ", 1)[1]}
     crew.ask = answer
     section = {"title": "Abstract", "goal": "Describe the trial", "words": 180, "id": "abstract"}
-    assert crew_deep._section(crew, {"thesis": "Latency"}, section).strip() == expected
+    result = crew_deep._section(crew, {"thesis": "Latency"}, section)
+    assert result.strip() == expected.replace("a latency of", "a duration of")
 
 
 def test_revision_renders_approved_measurements_and_preserves_table(tmp_path):
