@@ -2,7 +2,9 @@
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
-**Sprint 1 · Lượt 27 trên EXE kiểm thử.** Cả hai workflow đều mở lại đúng 4 cổng với model miễn phí. Không có lượt gửi mới khi chỉ mở lại và dừng. Tổng hai run là 36 yêu cầu có biên nhận đầy đủ, 120.142 token, ngoài phép xác minh model riêng. Cả hai đang dừng ở cổng cuối và **chưa được duyệt**. Xem [bảng kiểm tra cổng duyệt](#gate-checks). Chưa nghiệm thu EXE phát hành.
+**Sprint 1 · [Lượt 28 trên Qt nguồn](#quality-28).** Đã khôi phục hai workflow sau lỗi với model miễn phí. A đến cổng duyệt cuối với bản nêu khoảng trống bằng chứng. B dừng khi viết Abstract. Hai run mới dùng 40 yêu cầu và 179.369 token, ngoài phép xác minh model riêng. Chưa có bài được duyệt và chưa dựng lại EXE ở phiên bản này.
+
+**[Lượt 27 trên EXE kiểm thử](#gate-checks).** Cả hai workflow đều mở lại đúng 4 cổng. Tổng hai run là 36 yêu cầu có biên nhận đầy đủ, 120.142 token, ngoài phép xác minh model riêng. Cả hai đang dừng ở cổng cuối và chưa được duyệt. Chưa nghiệm thu EXE phát hành.
 
 **[Lộ trình sản phẩm Labs R0–R5](2026-12-25-labs-product-roadmap.md)** đang ở [Sprint 1, mốc R0](#r0-acceptance). Ưu tiên giữ đúng dự án, số liệu và bước đang chờ khi người dùng đóng rồi mở lại ứng dụng. R1 đã có thiết kế, chưa triển khai màn hình Projects mới.
 
@@ -22,9 +24,9 @@
 
 **Quản lý worker.** Từ `fb22c3d`, Labs nhả tham chiếu sau khi luồng nghiên cứu hoặc Polish kết thúc. Đã thử tín hiệu về muộn và duyệt bằng CrewWorker thật khi hết quota. Kết quả hoàn tất, 0 yêu cầu trong phiên, chưa đủ điều kiện công bố.
 
-**Kiểm thử gần nhất.** Trên `81b759f`, 5 tệp đạt 181 ca và 45 kiểm tra con, bao gồm hồi quy 4 cổng và khởi tạo giao diện dự phòng. Trước đó, trên `14852e1`, chạy hai lần cùng 19 tệp, mỗi lần đạt 372 ca và 45 kiểm tra con. Các nhóm có ca trùng nhau. Lượt toàn bộ gần nhất ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua.
+**Kiểm thử gần nhất.** Trên `5f4edcf`, 20 tệp đạt 544 ca và bỏ qua 5 ca do thiếu mẫu lưu trữ. Nhóm rộng hơn trên `cb4638d` đạt 744 ca và 63 kiểm tra con, bỏ qua 6 ca. Không cộng số liệu giữa các nhóm. Lượt toàn bộ gần nhất ở `da28d37` có 2.800 ca đạt, 88 kiểm tra con đạt và 19 ca bỏ qua.
 
-**Dữ liệu cục bộ.** Bản thử mới trong `output/labs-14852e1`. Sau khi gỡ môi trường dựng, `tmp` còn 20 tệp tạm, khoảng 0,74 MiB. Mốc dọn trước đó ở `cleanup25b` đã giảm ròng khoảng 18,27 GiB trước khi dựng bản này. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip` tại `output/labs-archive-20261225`. Dùng tệp ZIP đã kiểm tra khi cần tra cứu. Thư mục `qa-legacy` chỉ còn một phần bản sao. Các tệp QA không đưa vào Git.
+**Dữ liệu cục bộ.** Bản thử đóng gói trong `output/labs-14852e1`. Hồ sơ thử và checkpoint của hai lượt sau nằm trong `tmp/r0-27` và `tmp/r0-28` ngoài Git. Giữ lại để kiểm tra phục hồi. Các đường dẫn lịch sử bắt đầu bằng `tmp/live24-state/` bên dưới nay tương ứng với `live24-state/` trong `qa-legacy.zip` tại `output/labs-archive-20261225`.
 
 **Thử sửa bài bằng API.** Hai lượt thử độc lập trên phần Results với dữ liệu giả lập dùng 2 yêu cầu và 10.574 token. Lượt đầu khớp 4/5 mục định lượng. Khi yêu cầu giữ thông số cấu hình trong bảng, lượt sau khớp 4/4 mục. Cả hai giữ nguyên bảng và phép trừ. Mở lại phần sửa không phát sinh yêu cầu mới. Chưa kiểm chứng kết quả này trên toàn bài.
 
@@ -108,9 +110,18 @@ Các kết quả theo nhóm có thể dùng chung ca kiểm thử. Không cộng
 
 **Bản thảo B vẫn chờ duyệt.** Bài dài 1.038 từ so với mục tiêu 3.000 từ. Đã đánh giá 5/17 nhận định, 12 nhận định còn thiếu bằng chứng. Cả 11 lượt xuất hiện của giá trị kèm đơn vị kiểm tra đều dùng mili giây. Đây là kiểm tra chuỗi, chưa xác minh ý nghĩa từng câu. Không cộng các dòng cùng dự án.
 
+<a id="quality-28"></a>
+
 **Lượt 28 · Kiểm tra lại chất lượng và phục hồi trên Qt nguồn**
 
 Hai workspace mới tách biệt với lượt 27. Giữ nguyên dữ liệu của B để so sánh. Đổi chủ đề của A để phân biệt thiếu tài liệu phù hợp với lỗi tìm kiếm. Dùng một model miễn phí đã xác minh riêng. Không cộng số liệu các lần Resume. Tổng lượt gửi của model và số yêu cầu HTTP dùng để tìm nguồn được theo dõi riêng.
+
+| Workflow | Mã khi bắt đầu → lần tiếp tục cuối | Lượt gửi lũy kế | Token đã ghi nhận | Đã làm và còn thiếu |
+|---|---|---:|---:|---|
+| A · Research a topic | `4edf832` → `5f4edcf` | 22/40 | 76.621 | Qua bước sửa, dừng ở quality. Mở lại 0 lượt gửi mới, đúng 10 bước và mã băm. Bản ngắn 236 từ, chưa có tổng quan có nguồn. |
+| B · Write from results | `6815772` → `cb4638d` | 18/20 | 102.748 | Đã khôi phục cổng đầu và dùng lại 6 mục thân bài. Tóm tắt mới nhất 142 từ và còn lỗi đối chiếu số. Giữ lại 2 lượt, chưa có bản hoàn chỉnh để đánh giá. |
+
+**Giới hạn của kết quả.** Đây là các phiên tiếp tục qua nhiều commit. A có 8 truy vấn, 32 lượt HTTP tìm nguồn, 3 ứng viên và 0 bài qua sàng lọc. Có 9 lỗi HTTP 429, 6 lần hết thời gian và 4 sự kiện giới hạn truy vấn. Không thể kết luận chủ đề thiếu tài liệu công bố. Với B, một mục còn nêu số đo mà thiếu mã quan sát. Chưa có bằng chứng rằng các thay đổi làm tăng độ bao phủ so với 5/17 của lượt 27.
 
 | Vấn đề | Bằng chứng | Thay đổi |
 |---|---|---|
@@ -118,6 +129,8 @@ Hai workspace mới tách biệt với lượt 27. Giữ nguyên dữ liệu c�
 | Mất cổng đầu khi model trả cấu trúc JSON ngoài dự kiến | `harbor28a` có bước lập kế hoạch trên đĩa nhưng chưa hiển thị được. | `bf61b14` định dạng trường cấu trúc và mở lại chính hồ sơ đó, không phát sinh lượt gửi. |
 | Từ chối đúng đơn vị do khoảng trắng | `harbor28c` từ chối hai phản hồi chứa khoảng trắng hẹp không ngắt. | `4edf832` nhận khoảng trắng định dạng, vẫn phát hiện đơn vị khác, giá trị sai và số thừa. |
 | Tóm tắt quá ngắn | Bốn phản hồi từ 93 đến 124 từ. | `cb4638d` điều chỉnh hướng dẫn cho tóm tắt có một số đo. Giữ yêu cầu 150–220 từ. |
+| Thiếu thông tin trước khi duyệt tài liệu | 3 ứng viên đã thu thập nhưng không được chọn. | `c5f699c` hiển thị số ứng viên, nguồn giữ lại, số vấn đề tìm kiếm và cảnh báo bản ngắn. Đã kiểm tra ngoại tuyến. |
+| Sửa bản thiếu nguồn như một bài đầy đủ | Hai phản hồi sửa có dẫn chiếu chưa đăng ký. | `5f4edcf` dùng quy tắc riêng cho từng mục bản ngắn, tiếp tục được A, không còn dẫn chiếu dạng số. |
 
 **Saved runs trên Windows** · 50 lần mở mỗi ô, cùng 250 hồ sơ tổng hợp, đơn vị ms. Đo đến khi có thể bấm Open. Thời gian mở nội dung bài được ghi riêng ở cuối nhật ký.
 
@@ -131,9 +144,9 @@ Trung vị giảm trong cả hai lượt có tải. P95 thay đổi theo lượt
 
 ## Kế hoạch tiếp theo
 
-1. **Hoàn tất kiểm tra bản Windows.** Thử lại cả hai workflow trên EXE phát hành. Chọn thêm một chủ đề có nguồn công bố để kiểm tra tổng quan đầy đủ. Tách riêng trường hợp thiếu nguồn và đánh giá 12 nhận định còn thiếu bằng chứng của B. Kiểm tra hết giờ, đóng khi đang chờ duyệt và lỗi chỉ mục. Đo danh sách khi chạy toàn bộ kiểm thử của repo.
+1. **Hoàn tất kiểm tra bản Windows.** Thử lại hai workflow trên cùng EXE với bộ nguồn công khai đã chọn trước, tách phép đo sàng lọc trực tuyến khỏi phép đo viết có nguồn. Kiểm tra hết giờ, đóng khi đang chờ duyệt và lỗi chỉ mục. Đo danh sách khi chạy toàn bộ kiểm thử của repo.
 2. **Chốt M3 và lịch sử.** Rà trường hợp mất điện và hết dung lượng. Đã kiểm tra nhánh được cấp lại quyền bằng model miễn phí và đo riêng thời gian Open bản thảo lớn. Tiếp tục đánh giá quét thư mục khi mở workspace lớn.
-3. **Kiểm chứng chất lượng.** Phân biệt số mô tả cấu hình với số đo và phép tính. Hướng dẫn người viết để thông số trong bảng khi cần, đánh giá lại 16 mục còn vướng của paper5 và kiểm tra tác động đến 12 câu cần xem lại. Cho sửa từng câu và đánh giá lại phần bị ảnh hưởng.
+3. **Kiểm chứng chất lượng.** Ưu tiên khôi phục Abstract của B, tránh gửi lại cùng yêu cầu bị từ chối. Phân biệt thông số cấu hình với giá trị đo, tính toán và nhận định. Thử sửa từng câu và chỉ đánh giá lại phần bị ảnh hưởng, không tự chèn dẫn chứng cho kết luận suy diễn.
 4. **Chuẩn bị M4.** Ghi nhận hành vi Start, Stop, Resume và duyệt trước khi tách phần điều phối khỏi Qt. Kiểm tra nâng cấp, quay lui và các ca nghiệm thu còn thiếu.
 
 ## Cách kiểm tra lại luồng xuất
@@ -574,3 +587,8 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | gate28b • `cb4638d` + cảnh báo sàng lọc | 88/88 đạt | Đã kiểm tra số ứng viên và vấn đề tìm kiếm, cảnh báo chuyển sang bản ngắn đúng với survey không có văn bản nguồn. Hồ sơ cũ không bị gán số giả và bài từ số liệu riêng không nhận nhầm cảnh báo. Tiếp theo kiểm tra logic sửa bản ngắn. |
 | gap28a • `c5f699c` + kiểm tra sửa bản ngắn | 1 lỗi tái hiện | Trình sửa yêu cầu ít nhất khoảng 200 từ mỗi mục và hướng dẫn trích dẫn thông thường dù mục tiêu là bản thiếu nguồn tối đa 350 từ cho cả bài. Tiếp theo dùng quy tắc riêng theo loại bài khi sửa. |
 | gap28b • `c5f699c` + sửa theo loại bài | 128/128 đạt | Dùng lại quy tắc bản thiếu nguồn khi sửa từng mục, chặn trích dẫn không đăng ký, giữ nguyên mục ngoài phạm vi. Chưa xác nhận với model. Tiếp theo mở lại A từ bước sửa trong ngân sách ban đầu. |
+| orchard28c • `5f4edcf` Qt nguồn | Đã khôi phục từ bước sửa và dừng tại quality, lũy kế 22/40 và 76.621 token | Thêm đúng 4 yêu cầu sau lỗi, giữ 10 bước. Dừng trước khi duyệt bản ngắn. Tiếp theo mở lại không gửi mới, đối chiếu nội dung và số liệu. |
+| orchard28d • `5f4edcf` Qt nguồn | Đúng quality, lũy kế 22/40 và 76.621 token | 0 lượt gửi mới. Kế hoạch và biên nhận không đổi. Tiếp theo kiểm tra nội dung lưu. |
+| disk28f • `5f4edcf` A | Mã băm bài khớp manifest, bản sửa 236 từ, 0 dẫn chiếu dạng số | 22 biên nhận khớp 76.621 token, trạng thái cần duyệt. Không có nguồn được chọn, chưa phải bài tổng quan đầy đủ. Tiếp theo kiểm tra số liệu mục thân bài của B. |
+| body28 • `cb4638d` B | 6 mục thân bài lưu được, 5 lần nêu số đo và 4 mã dẫn phép đo | Đếm chuỗi cục bộ, không suy ra quan hệ hỗ trợ. Ít nhất 1 mục còn nêu số đo mà không có mã phép đo. B chưa có tóm tắt đạt chuẩn nên không so độ bao phủ 17 câu với lượt 27. Tiếp theo kiểm tra hồi quy trên phiên bản cuối. |
+| final28 • `5f4edcf` | 544 đạt, 5 bỏ qua do thiếu dữ liệu kiểm thử lưu trữ | 20 tệp trên mã cuối về viết, sửa, bằng chứng, cổng duyệt, tìm nguồn, khôi phục và hạn mức. Không cộng với nhóm trước. Chưa kiểm tra toàn bộ repo hoặc dựng lại EXE. Tiếp theo xử lý tóm tắt B và thử bộ nguồn đã chọn trên cùng bản ứng viên. |
