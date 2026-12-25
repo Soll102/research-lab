@@ -18,7 +18,7 @@ from pathlib import Path
 # Includes the entry import closure, every startup page and their first-party
 # dependencies. New core source is inventoried too; removals need contract review.
 REQUIRED_CORE_MODULES = tuple("""
-__init__ _reviewed_experiment_inputs _sealed_experiment_inputs atomic_io bench_data bench_ui bookmark_library budget chat config content_safety credentials crew
+__init__ _reviewed_experiment_inputs _sealed_experiment_inputs atomic_io bench_data bench_ui bookmark_library bounded_agent budget chat config content_safety credentials crew
 crew_analysis crew_article crew_article_review crew_autonomous crew_bench
 crew_citation_validation crew_citations crew_claim_batch crew_claims crew_code_review crew_context
 crew_deep crew_editorial crew_ensemble crew_entailment crew_evidence crew_gap crew_graph crew_imported_citations
