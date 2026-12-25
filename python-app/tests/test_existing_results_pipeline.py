@@ -374,8 +374,8 @@ A follow-up could repeat the workload for each implementation while keeping the 
     expected = draft.replace("\n\n", " ").replace("## Abstract\n", "## Abstract\n\n").replace(token, slots[token])
 
     def answer(role, stage, messages, response_validator, **kwargs):
-        assert "six string fields" in messages[-1]["content"]
-        assert "six string fields" in kwargs["validation_feedback"]
+        assert "six keys" in messages[-1]["content"]
+        assert "array of two strings" in kwargs["validation_feedback"]
         with pytest.raises(ValueError, match=r"Abstract has 230 words.*Keep .* together"):
             response_validator("## Abstract\n" + "duration " * 230)
         for invalid in (draft.replace("An isolated", "Limits: An isolated"), draft + "\n## Extra",
@@ -394,12 +394,14 @@ A follow-up could repeat the workload for each implementation while keeping the 
         with pytest.raises(ValueError, match="Cut about"):
             response_validator(json.dumps(dict(fields, approach="Additional detail. " * 80)))
         for bad in (dict(fields, approach="The latency was 8 s."), dict(fields, extra="Extra."),
+                    dict(fields, approach=["Incomplete."]), dict(fields, question=["Claim.", "8 ms."]),
                     dict(fields, question=fields["approach"]), dict(fields, limitations=None)):
             with pytest.raises(ValueError):
                 response_validator(json.dumps(bad))
         with pytest.raises(ValueError):
             response_validator('{"question":"Extra.",' + json.dumps(fields)[1:])
-        return json.dumps(fields)
+        first, second = fields["approach"].split(". ", 1)
+        return json.dumps(dict(fields, approach=[first + ".", second]))
 
     question, approach, finding, limits, proposal = draft.split("\n", 1)[1].split("\n\n")
     question, motivation = question.split(". ", 1)

@@ -299,8 +299,9 @@ def duration_instructions(slots, title=""):
 
 _ABSTRACT_KEYS = ("question", "motivation", "approach", "interpretation", "limitations", "follow_up")
 DURATION_ABSTRACT_GUIDE = (
-    f"Return only a JSON object with exactly six string fields: {', '.join(_ABSTRACT_KEYS)}. "
-    "Write two complete English sentences per field, about thirty words per field. "
+    f"Return only a JSON object with exactly six keys: {', '.join(_ABSTRACT_KEYS)}. "
+    "Each value is a JSON array of two strings. Each string is one English sentence "
+    "of about fifteen words ending with a period. Target 180 words across all twelve sentences. "
     "Explain the research question, why the metric matters, then what the report examined "
     "and the provenance of the record. The application inserts the exact user-reported duration "
     "and its citation immediately after approach. Interpret the scope of that single result. "
@@ -316,10 +317,14 @@ def _abstract_fields(pairs):
         raise ValueError("Return each of the six requested abstract fields exactly once.")
     for key in _ABSTRACT_KEYS:
         value = fields[key]
-        if (not isinstance(value, str) or not value.strip().endswith(".")
-                or re.search(r"[\d\[\]{}#|*_~\x60\r\n]|^\s*(?:[-+>]|[A-Za-z ]+:)", value)):
-            raise ValueError(f"Write {key} as complete plain sentences without labels, digits or citations.")
-        fields[key] = value.strip()
+        if isinstance(value, list) and len(value) != 2:
+            raise ValueError(f"Return two sentences for {key}.")
+        sentences = value if isinstance(value, list) else [value]
+        for sentence in sentences:
+            if (not isinstance(sentence, str) or not sentence.strip().endswith(".")
+                    or re.search(r"[\d\[\]{}#|*_~\x60\r\n]|^\s*(?:[-+>]|[A-Za-z ]+:)", sentence)):
+                raise ValueError(f"Write {key} as complete plain sentences without labels, digits or citations.")
+        fields[key] = " ".join(s.strip() for s in sentences)
     if len({" ".join(p.casefold().split()) for p in fields.values()}) != len(fields):
         raise ValueError("Do not repeat abstract fields.")
     return fields
