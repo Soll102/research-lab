@@ -574,8 +574,9 @@ def _section(crew, outline: dict, sec: dict, continuity: str = "", rules: str = 
             messages[-1]["content"] += ("\n\n[CORRECT THE REJECTED RESPONSE]\n"
                                         + "\n".join(rejected)
                                         + f"\nReturn only '## {sec['title']}' and its revised body.")
+        repair = {"validation_feedback": "Return only ## Abstract and its body. " + guide} if single_abstract else {}
         raw = crew.ask("writer", "bao-cao", messages, want_tokens=want,
-                       response_validator=validate_response) or ""
+                       response_validator=validate_response, **repair) or ""
         raw = render(raw, slots)
         text, notes = ARTICLE.clean_section(raw, sec["title"], getattr(crew, "task_kind", "research"))
         text, removed = ARTICLE.remove_duplicate_paragraphs(text, sec.get("_prior_section", ""))

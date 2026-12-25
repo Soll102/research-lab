@@ -298,17 +298,17 @@ def duration_instructions(slots, title=""):
 
 
 def duration_abstract_guide(slots):
-    token, = slots
+    binding, = slots.values()
     return (
-        "Draft five short prose paragraphs, each with two complete sentences of about "
-        "twenty words each (150-220 words total). Leave a blank line between paragraphs. "
+        "Draft five short prose paragraphs of 35 words each (150-220 words total). "
+        "Use two concise sentences per paragraph. Leave a blank line between paragraphs. "
         "The application joins them into one abstract. No labels, questions, lists or subtitles. "
         "Open with the decision at stake and why the metric matters. Then explain the "
-        "scope and provenance of the supplied record. In the third paragraph report the "
-        "duration in a sentence using " + token + " exactly once and interpret it. The "
-        "application adds the value, unit and citation. Omit settings and all other numbers "
-        "or markers. Explain the limits on comparison and variability in the fourth paragraph. "
-        "End with a proposed follow-up and what it could clarify. Never imply replication."
+        "scope and provenance of the supplied record. In the third paragraph interpret "
+        "the observation. Explain the limits on comparison and variability in the fourth. "
+        "End with a proposed follow-up and what it could clarify. Never imply replication. "
+        "Omit settings and all other numbers or markers. Begin the third paragraph with "
+        f"this exact sentence once: The user reported a duration of {binding}."
     )
 
 
@@ -340,7 +340,10 @@ def render_duration_abstract(text, slots):
     rendered = _canonical_duration(render_duration_slots(text, slots), slots[token])
     if (not re.search(r"(?<![\w.+,\-−])" + re.escape(slots[token]), rendered)
             or rendered.casefold().count("[observation:") != 1):
-        raise ValueError(f"Use {token} exactly once and no other observation citations.")
+        from .crew_article import word_count
+        count = word_count(rendered.partition("\n")[2])
+        length = f"Abstract has {count} words; return 150–220 words. " if not 150 <= count <= 220 else ""
+        raise ValueError(length + f"Keep {slots[token]} together exactly once, with no other observation citations.")
     return rendered
 
 

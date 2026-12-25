@@ -375,6 +375,9 @@ A follow-up could repeat the workload for each implementation while keeping the 
 
     def answer(role, stage, messages, response_validator, **kwargs):
         assert "five short prose paragraphs" in messages[-1]["content"]
+        assert slots[token] in kwargs["validation_feedback"]
+        with pytest.raises(ValueError, match=r"Abstract has 230 words.*Keep .* together"):
+            response_validator("## Abstract\n" + "duration " * 230)
         for invalid in (draft.replace("An isolated", "Limits: An isolated"), draft + "\n## Extra",
                         draft.replace(token, "unknown"), draft + " [observation:latency-1]",
                         draft.replace(token, token + " and " + token),
