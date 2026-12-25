@@ -11,6 +11,7 @@ Wires the pure-Python R2-R5 engines directly into Labs without adding external n
 from __future__ import annotations
 
 import csv
+import tempfile
 from io import StringIO
 from pathlib import Path
 
@@ -113,10 +114,11 @@ def _column(split):
 class ResearchStudioPanel(QWidget):
     """Desktop tools for manuscript review, revision and planning."""
 
-    def __init__(self, *, recipient_fn=None, parent=None):
+    def __init__(self, *, recipient_fn=None, render_pdf=None, parent=None):
         super().__init__(parent)
         self._base: Path | None = None
         self._recipient_fn = recipient_fn
+        self._render_pdf = render_pdf
 
         # R2 state
         self._review_report: dict | None = None
@@ -522,8 +524,12 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_undo = QPushButton("Undo")
         self.btn_w_undo.clicked.connect(lambda: self._commit_edit("undo"))
         self.btn_w_export = QPushButton("Export Markdown")
-        self.btn_w_export.clicked.connect(self._export_version)
-        for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_export):
+        self.btn_w_export.clicked.connect(lambda: self._export_version("md"))
+        self.btn_w_pdf = QPushButton("Draft PDF")
+        self.btn_w_pdf.setToolTip("Save the selected English draft in workspace exports. No translation or model calls.")
+        self.btn_w_pdf.clicked.connect(lambda: self._export_version("pdf"))
+        self.btn_w_pdf.setVisible(self._render_pdf is not None)
+        for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_export, self.btn_w_pdf):
             row.addWidget(button)
         v.addLayout(form)
         self.w_status = _hint()
@@ -603,6 +609,22 @@ class ResearchStudioPanel(QWidget):
         self._preview_version(None)
         self.w_status.setText("Edits are saved in local history. The original file stays unchanged.")
 
+    def open_report_history(self, path, text):
+        """Returning to a report should not discard text in the edit box."""
+        same = (self.w_ms_path.text().strip() == path and self._draft_store
+                and self._draft_store.versions[0]["content"] == text)
+        self.tabs.setCurrentIndex(1)
+        if same:
+            return
+        if self.w_proposed_text.toPlainText() or self.w_reason.text().strip():
+            answer = QMessageBox.question(self, "Open another draft?",
+                "Discard the unsaved passage in Writing and open the selected report history?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        self.w_ms_path.setText(path)
+        self._load_writing_store()
+
     def _load_writing_store(self):
         self._clear_writing()
         if not self._base:
@@ -639,6 +661,11 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_undo.setEnabled(editable and bool(ver["parent_version_id"]))
         self.btn_w_recheck.setEnabled(editable)
         self.btn_w_export.setEnabled(bool(ver))
+        self.btn_w_pdf.setEnabled(bool(ver))
+        suffix = f" · {ver['version_id']}" if ver else ""
+        self.btn_w_export.setText("Markdown" + suffix)
+        self.btn_w_export.setToolTip("Save this version in workspace exports.")
+        self.btn_w_pdf.setText("Draft PDF" + suffix)
         if ver:
             self.w_reader.setPlainText(ver["content"])
             self.w_status.setText(f"{ver['version_id']}   ·   " + (
@@ -759,14 +786,21 @@ class ResearchStudioPanel(QWidget):
         self.tabs.setCurrentIndex(0)
         self._run_local_review()
 
-    def _export_version(self):
+    def _export_version(self, fmt="md"):
         item = self.w_versions.currentItem()
         if not item or not self._draft_store:
             return
         version = self._draft_store.get_version(item.data(Qt.UserRole))
         stem = Path(self.w_ms_path.text().strip()).stem
         try:
-            name = _save_copy(self._base, f"exports/{stem}-{version['version_id']}.md", version["content"].encode())
+            data = version["content"].encode()
+            if fmt == "pdf":
+                # Render privately before using the same no-overwrite workspace copy as Markdown.
+                with tempfile.TemporaryDirectory() as directory:
+                    output = Path(directory) / "draft.pdf"
+                    self._render_pdf(version["content"], str(output))
+                    data = output.read_bytes()
+            name = _save_copy(self._base, f"exports/{stem}-{version['version_id']}.{fmt}", data)
             self.w_status.setText(f"Saved {name} in this workspace.")
         except (OSError, ValueError, RuntimeError) as exc:
             self.w_status.setText(f"Export failed · {exc}")

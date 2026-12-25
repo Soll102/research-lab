@@ -209,6 +209,33 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(studio.rev_sources_path.text(), "")
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_report_history_exports_selected_edit_offline_and_keeps_run_intact(self):
+        win = self.window()
+        base = win.workspace_panel.base
+        folder = base / "runs" / "history"
+        folder.mkdir(parents=True)
+        original = "The delay was 20 ms [1]."
+        (folder / "08_report.md").write_text(original)
+        win._crew_run_dir = str(folder)
+        win._load_labs_report_versions()
+        win._render_crew_report()
+        win.btn_report_history.click()
+        studio = win.labs_studio_panel
+        self.assertEqual(studio.tabs.currentIndex(), 1)
+        studio.w_target_text.setText(original)
+        studio.w_proposed_text.setPlainText("The delay was 25 ms [1].")
+        studio.w_reason.setText("Updated measurement")
+        studio.btn_w_compare.click()
+        studio.btn_w_accept.click()
+        self.assertIn("v2", studio.btn_w_pdf.text())
+        with patch.object(ui_main.storage, "get_api_key", side_effect=AssertionError):
+            studio.btn_w_pdf.click()
+        self.assertTrue((base / "exports/08_report-v2.pdf").read_bytes().startswith(b"%PDF"))
+        studio.btn_w_export.click()
+        self.assertIn("25 ms", (base / "exports/08_report-v2.md").read_text())
+        self.assertEqual(win._crew_report, original)
+        self.assertEqual((folder / "08_report.md").read_text(), original)
+
     def test_project_shortcut_loads_selected_materials_without_starting(self):
         win = self.window()
         base = win.workspace_panel.base

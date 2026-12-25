@@ -2415,7 +2415,7 @@ class MainWindow(QMainWindow):
         for name, label, callback in (
             ("setup", "Setup", lambda: self._show_labs_tool(self.labs_setup_scroll)),
             ("progress", "Progress", lambda: self._show_labs_result(0)),
-            ("review", "Review", self._show_labs_review),
+            ("review", "Report", self._show_labs_review),
         ):
             button = QPushButton(label)
             button.setObjectName("labsWorkspaceStep")
@@ -2734,6 +2734,7 @@ class MainWindow(QMainWindow):
         from .research_studio_ui import ResearchStudioPanel
         self.labs_studio_panel = ResearchStudioPanel(
             recipient_fn=self._labs_recipient,
+            render_pdf=self._render_studio_pdf,
             parent=self.labs_tools,
         )
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
@@ -2925,6 +2926,10 @@ class MainWindow(QMainWindow):
         self.btn_studio_report = QPushButton("Open in Reviewer")
         self.btn_studio_report.clicked.connect(self._review_selected_report)
         version_row.addWidget(self.btn_studio_report)
+        self.btn_report_history = QPushButton("Draft history")
+        self.btn_report_history.setToolTip("Open this report in Writing to view or export local edits.")
+        self.btn_report_history.clicked.connect(lambda: self._review_selected_report(history=True))
+        version_row.addWidget(self.btn_report_history)
         rv.insertLayout(0, version_row)
 
         # tab 3 — artifacts: every artifact of the run
@@ -3465,7 +3470,15 @@ class MainWindow(QMainWindow):
         self._open_labs_studio_tab(0)
         self.labs_studio_panel.add_library_source(path, digest)
 
-    def _review_selected_report(self):
+    @staticmethod
+    def _render_studio_pdf(text, path):
+        from .crew import CJK_RE, _has_vietnamese
+        if _has_vietnamese(text) or CJK_RE.search(text):
+            raise ValueError("Draft PDF requires English text. Use Markdown to preserve the original language.")
+        # Never read provider credentials or translate a local manuscript.
+        report_to_pdf(text, path, api_key="")
+
+    def _review_selected_report(self, *, history=False):
         from .manuscript_reviewer import load_manuscript_and_sources
         base = self.workspace_panel.base
         if not base or not self._crew_run_dir:
@@ -3479,8 +3492,12 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             self.statusBar().showMessage("Reopen this report in its original workspace before reviewing it.", 8000)
             return
-        self._open_labs_studio_tab(0)
         studio = self.labs_studio_panel
+        if history:
+            self._show_labs_tool(studio)
+            studio.open_report_history(path, text)
+            return
+        self._open_labs_studio_tab(0)
         if studio.rev_ms_path.text().strip() != path:
             studio.rev_sources_path.clear()
         studio.rev_ms_path.setText(path)
@@ -5662,7 +5679,10 @@ class MainWindow(QMainWindow):
         for control in (self.lbl_report_version, self.btn_studio_report, self.btn_crew_markdown,
                         self.btn_claim_evidence, self.btn_crew_pdf):
             control.setVisible(bool(text.strip()))
-        self.lbl_report_version.setText(f"{version} | {detail}" if text.strip() else detail)
+        self.btn_report_history.setVisible(bool(self._crew_run_dir and text.strip()))
+        self.lbl_report_version.setText(
+            f"{version} · {detail}\nExports here use the run report. For local edits, open Draft history."
+            if text.strip() and self._crew_run_dir else (f"{version} · {detail}" if text.strip() else detail))
         self._update_draft_formats()
         self.btn_studio_report.setEnabled(bool(self._crew_run_dir and text.strip()))
         self.btn_crew_markdown.setEnabled(bool(text.strip()))
