@@ -1106,6 +1106,8 @@ class MainWindow(QMainWindow):
         return side
 
     def _set_page(self, key: str):
+        if key != "crew" and hasattr(self, "_cancel_run_catalog"):
+            self._cancel_run_catalog()
         if key != "crew" and hasattr(self, "_cancel_artifact_loads"):
             self._cancel_artifact_loads()
         self.stack.setCurrentWidget(self.pages[key])
@@ -1141,6 +1143,10 @@ class MainWindow(QMainWindow):
         if key == "crew":
             self._quota_timer.start()
             self._tick_quota()
+            if (previous != key and getattr(self, "_catalog_suspended", False)
+                    and self.labs_work_area.currentWidget() is self.labs_tools_host
+                    and self.labs_tools.currentWidget() is self.labs_runs_page):
+                self._refresh_labs_runs()
         else:
             self._quota_timer.stop()
         for k, b in self.nav.items():
@@ -3125,6 +3131,7 @@ class MainWindow(QMainWindow):
             self.crew_tabs.setCurrentIndex(index)
 
     def _labs_result_changed(self, _index):
+        self._cancel_run_catalog()
         self.labs_work_area.setCurrentWidget(self.labs_results_panel)
         self._update_labs_navigation()
 
@@ -3431,6 +3438,7 @@ class MainWindow(QMainWindow):
                 "status": status, "question": question, "project_id": str(header.get("project_id") or "")}
 
     def _cancel_run_catalog(self):
+        self._catalog_suspended = True
         cancel = getattr(self, "_catalog_cancel", None)
         if cancel is not None:
             cancel.set()
@@ -3438,7 +3446,7 @@ class MainWindow(QMainWindow):
 
     def _complete_run_catalog(self):
         from . import run_history
-        if getattr(self, "_catalog_cancel", None) is not None:
+        if getattr(self, "_catalog_suspended", False) or getattr(self, "_catalog_cancel", None) is not None:
             return
         searching = bool(self.txt_labs_runs_search.text().strip())
         headers = self._labs_run_headers
@@ -3470,6 +3478,10 @@ class MainWindow(QMainWindow):
         from . import workspace as WS
         self._cancel_run_catalog()
         self._ensure_labs_runs_state()
+        self._catalog_suspended = False
+        # Legacy runs may have no attempt ID. Never apply an earlier detail
+        # response to a refreshed catalog, even when the folder name matches.
+        self._crew_open_seq += 1
         previous = str(select_run) if select_run else self.cbo_labs_runs.currentData()
         paths = set()
         try:
@@ -3721,6 +3733,7 @@ class MainWindow(QMainWindow):
     def _bind_labs_run(self, run_dir):
         """Keep the write permission and the version being viewed on the same run."""
         from . import workspace_branch as WB
+        self._crew_open_seq = getattr(self, "_crew_open_seq", 0) + 1
         self._crew_run_dir = str(run_dir or "")
         self._crew_run_read_only = True
         self._polish_result = {}
@@ -3744,11 +3757,11 @@ class MainWindow(QMainWindow):
             self._ensure_labs_runs_state()
             info = self._labs_run_header(run_dir)
             self._labs_run_headers[run_dir] = info
-            open_seq = self._crew_open_seq = self._crew_open_seq + 1
             self.save_notice.show_result(run_dir, info, reopened=True)
             self._crew_kind = info.get("task_kind") or "research"
             self._crew_question = str(info.get("question") or "")
             read_only_reason = self._bind_labs_run(run_dir)
+            open_seq = self._crew_open_seq
             self._crew_report = ""
             self.lbl_qc.setText("")
             self._clear_labs_step_details()
@@ -3938,7 +3951,6 @@ class MainWindow(QMainWindow):
 
     def _workspace_changed(self):
         self._bind_labs_run("")
-        self._crew_open_seq = getattr(self, "_crew_open_seq", 0) + 1
         self._crew_question = ""
         self.lbl_crew_dir.clear()
         self.lbl_qc.clear()

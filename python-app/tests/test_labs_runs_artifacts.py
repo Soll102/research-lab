@@ -290,6 +290,61 @@ class RunsAndArtifactsTests(unittest.TestCase):
             callback({"attempt_id": "other", "question": "replacement"})
             self.assertEqual(win._crew_question, "original")
 
+    def test_leaving_runs_for_results_or_sidebar_discards_catalog(self):
+        folder = self.make_run("run-old", question="Pending " * 20000)
+        win = self.window()
+        with patch.object(win, "_run") as start:
+            self.open_runs_tab(win)
+            _, loaded, _, cancel = start.call_args.args
+            win._show_labs_result(1)
+            self.assertTrue(cancel.is_set())
+            loaded({str(folder): {"question": "stale"}})
+            self.assertNotIn("stale", win._labs_runs_all[0]["question"])
+            win._show_labs_tool(win.labs_runs_page)
+            _, loaded, _, cancel = start.call_args.args
+            win._set_page("news")
+            self.assertTrue(cancel.is_set())
+            win._set_page("crew")
+            self.assertEqual(start.call_count, 3)
+            loaded({str(folder): {"question": "stale"}})
+            self.assertNotIn("stale", win._labs_runs_all[0]["question"])
+
+    def test_refresh_invalidates_late_detail_without_attempt_id(self):
+        folder = self.make_run("run-replaced", question="Pending " * 20000)
+        win = self.window()
+        with patch.object(win, "_run") as start:
+            self.open_runs_tab(win)
+            win.btn_labs_open_run.click()
+            detail_ready = start.call_args.args[1]
+            self.make_run(folder.name, question="Replacement")
+            win._show_labs_tool(win.labs_runs_page)
+            detail_ready({"question": "Old result", "task_kind": "paper"})
+            self.assertEqual(win._labs_runs_all[0]["question"], "Replacement")
+            self.assertNotEqual(win._crew_question, "Old result")
+
+    def test_same_run_name_in_two_workspaces_never_reuses_previous_draft(self):
+        from labs_sprint_fixtures import make_sprint_projects
+        a, b = make_sprint_projects(self.base)
+        for project in (a, b):
+            folder = project.base / "runs" / "run-shared"
+            folder.mkdir(parents=True)
+            (folder / "run.json").write_text(json.dumps({
+                "schema": 1, "project_id": project.project_id, "question": project.question,
+                "task_kind": "paper", "status": "needs_review", "has_report": True,
+            }), encoding="utf8")
+            (folder / "08_report.md").write_bytes(project.draft.encode())
+        win = self.window()
+        for project in (a, b, a):
+            workspace.set_root(project.base)
+            win._workspace_changed()
+            self.assertEqual(win._crew_report, "")
+            win._show_labs_tool(win.labs_runs_page)
+            self.assertEqual(win.cbo_labs_runs.count(), 1)
+            win.btn_labs_open_run.click()
+            self.assertEqual(win._crew_question, project.question)
+            self.assertEqual(win._crew_report, project.draft)
+            self.assertEqual(Path(win._crew_run_dir).parents[1], project.base)
+
     def test_runs_keyboard_navigation_and_actions_at_supported_sizes(self):
         from PySide6.QtTest import QTest
 
