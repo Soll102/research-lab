@@ -1211,12 +1211,6 @@ class MainWindow(QMainWindow):
         f.setObjectName("card_selected" if selected else "card")
         return f
 
-    def _badge(self, source: str) -> QLabel:
-        b = QLabel(source)
-        b.setTextFormat(Qt.PlainText)
-        b.setObjectName("badge")
-        return b
-
     def _empty_label(self, text: str) -> QLabel:
         l = QLabel(text)
         l.setObjectName("desc")
@@ -6115,9 +6109,6 @@ class MainWindow(QMainWindow):
         if p:
             parts.append(f"{len(p)} paper")
         return " + ".join(parts)
-
-    def _build_ctx(self, n, r, p) -> str:
-        return services.context_lines(n, r, p)
 
     # ----- selected chips -----
     def _render_ai_selected(self):

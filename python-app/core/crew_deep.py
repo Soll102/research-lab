@@ -101,14 +101,6 @@ def _sections(crew) -> list[tuple[str, int]]:
     return frame
 
 
-def _excerpt(text: str, cap: int) -> str:
-    if len(text) <= cap:
-        return text
-    marker = "\n[... excerpt bounded; full source saved in context/research.json ...]\n"
-    room = max(0, cap - len(marker))
-    return text[:room * 2 // 3] + marker + text[-(room // 3):] if room else marker
-
-
 def _research_context(crew) -> str:
     """Rehydrate the same research record for EVERY section, not just the last turn."""
     from . import crew_tools as T
