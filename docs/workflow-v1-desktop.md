@@ -15,4 +15,6 @@ Tại bước 08, chọn CSV UTF-8 có tiêu đề hoặc JSON dạng mảng cá
 
 **Analyze locally** tính thống kê tại máy và dừng trước khi gửi dữ liệu cho bước viết bài. Chọn bước 09 để xem bảng. Kiểm tra cả tên nhóm và thống kê trước khi đồng ý gửi cho OpenRouter. Tại bước 12, đọc lại bản thảo và kiểm chứng số liệu, nguồn trích dẫn. **Sign off** cho phép xuất cục bộ ở bước 13. Bản thảo vẫn cần được đánh giá khoa học độc lập.
 
+Chọn bước 11 và mở **Changes from step 10** để xem các dòng đã thêm hoặc bỏ. Các mục **Review** hiển thị điểm và nhận xét của từng vòng. Có thể đối chiếu **Markdown source** với bản trình bày trước khi ký. Tệp Markdown giữ nguyên văn bản đã duyệt. Tệp LaTeX chuyển tiêu đề và nội dung sang văn bản TeX đơn giản.
+
 Lịch sử SQLite thuộc hồ sơ Windows, được phân theo đường dẫn workspace. Tệp xuất nằm trong `exports/workflow/<run_id>/export` của workspace. Sao chép riêng thư mục xuất sang máy khác chỉ mang theo kết quả.

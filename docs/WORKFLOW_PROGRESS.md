@@ -1,5 +1,9 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Xem và xuất bản sửa
+
+- **`019fcde` + phần xem bản thảo.** 39/39 ca ngoại tuyến đạt trong 11,09 giây. Đã kiểm tra bảng thống kê, bản sửa, so sánh bước 10–11, hai vòng nhận xét giả, ký duyệt cục bộ, xuất đúng bản sửa vào Markdown và LaTeX, đối chiếu hash theo byte thực trên Windows. Chưa biên dịch TeX hay đánh giá nội dung nghiên cứu. Tiếp theo đối chiếu đợt hồi quy rộng hơn trên bản lưu Git.
+
 ## Workflow v1.0 · Xác minh nhập bảng
 
 - **`f8138e1` + nhập bảng và dọn cửa sổ Qt.** 38/38 ca ngoại tuyến đạt trong 10,50 giây, gồm kiểm tra cửa sổ nhỏ, dữ liệu thiếu, CSV và JSON. Mỗi ca nhập dùng 14 hàng giả, xem trước 10, phân tích ở bước 09 rồi dừng tại 10. Lũy kế vẫn 5 yêu cầu giả từ bước 02–06 cho mỗi ca. Chưa đánh giá bản thảo. Tiếp theo chạy lại toàn nhóm bị ngắt.

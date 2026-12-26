@@ -148,7 +148,8 @@ def _default_bibtex(papers: list[dict[str, Any]]) -> str:
             author_str = " and ".join(str(a) for a in authors[:5])
         else:
             author_str = str(authors)
-        year = str(p.get("year") or p.get("published") or "2026")[:4]
+        year = str(p.get("year") or p.get("published") or "")[:4]
+        year = year if year.isdigit() and len(year) == 4 else "n.d."
         key = f"ref{idx}_{year}"
         doi_line = f"  doi = {{{p['doi']}}},\n" if p.get("doi") else ""
         entries.append(
@@ -162,42 +163,24 @@ def _default_bibtex(papers: list[dict[str, Any]]) -> str:
     return "\n\n".join(entries)
 
 
-def _default_latex(title: str, sections: dict[str, str], has_bib: bool) -> str:
-    def _esc(text: str) -> str:
-        return (
-            text.replace("\\", "\\textbackslash{}")
-            .replace("&", "\\&")
-            .replace("%", "\\%")
-            .replace("$", "\\$")
-            .replace("#", "\\#")
-            .replace("_", "\\_")
-        )
+def _default_latex(title: str, markdown: str, has_bib: bool) -> str:
+    """Convert the signed revision, including edits that changed the original outline."""
+    from .crew_latex import escape
 
-    bib_block = "\\bibliographystyle{plainnat}\n\\bibliography{references}\n" if has_bib else ""
-    return (
-        "\\documentclass{article}\n"
-        "\\usepackage[utf8]{inputenc}\n"
-        "\\usepackage{amsmath,amssymb,booktabs,hyperref,natbib}\n"
-        f"\\title{{{_esc(title)}}}\n"
-        "\\date{\\today}\n"
-        "\\begin{document}\n"
-        "\\maketitle\n"
-        "\\begin{abstract}\n"
-        f"{_esc(sections.get('abstract', ''))}\n"
-        "\\end{abstract}\n\n"
-        "\\section{Introduction}\n"
-        f"{_esc(sections.get('introduction', ''))}\n\n"
-        "\\section{Related Work}\n"
-        f"{_esc(sections.get('related_work', ''))}\n\n"
-        "\\section{Methodology}\n"
-        f"{_esc(sections.get('methodology', ''))}\n\n"
-        "\\section{Experiments and Statistical Results}\n"
-        f"{_esc(sections.get('experiments', ''))}\n\n"
-        "\\section{Conclusion}\n"
-        f"{_esc(sections.get('conclusion', ''))}\n\n"
-        f"{bib_block}"
-        "\\end{document}\n"
-    )
+    lines = [r"\documentclass{article}", r"\usepackage[utf8]{inputenc}", r"\begin{document}"]
+    if not markdown.lstrip().startswith("# "):
+        lines.extend([r"\title{" + escape(title) + "}", r"\maketitle"])
+    for line in markdown.splitlines():
+        marker, _, heading = line.partition(" ")
+        if marker in ("#", "##", "###") and heading:
+            command = "subsection" if marker == "###" else "section"
+            lines.append("\\" + command + "*{" + escape(heading) + "}")
+        else:
+            lines.append(escape(line))
+    if has_bib:
+        lines.extend([r"\nocite{*}", r"\bibliographystyle{plain}", r"\bibliography{references}"])
+    lines.append(r"\end{document}")
+    return "\n".join(lines) + "\n"
 
 
 class ResearchFlowEngine:
@@ -623,19 +606,18 @@ class ResearchFlowEngine:
             state.steps[StepId.S11_REVIEW_REVISION].payload.get("markdown")
             or state.steps[StepId.S10_REPORT_WRITING].payload.get("markdown", "")
         )
-        sections = state.steps[StepId.S10_REPORT_WRITING].payload.get("sections", {})
         papers = included_papers(state.steps[StepId.S03_LITERATURE].payload)
         stats_payload = state.steps[StepId.S09_STATISTICS].payload
 
         md_path = out_dir / "report.md"
-        md_path.write_text(manuscript_md, encoding="utf-8")
+        md_path.write_bytes(manuscript_md.encode("utf-8"))
 
         bib_text = _default_bibtex(papers if isinstance(papers, list) else [])
         bib_path = out_dir / "references.bib"
         bib_path.write_text(bib_text, encoding="utf-8")
 
         tex_path = out_dir / "manuscript.tex"
-        tex_path.write_text(_default_latex(state.title, sections, bool(bib_text.strip())), encoding="utf-8")
+        tex_path.write_text(_default_latex(state.title, manuscript_md, bool(bib_text.strip())), encoding="utf-8")
 
         stats_path = out_dir / "statistics.json"
         stats_path.write_text(json.dumps(stats_payload, indent=2, ensure_ascii=False), encoding="utf-8")

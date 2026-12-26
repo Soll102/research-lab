@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import csv
+from difflib import unified_diff
 from html import escape
 from pathlib import Path
 import re
 import sqlite3
 import threading
 import uuid
+import weakref
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QSignalBlocker
+from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
     QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
@@ -72,6 +75,12 @@ def _details(data):
             value = "\n".join(f"{k} — {v}" for k, v in value.items())
         parts.append(f"<p><b>{_field(key)}</b><br>{escape(str(value)).replace(chr(10), '<br>')}</p>")
     return "".join(parts)
+
+
+class _LocalDocument(QTextDocument):
+    def loadResource(self, kind, url):
+        # Markdown from a model may contain file paths or remote image URLs.
+        return None
 
 
 class _WorkflowWorker(QThread):
@@ -206,7 +215,12 @@ class WorkflowV1Widget(QWidget):
         form.addLayout(row)
         pane.addWidget(self._idea_frame, 1)
 
+        self._view_mode = QComboBox()
+        self._view_mode.setAccessibleName("Manuscript view")
+        self._view_mode.currentIndexChanged.connect(self._show_manuscript)
+        pane.addWidget(self._view_mode)
         self._output_view = QTextEdit()
+        self._output_view.setDocument(_LocalDocument(self._output_view))
         self._output_view.setReadOnly(True)
         self._output_view.setObjectName("workflowReview")
         pane.addWidget(self._output_view, 1)
@@ -378,6 +392,25 @@ class WorkflowV1Widget(QWidget):
     def _selected_step(self):
         return STEP_ORDER[self._step_list.currentRow()]
 
+    def _show_manuscript(self):
+        mode = self._view_mode.currentData()
+        if not mode:
+            return
+        step = self._selected_step()
+        draft = self._state.steps[StepId.S10_REPORT_WRITING].payload.get("markdown", "")
+        review = self._state.steps[StepId.S11_REVIEW_REVISION].payload
+        text = draft if step == StepId.S10_REPORT_WRITING else review.get("markdown", "")
+        if mode == "raw":
+            self._output_view.setPlainText(text)
+        elif mode == "changes":
+            changes = unified_diff(draft.splitlines(), text.splitlines(), "Draft", "Revised", lineterm="")
+            self._output_view.setPlainText("\n".join(changes) or "No changes to the draft.")
+        elif mode.startswith("review-"):
+            self._output_view.setHtml(_details(review["reviews"][int(mode.split("-")[1])]))
+        else:
+            self._output_view.document().setMarkdown(text, QTextDocument.MarkdownDialectGitHub |
+                                                    QTextDocument.MarkdownNoHTML)
+
     def _select(self):
         step = self._selected_step()
         s = self._state
@@ -393,6 +426,9 @@ class WorkflowV1Widget(QWidget):
         self._edit_btn.setVisible(step in PLAN_STEPS[1:] and bool(rec.payload) and can_enter_step(s, step)[0])
         self._csv_frame.setVisible(step == StepId.S08_EXECUTION and can_enter_step(s, step)[0])
         self._gate_frame.setVisible(waiting)
+        manuscript = step in (StepId.S10_REPORT_WRITING, StepId.S11_REVIEW_REVISION) and bool(
+            rec.payload.get("markdown"))
+        self._view_mode.setVisible(manuscript)
         self._run_btn.setEnabled(step != s.current_step or not s.is_finished())
         if step != s.current_step:
             self._run_btn.setText("Go to current step")
@@ -453,8 +489,19 @@ class WorkflowV1Widget(QWidget):
                          _details({k:v for k,v in source.items() if k != "rows"}))
         elif step == StepId.S13_EXPORT and s.is_finished():
             view.setPlainText(f"Report exported to\n{rec.artifact_path}\n\n" + "\n".join(rec.payload["files"]))
-        elif rec.payload.get("markdown") or rec.payload.get("tables_markdown"):
-            view.setPlainText(rec.payload.get("markdown") or rec.payload["tables_markdown"])
+        elif manuscript:
+            with QSignalBlocker(self._view_mode):
+                self._view_mode.clear()
+                self._view_mode.addItem("Manuscript", "preview")
+                self._view_mode.addItem("Markdown source", "raw")
+                if step == StepId.S11_REVIEW_REVISION:
+                    self._view_mode.addItem("Changes from step 10", "changes")
+                    for i, review in enumerate(rec.payload.get("reviews", [])):
+                        self._view_mode.addItem(f"Review {i+1}   ·   {review['score']:g}/10", f"review-{i}")
+            self._show_manuscript()
+        elif rec.payload.get("tables_markdown"):
+            view.document().setMarkdown(rec.payload["tables_markdown"], QTextDocument.MarkdownDialectGitHub |
+                                        QTextDocument.MarkdownNoHTML)
         elif rec.payload:
             decision = s.approvals.get(StepId.S07_USER_APPROVAL)
             note = ""
@@ -483,7 +530,7 @@ class WorkflowV1Widget(QWidget):
                                     run_dir=self._run_root / state.run_id, search_fn=search,
                                     on_progress=lambda step, text: self._worker.progress.emit(step, text))
         if isinstance(transport, DesktopTransport):
-            transport.engine = engine
+            transport.engine = weakref.proxy(engine)
         return engine
 
     def _check_workspace(self):

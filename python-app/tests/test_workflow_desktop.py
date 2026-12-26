@@ -369,3 +369,34 @@ def test_bad_table_columns_are_blocked(qt, tmp_path):
     with pytest.raises(ValueError):
         read_table(path)
     dialog.close()
+
+
+def test_ui_review_diff_and_export_use_the_signed_revision(qt, tmp_path, plan):
+    import hashlib
+    from core.workflow_v1_ui import WorkflowV1Widget
+    engine, state = plan
+    approved = engine.approve_gate(state, PLAN, approved=True)
+    with_data = engine.submit_results(approved, rows=[{"y": 1}, {"y": 2}, {"y": 4}], metric_col="y")
+    engine.run_until_pause(with_data)
+    widget = WorkflowV1Widget(store=engine.store, run_root=tmp_path)
+    assert widget._selected_step() == SIGN
+    widget._step_list.setCurrentRow(8)
+    assert "Mean" in widget._output_view.toPlainText()
+    widget._step_list.setCurrentRow(10)
+    assert "Revised Manuscript" in widget._output_view.toPlainText()
+    widget._view_mode.setCurrentIndex(2)
+    assert "+# Revised Manuscript" in widget._output_view.toPlainText()
+    assert widget._view_mode.count() == 5
+    widget._view_mode.setCurrentIndex(3)
+    assert "Clarify sample size" in widget._output_view.toPlainText()
+    widget._step_list.setCurrentRow(11)
+    widget._approve_btn.click()
+    assert widget._selected_step() == EXPORT
+    widget._run_btn.click()
+    finish(qt, widget)
+    export = tmp_path / "test" / "export"
+    tex = (export / "manuscript.tex").read_text("utf-8")
+    assert "Revised Manuscript" in tex and "Drafted content" not in tex
+    receipt = json.loads((export / "workflow_receipt.json").read_text("utf-8"))
+    assert receipt["export_sha256"] == hashlib.sha256((export / "report.md").read_bytes()).hexdigest()
+    widget.close()
