@@ -58,6 +58,20 @@ def table_digest(text):
     return project.sha(text[slice(*span)].encode()) if span else None
 
 
+def update_notes(notes, table, previous_digest):
+    """Keep the user's interpretation and refresh only an unedited generated table."""
+    span = _span(notes)
+    if not span:
+        return notes + ("\n\n" if notes else "") + table
+    start, end = span
+    old = notes[start:end]
+    if old == table:
+        return notes
+    if project.sha(old.encode()) != previous_digest:
+        raise ValueError("The table in your notes was edited or imported. Remove it before adding the approved table.")
+    return notes[:start] + table + notes[end:]
+
+
 def _transfer(base, project_file, draft, version):
     table, digest = snapshot(base, project_file, draft)
     text = version["content"]

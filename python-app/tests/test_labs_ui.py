@@ -718,6 +718,38 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(table, win.labs_studio_panel.w_reader.toPlainText())
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_reapprove_before_first_draft_refreshes_only_the_generated_table(self):
+        win = self.window()
+        desk = win.study
+        self.load_results(win, approve=True)
+        desk.go(3)
+        notes = desk.fields["interpretation"]
+        notes.setPlainText("First observation 🧪")
+        desk.transfer_table.click()
+        notes.appendPlainText("Keep these limitations.")
+        desk.go(1)
+        panel = desk.panel
+        path = panel.base / "data/trials.jsonl"
+        path.write_bytes(path.read_bytes().replace(b"0.125", b"0.155"))
+        panel.validate_inputs()
+        panel.reviewer.setText("Reader")
+        panel.observations.topLevelItem(0).setCheckState(0, Qt.Checked)
+        panel.approve_selected()
+        desk.go(3)
+        desk.transfer_table.click()
+        refreshed = notes.toPlainText()
+        self.assertEqual(refreshed.count("0.155"), 1, desk.notice.text())
+        self.assertNotIn("0.125", refreshed)
+        self.assertTrue(refreshed.startswith("First observation 🧪"))
+        self.assertTrue(refreshed.endswith("Keep these limitations."))
+        notes.setPlainText(refreshed.replace("0.155", "0.001"))
+        desk.transfer_table.click()
+        self.assertIn("edited", desk.notice.text())
+        self.assertIn("0.001", notes.toPlainText())
+        notes.setPlainText(refreshed)
+        desk.go(4)
+        self.assertEqual(win.labs_studio_panel.w_reader.toPlainText().count("0.155"), 1)
+
     def test_approved_results_can_update_an_existing_draft_only_through_verified_comparison(self):
         from core import project_results
         win = self.window()

@@ -200,8 +200,10 @@ class Notebook:
         path = P.unlinked(self.base, self.relative)
         return P.read_bytes(path) if path.exists() else None
 
-    def save(self, fields, event, stage):
+    def save(self, fields, event, stage, *, table_digest=None):
         updated = {**self.state, **fields, "stage": stage}
+        if table_digest is not None:
+            updated["copied_table_sha256"] = table_digest
         if updated == self.state and not event:
             return
         if event:
@@ -1269,14 +1271,15 @@ class StudyDesk(QScrollArea):
         self.notice.show()
         self.win.statusBar().showMessage(str(exc), 10000)
 
-    def flush(self, event=""):
+    def flush(self, event="", *, table_digest=None):
         self.timer.stop()
         if not self.book or not (self.dirty or event):
             return True
         fields = {k: widget.toPlainText() for k, widget in self.fields.items()}
         try:
             stage = self.stage if self.stage >= 0 else self.book.state.get("stage", 0)
-            self.book.save(fields, event or ("Analysis notes saved" if stage == 3 else "Research plan updated"), stage)
+            self.book.save(fields, event or ("Analysis notes saved" if stage == 3 else "Research plan updated"),
+                           stage, table_digest=table_digest)
         except (OSError, ValueError, RuntimeError) as exc:
             self._error(exc)
             self.save_state.setText("Not saved")
@@ -1515,6 +1518,8 @@ class StudyDesk(QScrollArea):
         rows = registry.get("observations", [])
         self.approved = self._approved()
         self.transfer_table.setVisible(bool(self.approved) and not self.has_outline)
+        self.transfer_table.setText("Refresh approved table in notes" if self.book.state.get("copied_table_sha256")
+                                    else "Add approved table to notes")
         self.propose_table.setVisible(bool(self.approved) and self.has_outline)
         self.groups.blockSignals(True)
         self.groups.clear()
@@ -1571,19 +1576,22 @@ class StudyDesk(QScrollArea):
                 self._error(exc)
 
     def _add_table(self):
+        from . import project_results
         try:
-            approval = P.load_approval(self.panel.base, self.panel.relative, self.panel.project, self.panel.inventory)
-            R.verify_approval(self.panel.registry, approval, self.panel.inventory["sha256"])
-            for item in self.panel.inventory["materials"]:
-                if P.sha(P.read_bytes(P.unlinked(self.panel.base, item["path"]))) != item["sha256"]:
-                    raise ValueError("Data changed. Validate and approve the new inputs before copying.")
-            table = R.render_observations(self.panel.registry, approval["selected_ids"])
+            self._bind()
+            table, _ = project_results.snapshot(self.book.base, self.panel.relative, self.book.outline)
             field = self.fields["interpretation"]
-            if table not in field.toPlainText():
-                field.appendPlainText(table)
-                self.flush("Copied approved observations to local notes")
+            notes = field.toPlainText()
+            updated = project_results.update_notes(notes, table, self.book.state.get("copied_table_sha256"))
+            if updated != notes:
+                # A single undo in the editor restores the previous notes.
+                cursor = field.textCursor()
+                cursor.select(cursor.SelectionType.Document)
+                cursor.insertText(updated)
+            if self.flush("Copied approved observations to local notes", table_digest=P.sha(table.encode())):
+                self.transfer_table.setText("Refresh approved table in notes")
             field.setFocus()
-        except (OSError, ValueError, TypeError, KeyError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
             self._error(exc)
 
     def _populate_trials(self):
