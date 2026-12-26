@@ -1,5 +1,13 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Chuyển từ Workflow về Home
+
+- **`590b771` + cập nhật ca điều hướng.** 42/42 ca đạt trong 14,30 giây, gồm xác nhận trang khởi động Workflow, mở Home và giữ các thao tác dự án, thiết lập, thanh bên, hai cổng, nhập bảng và xuất. Tiếp theo chạy lại cả nhóm từ bản trích Git. Chưa có pilot thật hoặc đánh giá độc lập.
+
+## Workflow v1.0 · Hồi quy từ Git
+
+- **`019fcde` trên bản trích từ Git, không lấy tệp ngoài Git.** Kiểm tra đầu vào đạt. Lượt ghép đã chạy hết trong 218,77 giây, 360 ca và 44 kiểm tra con đạt, 1 ca thất bại do còn yêu cầu Home là trang đầu. Không tái hiện lỗi bộ nhớ khi dọn Qt. Tiếp theo kiểm tra Workflow là trang đầu rồi điều hướng sang Home và chạy lại các kiểm tra dự án cũ. Không dựng EXE hoặc gửi thật.
+
 ## Workflow v1.0 · Xem và xuất bản sửa
 
 - **`019fcde` + phần xem bản thảo.** 39/39 ca ngoại tuyến đạt trong 11,09 giây. Đã kiểm tra bảng thống kê, bản sửa, so sánh bước 10–11, hai vòng nhận xét giả, ký duyệt cục bộ, xuất đúng bản sửa vào Markdown và LaTeX, đối chiếu hash theo byte thực trên Windows. Chưa biên dịch TeX hay đánh giá nội dung nghiên cứu. Tiếp theo đối chiếu đợt hồi quy rộng hơn trên bản lưu Git.
