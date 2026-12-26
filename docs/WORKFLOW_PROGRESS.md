@@ -1,5 +1,10 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+**Tầng tìm bài · Lượt 34.** `9e96aa4` + mã mới đạt 98 ca tìm bài/kiểm kê gói và preflight cục bộ. Đã thử giới hạn số nguồn, thời gian, chuyển hướng HTTP, nhánh trùng và lịch sử sai. Ca Qt đầu tiên thất bại do trang Idea chưa có nút mở tìm bài. Tiếp theo nối worker, chọn nguồn và lưu tài liệu cục bộ. Chưa dựng bản mới hay gửi dữ liệu ra ngoài.
+
+### Lượt 34 · 26/12/2026 · Tìm bài từ ý tưởng
+- Qt/Python nguồn `9e96aa4` + tầng tìm bài mới đạt 6 ca ngoại tuyến qua bộ chuyển đổi OpenAlex và Crossref với HTTP giả. Đã kiểm tra lập kế hoạch cục bộ, gộp DOI, chuyển sang tài liệu trích dẫn, dừng/tiếp tục, lỗi mạng, thay đổi dự án và lần gửi chưa rõ kết quả. Tiếp theo kiểm tra trần, tệp bị thay đổi, tích hợp giao diện và đóng gói. Chưa gửi truy vấn thật, không gọi model, chưa đánh giá bài.
+
 **Hoàn tất sửa giao diện · Lượt 33.** Qt nguồn `30f7d21` + bản sửa đạt lại 27 ca, 23 kiểm tra con trong 7,79 giây sau khi hủy cửa sổ thử. Cụm biên dịch, xuất, thí nghiệm, engine và đánh giá được xếp ngang, nhãn rút gọn theo độ rộng. Bỏ nét chấm trong cây và viền focus do chuột, giữ dấu chọn và viền bàn phím. Tiếp theo kiểm tra tích hợp cùng tìm bài. Chưa dựng EXE ở mốc này.
 
 **Hồi quy Qt · 26/12/2026.** Trên `30f7d21` + hàng nút và focus, nhóm gộp đạt 27 ca, 23 kiểm tra con trong 227,45 giây. Nhóm giao diện và engine riêng đạt 24 ca. Lượt chẩn đoán gộp qua 3 ca đầu rồi dừng khi áp lại stylesheet cho các cửa sổ thử chưa hủy. Đã yêu cầu Qt xử lý việc hủy từng cửa sổ trong teardown, tiếp theo chạy lại nhóm gộp. Bộ thử tìm bài mới dừng ở thu thập do chưa có module. Không phát sinh yêu cầu thực hoặc phê duyệt bản thảo.

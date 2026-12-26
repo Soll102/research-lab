@@ -665,6 +665,8 @@ def _openalex_abstract(work: dict) -> str:
         return ""
     try:
         size = max(max(v) for v in inv.values() if v) + 1
+        if not 0 < size <= 100_000:
+            return ""
         words = [""] * size
         for w, poses in inv.items():
             for i in poses:
