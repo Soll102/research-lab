@@ -276,6 +276,8 @@ def test_pilot_qt_approval_cancel_reopen_evidence_and_propose(tmp_path, selected
     assert not panel._agent_runner
     panel._open_pilot(plan_id)
     assert panel.btn_a_reviewer.isEnabled()
+    assert "Plan approved" in panel.a_plan_out.toPlainText()
+    assert "Retries used" in panel.a_plan_out.toPlainText()
     panel.btn_a_reviewer.click()
     assert panel.tabs.currentIndex() == 0
     assert len(panel._review_report["sources"]) == 2
@@ -395,6 +397,32 @@ def test_project_change_after_preview_blocks_dispatch_and_cannot_target_unrelate
     with pytest.raises(ValueError, match="Project changed"):
         RunCoordinator().run_pilot(tmp_path, runner, approval, approved_fingerprint=approval.fingerprint)
     assert not selected["posts"] and not store.pending_proposals
+
+
+def test_decisions_and_inflight_findings_use_the_correct_pilot_snapshot(tmp_path, selected, monkeypatch):
+    panel, app = _qt_panel(tmp_path)
+    panel.a_reviewer.setText("Reader <A>")
+    panel.btn_a_plan.click()
+    panel.btn_a_approve.click()
+    assert "Reader <A>" in panel.a_plan_out.toPlainText()
+    snapshots = []
+    _execute(tmp_path, panel._agent_runner, on_observe=snapshots.append)
+    snapshot = next(m for m in snapshots if m["current_step"] == "draft_related_work")
+    monkeypatch.setattr(panel.tasks, "can_deliver", lambda: True)
+    panel._pilot_running = True
+    panel._observe_agent({**snapshot, "plan": {**snapshot["plan"], "plan_id": "another"}})
+    assert panel.a_matrix.rowCount() == 0
+    panel._observe_agent(snapshot)
+    assert "Active" in panel.a_plan_out.toPlainText()
+    assert panel.a_matrix.rowCount() == 2
+    assert not panel.a_pages.isTabVisible(2)
+    panel.a_matrix.setCurrentCell(1, 0)
+    panel._observe_agent(snapshot)
+    assert panel.a_matrix.currentRow() == 1
+    panel._pilot_running = False
+    panel.close()
+    panel.deleteLater()
+    app.processEvents()
 
 
 def test_pilot_qt_pause_persists_and_requires_fresh_send_confirmation(tmp_path, selected, monkeypatch):

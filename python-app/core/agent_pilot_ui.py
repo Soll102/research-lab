@@ -54,7 +54,7 @@ def _amounts(state):
         http = sum(r["settled"] for r in receipts)
         known = sum(r["actual_tokens"] for r in receipts if r["usage_complete"])
         held = sum(r["reserved_tokens"] for r in receipts if not r["usage_complete"])
-        parts.extend([f"{http} of {caps['max_requests']} sent", f"{known:,} tokens"])
+        parts.extend([f"{http} of {caps['max_requests']} sent", f"{known:,} known tokens"])
         if held:
             parts.append(f"{held:,} held")
     parts.append(f"{int(state['elapsed_seconds'])} s")
@@ -97,6 +97,19 @@ def _plan_text(state):
     if state["open_questions"]:
         rows.append("<p><b>Open questions</b></p>")
         rows.extend(f"<p>• {escape(s)}</p>" for s in dict.fromkeys(state["open_questions"]))
+    if state["decisions"]:
+        rows.append("<p><b>Decisions</b></p>")
+        for decision in state["decisions"]:
+            if decision["action"] == "approve_plan":
+                action = "Plan approved"
+            elif decision["action"] == "resolve_ambiguous_step":
+                step = STEP_LABELS.get(decision["step_id"], "Previous step")
+                action = step + (" · Marked completed" if decision["already_completed"] else " · Retry allowed")
+            else:
+                continue
+            rows.append(f'<div>{action} · {escape(decision["reviewer"])} · {escape(decision["decided_at"])}</div>')
+        rows.append(f'<p>Revisions used · {state["revision_rounds"]} &nbsp; '
+                    f'Retries used · {sum(state["step_retries"].values())}</p>')
     return "".join(rows)
 
 
@@ -498,11 +511,25 @@ class PilotUi:
             return
         if message.get("plan", {}).get("plan_id") != (self._agent_plan or {}).get("plan_id"):
             return
+        if message["status"] == "running":
+            # Only consume the worker's snapshot. Never read an in-flight draft
+            # or disrupt a source selection while a later step is pending.
+            previous = self._pilot_view or {}
+            self._pilot_view = message
+            if previous.get("active_step") != message["active_step"]:
+                bar = self.a_plan_out.verticalScrollBar()
+                offset = bar.value()
+                self.a_plan_out.setHtml(_plan_text(message))
+                bar.setValue(offset)
+            outputs = message["step_outputs"]
+            if "build_matrix" in outputs and "build_matrix" not in previous.get("step_outputs", {}):
+                self._matrix_table(outputs)
         if not self._pilot_pause.is_set():
             active = message["current_step"]
             label = STEP_LABELS.get(active, "Saving progress")
-            self.a_status.setText(f"{label}   ·   {len(message['plan']['source_hashes'])} sources"
-                                  f"   ·   {len(message['open_questions'])} open questions")
+            sources, questions = len(message["plan"]["source_hashes"]), len(message["open_questions"])
+            self.a_status.setText(f"{label}   ·   {sources} source{'s' if sources != 1 else ''}"
+                                  f"   ·   {questions} open question{'s' if questions != 1 else ''}")
         self.a_usage.setText(_amounts(message))
 
     def _run_agent(self):
