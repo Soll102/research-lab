@@ -34,7 +34,7 @@ from . import budget, chat, config, credentials, md, storage, services
 from . import bookmark_library as BL
 from . import run_spec as RS
 from .content_safety import SensitiveContentError, check_content, web_link
-from .ui_design import SLATE, configure_labs_tool_scroll, configure_typography
+from .ui_design import SLATE, action_row, configure_labs_tool_scroll, configure_typography
 from .ui_icons import IconView, NAV_ICONS, decorate_button, decorate_buttons, icon
 from .discovery_ui import (
     DiscoveryRow, DiscoveryWorkspace, ItemInspector, RepositoryTable, SourceRail,
@@ -2633,10 +2633,8 @@ class MainWindow(QMainWindow):
             lambda record:self.authoring_panel.venue.setCurrentText(record.get('venue_profile','generic')))
         from .orchestra_ui import OrchestraControls,OrchestraController
         self.orchestra_panel=OrchestraControls();self._orchestra=OrchestraController(self,self.orchestra_panel)
-        self.btn_run_optional_engine = QPushButton("Run experimental engine")
+        self.btn_run_optional_engine = self.orchestra_panel.run
         self.btn_run_optional_engine.clicked.connect(self._labs_run_optional_engine)
-        self.btn_run_optional_engine.setMinimumHeight(34)
-        self.orchestra_panel.controls_layout.addWidget(self.btn_run_optional_engine)
         from .research_quality_ui import ResearchQualityController, ResearchQualityPanel
 
         self.quality_panel = ResearchQualityPanel()
@@ -2730,15 +2728,14 @@ class MainWindow(QMainWindow):
         experiment_layout.addWidget(experiment_intro)
         self.btn_start_experiment = QPushButton("Review and run a script...")
         self.btn_start_experiment.clicked.connect(self._labs_open_isolated_experiment)
-        experiment_layout.addWidget(self.btn_start_experiment)
         self.btn_regression_batch = QPushButton("Run fixed CSV regression batch...")
         self.btn_regression_batch.clicked.connect(self._labs_open_regression_batch)
-        experiment_layout.addWidget(self.btn_regression_batch)
         experiment_layout.addWidget(self.lbl_sandbox)
         self.lbl_sandbox.setVisible(True)
         self.btn_new_experiment = QPushButton("Create experiment notes (no code runs)")
         self.btn_new_experiment.clicked.connect(self._labs_new_experiment)
-        experiment_layout.addWidget(self.btn_new_experiment)
+        action_row(experiment_layout, (self.btn_start_experiment, "Review script…"),
+                   (self.btn_regression_batch, "Run CSV batch…"), (self.btn_new_experiment, "Create notes"))
         for button in (self.btn_new_experiment, self.btn_start_experiment, self.btn_regression_batch):
             button.setMinimumHeight(34)
         experiment_layout.addStretch(1)

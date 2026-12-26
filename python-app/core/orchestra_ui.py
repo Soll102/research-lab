@@ -6,13 +6,13 @@ from PySide6.QtCore import Signal,QObject,QUrl,Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QComboBox,QPushButton,QLabel,QCheckBox,QLineEdit,QFileDialog,QMessageBox,QScrollArea
 
-from .ui_design import configure_labs_tool_scroll
+from .ui_design import action_row, configure_labs_tool_scroll
 
 class OrchestraControls(QScrollArea):
     engineSelected=Signal(str);setupRequested=Signal();cancelRequested=Signal();diagnosticRequested=Signal();artifactRequested=Signal()
     def __init__(self,parent=None):
         super().__init__(parent);self.record={};body=QWidget();v=QVBoxLayout(body)
-        v.setAlignment(Qt.AlignTop);self.controls_layout=v
+        v.setAlignment(Qt.AlignTop)
         self.engine=QComboBox();self.engine.setObjectName('labsEngine');self.engine.setAccessibleName('Research writing engine')
         self.engine.addItem('Labs (default)','labs');self.engine.addItem('PaperOrchestra — adapted, isolated','paper_orchestra_adapted');v.addWidget(self.engine)
         self.engine.currentIndexChanged.connect(lambda _:self.engineSelected.emit(self.engine.currentData()))
@@ -29,7 +29,10 @@ class OrchestraControls(QScrollArea):
         self.check=QPushButton('Check selected runtime');self.check.clicked.connect(self.diagnosticRequested)
         self.stop=QPushButton('Stop engine');self.stop.setObjectName('labsOrchestraStop');self.stop.clicked.connect(self.cancelRequested);self.stop.setEnabled(False)
         self.open_artifact=QPushButton('Open engine artifact');self.open_artifact.setObjectName('labsOpenEngineArtifact');self.open_artifact.clicked.connect(self.artifactRequested);self.open_artifact.setEnabled(False)
-        for button in (self.setup,self.check,self.stop,self.open_artifact):v.addWidget(button)
+        self.run = QPushButton("Run experimental engine")
+        self.run.setMinimumHeight(34)
+        action_row(v, (self.setup, "Prepare…"), (self.check, "Check runtime"),
+                   (self.stop, "Stop"), (self.open_artifact, "Open artifact"), (self.run, "Run engine"))
         self.status=QLabel('Labs is the default. Optional worker not prepared; no setup or provider request has run.');self.status.setWordWrap(True);v.addWidget(self.status)
         for control in (self.engine,self.manifest,self.writer,self.reflection,self.execution,
                         self.setup,self.check,self.stop,self.open_artifact):

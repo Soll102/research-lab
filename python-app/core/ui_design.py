@@ -31,6 +31,74 @@ def configure_labs_tool_scroll(scroll, body, name):
     scroll.setWidget(body)
 
 
+def action_row(layout, *actions):
+    """Show full labels where they fit and retain them for screen readers."""
+    from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
+
+    class ActionRow(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            row = QHBoxLayout(self)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            self.labels = []
+            for button, short in actions:
+                title = button.text()
+                button.setAccessibleName(title)
+                if not button.toolTip():
+                    button.setToolTip(title)
+                self.labels.append((button, title, short))
+                row.addWidget(button)
+            row.addStretch()
+
+        def resizeEvent(self, event):
+            super().resizeEvent(event)
+            needed = self.layout().spacing() * (len(self.labels) - 1)
+            for button, title, _ in self.labels:
+                width = button.fontMetrics().horizontalAdvance
+                needed += button.sizeHint().width() + width(title) - width(button.text())
+            for button, title, short in self.labels:
+                button.setText(title if needed <= self.width() else short)
+
+    layout.addWidget(ActionRow())
+
+
+def _install_button_focus(app):
+    """Keep keyboard focus visible without painting a focus ring on clicks."""
+    from PySide6.QtCore import QObject, QEvent, Qt
+    from PySide6.QtWidgets import QPushButton, QToolButton
+    if hasattr(app, "_labs_focus"):
+        return
+
+    class ButtonFocus(QObject):
+        def watch(self, widget):
+            # Qt announces the new focus object before delivering FocusIn.
+            if isinstance(widget, (QPushButton, QToolButton)):
+                widget.installEventFilter(self)
+
+        def eventFilter(self, widget, event):
+            kind = event.type()
+            if kind not in (QEvent.FocusIn, QEvent.MouseButtonPress, QEvent.KeyPress):
+                return False
+            if kind == QEvent.FocusIn:
+                if event.reason() in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason):
+                    return False
+                keyboard = event.reason() != Qt.MouseFocusReason
+            else:
+                keyboard = kind == QEvent.KeyPress
+            if bool(widget.property("keyboardFocus")) != keyboard:
+                widget.setProperty("keyboardFocus", keyboard)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.update()
+            return False
+
+    app._labs_focus = ButtonFocus(app)
+    app.focusObjectChanged.connect(app._labs_focus.watch)
+    app._labs_focus.watch(app.focusObject())
+
+
 def configure_font_rendering():
     """Select Qt's smooth outline rasterizer before creating QApplication."""
     if sys.platform == "win32":
@@ -58,6 +126,7 @@ def configure_typography(app):
     # Keep vertical stems crisp without snapping small curves horizontally
     # to the pixel grid (full hinting uses harsher GDI metrics on Windows).
     font.setHintingPreference(QFont.PreferVerticalHinting)
+    _install_button_focus(app)
     app.setFont(font)
     return font.family()
 
@@ -171,11 +240,11 @@ QPushButton#benchRefresh {{
     border-radius: 8px; padding: 8px 16px; min-height: 20px;
 }}
 QPushButton#benchRefresh:hover {{ border-color: {SLATE['accent_hover']}; }}
-QPushButton#benchRefresh:focus {{ border: 1px solid {SLATE['accent']}; }}
+QPushButton#benchRefresh[keyboardFocus="true"]:focus {{ border: 1px solid {SLATE['accent']}; }}
 QPushButton#benchRefresh:pressed {{ background: {SLATE['raised']}; }}
 QPushButton#benchRefresh:disabled {{ color: {SLATE['disabled']}; border-color: {SLATE['rule']}; }}
 QPushButton#benchSettings {{ background: {SLATE['surface']}; color: {SLATE['ink']}; border: 1px solid {SLATE['rule']}; padding: 8px 16px; }}
-QPushButton#benchSettings:hover, QPushButton#benchSettings:focus {{ border-color: {SLATE['accent']}; }}
+QPushButton#benchSettings:hover, QPushButton#benchSettings[keyboardFocus="true"]:focus {{ border-color: {SLATE['accent']}; }}
 QPushButton#benchSettings:pressed {{ background: {SLATE['raised']}; }}
 QPushButton#benchSettings:disabled {{ color: {SLATE['disabled']}; }}
 QTableView#benchTable {{

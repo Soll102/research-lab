@@ -151,9 +151,12 @@ class LabsUiTests(unittest.TestCase):
         self.windows = []
 
     def tearDown(self):
+        from PySide6.QtCore import QEvent
         for window in self.windows:
             window.close()
             window.deleteLater()
+            # processEvents alone leaves hidden windows alive for later theme tests.
+            APP.sendPostedEvents(window, QEvent.DeferredDelete)
         APP.processEvents()
         for p in reversed(self.patches):
             p.stop()
@@ -1644,6 +1647,49 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual((seen[0].profile, seen[0].runtime), ("ml-cpu", "docker"))
         page.deleteLater()
+
+    def test_advanced_actions_stay_inline_and_pointer_focus_is_quiet(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtGui import QColor
+
+        win = self.window()
+        win.resize(1024, 576)
+        a = win.authoring_panel
+        engine = win.orchestra_panel
+        quality = win.quality_panel
+        for page, rows in (
+            ("authoring", [(a.prepare_btn, a.compile_btn, a.cancel_btn),
+                           (a.export_btn, a.public_btn, a.approve_btn)]),
+            ("experiments", [(win.btn_start_experiment, win.btn_regression_batch, win.btn_new_experiment)]),
+            ("engine", [(engine.setup, engine.check, engine.stop, engine.open_artifact, win.btn_run_optional_engine)]),
+            ("quality", [(quality.compare, quality.review, quality.share, quality.export,
+                          quality.open_packet, quality.note, quality.stop)]),
+        ):
+            win._open_labs_destination(page)
+            APP.processEvents()
+            for row in rows:
+                with self.subTest(page=page, first=row[0].text()):
+                    self.assertEqual(len({b.mapTo(win, b.rect().center()).y() for b in row}), 1)
+                    for b in row:
+                        self.assertTrue(b.isVisible())
+                        self.assertGreaterEqual(b.width(), b.minimumSizeHint().width())
+                        self.assertLessEqual(b.geometry().right(), b.parentWidget().width())
+        button = win.quality_panel.compare
+        button.blockSignals(True)
+        QTest.mouseClick(button, Qt.LeftButton)
+        APP.processEvents()
+        def edge():
+            img = button.grab().toImage()
+            return img.pixelColor(0, img.height() // 2)
+        focus = QColor(ui_design.SLATE["focus"])
+        self.assertNotEqual(edge(), focus)
+        win.quality_panel.path.setFocus()
+        button.setFocus(Qt.TabFocusReason)
+        APP.processEvents()
+        self.assertEqual(edge(), focus)
+        QTest.mouseClick(button, Qt.LeftButton)
+        APP.processEvents()
+        self.assertNotEqual(edge(), focus)
 
     def test_tool_pages_scroll_and_full_controls_remain_reachable_in_short_viewports(self):
         from PySide6.QtCore import QPoint

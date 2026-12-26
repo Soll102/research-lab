@@ -1,5 +1,13 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+**Hoàn tất sửa giao diện · Lượt 33.** Qt nguồn `30f7d21` + bản sửa đạt lại 27 ca, 23 kiểm tra con trong 7,79 giây sau khi hủy cửa sổ thử. Cụm biên dịch, xuất, thí nghiệm, engine và đánh giá được xếp ngang, nhãn rút gọn theo độ rộng. Bỏ nét chấm trong cây và viền focus do chuột, giữ dấu chọn và viền bàn phím. Tiếp theo kiểm tra tích hợp cùng tìm bài. Chưa dựng EXE ở mốc này.
+
+**Hồi quy Qt · 26/12/2026.** Trên `30f7d21` + hàng nút và focus, nhóm gộp đạt 27 ca, 23 kiểm tra con trong 227,45 giây. Nhóm giao diện và engine riêng đạt 24 ca. Lượt chẩn đoán gộp qua 3 ca đầu rồi dừng khi áp lại stylesheet cho các cửa sổ thử chưa hủy. Đã yêu cầu Qt xử lý việc hủy từng cửa sổ trong teardown, tiếp theo chạy lại nhóm gộp. Bộ thử tìm bài mới dừng ở thu thập do chưa có module. Không phát sinh yêu cầu thực hoặc phê duyệt bản thảo.
+
+**Hàng nút · 26/12/2026.** Trên `30f7d21` + bản sửa giao diện, Qt nguồn đạt 3 ca và 23 kiểm tra con ở các cửa sổ ngắn, nút cùng hàng, thao tác chuột và Tab. Hai phép thử sự kiện tại máy cho thấy cờ của cửa sổ thiếu trường hợp đặt focus Tab, còn tín hiệu đổi đối tượng nhận focus đi trước sự kiện focus của nút. Chuyển sang theo dõi từng nút để tránh xử lý mọi sự kiện của ứng dụng, cần kiểm tra lại với bảng và các màn hình liên quan. Chưa dựng EXE.
+
+**Kiểm thử trước khi thu gọn nút · 26/12/2026.** Trên mã menu vừa sửa (nay là `30f7d21`), ca Qt nguồn tái hiện 6 lỗi gồm 5 nhóm nút còn tách hàng và 1 viền focus khi nhấp. Tiếp theo sửa hàng nút và phân biệt bàn phím với chuột, rồi chạy lại. Chưa chạy workflow thật.
+
 **Kết quả điều hướng · Lượt 33.** Qt nguồn `bfc29c6` + bản sửa menu tại máy đạt 23 ca và 28 kiểm tra con. Advanced tools mở trực tiếp, đã chuyển Workspace files sang thanh bên và giữ điều hướng dự án, lịch sử, trợ giúp F1 và công cụ thí nghiệm. Tiếp theo thu gọn hàng nút, kiểm tra focus chuột và bàn phím. Chưa chạy trên EXE hay gọi model.
 
 ### Lượt 33 · 26/12/2026 · Điều hướng sau đánh giá R0

@@ -25,7 +25,7 @@ QPushButton#nav_active {
   background: @selected@; color: @strong@; font-weight: 600;
   border-left-color: @accent@;
 }
-QPushButton#nav:focus, QPushButton#nav_active:focus { border-color: @focus@; }
+QPushButton#nav[keyboardFocus="true"]:focus, QPushButton#nav_active[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton#nav:disabled, QPushButton#nav_active:disabled { color: @disabled@; background: @disabled_bg@; border-color: transparent; }
 QPushButton#sidebarCtrl, QPushButton#sidebarReveal {
   background: transparent; color: @secondary@; border: 1px solid transparent;
@@ -42,7 +42,7 @@ QPushButton#sidebarSubNav {
 }
 QPushButton#sidebarSubNav:hover { color: @strong@; background: @hover_fill@; }
 QPushButton#sidebarSubNav:checked { background: @surface@; color: @accent@; font-weight: 600; }
-QPushButton#sidebarSubNav:focus { border-color: @focus@; }
+QPushButton#sidebarSubNav[keyboardFocus="true"]:focus { border-color: @focus@; }
 QFrame#sidebarRail {
   background: @sidebar@; border-right: 1px solid @rule@;
 }
@@ -57,11 +57,13 @@ QSplitter#mainSplitter::handle:hover {
 QPushButton#refresh { padding: 8px; }
 QPushButton#themeToggle { background: transparent; color: @secondary@; border-color: transparent; padding: 6px; min-width: 34px; min-height: 34px; }
 QPushButton#themeToggle:hover { color: @strong@; background: @hover_fill@; }
-QPushButton#themeToggle:focus { border-color: @focus@; }
+QPushButton#themeToggle[keyboardFocus="true"]:focus { border-color: @focus@; }
 
 /* ---- Cards ---- */
 QFrame#card { background: @surface@; border: 1px solid @rule@; border-radius: 10px; }
 QFrame#card_selected { background: @surface@; border: 1px solid @accent@; border-radius: 10px; }
+
+QTreeView, QPushButton, QToolButton { outline: 0; }
 
 /* ---- Controls: one native rhythm for secondary, primary and selected ---- */
 QPushButton, QToolButton {
@@ -70,22 +72,22 @@ QPushButton, QToolButton {
 }
 QPushButton:hover, QToolButton:hover { background: @hover_fill@; border-color: @hover_rule@; }
 QPushButton:pressed, QToolButton:pressed { background: @selected@; border-color: @hover_rule@; }
-QPushButton:focus, QToolButton:focus { border-color: @focus@; }
+QPushButton[keyboardFocus="true"]:focus, QToolButton[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton:disabled, QToolButton:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 QPushButton#primary { background: @primary@; color: @accent_ink@; border: 1px solid @primary@; font-weight: 600; }
 QPushButton#primary:hover { background: @primary_hover@; border-color: @primary_hover@; }
 QPushButton#primary:pressed { background: @primary_pressed@; border-color: @primary_pressed@; }
-QPushButton#primary:focus { border: 2px solid @primary_focus@; padding: 5px 11px; }
+QPushButton#primary[keyboardFocus="true"]:focus { border: 2px solid @primary_focus@; padding: 5px 11px; }
 QPushButton#primary:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 QPushButton#seg, QPushButton#seg_active { border-radius: 8px; padding: 5px 13px; }
 QPushButton#seg_active { background: @selected@; color: @strong@; border-color: @accent@; font-weight: 600; }
 QPushButton#seg_active:hover { background: @raised@; }
 QPushButton#seg_active:pressed { background: @selected@; border-color: @focus@; }
-QPushButton#seg_active:focus { border-color: @focus@; }
+QPushButton#seg_active[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton#seg_active:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 QPushButton#iconbtn { background: transparent; border-color: transparent; color: @secondary@; font-size: 15px; padding: 4px 6px; }
 QPushButton#iconbtn:hover { color: @strong@; background: @hover_fill@; }
-QPushButton#iconbtn:focus, QPushButton#chipx:focus { border: 1px solid @focus@; }
+QPushButton#iconbtn[keyboardFocus="true"]:focus, QPushButton#chipx[keyboardFocus="true"]:focus { border: 1px solid @focus@; }
 
 /* ---- Input ---- */
 QLineEdit, QComboBox, QTextEdit, QPlainTextEdit, QListWidget {
@@ -144,7 +146,7 @@ QPushButton#labsWorkspaceStep {
 QPushButton#labsWorkspaceStep:hover { color: @strong@; background: @hover_fill@; }
 QPushButton#labsWorkspaceStep:checked { color: @strong@; background: @selected@; border-color: @rule@; }
 QPushButton#labsWorkspaceStep:pressed { background: @raised@; }
-QPushButton#labsWorkspaceStep:focus { border-color: @focus@; }
+QPushButton#labsWorkspaceStep[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton#labsWorkspaceStep:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 QFrame#labsSetup QRadioButton#labsWorkflow {
   background: @surface@; color: @ink@; padding: 8px;
@@ -248,7 +250,7 @@ QPushButton#suggest:hover { border-color: #3A3D45; color: #F2F4F8; }
 QPushButton#suggest:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 QPushButton#danger { background: @surface@; color: @error@; border: 1px solid @rule@; font-weight: 500; }
 QPushButton#danger:hover { background: @selected@; border-color: @error@; }
-QPushButton#danger:focus { border: 1px solid @error@; outline: 0; }
+QPushButton#danger[keyboardFocus="true"]:focus { border: 1px solid @error@; outline: 0; }
 QPushButton#danger:disabled { color: @disabled@; background: @disabled_bg@; border-color: @rule@; }
 
 /* ---- Danh sách cuộc trò chuyện ---- */
@@ -284,7 +286,7 @@ QLabel#ailabel { background: transparent; color: #A6ACB8; font-size: 11px; font-
 QLabel#selhint { background: transparent; color: @muted@; font-size: 13px; }
 QPushButton#chipbtn { background: transparent; border: 1px solid #26282E; border-radius: 12px; padding: 3px 12px; color: #8B909A; font-size: 12px; }
 QPushButton#chipbtn:hover { color: @strong@; border-color: @hover_rule@; background: @hover_fill@; }
-QPushButton#chipbtn:focus { border-color: @focus@; }
+QPushButton#chipbtn[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton#chipx { background: transparent; border: 0; color: #606572; font-size: 11px; padding: 0; }
 QPushButton#chipx:hover { color: #F09595; }
 
@@ -455,7 +457,7 @@ QPushButton#sourceLink {
 QPushButton#sourceLink:hover { background: @surface@; color: @strong@; }
 QPushButton#sourceLink:checked { background: @selected@; color: @strong@; border-color: @rule@; font-weight: 600; }
 QPushButton#sourceLink:pressed { background: @raised@; }
-QPushButton#sourceLink:focus { border-color: @focus@; }
+QPushButton#sourceLink[keyboardFocus="true"]:focus { border-color: @focus@; }
 QPushButton#sourceLink:disabled { color: @disabled@; background: @disabled_bg@; border-color: transparent; }
 QFrame#discoveryRow {
   background: transparent; border: 1px solid transparent;
@@ -475,7 +477,7 @@ QLabel#detailDescription { background: transparent; color: #A6ACB8; font-size: 1
 QFrame#discoveryRule { background: #26282E; border: 0; }
 QScrollArea#itemInspector { background: @canvas@; border: 0; }
 QScrollArea#itemInspector QPushButton[saved="true"] { border-color: @accent@; }
-QScrollArea#itemInspector QPushButton[saved="true"]:focus { border-color: @focus@; }
+QScrollArea#itemInspector QPushButton[saved="true"][keyboardFocus="true"]:focus { border-color: @focus@; }
 QLabel#discoveryState { background: transparent; color: #A6ACB8; font-weight: 400; padding: 16px 0; }
 QLabel#discoveryState[error="true"], QLabel#discoveryError { color: #F09595; }
 QTableWidget#repositoryTable {
@@ -512,7 +514,7 @@ QPushButton#guideLink, QPushButton#resumeLink {
   padding: 6px 12px; border-radius: 7px; font-weight: 600;
 }
 QPushButton#guideLink:hover, QPushButton#resumeLink:hover { background: @hover_fill@; border-color: @accent@; }
-QPushButton#guideLink:focus, QPushButton#resumeLink:focus { border-color: @focus@; }
+QPushButton#guideLink[keyboardFocus="true"]:focus, QPushButton#resumeLink[keyboardFocus="true"]:focus { border-color: @focus@; }
 
 QListWidget#guideTopics { background: @surface@; border: 1px solid @rule@; padding: 5px; border-radius: 10px; }
 QListWidget#guideTopics::item { padding: 11px 8px; border-radius: 6px; }
@@ -526,7 +528,7 @@ QPushButton#studyStep {
 }
 QPushButton#studyStep:checked { background: @surface@; color: @accent_hover@; font-weight: 600; border-color: @rule@; }
 QPushButton#studyStep:hover { background: @selected@; }
-QPushButton#studyStep:focus, QRadioButton#studyRoute:focus { border-color: @focus@; }
+QPushButton#studyStep[keyboardFocus="true"]:focus, QRadioButton#studyRoute:focus { border-color: @focus@; }
 QFrame#studyFooter { background: @well@; border-top: 1px solid @rule@; }
 QLabel#deskHeading { background: transparent; color: @strong@; font-size: 17px; font-weight: 600; }
 QLabel#deskEyebrow { color: @accent@; font-size: 14px; font-weight: 600; background: transparent; }
@@ -546,7 +548,7 @@ QPushButton#entryTile, QPushButton#projectLink {
   background: @surface@; border-radius: 12px; border: 1px solid @rule@; padding: 0;
 }
 QPushButton#projectLink { text-align: left; color: @accent_hover@; padding: 6px 12px; border-radius: 7px; }
-QPushButton#entryTile:hover, QPushButton#entryTile:focus, QPushButton#projectLink:hover, QPushButton#projectLink:focus {
+QPushButton#entryTile:hover, QPushButton#entryTile[keyboardFocus="true"]:focus, QPushButton#projectLink:hover, QPushButton#projectLink[keyboardFocus="true"]:focus {
   background: @hover_fill@; border-color: @accent@;
 }
 QPushButton#studyStep:checked, QPushButton#sidebarSubNav:checked {

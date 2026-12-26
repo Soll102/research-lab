@@ -11,7 +11,7 @@ from PySide6.QtCore import Signal,Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
     QLineEdit,QTextEdit,QCheckBox,QInputDialog,QFileDialog,QTreeWidget,QTreeWidgetItem,QScrollArea,QSizePolicy)
 
-from .ui_design import configure_labs_tool_scroll
+from .ui_design import action_row, configure_labs_tool_scroll
 
 
 class ConferenceAuthoringPanel(QScrollArea):
@@ -71,7 +71,7 @@ class ConferenceAuthoringPanel(QScrollArea):
         self.plot_btn = QPushButton("Render local plot")
         self.plot_btn.setObjectName("labsRenderPlot")
         self.plot_btn.clicked.connect(on_plot)
-        layout.addWidget(self.plot_btn)
+        layout.addWidget(self.plot_btn, 0, Qt.AlignLeft)
 
         layout.addSpacing(6)
         heading("Isolated draft compilation")
@@ -93,8 +93,8 @@ class ConferenceAuthoringPanel(QScrollArea):
         self.cancel_btn = QPushButton("Cancel compile")
         self.cancel_btn.clicked.connect(self.cancelRequested.emit)
         self.cancel_btn.setEnabled(False)
-        for button in (self.prepare_btn, self.compile_btn, self.cancel_btn):
-            layout.addWidget(button)
+        action_row(layout, (self.prepare_btn, "Runtime setup"),
+                   (self.compile_btn, "Compile draft"), (self.cancel_btn, "Cancel"))
 
         layout.addSpacing(6)
         heading("Export and human approval")
@@ -102,15 +102,14 @@ class ConferenceAuthoringPanel(QScrollArea):
         self.export_btn = QPushButton("Export source project")
         self.export_btn.setObjectName("labsExportManuscript")
         self.export_btn.clicked.connect(self.exportRequested.emit)
-        layout.addWidget(self.export_btn)
         self.public_btn = QPushButton("Export public ZIP")
         self.public_btn.setObjectName("labsExportPublicZip")
         self.public_btn.clicked.connect(self.publicRequested.emit)
-        layout.addWidget(self.public_btn)
         self.approve_btn = QPushButton("Record human submission approval")
         self.approve_btn.setObjectName("labsApproveSubmission")
         self.approve_btn.clicked.connect(self.approvalRequested.emit)
-        layout.addWidget(self.approve_btn)
+        action_row(layout, (self.export_btn, "Export source"), (self.public_btn, "Public ZIP"),
+                   (self.approve_btn, "Record approval"))
         self.assets = QTreeWidget()
         self.assets.setAccessibleName("Generated assets for explicit consent")
         self.assets.setHeaderLabels(["Generated asset", "Hash"])
@@ -127,7 +126,7 @@ class ConferenceAuthoringPanel(QScrollArea):
         field("Reviewer", self.reviewer)
         self.grant_btn = QPushButton("Grant checked generated assets")
         self.grant_btn.clicked.connect(self.grantAssetsRequested.emit)
-        layout.addWidget(self.grant_btn)
+        layout.addWidget(self.grant_btn, 0, Qt.AlignLeft)
 
         layout.addSpacing(6)
         heading("Authoring status")

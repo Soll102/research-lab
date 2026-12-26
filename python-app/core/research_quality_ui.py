@@ -8,7 +8,7 @@ from PySide6.QtGui import QStandardItemModel,QStandardItem,QShortcut,QKeySequenc
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QPushButton,QTableView,QHeaderView,QComboBox,
     QPlainTextEdit,QFileDialog,QInputDialog,QDialog,QListWidget,QListWidgetItem,QDialogButtonBox,QSplitter,QScrollArea)
 
-from .ui_design import configure_labs_tool_scroll
+from .ui_design import action_row, configure_labs_tool_scroll
 
 
 class ClaimReviewDialog(QDialog):
@@ -93,7 +93,6 @@ class ResearchQualityPanel(QScrollArea):
         self.judge_label=QLabel('Not independently assessed');self.judge_label.setAccessibleName('Independent manuscript assessment');self.judge_label.setWordWrap(True);v.addWidget(self.judge_label)
         self.coverage=QLabel('Coverage and actual usage unknown; money unreported.');self.coverage.setWordWrap(True);v.addWidget(self.coverage)
         self.comparison_label=QLabel('No paired comparison selected.');self.comparison_label.setWordWrap(True);v.addWidget(self.comparison_label)
-        controls=QVBoxLayout();v.addLayout(controls)
         self.compare=QPushButton('Compare saved runs…');self.compare.setObjectName('labsQualityCompare');self.compare.clicked.connect(self.compareRequested)
         self.review=QPushButton('Record human A/tie/B…');self.review.setObjectName('labsHumanReview');self.review.clicked.connect(self.reviewRequested)
         self.share=QPushButton('Grant checked review assets…');self.share.clicked.connect(self.shareRequested)
@@ -101,7 +100,9 @@ class ResearchQualityPanel(QScrollArea):
         self.open_packet=QPushButton('Open paired review folder…');self.open_packet.clicked.connect(self.packetRequested)
         self.note=QPushButton('Unscored draft note…');self.note.clicked.connect(self.noteRequested)
         self.stop=QPushButton('Stop');self.stop.setObjectName('labsQualityStop');self.stop.clicked.connect(self.cancelRequested);self.stop.setEnabled(False)
-        for w in (self.compare,self.review,self.share,self.export,self.open_packet,self.note,self.stop):controls.addWidget(w)
+        action_row(v, (self.compare, "Compare…"), (self.review, "A/tie/B…"),
+                   (self.share, "Grant…"), (self.export, "Export…"), (self.open_packet, "Folder…"),
+                   (self.note, "Note…"), (self.stop, "Stop"))
         split=QSplitter(Qt.Vertical);split.setMinimumHeight(185);v.addWidget(split,1)
         self.findings=QTableView();self.findings.setObjectName('labsQualityFindings');self.findings.setAccessibleName('Research quality findings')
         self.model=QStandardItemModel(0,4,self);self.model.setHorizontalHeaderLabels(['Severity','Finding','Message / scope','Anchor'])
