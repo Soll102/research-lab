@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QPlainTextEdit,
     QScrollArea,
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from . import research_workspace as RW
 from .labs_ui import StartPanel
-from .research_project import read_bytes, sha, unlinked
+from .research_project import unlinked
 from .ui_design import configure_labs_tool_scroll
 
 
@@ -331,19 +332,16 @@ class ResearchProjectsPanel(QWidget):
             tok_label += " (partial)"
         reqs = budget.get("confirmed_http_attempts")
         req_label = f"{reqs} HTTP" if isinstance(reqs, int) else "HTTP unknown"
-        action_labels = {
-            "approve_gate": "Next: Approve pending gate",
-            "resume_run": "Next: Resume saved run",
-            "review_issues": "Next: Review the latest draft",
-            "setup": "Next: Open the project overview",
-        }
         next_key = ov.get("next_action", "setup")
         mode = {"paper_from_existing_results": "Write from results",
                 "literature_synthesis": "Research a topic"}.get(proj["mode"], "Experiment")
-        self.lbl_overview.setText(
-            f"{proj['question'][:240]}\n{mode}   ·   {ov.get('open_issues_count', 0)} open issues"
-            f"   ·   Latest run · {req_label}, {tok_label}\n{action_labels.get(next_key, 'Next: Open project')}"
-        )
+        draft = ov.get("draft") or {}
+        version = ("Draft " + draft["version_id"] if draft.get("version_id") else
+                   draft.get("error", "No local draft"))
+        info = f"{mode}   ·   {version}   ·   {ov.get('open_issues_count', 0)} open issues"
+        if ov.get("latest_run"):
+            info += f"   ·   {req_label}, {tok_label}"
+        self.lbl_overview.setText(f"{proj['question'][:240]}\n{info}")
         self.lbl_overview.setToolTip(proj["relative_path"])
         btn_text = {
             "approve_gate": "Review pending gate",
@@ -375,6 +373,13 @@ class ResearchProjectsPanel(QWidget):
             item = QListWidgetItem(
                 f"{entry['path']}   ·   {entry['role']}   ·   {grant_tag}   ·   {version_label}{recheck_tag}{doi_tag}"
             )
+            related = []
+            if entry.get("same_content"):
+                related.append("Same file contents as " + ", ".join(entry["same_content"]))
+            if entry.get("same_doi"):
+                related.append("Same DOI, different content from " + ", ".join(entry["same_doi"]))
+            if related:
+                item.setText(item.text() + "\n" + " · ".join(related))
             item.setToolTip(f"{entry['source_id']} · {entry['status']} · {self._recipient() or 'No recipient'}")
             item.setData(Qt.UserRole, entry)
             self.library_list.addItem(item)
@@ -398,16 +403,15 @@ class ResearchProjectsPanel(QWidget):
         self.btn_next_action.setEnabled(bool(ov))
         self.btn_open_run.setEnabled(bool(ov and self.runs_list.currentItem() is not None))
 
-    def _source_text(self, entry):
-        data = read_bytes(unlinked(self._base, entry["path"]))
-        if sha(data) != entry["current_sha256"]:
-            raise ValueError("This file changed. Refresh the library to inspect the new version.")
-        return data.decode("utf-8-sig")
-
     def _review_source(self):
-        entry = self.library_list.currentItem().data(Qt.UserRole)
+        item = self.library_list.currentItem()
+        if not item:
+            return
+        entry = item.data(Qt.UserRole)
         try:
-            self._source_text(entry)
+            data, _ = RW.read_library_version(self._base, self._index["workspace_id"], self._selected_project_id,
+                                              entry["source_id"], entry["current_sha256"], current=True)
+            data.decode("utf-8-sig")
         except (OSError, ValueError) as exc:
             self.lbl_notice.setText(str(exc))
             self.lbl_notice.show()
@@ -415,63 +419,96 @@ class ResearchProjectsPanel(QWidget):
         self.reviewSourceRequested.emit(entry["path"], entry["current_sha256"])
 
     def _inspect_source(self):
-        entry = self.library_list.currentItem().data(Qt.UserRole)
+        item = self.library_list.currentItem()
+        if not item:
+            return
+        entry = item.data(Qt.UserRole)
         project = self._selected_project_id
         base = self._base
+        workspace = self._index["workspace_id"]
         dialog = QDialog(self)
         dialog.setWindowTitle(entry["path"])
         dialog.resize(660, 500)
         layout = QVBoxLayout(dialog)
+        versions = QComboBox()
+        versions.setAccessibleName("Source version")
+        for version in entry["versions"]:
+            label = "Current" if version["is_current"] else "Historical"
+            if not version["stored_locally"]:
+                label += " · unverified"
+            versions.addItem(f"{label}   ·   {version['sha256'][:16]}", version)
+        versions.setVisible(versions.count() > 0)
+        layout.addWidget(versions)
         details = QPlainTextEdit()
         details.setReadOnly(True)
+        details.setAccessibleName("Verified source and local notes")
         layout.addWidget(details)
         note = QLineEdit()
-        note.setPlaceholderText("Local note for the current version")
+        note.setPlaceholderText("Local note for this version")
         add = QPushButton("Save note")
         layout.addWidget(note)
         layout.addWidget(add)
-        digest = entry["current_sha256"]
-        add.setEnabled(bool(digest and self._index.get("workspace_id")))
-        note.setEnabled(add.isEnabled())
+
+        def read(version):
+            if self._base != base or self._selected_project_id != project:
+                raise ValueError("Selection changed. Reopen the library.")
+            return RW.read_library_version(base, workspace, project, entry["source_id"],
+                                           version["sha256"], current=version["is_current"])
 
         def refresh():
-            lines = []
-            for version in entry["versions"]:
-                title = "Current" if version["is_current"] else "Historical"
-                recipients = ", ".join(version["granted_recipients"]) or "Local only"
-                lines.append(f"{title}   ·   {version['sha256'][:16]}   ·   {recipients}")
-                if version["seen_in_runs"]:
-                    lines.append("Runs   ·   " + ", ".join(version["seen_in_runs"]))
+            note.clear()
+            add.setEnabled(False)
+            note.setEnabled(False)
+            version = versions.currentData()
+            if not version:
+                details.setPlainText("Source missing. Locate the file in Materials.")
+                return
+            recipients = ", ".join(version["granted_recipients"]) or "Local only"
+            lines = [recipients]
+            if version["doi"]:
+                lines.append("DOI   ·   " + version["doi"])
+            if version["seen_in_runs"]:
+                lines.append("Runs   ·   " + ", ".join(version["seen_in_runs"]))
+            lost = sorted(set(version["seen_in_runs"]) - set(version["verified_runs"]))
+            if lost:
+                lines.append("Unverified snapshots   ·   " + ", ".join(lost))
+            if version["is_current"] and versions.count() > 1:
+                lines.append(f"Historical versions   ·   {versions.count() - 1}")
+            try:
+                data, fmt = read(version)
                 notes = RW.load_project_notes(base, project_id=project, version_sha256=version["sha256"])
                 lines.extend("Note   ·   " + row["text"] for row in notes
                              if row.get("target_kind") == "source" and row.get("target_id") == entry["source_id"])
-            if digest and entry["role"] != "figure":
-                try:
-                    lines.extend(["", "Current file · first 4,000 characters", self._source_text(entry)[:4000]])
-                except (OSError, ValueError) as exc:
-                    add.setEnabled(False)
-                    lines.append(str(exc))
-            else:
-                lines.append("Text preview unavailable.")
+                if fmt in {"pdf", "png", "jpeg"}:
+                    lines.extend(["", f"{fmt.upper()}   ·   {len(data):,} bytes"])
+                else:
+                    text = data.decode("utf-8-sig")
+                    lines.extend(["", text[:4000] + ("…" if len(text) > 4000 else "")])
+                add.setEnabled(bool(workspace))
+                note.setEnabled(add.isEnabled())
+            except (OSError, ValueError, RuntimeError) as exc:
+                lines.append(str(exc))
             details.setPlainText("\n".join(lines))
 
         def save():
+            version = versions.currentData()
+            if not version or not note.text().strip():
+                return
             try:
-                if (self._base != base or self._selected_project_id != project
-                        or sha(read_bytes(unlinked(base, entry["path"]))) != digest):
-                    raise ValueError("Selection changed. Refresh the library.")
+                read(version)
                 RW.save_project_note(base, project_id=project, target_kind="source", target_id=entry["source_id"],
-                                     version_sha256=digest, text=note.text())
+                                     version_sha256=version["sha256"], text=note.text(), expected_workspace_id=workspace)
             except (OSError, ValueError, RuntimeError) as exc:
                 details.appendPlainText(str(exc))
                 return
-            note.clear()
             refresh()
 
+        versions.currentIndexChanged.connect(refresh)
         add.clicked.connect(save)
         note.returnPressed.connect(add.click)
         refresh()
         dialog.exec()
+        dialog.deleteLater()
 
     def _open_project(self):
         ov = self._current_overview()
@@ -483,20 +520,38 @@ class ResearchProjectsPanel(QWidget):
         if ov:
             self.openMaterialsRequested.emit(ov["project"]["relative_path"])
 
+    def _open_run_record(self, row, *, resume=False):
+        try:
+            path = unlinked(self._base, row["rel_dir"])
+            if not path.is_dir():
+                raise ValueError("Run unavailable. Refresh the library.")
+            if resume:
+                linked, _ = RW.link_workspace_runs(self._base)
+                if not any(run.run_id == row["run_id"] and run.rel_dir == row["rel_dir"]
+                           and (run.resumable or run.pending_gates)
+                           for run in linked.get(self._selected_project_id, ())):
+                    raise ValueError("Run changed. Refresh the library before continuing.")
+                self.resumeRunRequested.emit(str(path))
+            else:
+                self.openRunRequested.emit(str(path))
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.lbl_notice.setText(str(exc))
+            self.lbl_notice.show()
+
     def _open_selected_run(self) -> None:
         item = self.runs_list.currentItem()
         if item is None or self._base is None:
             return
         run = item.data(Qt.UserRole)
         if isinstance(run, dict) and run.get("rel_dir"):
-            self.openRunRequested.emit(str((self._base / run["rel_dir"]).resolve()))
+            self._open_run_record(run)
 
     def _open_unlinked_item(self, item: QListWidgetItem) -> None:
         if self._base is None:
             return
         row = item.data(Qt.UserRole)
         if isinstance(row, dict) and row.get("rel_dir"):
-            self.openRunRequested.emit(str((self._base / row["rel_dir"]).resolve()))
+            self._open_run_record(row)
 
     def _trigger_next_action(self) -> None:
         ov = self._current_overview()
@@ -507,8 +562,17 @@ class ResearchProjectsPanel(QWidget):
         target_id = ov.get("next_action_run_id")
         target_run = next((r for r in (ov.get("linked_runs") or []) if r.get("run_id") == target_id), None)
         if action in ("approve_gate", "resume_run") and target_run:
-            self.resumeRunRequested.emit(str((self._base / target_run["rel_dir"]).resolve()))
+            eligible = [r for r in ov["linked_runs"] if r["pending_gates"] or r["resumable"]]
+            if len(eligible) > 1:
+                selected = self.runs_list.currentItem()
+                chosen = selected.data(Qt.UserRole) if selected else {}
+                if chosen not in eligible:
+                    self.lbl_notice.setText("Select an unfinished run to continue.")
+                    self.lbl_notice.show()
+                    return
+                target_run = chosen
+            self._open_run_record(target_run, resume=True)
         elif action == "review_issues" and target_run:
-            self.openRunRequested.emit(str((self._base / target_run["rel_dir"]).resolve()))
+            self._open_run_record(target_run)
         else:
             self.openSetupRequested.emit(ov["project"]["relative_path"])

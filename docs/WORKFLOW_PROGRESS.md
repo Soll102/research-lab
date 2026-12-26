@@ -745,3 +745,6 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R101 · `41bb483` | D07 tái hiện lỗi tranh chấp tệp nhận diện bằng mô phỏng từ chối tạm thời và lâu dài | 2 thất bại · mã 1 · 1.8 giây | Thử lại có giới hạn, không ghi đè nếu không đọc được. |
 | R102 · `41bb483` | Thử lại đọc nhận diện, liên kết A/B, tệp trùng, khôi phục, ghi chú và quyền | 47 đạt · mã 0 · 17.2 giây | Chạy lặp tranh chấp và kiểm tra chuyển dự án từ giao diện. |
 | R103 · `41bb483` | Khởi tạo 50 thư mục, mỗi thư mục 32 lượt gọi từ 16 luồng, kiểm tra đúng một định danh và không có tệp thừa | 50 đạt · mã 0 · 3.4 giây | Đối chiếu chỉ mục với nguồn lưu trữ và lịch sử phiên bản. |
+| R104 · `6fa0792` | Đổi tệp và bản lưu, thiếu hồ sơ gốc, sai định danh, DOI trùng và bản thảo dự án | 7 thất bại, 4 đạt · mã 1 · 3.0 giây | Xác minh độc lập hồ sơ gốc, từng tệp và phiên bản bản thảo. |
+| R105 · `6fa0792` | Liên kết theo hồ sơ gốc, chỉ mục thay đổi, kiểm tra nội dung, DOI và lịch sử | 18 đạt · mã 0 · 4.9 giây | Mở và ghi chú trên đúng phiên bản trong Qt, kiểm tra quyền khi đổi nơi lưu. |
+| R106 · `6fa0792` | Chọn bản lưu cũ, ghi chú theo phiên bản, đổi tệp trong hộp thoại, chuyển dự án và mở lại | 18 đạt · mã 0 · 8.6 giây | Kiểm tra trạng thái duyệt riêng với trạng thái chạy, nguồn PDF và DOI. |

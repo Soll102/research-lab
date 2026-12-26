@@ -184,7 +184,7 @@ class Notebook:
         self.base = Path(base)
         self.key = P.sha([relative, project["project_id"]])
         self.relative = f".labs-notes/{self.key}.json"
-        self.outline = f"notes/drafts/{project['project_id']}-{self.key[:8]}.md"
+        self.outline = RW.project_draft_path(relative, project["project_id"])
         self.snapshot = self._read()
         self.state = json.loads(self.snapshot) if self.snapshot else {}
         if (not isinstance(self.state, dict) or self.state.get("schema", 1) != 1
@@ -1299,12 +1299,16 @@ class StudyDesk(QScrollArea):
 
     def _read_runs(self):
         self.runs = []
-        index = RW.rebuild_workspace_index(self.book.base, recipient=self.win._labs_recipient(), write_cache=False)
-        ov = index["projects"].get(self.panel.project["project_id"])
-        if not ov or ov["project"]["relative_path"] != self.panel.relative:
+        disc = RW.discover_projects(self.book.base)
+        pid = self.panel.project["project_id"]
+        project = next((p for p in disc.projects if p.project_id == pid and
+                        p.relative_path == self.panel.relative), None)
+        if not project or pid in disc.duplicate_project_ids:
             raise ValueError("Could not match a unique project. Check the project IDs in Projects.")
-        self.runs = ov["linked_runs"]
-        self.issues = ov["open_issues_count"]
+        linked, _ = RW.link_workspace_runs(self.book.base, disc)
+        self.runs = [r.to_dict() for r in linked.get(pid, ())]
+        self.draft = RW.project_draft_summary(self.book.base, project)
+        self.issues = self.runs[0]["open_issues"] if self.runs else 0
 
     def _overview_data(self):
         values = (len(self.panel.project["materials"]), len(self.runs),
@@ -1328,13 +1332,16 @@ class StudyDesk(QScrollArea):
             attempts = run["confirmed_http_attempts"]
             self.budget.setText(f"{run['run_id']}\n{attempts if attempts is not None else '—'} requests   ·   "
                                 f"{tokens if tokens is not None else '—'} tokens  ({usage})")
-        if run and (run["pending_gates"] or run["resumable"]):
-            action = ("View saved runs", "A run needs attention. Review its status before continuing.", self.open_runs)
+        pending = [r for r in self.runs if r["pending_gates"] or r["resumable"]]
+        if pending:
+            action = ("View saved runs", "Review the pending approvals or select a run to resume.", self.open_runs)
         elif run and run["has_report"]:
             action = ("Open report", "Inspect the latest run report and check its evidence before exporting.",
                       lambda: self.win._labs_open_run_path(str(P.unlinked(self.book.base, run["rel_dir"]))))
         elif P.unlinked(self.book.base, self.book.outline).is_file():
-            action = ("Continue writing", "Your local manuscript is ready to reopen. Check edits before export.", lambda: self.go(4))
+            version = self.draft.get("version_id", "")
+            action = ("Continue writing", self.draft.get("error") or f"Local draft {version} · Check edits before export.",
+                      lambda: self.go(4))
         elif imported_results and not self.panel.project["materials"]:
             action = ("Add results", "Add measurements, methods or experiment logs. Validate the inputs before writing.",
                       lambda: self.materials(1))

@@ -12,7 +12,7 @@ Rules enforced:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -30,13 +30,14 @@ from .research_project import (
     read_bytes,
     sha,
     unlinked,
+    validate_project,
 )
 from .run_history import READ_ERRORS, read_resume_metadata, read_run_header
 from .run_spec import workspace_identity
 
 INDEX_FILE = ".labs-workspace-index.json"
 NOTES_FILE = ".labs-notes.json"
-INDEX_SCHEMA = 1
+INDEX_SCHEMA = 2
 NOTES_SCHEMA = 1
 _DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)\b")
 
@@ -95,6 +96,7 @@ class LinkedRunRecord:
     project_matches_current: bool
     resumable: bool
     read_only_reason: str = ""
+    inventory: tuple[dict, ...] = ()  # Ephemeral, only after checking the frozen project.
 
     def to_dict(self) -> dict:
         return {
@@ -128,6 +130,9 @@ class SourceVersion:
     stored_locally: bool
     granted_for_recipient: bool
     granted_recipients: tuple[str, ...]
+    doi: str = ""
+    format: str = ""
+    verified_runs: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -138,6 +143,9 @@ class SourceVersion:
             "stored_locally": self.stored_locally,
             "granted_for_recipient": self.granted_for_recipient,
             "granted_recipients": list(self.granted_recipients),
+            "doi": self.doi,
+            "format": self.format,
+            "verified_runs": list(self.verified_runs),
         }
 
 
@@ -152,6 +160,8 @@ class LibraryEntry:
     needs_recheck: bool
     current_sha256: str
     versions: tuple[SourceVersion, ...]
+    same_content: tuple[str, ...] = ()
+    same_doi: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -164,6 +174,8 @@ class LibraryEntry:
             "needs_recheck": self.needs_recheck,
             "current_sha256": self.current_sha256,
             "versions": [v.to_dict() for v in self.versions],
+            "same_content": list(self.same_content),
+            "same_doi": list(self.same_doi),
         }
 
 
@@ -178,6 +190,7 @@ class ProjectOverview:
     next_action: str  # "approve_gate", "resume_run", "review_issues", "setup"
     next_action_run_id: str
     budget_summary: dict
+    draft: dict
 
     def to_dict(self) -> dict:
         return {
@@ -190,7 +203,27 @@ class ProjectOverview:
             "next_action": self.next_action,
             "next_action_run_id": self.next_action_run_id,
             "budget_summary": dict(self.budget_summary),
+            "draft": dict(self.draft),
         }
+
+
+def project_draft_path(relative: str, project_id: str) -> str:
+    return f"notes/drafts/{project_id}-{sha([relative, project_id])[:8]}.md"
+
+
+def project_draft_summary(base: Path, project: ProjectRecord) -> dict:
+    from .writing_assistant import DraftVersionStore
+    relative = project_draft_path(project.relative_path, project.project_id)
+    try:
+        path = unlinked(base, relative)
+        if not path.is_file():
+            return {}
+        original = read_bytes(path).decode("utf-8-sig")
+        current = DraftVersionStore.for_manuscript(base, relative, original).current_version
+        return {"path": relative, "version_id": current["version_id"] if current else "v1",
+                "sha256": current["sha256"] if current else sha(original.encode("utf-8"))}
+    except READ_ERRORS + (KeyError, AttributeError):
+        return {"path": relative, "error": "Check draft history"}
 
 
 def _candidate_project_paths(base: Path) -> list[str]:
@@ -254,12 +287,36 @@ def _read_frozen_project(run_dir: Path) -> tuple[dict | None, str]:
         path = unlinked(run_dir, "research/project.json")
         if not path.is_file():
             return None, ""
-        data = json_bytes(read_bytes(path))
-        if isinstance(data, dict) and isinstance(data.get("project_id"), str):
-            return data, material_project_sha(data)
+        data = validate_project(json_bytes(read_bytes(path)))
+        return data, material_project_sha(data)
     except READ_ERRORS + (PermissionError,):
         pass
     return None, ""
+
+
+def _frozen_inventory(run_dir: Path, project: dict) -> tuple[dict, ...]:
+    """Verify the recorded manifest, even if the current sources have since changed."""
+    raw = json_bytes(read_bytes(unlinked(run_dir, "research/inventory.json")))
+    if (not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw["schema"] != 1
+            or raw.get("project_sha256") != material_project_sha(project)
+            or raw.pop("sha256", None) != sha(raw) or not isinstance(raw.get("materials"), list)
+            or len(raw["materials"]) != len(project["materials"])):
+        raise ValueError("Unverified frozen inventory.")
+    for item, source in zip(raw["materials"], project["materials"]):
+        snapshot = "research/materials/" + source["id"] + Path(source["path"]).suffix.lower()
+        if (not isinstance(item, dict) or item.get("snapshot") != snapshot
+                or type(item.get("bytes")) is not int or not 0 <= item["bytes"] <= WS.MAX_READ_BYTES
+                or not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+                or {k: v for k, v in item.items() if k not in {"sha256", "bytes", "snapshot"}} != source):
+            raise ValueError("Frozen source does not match its project.")
+    return tuple(raw["materials"])
+
+
+def _checked_snapshot(run_dir: Path, item: dict) -> bytes:
+    data = read_bytes(unlinked(run_dir, item["snapshot"]))
+    if len(data) != item["bytes"] or sha(data) != item["sha256"]:
+        raise ValueError("Saved source has changed. The original evidence cannot be verified.")
+    return data
 
 
 def _read_open_issues(run_dir: Path) -> int:
@@ -276,10 +333,8 @@ def _read_open_issues(run_dir: Path) -> int:
 
 
 def _extract_run_workspace_id(run_dir: Path, resume_meta: dict | None) -> str:
-    if isinstance(resume_meta, dict):
-        ws_id = resume_meta.get("workspace_id")
-        if isinstance(ws_id, str) and ws_id.strip():
-            return ws_id.strip()
+    saved_id = (resume_meta or {}).get("workspace_id")
+    saved_id = saved_id.strip() if isinstance(saved_id, str) else ""
     try:
         manifest_path = unlinked(run_dir, "run.json")
         if manifest_path.is_file():
@@ -287,12 +342,14 @@ def _extract_run_workspace_id(run_dir: Path, resume_meta: dict | None) -> str:
                 raw = stream.read(128 * 1024 + 1)
             if len(raw) <= 128 * 1024:
                 manifest = json_bytes(raw)
+                if not isinstance(manifest, dict):
+                    return ""
                 ws_id = manifest.get("workspace_id")
                 if isinstance(ws_id, str) and ws_id.strip():
-                    return ws_id.strip()
-    except READ_ERRORS + (PermissionError,):
-        pass
-    return ""
+                    return "" if saved_id and saved_id != ws_id.strip() else ws_id.strip()
+    except READ_ERRORS:
+        return ""
+    return saved_id
 
 
 def _scan_run_dirs(base: Path) -> list[Path]:
@@ -322,6 +379,7 @@ def link_workspace_runs(
     linked: dict[str, list[LinkedRunRecord]] = {pid: [] for pid in by_id}
     unlinked_runs: list[LinkedRunRecord] = []
 
+    current_hashes: dict[str, str] = {}
     for run_dir in _scan_run_dirs(base):
         rel_dir = run_dir.relative_to(base).as_posix()
         try:
@@ -341,7 +399,8 @@ def link_workspace_runs(
         pending = tuple(str(g) for g in (header.get("pending_gates") or ()))
         if not pending and isinstance(resume_meta, dict):
             prog = resume_meta.get("progress") if isinstance(resume_meta.get("progress"), dict) else {}
-            pending = tuple(str(g) for g in (prog.get("pending_gates") or ()))
+            gates = prog.get("pending_gates")
+            pending = tuple(str(g) for g in gates) if isinstance(gates, list) else ()
 
         resumable = bool(resume_meta) and str(header.get("execution_status") or "") not in ("complete", "ok")
         open_issues = _read_open_issues(run_dir)
@@ -362,7 +421,30 @@ def link_workspace_runs(
         elif header_pid and frozen_pid and header_pid != frozen_pid:
             read_only_reason = "frozen_project_id_mismatch"
 
+        inventory = ()
+        if not read_only_reason:
+            if not frozen_proj:
+                read_only_reason = "missing_frozen_project"
+            elif (resume_meta or {}).get("run_id", run_id) != run_id:
+                read_only_reason = "conflicting_run_id"
+            else:
+                try:
+                    inventory = _frozen_inventory(run_dir, frozen_proj)
+                except READ_ERRORS:
+                    read_only_reason = "unverified_inventory"
         current_proj = by_id.get(project_id) if not read_only_reason else None
+        matches = bool(current_proj and frozen_sha == current_proj.project_sha256)
+        if matches:
+            for item in inventory:
+                rel = item["path"]
+                if rel not in current_hashes:
+                    try:
+                        current_hashes[rel] = sha(read_bytes(unlinked(base, rel)))
+                    except READ_ERRORS:
+                        current_hashes[rel] = ""
+                if current_hashes[rel] != item["sha256"]:
+                    matches = False
+                    break
         record = LinkedRunRecord(
             run_id=run_id,
             rel_dir=rel_dir,
@@ -379,9 +461,8 @@ def link_workspace_runs(
             report_sha256=str(header.get("report_sha256") or ""),
             project_id=project_id,
             project_sha256=frozen_sha,
-            project_matches_current=bool(
-                current_proj and (not frozen_sha or frozen_sha == current_proj.project_sha256)
-            ),
+            project_matches_current=matches,
+            inventory=inventory,
             resumable=resumable and not read_only_reason,
             read_only_reason=read_only_reason,
         )
@@ -464,6 +545,9 @@ def build_project_library(
                     "runs": [],
                     "is_current": True,
                     "stored_locally": True,
+                    "doi": meta[sid]["doi"],
+                    "format": entry["format"],
+                    "verified": [],
                 }
             else:
                 meta[sid]["missing"] = True
@@ -472,17 +556,8 @@ def build_project_library(
 
     # Collect historical frozen versions across verified runs of this project.
     for run in linked_runs:
-        run_dir = base / run.rel_dir
-        try:
-            inv_path = unlinked(run_dir, "research/inventory.json")
-            if not inv_path.is_file():
-                continue
-            inv = json_bytes(read_bytes(inv_path))
-        except READ_ERRORS + (PermissionError,):
-            continue
-        for item in inv.get("materials") or []:
-            if not isinstance(item, dict) or not item.get("id") or not item.get("sha256"):
-                continue
+        run_dir = unlinked(base, run.rel_dir)
+        for item in run.inventory:
             sid = item["id"]
             digest = item["sha256"]
             if sid not in meta:
@@ -496,24 +571,20 @@ def build_project_library(
                     "missing": False,
                 }
             bucket = versions_by_source.setdefault(sid, {})
-            snap_rel = item.get("snapshot")
-            snap_exists = False
-            if isinstance(snap_rel, str):
-                try:
-                    snap_exists = unlinked(run_dir, snap_rel).is_file()
-                except Exception:  # noqa: BLE001
-                    snap_exists = False
-            rec = bucket.setdefault(
-                digest,
-                {
-                    "bytes": item.get("bytes"),
-                    "runs": [],
-                    "is_current": digest == meta[sid]["current_sha256"],
-                    "stored_locally": snap_exists,
-                },
-            )
-            if snap_exists:
+            rec = bucket.setdefault(digest, {
+                "bytes": item["bytes"], "runs": [], "is_current": digest == meta[sid]["current_sha256"],
+                "stored_locally": False, "verified": [], "format": item["format"], "doi": "",
+            })
+            try:
+                data = _checked_snapshot(run_dir, item)
+            except READ_ERRORS:
+                pass
+            else:
                 rec["stored_locally"] = True
+                rec["verified"].append(run.run_id)
+                rec["doi"] = _extract_doi(data, item["format"])
+                if not meta[sid]["declared"] and not meta[sid]["doi"]:
+                    meta[sid]["doi"] = rec["doi"]
             if run.run_id not in rec["runs"]:
                 rec["runs"].append(run.run_id)
 
@@ -534,6 +605,9 @@ def build_project_library(
                     stored_locally=bool(v["stored_locally"]),
                     granted_for_recipient=bool(recipient and recipient in recipients),
                     granted_recipients=recipients,
+                    verified_runs=tuple(sorted(v["verified"])),
+                    format=v["format"],
+                    doi=v["doi"],
                 )
             )
 
@@ -552,6 +626,8 @@ def build_project_library(
             status = "ok"
             needs_recheck = False
 
+        if any(set(v.seen_in_runs) != set(v.verified_runs) for v in version_objs):
+            needs_recheck = True
         entries.append(
             LibraryEntry(
                 source_id=sid,
@@ -565,7 +641,48 @@ def build_project_library(
                 versions=tuple(version_objs),
             )
         )
-    return tuple(entries)
+    # Keep each source identity for citations. Only annotate duplicates, never merge their notes.
+    by_content: dict[str, set[str]] = {}
+    by_doi: dict[str, set[str]] = {}
+    for entry in entries:
+        if entry.current_sha256:
+            by_content.setdefault(entry.current_sha256, set()).add(entry.source_id)
+        if entry.doi:
+            by_doi.setdefault(entry.doi, set()).add(entry.source_id)
+    grouped = []
+    for entry in entries:
+        identical = by_content.get(entry.current_sha256, set()) - {entry.source_id}
+        related = by_doi.get(entry.doi, set()) - identical - {entry.source_id}
+        grouped.append(replace(entry, same_content=tuple(sorted(identical)), same_doi=tuple(sorted(related))))
+    return tuple(grouped)
+
+
+def read_library_version(base: Path, workspace_id: str, project_id: str, source_id: str,
+                         digest: str, *, current: bool) -> tuple[bytes, str]:
+    """Resolve from authoritative files, never a path supplied by the workspace index."""
+    base = Path(base).resolve()
+    discovery = discover_projects(base)
+    if discovery.workspace_id != workspace_id or project_id in discovery.duplicate_project_ids:
+        raise ValueError("Workspace or project changed. Refresh the library.")
+    project = next((p for p in discovery.projects if p.project_id == project_id), None)
+    if not project:
+        raise ValueError("Project is no longer available.")
+    if current:
+        entry = next((e for e in project.materials if e["id"] == source_id), None)
+        if entry:
+            data = read_bytes(unlinked(base, entry["path"]))
+            if sha(data) == digest:
+                return data, entry["format"]
+        raise ValueError("The current file changed. Refresh the library.")
+    linked, _ = link_workspace_runs(base, discovery)
+    for run in linked.get(project_id, ()):
+        for item in run.inventory:
+            if item["id"] == source_id and item["sha256"] == digest:
+                try:
+                    return _checked_snapshot(unlinked(base, run.rel_dir), item), item["format"]
+                except READ_ERRORS:
+                    continue
+    raise ValueError("Saved version missing or changed. The original evidence cannot be verified.")
 
 
 def build_project_overview(
@@ -617,6 +734,7 @@ def build_project_overview(
         next_action=next_action,
         next_action_run_id=next_run_id,
         budget_summary=budget_summary,
+        draft=project_draft_summary(base, project),
     )
 
 
@@ -655,26 +773,23 @@ def rebuild_workspace_index(
     payload["sha256"] = sha(payload)
 
     if write_cache:
-        WS.atomic_write(unlinked(base, INDEX_FILE), canonical(payload))
+        WS.atomic_write(unlinked(base, INDEX_FILE), canonical(payload), base=base)
     return payload
 
 
 def load_workspace_index(workspace_base: str | Path, *, recipient: str = "") -> dict:
-    """Load the derived workspace index if valid, otherwise rebuild from canonical sources."""
+    """Never let a valid cache checksum mask edits or revoked grants on disk."""
     base = Path(workspace_base).expanduser().resolve()
+    current = rebuild_workspace_index(base, recipient=recipient, write_cache=False)
     try:
         path = unlinked(base, INDEX_FILE)
-        if path.is_file():
-            data = json_bytes(read_bytes(path))
-            if isinstance(data, dict) and data.get("schema") == INDEX_SCHEMA:
-                stored_sha = data.pop("sha256", None)
-                if (stored_sha == sha(data) and data.get("workspace_id") == workspace_identity(base)
-                        and data.get("recipient") == recipient):
-                    data["sha256"] = stored_sha
-                    return data
-    except Exception:  # noqa: BLE001
+        raw = canonical(current)
+        if not path.is_file() or read_bytes(path) != raw:
+            WS.atomic_write(path, raw, base=base)
+    except READ_ERRORS:
+        # Search is also available in a read-only workspace, or with a damaged cache.
         pass
-    return rebuild_workspace_index(base, recipient=recipient, write_cache=True)
+    return current
 
 
 def save_project_note(
@@ -685,6 +800,7 @@ def save_project_note(
     target_id: str,
     version_sha256: str,
     text: str,
+    expected_workspace_id: str = "",
 ) -> dict:
     """Persist a local note bound to (workspace_id, project_id, target, version_sha256)."""
     base = Path(workspace_base).expanduser().resolve()
@@ -708,6 +824,8 @@ def save_project_note(
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     with WS.metadata_update(base):
+        if (expected_workspace_id and ws_id != expected_workspace_id) or workspace_identity(base) != ws_id:
+            raise ValueError("Workspace changed. Reopen the library.")
         notes = load_project_notes(base, strict=True)
         envelope = {"schema": NOTES_SCHEMA, "workspace_id": ws_id, "notes": [*notes, record]}
         raw = canonical(envelope)

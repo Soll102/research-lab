@@ -268,3 +268,79 @@ def test_research_workspace_has_no_qt_http_or_benchmark_imports():
                 assert alias.name.split(".")[0] not in forbidden
         elif isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in forbidden
+
+
+def _library_fixture(base, *, freeze=True):
+    identity = initialize_workspace_identity(base)
+    (base / "ref.bib").write_bytes(b"@article{key, doi={10.1234/EXAMPLE}}")
+    project = _write_project(base, "research_project.json", project_id="alpha", question="Study?",
+                             materials=[{"id": "ref", "role": "reference", "path": "ref.bib"}])
+    return _write_run(base, "first", workspace_id=identity, project=project, question="Study?", freeze=freeze)
+
+
+def test_current_file_and_old_snapshot_are_verified_independently(tmp_path):
+    run = _library_fixture(tmp_path)
+    rebuild_workspace_index(tmp_path)
+    (tmp_path / "ref.bib").write_bytes(b"@article{key, doi={10.1234/example}, year={2002}}")
+    ov = load_workspace_index(tmp_path)["projects"]["alpha"]
+    current, historic = ov["library"][0]["versions"]
+    assert current["is_current"] and historic["stored_locally"]
+    assert not ov["latest_run"]["project_matches_current"]
+    assert historic["doi"] == current["doi"] == "10.1234/example"
+    (run / "research/materials/ref.bib").write_bytes(b"Unexpected")
+    ov = load_workspace_index(tmp_path)["projects"]["alpha"]
+    current, historic = ov["library"][0]["versions"]
+    assert current["stored_locally"] and not historic["stored_locally"]
+    assert historic["seen_in_runs"] == ["first"]
+    assert ov["library"][0]["needs_recheck"]
+
+
+@pytest.mark.parametrize("damage", ["no_project", "wrong_inventory", "bad_inventory", "bad_source", "other_workspace"])
+def test_unverifiable_run_never_becomes_a_source_or_resume_target(tmp_path, damage):
+    run = _library_fixture(tmp_path, freeze=damage != "no_project")
+    if damage == "other_workspace":
+        (run / "context").mkdir()
+        (run / "context/resume.json").write_text(json.dumps({
+            "schema": 1, "workspace_id": initialize_workspace_identity(tmp_path), "run_id": "first"}))
+        manifest = json.loads((run / "run.json").read_text())
+        manifest["workspace_id"] = "another"
+        (run / "run.json").write_text(json.dumps(manifest))
+    elif damage != "no_project":
+        path = run / "research/inventory.json"
+        inv = json.loads(path.read_text())
+        del inv["sha256"]
+        if damage == "wrong_inventory":
+            inv["project_sha256"] = "0" * 64
+        elif damage == "bad_source":
+            inv["materials"][0]["snapshot"] = "context/resume.json"
+        inv["sha256"] = sha(inv)
+        path.write_text(json.dumps(inv if damage != "bad_inventory" else []))
+    index = load_workspace_index(tmp_path)
+    assert not index["projects"]["alpha"]["linked_runs"]
+    assert not index["projects"]["alpha"]["library"][0]["versions"][0]["seen_in_runs"]
+    assert not index["unlinked_read_only"][0]["resumable"]
+
+
+def test_project_local_draft_and_source_duplicates_are_not_confused(tmp_path):
+    from core import research_workspace as rw
+    from core.writing_assistant import DraftVersionStore
+    _library_fixture(tmp_path)
+    project = json.loads((tmp_path / "research_project.json").read_text())
+    project["materials"] += [{"id": "copy", "role": "reference", "path": "duplicate.bib"},
+                             {"id": "preprint", "role": "reference", "path": "preprint.bib"}]
+    (tmp_path / "research_project.json").write_text(json.dumps(project))
+    (tmp_path / "duplicate.bib").write_bytes((tmp_path / "ref.bib").read_bytes())
+    (tmp_path / "preprint.bib").write_text("@article{other, doi={10.1234/example}}")
+    rel = rw.project_draft_path("research_project.json", "alpha")
+    (tmp_path / rel).parent.mkdir(parents=True)
+    (tmp_path / rel).write_text("Draft A")
+    store = DraftVersionStore.for_manuscript(tmp_path, rel, "Draft A")
+    store.initialize("Draft A")
+    store.edit_manually(start=6, end=7, replacement="B")
+    ov = load_workspace_index(tmp_path)["projects"]["alpha"]
+    assert ov["draft"]["version_id"] == "v2"
+    assert ov["draft"]["sha256"] == sha(b"Draft B")
+    assert "content" not in ov["draft"]
+    ref = next(e for e in ov["library"] if e["source_id"] == "ref")
+    assert ref["same_content"] == ["copy"] and ref["same_doi"] == ["preprint"]
+    assert len(ov["library"]) == 3

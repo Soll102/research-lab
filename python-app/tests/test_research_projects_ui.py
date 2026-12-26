@@ -200,3 +200,41 @@ def test_inspector_notes_follow_selected_version_and_keep_older_notes(tmp_path, 
         notes = load_project_notes(tmp_path, project_id="project-a", version_sha256=sha(value))
         assert len(notes) == 1 and notes[0]["target_id"] == "notes"
     panel.close()
+
+
+def test_select_historical_source_and_block_changes_before_saving(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QComboBox, QDialog, QLineEdit, QPlainTextEdit, QPushButton
+    from core.research_workspace import load_project_notes
+
+    _app()
+    _seed_workspace(tmp_path, project_id="project-a", question="How long?",
+                    note_text="12 ms", grant_openrouter=False, run_id="run1")
+    (tmp_path / "notes.md").write_bytes(b"13 ms")
+    panel = ResearchProjectsPanel()
+    panel.set_workspace(tmp_path)
+    events = []
+
+    def inspect(dialog):
+        preview = dialog.findChild(QPlainTextEdit)
+        selector = dialog.findChild(QComboBox)
+        events.append((selector.count(), preview.toPlainText()))
+        selector.setCurrentIndex(1)
+        events.append(preview.toPlainText())
+        note = dialog.findChild(QLineEdit)
+        save = dialog.findChild(QPushButton)
+        note.setText("Archive note")
+        save.click()
+        events.append(preview.toPlainText())
+        (tmp_path / "runs/run1/research/materials/notes.md").write_bytes(b"Changed")
+        note.setText("Do not save")
+        save.click()
+        events.append(preview.toPlainText())
+
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    panel.btn_inspect.click()
+    assert events[0][0] == 2 and "13 ms" in events[0][1]
+    assert "12 ms" in events[1] and "13 ms" not in events[1] and "Archive note" in events[2]
+    assert "cannot be verified" in events[3]
+    notes = load_project_notes(tmp_path)
+    assert len(notes) == 1 and notes[0]["version_sha256"] == sha(b"12 ms")
+    panel.close()
