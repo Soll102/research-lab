@@ -736,6 +736,13 @@ class LabsUiTests(unittest.TestCase):
         self.assertTrue(studio.btn_w_accept.isEnabled(), studio.w_status.text())
         self.assertIn("0.125", studio.w_proposed_text.toPlainText())
         self.assertEqual(draft.read_bytes(), original)
+        studio.btn_w_reject.click()
+        self.assertFalse(studio.w_proposed_text.toPlainText())
+        self.assertFalse(studio.w_reason.text())
+        self.assertFalse(studio._draft_store.pending_proposals)
+        desk.go(3)
+        desk.propose_table.click()
+        self.assertTrue(studio.btn_w_accept.isEnabled(), studio.w_status.text())
         store = studio._draft_store
         # A hand-crafted transfer cannot use the exemption for approved data.
         patch = studio._active_proposal
@@ -768,6 +775,8 @@ class LabsUiTests(unittest.TestCase):
         path.write_bytes(changed.replace(b"0.155", b"0.250"))
         studio.btn_w_accept.click()
         self.assertIn("blocked", studio.w_status.text())
+        self.assertTrue(studio.btn_w_reject.isEnabled())
+        self.assertFalse(studio.btn_w_accept.isEnabled())
         self.assertEqual(len(store.versions), 2)
         path.write_bytes(changed)
         studio.btn_w_load.click()

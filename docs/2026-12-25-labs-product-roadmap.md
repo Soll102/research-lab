@@ -23,6 +23,17 @@ Một nhà nghiên cứu mở lại dự án sau một tuần, thấy câu hỏi
 - **Viết từ kết quả có sẵn** đi từ dữ liệu → duyệt phép đo và phạm vi → viết → đối chiếu số liệu.
 - **Review bài có sẵn** đi từ bản thảo và nguồn đi kèm → phát hiện vấn đề → đề xuất sửa → kiểm tra lại. Không bắt chạy tìm kiếm hay viết lại toàn văn.
 
+### Luồng có thể thử từ mã nguồn ngày 26/12/2026
+
+Từ thư mục dự án, chạy `python python-app/app.py` trong môi trường phát triển. F1 mở hướng dẫn của màn hình hiện tại. Các bước dưới đây dùng tệp cục bộ và không yêu cầu tài khoản AI.
+
+1. **Tổng quan tài liệu**. Mở **Research plan → Draft related work**. Kiểm tra câu hỏi, thứ tự tài liệu và chọn **Local extracts**. Đọc kế hoạch ở **Preview plan**, sau đó chọn **Approve plan → Run**. Xem trích đoạn và vị trí trong **Evidence**, đọc bản nháp trong **Draft**. Nếu dừng giữa chừng, dùng **Saved** để mở lại. Chế độ **AI synthesis** cần quyền chia sẻ và một lần xác nhận riêng trước khi gửi.
+2. **Đưa tổng quan vào bài**. Chọn **Propose in Writing** để so sánh phần Related Work của đúng dự án. Nếu chưa có bài, ứng dụng tạo dàn ý từ ghi chú. Chọn **Accept edit** để tạo phiên bản, hoặc **Reject** để giữ bản hiện tại. Bản gốc trên đĩa được giữ nguyên.
+3. **Nghiên cứu có số liệu**. Tại **Experiment**, thêm tệp kết quả, lưu và xác minh dữ liệu. Duyệt các phép đo cần dùng. Trong **Analysis**, ghi lại nhận xét và giới hạn. Nếu chưa có dàn ý, chọn **Add approved table to notes** trước khi mở **Writing**. Nếu đã có bài, chọn **Compare approved table in Writing** và duyệt thay đổi. Khi số liệu thay đổi, xác minh và duyệt lại trong Materials trước khi cập nhật bảng.
+4. **Đối chiếu và xuất**. Chọn **Recheck** trong Writing hoặc mở **Review & Export** của dự án. Đối chiếu phiên bản, vị trí nguồn và từng nhận định. **Export draft** lưu bản đang kiểm tra, **Export findings** lưu nhận xét riêng. Xuất tệp không cấp phép công bố.
+
+Các luồng này có kiểm thử ngoại tuyến trong [nhật ký](WORKFLOW_PROGRESS.md). Nghiệm thu độc lập EVID-01, chất lượng phán định, chi phí dịch vụ thật và kiểm tra bản đóng gói vẫn được theo dõi riêng theo mục 6.
+
 Cả ba dùng chung trang bản thảo và phần Review. Mức tự động được chọn khi giao việc. Người dùng có thể giữ toàn bộ quy trình ở chế độ thủ công.
 
 ## 2. Xuất phát điểm

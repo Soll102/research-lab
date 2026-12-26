@@ -922,6 +922,7 @@ class ResearchStudioPanel(PilotUi, QWidget):
 
     def _invalidate_proposal(self):
         self._active_proposal = None
+        self.w_reason.setToolTip("")
         self.btn_w_accept.setEnabled(False)
         self.btn_w_reject.setEnabled(False)
         self.btn_w_accept.hide()
@@ -1220,12 +1221,20 @@ class ResearchStudioPanel(PilotUi, QWidget):
                 ver = self._draft_store.accept_proposal(self._active_proposal)
             else:
                 self._draft_store.reject_proposal(self._active_proposal, reason=self.w_reason.text())
-                self._invalidate_proposal()
+                self._reset_target()
+                self.w_target_text.clear()
+                self.w_proposed_text.clear()
+                self.w_reason.clear()
                 self.btn_w_pending.setVisible(bool(self._draft_store.pending_proposals))
                 self.w_status.setText("Proposal rejected. The draft is unchanged.")
                 return
-        except (OSError, ValueError, RuntimeError) as exc:
-            self._invalidate_proposal()
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            # Keep the comparison available for dismissal if evidence or approval
+            # changed. Reopening a pending edit always revalidates it before acceptance.
+            if self._active_proposal and action == "accept":
+                self.btn_w_accept.setEnabled(False)
+            else:
+                self._invalidate_proposal()
             self.w_status.setText(f"Change blocked · {exc}")
             return
         self._render_writing_versions()
