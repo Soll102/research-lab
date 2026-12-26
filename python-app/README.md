@@ -34,6 +34,22 @@ python-app/
   build_exe.ps1     <- packaging helper
 ```
 
+## Find papers for a saved project
+
+Open **Idea → Find papers** or **Research plan → Find papers**. Edit the suggested
+keywords and select OpenAlex, Crossref or both. **Approve & search** sends only
+the displayed queries. The search uses no model calls and makes up to six GET
+requests, with a 90-second processing budget. It ranks up to ten papers by
+keyword overlap and stops early when a round fills the list.
+
+**Stop** and **Resume remaining** preserve completed work. Open the same project
+and question to see its last search in `.labs-search/`. **Search log** shows
+attempted steps. A new search replaces that history after confirmation.
+
+Check the records to keep, then choose **Add to Materials → Save materials**.
+The selection uses one reference slot. Validate and review sharing separately.
+Records marked **Metadata only** provide bibliographic information.
+
 ## Run
 
 ### Model access policy

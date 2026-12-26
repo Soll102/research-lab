@@ -1,5 +1,7 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+**Kiểm tra độc lập mã đã lưu · Lượt 34.** Checkout sạch `3e2c29d` qua 16 ca và 30 kiểm tra con về tìm bài, hàng nút, menu và điều hướng. Không cần tệp riêng để các ca này chạy. Tiếp theo dựng gói thử từ bản sao tách biệt của phiên bản tại máy, gồm cả thay đổi giao diện có trước lượt này, giữ nguyên gói cũ. Chưa nghiệm thu EXE.
+
 **Hồi quy tích hợp · Lượt 34.** Bản nguồn `1a3fa4f` + giao diện trước tinh chỉnh cuối đạt 193 ca và 50 kiểm tra con trong 347,93 giây. Lượt xem lại ảnh sau tinh chỉnh xác nhận ô chọn rõ hơn, nhãn cột vừa chỗ, nhấp menu Advanced tools → Export and formatting không hiện viền focus. Chưa thử trực tiếp nhà cung cấp, không duyệt bản thảo. Tiếp theo kiểm tra mã đã commit riêng và dựng gói Windows thử có giữ giao diện tại máy.
 
 **Dừng và tiếp tục · Lượt 34.** `1a3fa4f` + bản sửa Qt nguồn đạt 4 ca, 5 kiểm tra con. Đã chặn chọn kết quả cũ sau đổi người nhận, mở được tìm bài từ Agent pilot, dừng khi yêu cầu đang xử lý, tiếp tục phần còn lại không gửi lặp, đóng khi bỏ chọn dự án. Hai lần thử gửi HTTP giả lũy kế trong ca dừng, lần đầu dừng chưa đọc xong, lần hai có kết quả một phần. Chưa chạy API thật. Tiếp theo xem lại ảnh và đối chiếu bản đóng gói.

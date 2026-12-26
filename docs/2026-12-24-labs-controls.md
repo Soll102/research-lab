@@ -12,13 +12,16 @@
 
 **Phiên bản và phạm vi.** Đối chiếu mã ứng dụng ở `8d5f7cc` và kiểm tra bổ sung tại `e5f913d`, hai mốc có cùng mã Labs. Kiểm tra Qt trên dữ liệu giả xác nhận 9 trang đích trong More kể cả các mục con ở bản thường, 24 bộ chọn model và một số đường thao tác trọng yếu. Các hàng còn lại mô tả điều kiện trong mã. Chưa chạy thủ công từng tùy chọn trên mọi gói hoặc hệ điều hành. Xem [review kỹ thuật](2026-12-24-labs-senior-review.md) và [nhật ký kiểm thử](WORKFLOW_PROGRESS.md).
 
-## Dùng Labs và Research Studio trên mã nguồn ngày 25/12
+## Dùng Labs và Research Studio trên mã nguồn ngày 26/12
 
-Ứng dụng mở vào Labs. **Setup** giữ hai workflow tạo bài. **Review existing manuscript** mở trình kiểm tra cục bộ độc lập, không khởi chạy workflow viết. Có thể quay lại bản nháp câu hỏi bằng **Setup**. Thanh bên mở thẳng từng công cụ. Khi thu gọn, dùng **More → Research Studio**.
+**Advanced tools** mở thẳng các công cụ nâng cao. **Home**, **Projects & Library**, **Saved runs** và **Workspace files** nằm ở thanh bên. Nhấn **F1** để mở hướng dẫn. Trong dự án, chọn **Experiment → Experiment tools** cho các tác vụ thí nghiệm. Mở **Configure AI run** để chọn workflow viết bài.
 
 | Việc cần làm | Thao tác | Kết quả và giới hạn |
 |---|---|---|
 | Mở lại dự án | Projects & Library → Refresh → chọn dự án → Open in Materials hoặc Open Setup | Đọc tệp dự án ở thư mục gốc, `research/` hoặc `projects/`. Open Setup nạp câu hỏi đã lưu. Chỉ bấm Start khi đã kiểm tra đầu vào. |
+| Tìm bài từ ý tưởng | Idea hoặc Research plan → Find papers → sửa truy vấn, chọn chỉ mục → Approve & search | Agent tìm theo lô, lọc trùng và xếp hạng theo từ khóa. Tối đa 3 truy vấn, 2 chỉ mục, 6 lượt GET, 10 bài, 90 giây xử lý. Không dùng model. |
+| Tiếp tục tìm | Stop → mở lại Find papers → Resume remaining | Đọc lại lịch sử tại máy và chỉ chạy các bước còn lại. Search log hiển thị trạng thái từng truy vấn. New search yêu cầu xác nhận thay lịch sử. |
+| Chọn bài | Đánh dấu bài → Add to Materials → Save materials → Validate / freeze inputs | Các bài chọn chung một tệp JSON tại `notes/imports/`. Metadata only chỉ dùng cho thông tin thư mục. Quyền gửi và duyệt bài được quyết định riêng. |
 | Đối chiếu nguồn | Chọn nguồn → Inspect source hoặc Add to Reviewer | Xem các phiên bản, tiền tố mã băm, quyền theo bên nhận và tối đa 4.000 ký tự đầu tệp chữ hiện tại. Ghi chú cần workspace có định danh. Thêm nguồn vào Reviewer không cấp quyền gửi. |
 | Kiểm tra bài có sẵn | Reviewer → Browse → chọn bản Markdown hoặc văn bản UTF-8 → xếp nguồn theo thứ tự trích dẫn → Check locally | Tệp bên ngoài được sao chép vào `notes/review/` sau khi đồng ý. Kiểm tra tối đa 120 đoạn, đối chiếu chỉ số trích dẫn và một số đơn vị. Giá trị khớp vẫn cần người đọc đánh giá lập luận. |
 | Kiểm tra báo cáo đã lưu | Saved runs → Open → chọn Original draft hoặc Revised draft → Open in Reviewer | Mở đúng tệp của bản đang xem trong workspace hiện tại. Chọn lại nguồn theo số trích dẫn. Quyết định trong Reviewer tách khỏi cổng duyệt cuối của workflow. |
@@ -37,7 +40,7 @@ Bảng 162 mục bên dưới giữ quyết định ban đầu để đối chi�
 | Review → Original draft hoặc Revised draft → BibTeX, RIS | Lưu các công bố được trích dẫn trong đúng bản đang xem. Tạo được từ nguồn khi chưa từng Polish, kể cả với run chỉ đọc. | Không có trích dẫn đánh số thì hai nút tắt. Nếu số trích dẫn không khớp nguồn có tiêu đề thì dừng và báo lỗi. |
 | Review → LaTeX template → LaTeX | ZIP cục bộ mới có `main.tex`, `references.bib`, `manifest.json` và hình đã xác nhận nếu có. ICLR 2026 và CVPR 2027 có bộ định dạng đi kèm. Plain, NeurIPS và ICML dùng bố cục bài báo cơ bản. | Không tự biên dịch. Mỗi hình Markdown cần một dòng riêng. Bảng từ 7 cột có 1–3 dòng dữ liệu được chuyển tên trường sang bên trái khi dựng dự án mới. |
 | Regenerate locally | Chỉ hiện khi có biên nhận định dạng khớp bản đang xem. Bật để tạo tệp mới từ nguồn, kể cả khi bản xuất cũ đã hỏng. | Mặc định dùng bản lưu đã xác minh nếu khớp định dạng và mẫu. Bản lưu LaTeX cũ có thể chỉ là tệp .tex. Nếu tệp đã thay đổi thì không thể chép trực tiếp. |
-| More → Export and formatting → Export source project | Chọn bản gốc, run có quyền ghi và hồ sơ CVPR hoặc ICLR. Xuất dự án hội nghị trong run. | Tách khỏi ZIP cục bộ trong Review. Cần khôi phục run chỉ đọc thành nhánh mới trước khi dùng. |
+| Advanced tools → Export and formatting → Export source project | Chọn bản gốc, run có quyền ghi và hồ sơ CVPR hoặc ICLR. Xuất dự án hội nghị trong run. | Tách khỏi ZIP cục bộ trong Review. Cần khôi phục run chỉ đọc thành nhánh mới trước khi dùng. |
 | Container runtime → Prepared local image digest → Compile isolated draft | Chọn Local Docker hoặc WSL Docker (Ubuntu) chứa ảnh đã chuẩn bị. Dán mã băm ảnh worker biên dịch. Có thể dừng bằng Cancel compile. | Phải có sẵn môi trường. WSL dùng Docker cục bộ trong Ubuntu và đường dẫn ổ Windows. Trình biên dịch chạy không đặc quyền, không mạng. PDF thành công vẫn cần duyệt nội dung. |
 | Grant checked generated assets → Export public ZIP | Sau biên dịch, chỉ cấp quyền cho tệp đã kiểm tra. Khi xuất, cần đủ quyền public_export cho người nhận public, còn hiệu lực trên từng mã băm. | Chỉ tạo ZIP trên máy. Việc thu hồi ngăn lần xuất kế tiếp. Các tệp đã lưu trước đó vẫn tồn tại. |
 
@@ -103,7 +106,7 @@ Các thao tác xuất ở Review không gọi model hoặc dịch vụ trực tu
 | 5 | Start research | Tạo khảo sát theo chủ đề, có tìm kiếm web tự động. | Phát triển | Xác nhận đầu vào và truy vấn ngoài theo L2. |
 | 6 | Start writing | Viết từ dự án kết quả đã có. Đòi dự án đủ điều kiện. | Phát triển | Đưa tới mục thiếu dữ liệu hoặc quyền theo L5. |
 | 7 | Stop | Yêu cầu dừng công việc hiện tại. Với run chính, chờ bước đang xử lý và lưu tiến độ. Với Polish, gửi cờ dừng sửa. | Phát triển | Đặt tên theo tác vụ, báo khi đã lưu an toàn và bước có thể tiếp tục. |
-| 8 | More | Mở Workspace files, Research materials, Saved runs, Experiments và Advanced tools. | Phát triển | Đưa Saved runs ra thanh chính. Giữ công cụ chuyên sâu ở đây. |
+| 8 | More | Đã bỏ lớp menu trung gian ngày 26/12. | Đã thay | Dùng thanh bên và các bước trong dự án. |
 | 9 | Advanced tools | Nhóm xuất bản, model, đánh giá, engine, quota và Benchmark nếu được tích hợp. | Giữ | Giữ công việc ít dùng ngoài Setup. |
 
 <a id="labs-2"></a>

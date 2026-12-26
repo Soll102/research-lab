@@ -55,6 +55,8 @@ Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt
 
 ### R0 — Nền chạy ổn định
 
+**Cập nhật 26/12/2026.** Chủ dự án đã hoàn tất đánh giá R0 và cho tiếp tục R1. Các điều kiện phát hành và kết quả kiểm tra từng bản được theo dõi riêng trong [nhật ký](WORKFLOW_PROGRESS.md).
+
 - [ ] Chạy từ EXE trên hồ sơ sạch với dữ liệu tổng hợp cho cả hai workflow. Thử API miễn phí riêng với trần request, token và thời gian. Ghi nhận khi nhà cung cấp không sẵn sàng.
 - [ ] Đưa phần đọc danh sách tốn thời gian ra khỏi luồng giao diện. Hủy tác vụ cũ khi chuyển workspace. Xác minh lại hồ sơ khi Open và Resume.
 - [ ] Mô phỏng lỗi ghi chỉ mục, hết dung lượng, đóng đột ngột và quay lui. Dọn tệp tạm chỉ khi xác định được nguồn tạo và không còn tham chiếu.
@@ -69,6 +71,7 @@ Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt
 - [ ] Bản đầu nhận Markdown, văn bản, BibTeX, DOI và bảng số liệu theo luồng hiện có. Với PDF có lớp chữ, thử trích trang và vị trí. Nếu không xác định được trang, hiển thị giới hạn. Hoãn OCR.
 - [ ] Chống trùng theo mã định danh và dấu vân tay nội dung. Hai phiên bản một công bố phải còn truy được riêng. Phân biệt quyền lưu cục bộ với quyền gửi cho từng bên nhận.
 - [ ] Tách điều phối thành phần không phụ thuộc Qt theo ARC-01. Chỉ mục tìm kiếm phải dựng lại được từ hồ sơ gốc.
+- [x] Thêm **Find papers** trong dự án. Từ câu hỏi đã lưu, lập truy vấn, tìm trên các chỉ mục đã chọn, xếp hạng và đưa các bài được đánh dấu vào Materials. Xem [phạm vi tìm kiếm tự động](#idea-discovery).
 
 **Qua mốc khi** chuyển A → B → A, đóng và mở lại vẫn đúng bản đã lưu, nguồn, ghi chú và quyền. Cùng một tên tệp ở hai dự án không gây lẫn dữ liệu. Xóa chỉ mục thử nghiệm rồi dựng lại vẫn tìm được mọi hồ sơ. Khôi phục sang nơi khác không tự cấp quyền gửi.
 
@@ -137,6 +140,21 @@ Labs → Projects → Tổng quan dự án
 ### R5 — Autonomous Research Agent
 
 Bắt đầu bằng một nhiệm vụ hẹp có thể kiểm chứng. Ví dụ, người dùng giao tổng hợp tối đa 10 nguồn đã chọn về một câu hỏi, lập bảng kết quả đồng thuận và mâu thuẫn, viết phần Related Work, rồi dừng ở Review. Không mở tìm kiếm bên ngoài trong lần thử này.
+
+<a id="idea-discovery"></a>
+
+#### Nhánh R1 và R5 · Tự tìm tài liệu từ Idea
+
+**Bổ sung ngày 26/12/2026.** Bản đầu chạy độc lập với kế hoạch tổng hợp nguồn của Agent pilot và quy trình viết bài có tìm web. [Bộ tìm bài](../python-app/core/idea_search.py) dùng quy tắc từ khóa tại máy. [Hộp tìm bài](../python-app/core/idea_search_ui.py) cho phép sửa và duyệt truy vấn trước khi gửi.
+
+1. Mở dự án → **Idea → Find papers**. Người dùng có thể sửa tối đa ba truy vấn và chọn OpenAlex, Crossref hoặc cả hai. Mở màn hình chỉ lập kế hoạch cục bộ.
+2. **Approve & search** cho phép gửi các truy vấn hiển thị. Mỗi cặp truy vấn và chỉ mục chiếm tối đa một lượt GET, tối đa sáu lượt, ngân sách xử lý 90 giây. Khi đã đủ mười bài sau một vòng tìm, bỏ các vòng còn lại. Không gọi model, gửi kèm tệp hay tự mở liên kết.
+3. Lưu truy vấn, trạng thái từng bước và danh sách rút gọn tại `.labs-search/` trong workspace. **Stop** yêu cầu dừng. Mở lại cùng câu hỏi và **Resume remaining** để tiếp tục phần chưa thử. Không gửi lại bước đã đặt chỗ mà chưa biết kết quả. **New search** cần xác nhận và thay lịch sử tìm hiện tại.
+4. Đối chiếu tiêu đề, năm, nguồn, liên kết và phần tóm tắt nếu có. **Metadata only** chỉ có thông tin thư mục. **Add to Materials** tạo một tệp tham khảo cho các bài được chọn. Người dùng lưu, xác thực đầu vào và quyết định quyền gửi riêng.
+
+**Tình trạng** Đã kiểm tra ngoại tuyến với phản hồi HTTP tổng hợp. Cần đo độ liên quan với câu hỏi tiếng Việt và tiếng Anh trên nguồn thực, thử dịch vụ giới hạn truy cập và đánh giá độc lập trước khi mở rộng. Kết quả tìm thấy chưa phải bằng chứng đã được người đọc xác minh.
+
+#### Các chế độ và điều kiện nghiệm thu agent
 
 | Chế độ | Agent được làm | Điểm dừng |
 |---|---|---|
