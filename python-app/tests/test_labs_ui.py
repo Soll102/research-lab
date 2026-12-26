@@ -567,6 +567,46 @@ class LabsUiTests(unittest.TestCase):
             win.study.panel.use_project.setChecked(False)
             self.assertIsNone(win.study.search_dialog)
 
+    def test_idea_checks_stay_local_and_design_flows_to_the_first_outline(self):
+        from core.study_ui import Notebook, create_project
+        win = self.window()
+        desk = win.study
+        panel = desk.panel
+        first = create_project(panel.base, "first-idea", "How do two configurations compare?", 0)
+        panel.load_project(first)
+        desk.go(0)
+        self.assertFalse(desk.save_button.isHidden())
+        desk.fields["novelty"].setPlainText("Unverified preliminary idea")
+        desk.fields["feasibility"].setPlainText("Confirm access before starting")
+        desk.go(1)
+        self.assertIn("Confirm access", desk.idea_context.text())
+        desk.fields["gap"].setPlainText("Prior studies omit cold starts.")
+        desk.fields["design"].setPlainText("Alternate the baseline and candidate.")
+        desk.fields["metrics"].setPlainText("Time in seconds")
+        desk.go(2)
+        self.assertIn("Alternate the baseline", desk.protocol.text())
+        self.assertIn("Time in seconds", desk.protocol.text())
+        saved = Notebook(panel.base, first, panel.project)
+        self.assertEqual(saved.state["novelty"], "Unverified preliminary idea")
+        desk.go(4)
+        original = (panel.base / desk.book.outline).read_text(encoding="utf8")
+        self.assertIn("Prior studies omit", original)
+        self.assertIn("Alternate the baseline", original)
+        self.assertNotIn("Unverified preliminary", original)
+        self.assertNotIn("Confirm access", original)
+        desk.go(1)
+        desk.fields["gap"].setPlainText("New notes after drafting")
+        desk.go(4)
+        self.assertEqual((panel.base / desk.book.outline).read_text(encoding="utf8"), original)
+        second = create_project(panel.base, "second-idea", "What does earlier work report?", 1)
+        panel.load_project(second)
+        desk.go(1)
+        self.assertTrue(desk.idea_context.isHidden())
+        self.assertEqual(desk.idea_context.text(), "")
+        self.assertFalse(desk.fields["design"].toPlainText())
+        self.assertIn("exclude", desk.fields["design"].placeholderText())
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_study_project_notebook_routes_and_workspace_isolation(self):
         from core.study_ui import NewStudy, Notebook, create_project
         win = self.window()

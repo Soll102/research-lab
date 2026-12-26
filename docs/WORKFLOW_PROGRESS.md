@@ -841,3 +841,4 @@ Kiểm thử trong hồ sơ tạm với dữ liệu tổng hợp, không gọi d
 | Lượt và phiên bản | Phạm vi | Kết quả ngoại tuyến | Đã làm, giới hạn và bước tiếp |
 |---|---|---|---|
 | S40 · `a36706a` + kiểm tra khi xuất | Xuất từ Writing, bảng trong bản sửa, đồng bộ lại số liệu, ghi chú cục bộ và thư mục tài liệu | 7 đạt, mã 0, 10,72 giây | Đối chiếu bảng với hồ sơ duyệt như Review, chặn bảng lỗi nguồn, trùng hoặc dùng số liệu cũ. Chưa xác nhận nội dung khoa học. Tiếp theo nối đánh giá ý tưởng, thiết kế và thống kê theo điều kiện. |
+| S41 · `1915657` + bổ sung sổ dự án | Ý tưởng, tính khả thi, khoảng trống nghiên cứu, thiết kế, chuyển dự án và xuất nháp qua Review | 3 đạt, mã 0, 7,54 giây | Ghi chú sơ bộ ở lại sổ. Thiết kế và khoảng trống đi vào đề cương đầu tiên, giữ nguyên nháp đã có. Người dùng vẫn cần đánh giá tính mới. Tiếp theo kiểm tra nhóm số liệu được duyệt. |

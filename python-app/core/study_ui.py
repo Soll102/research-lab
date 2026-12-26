@@ -20,7 +20,8 @@ from .ui_design import FONT_BODY, SLATE, configure_labs_tool_scroll
 from .ui_icons import icon
 
 STAGES = ("Idea", "Research plan", "Experiment", "Analysis", "Writing", "Review & Export")
-FIELDS = ("hypothesis", "method", "metrics", "notes", "interpretation", "experiment_notes")
+FIELDS = ("novelty", "feasibility", "gap", "hypothesis", "method", "design",
+          "metrics", "notes", "interpretation", "experiment_notes")
 ROUTES = (
     ("Test an idea", "Plan a study, run an experiment and interpret the results.", 0),
     ("Review literature", "Collect sources and go straight from research to writing.", 0),
@@ -786,6 +787,17 @@ class StudyDesk(QScrollArea):
         self.brief = label("")
         brief.addWidget(self.brief)
         actions(brief, button("Edit project details", lambda: self.materials(0), "pencil"))
+        checks = card(box, "Is the idea worth pursuing?")
+        checks.addWidget(label("Optional planning notes stay in this notebook. Revisit them after reading the papers.", "hint"))
+        columns = QHBoxLayout()
+        columns.setSpacing(16)
+        for key, title, example in (
+                ("novelty", "What might be new?", "What would this study add to the work you know?"),
+                ("feasibility", "Is it feasible?", "What data, time or permissions would you need?")):
+            column = QVBoxLayout()
+            self._field(column, key, title, example, 84)
+            columns.addLayout(column, 1)
+        checks.addLayout(columns)
         discovery = card(box, "Literature search")
         discovery.addWidget(label("Find papers for this question. Review the search terms and indexes first, "
                                   "then choose which results to keep.", "hint"))
@@ -897,9 +909,13 @@ class StudyDesk(QScrollArea):
         columns.addLayout(side, 2)
         box.addLayout(columns)
         plan = card(main, "Define your approach")
-        self._field(plan, "hypothesis", "Objective or hypothesis", "What would support or contradict your idea?", 89)
-        self._field(plan, "method", "Method", "Define your sources, comparison groups and procedure.", 119)
-        self._field(plan, "metrics", "Measures and criteria", "What would answer the question? Include units.", 85)
+        self.idea_context = label("", "hint")
+        plan.addWidget(self.idea_context)
+        self._field(plan, "gap", "Research gap", "What have the papers left unanswered? Cite the relevant sources.")
+        self._field(plan, "hypothesis", "Objective or hypothesis", "What would support or contradict your idea?")
+        self._field(plan, "method", "Method", "Describe your procedure and the data you will use.", 83)
+        self._field(plan, "design", "Study design", "Specify baselines, controls, repetitions and stopping rules.")
+        self._field(plan, "metrics", "Measures and criteria", "What would answer the question? Include units.")
         main.addStretch()
         sources = card(side, "Reading list")
         self.source_summary = label("", "hint")
@@ -1192,7 +1208,7 @@ class StudyDesk(QScrollArea):
         self.forward.setVisible(stage != -1)
         prefix = "Return to " if page is self.panel else "Next · "
         self.forward.setText((prefix + STAGES[self.next_stage].replace("&", "&&")) if self.next_stage >= 0 else "Overview")
-        hints = ("Review the question and plan your study.", "Add sources and define your method.",
+        hints = ("Check feasibility and find prior work.", "Identify the gap and plan your study.",
                  "Attach the measurements to your project.", "Check results. Writing creates a local outline.",
                  "Compare, accept and recheck your edits.", "Export your selected draft from Writing.")
         hint = "Use Next step to continue or choose a project step." if stage == -1 else hints[stage]
@@ -1340,11 +1356,15 @@ class StudyDesk(QScrollArea):
             self.question.setToolTip(self.panel.project["question"])
             for key, page in self.pages.items():
                 page.setVisible(key == stage)
-            self.save_button.setVisible(stage in (1, 2, 3))
-            self.save_state.setVisible(stage in (1, 2, 3))
+            self.save_button.setVisible(stage in (0, 1, 2, 3))
+            self.save_state.setVisible(stage in (0, 1, 2, 3))
             if stage in (-1, 2):
                 self._read_runs()
             if stage == 1:
+                self.fields["design"].setPlaceholderText(
+                    "How will you select, exclude and compare studies?" if self.literature else
+                    "Specify baselines, controls, repetitions and stopping rules.")
+                self._show_context(self.idea_context, (("Idea", "novelty"), ("Feasibility", "feasibility")))
                 count = len(self.panel.project["materials"])
                 self.source_summary.setText(("1 material in this project" if count == 1 else f"{count} materials in this project")
                                             if count else "Add your first source or search for papers.")
@@ -1434,10 +1454,17 @@ class StudyDesk(QScrollArea):
     def _continue(self):
         self.next_action()
 
+    def _show_context(self, widget, fields, fallback=""):
+        lines = [f"{title} · {value}" for title, key in fields
+                 if (value := self.fields[key].toPlainText().strip())]
+        compact = [" ".join(line.split()) for line in lines]
+        widget.setText("\n".join(line[:90] + ("…" if len(line) > 90 else "") for line in compact) or fallback)
+        widget.setToolTip("\n".join(lines))
+        widget.setVisible(bool(lines or fallback))
+
     def _run_data(self):
-        method = self.fields["method"].toPlainText().strip()
-        self.protocol.setText((method[:78] + ("…" if len(method) > 78 else "")) or "Set your method in Research plan.")
-        self.protocol.setToolTip(method)
+        self._show_context(self.protocol, (("Method", "method"), ("Design", "design"), ("Criteria", "metrics")),
+                           "Set your method in Research plan.")
         self.journal_empty.setVisible(not self.runs)
         self.journal_empty.setText("No linked runs yet. Open Analysis to inspect imported measurements.")
         self.history.clear()
@@ -1746,9 +1773,12 @@ class StudyDesk(QScrollArea):
                 studio.rev_status.setText("Choose the manuscript and evidence to check, or create a project draft in Writing.")
                 return
             parts = ["# " + self.panel.project["question"]]
-            for title, key in (("Introduction", "hypothesis"), ("Related work", "notes"), ("Methods", "method"),
-                               ("Evaluation criteria", "metrics"), ("Discussion", "interpretation")):
-                parts.append("## " + title + "\n\n" + (self.fields[key].toPlainText().strip() or "…"))
+            for title, key in (("Introduction", "hypothesis"), ("Related work", "notes"), ("Research gap", "gap"),
+                               ("Methods", "method"), ("Study design", "design"), ("Evaluation criteria", "metrics"),
+                               ("Discussion", "interpretation")):
+                value = self.fields[key].toPlainText().strip()
+                if value or key not in ("gap", "design"):
+                    parts.append("## " + title + "\n\n" + (value or "…"))
             parts.append("## Conclusion\n\n…")
             from . import project_results
             initial = "\n\n".join(parts) + "\n"
