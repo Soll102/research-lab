@@ -213,3 +213,45 @@ def test_studio_ai_review_requires_approval_and_keeps_human_verdict_distinct(stu
     assert len(studio["posts"]) == 1
     panel.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize("task", ["Clarify", "Shorten", "Explain limitations", "Write from outline", "Respond to review"])
+def test_assisted_revisions_only_send_selection_and_wait_for_acceptance(studio, tmp_path, monkeypatch, task):
+    from core import studio_tasks_ui
+    from core.research_studio_ui import ResearchStudioPanel
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    text = "The conclusion seems unclear.\n\nMaterial outside the selected text."
+    (tmp_path / "draft.md").write_bytes(text.encode())
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.btn_w_load.click()
+    cursor = panel.w_reader.textCursor()
+    cursor.setPosition(0)
+    cursor.setPosition(text.index("\n"), QTextCursor.KeepAnchor)
+    panel.w_reader.setTextCursor(cursor)
+    assert panel.btn_w_suggest.isEnabled()
+    studio["reply"] = "The conclusion remains uncertain."
+    monkeypatch.setattr(studio_tasks_ui, "approve_once", lambda *_: True)
+    panel._suggest_revision(task)
+    _finish_task(panel)
+    assert len(studio["posts"]) == 1
+    assert "outside" not in str(studio["posts"][0]["messages"])
+    assert panel.w_reader.toPlainText() == text
+    assert panel._active_proposal.origin == "assistant" and task in panel._active_proposal.reason
+    assert panel.btn_w_accept.isEnabled()
+    panel.close()
+    reopened = ResearchStudioPanel()
+    reopened.set_workspace(tmp_path)
+    reopened.btn_w_load.click()
+    assert not reopened.btn_w_pending.isHidden()
+    reopened.btn_w_pending.click()
+    assert reopened.w_proposed_text.toPlainText() == studio["reply"]
+    reopened.btn_w_accept.click()
+    assert reopened.w_reader.toPlainText() == studio["reply"] + text[text.index("\n"):]
+    reopened.btn_w_undo.click()
+    assert reopened.w_reader.toPlainText() == text and len(studio["posts"]) == 1
+    assert (tmp_path / "draft.md").read_bytes() == text.encode()
+    reopened.close()
+    app.processEvents()

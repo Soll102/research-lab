@@ -11,6 +11,7 @@ Local actions remain offline. Only explicitly approved requests can reach Studio
 from __future__ import annotations
 
 import csv
+import json
 import re
 import tempfile
 from io import StringIO
@@ -249,6 +250,10 @@ class ResearchStudioPanel(QWidget):
         self.btn_stop_task.setVisible(running)
         self.lbl_ws.setVisible(not running)
         self._sync_review_actions()
+        if hasattr(self, "btn_w_suggest"):
+            self.btn_w_suggest.setEnabled(bool(self._span and not running))
+        if hasattr(self, "_sync_agent_buttons"):
+            self._sync_agent_buttons()
 
     def set_external_busy(self, busy):
         self.external_busy = bool(busy)
@@ -832,7 +837,14 @@ class ResearchStudioPanel(QWidget):
         self.w_mode.currentChanged.connect(self.w_views.setCurrentIndex)
         lv.addWidget(self.w_views, 1)
         right, rv = _column(split)
-        rv.addWidget(_heading("Edit passage"))
+        edit_bar = QHBoxLayout()
+        edit_bar.addWidget(_heading("Edit passage"), 1)
+        self.btn_w_pending = QPushButton("Pending")
+        self.btn_w_pending.setToolTip("Resume a saved comparison for this version.")
+        self.btn_w_pending.clicked.connect(self._restore_pending)
+        self.btn_w_pending.hide()
+        edit_bar.addWidget(self.btn_w_pending)
+        rv.addLayout(edit_bar)
         self.w_target_text = QLineEdit()
         self.w_target_text.setMaxLength(2 * 1024 * 1024)
         self.w_target_text.setPlaceholderText("Select in the draft or enter a unique excerpt")
@@ -842,12 +854,19 @@ class ResearchStudioPanel(QWidget):
         self.w_proposed_text.setObjectName("passage")
         self.w_proposed_text.setMinimumHeight(90)
         self.w_proposed_text.setAccessibleName("Replacement")
-        self.w_proposed_text.setPlaceholderText("Write your replacement here")
+        self.w_proposed_text.setPlaceholderText("Select text in the draft, then edit it here.")
         rv.addWidget(self.w_proposed_text, 1)
         self.w_reason = QLineEdit()
-        self.w_reason.setPlaceholderText("Reason for this edit")
+        self.w_reason.setPlaceholderText("Optional note or review request")
         rv.addWidget(self.w_reason)
         actions = QHBoxLayout()
+        self.btn_w_suggest = QPushButton("Suggest revision")
+        self.btn_w_suggest.setToolTip("Select a task and review the exact passage before sending it to a model.")
+        menu = QMenu(self.btn_w_suggest)
+        for task in ASSIST.REVISION_TASKS:
+            menu.addAction(task, lambda _=False, t=task: self._suggest_revision(t))
+        self.btn_w_suggest.setMenu(menu)
+        actions.addWidget(self.btn_w_suggest)
         self.btn_w_compare = QPushButton("Compare")
         self.btn_w_compare.clicked.connect(self._compare_writing_proposal)
         self.btn_w_accept = QPushButton("Accept edit")
@@ -855,13 +874,16 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_accept.clicked.connect(lambda: self._commit_edit("accept"))
         self.btn_w_reject = QPushButton("Reject")
         self.btn_w_reject.clicked.connect(lambda: self._commit_edit("reject"))
-        for button in (self.btn_w_compare, self.btn_w_accept, self.btn_w_reject):
-            actions.addWidget(button)
+        actions.addWidget(self.btn_w_compare)
         rv.addLayout(actions)
         self.w_diff = _reader("Comparison and risk indicators")
         self._diff_colors = _DiffColors(self.w_diff.document())
         self.w_diff.setPlaceholderText("Compare to see changes in numbers, units, citations and claims.")
         rv.addWidget(self.w_diff, 1)
+        decisions = QHBoxLayout()
+        decisions.addWidget(self.btn_w_accept)
+        decisions.addWidget(self.btn_w_reject)
+        rv.addLayout(decisions)
         right.setMinimumWidth(290)
         split.setSizes([740, 340])
         split.setStretchFactor(0, 1)
@@ -878,10 +900,15 @@ class ResearchStudioPanel(QWidget):
         self._active_proposal = None
         self.btn_w_accept.setEnabled(False)
         self.btn_w_reject.setEnabled(False)
+        self.btn_w_accept.hide()
+        self.btn_w_reject.hide()
         self.w_diff.clear()
+        self.w_diff.hide()
 
     def _reset_target(self):
         self._span = self._linked_finding = None
+        self.btn_w_suggest.setEnabled(False)
+        self.w_target_text.show()
         self._invalidate_proposal()
 
     def _clear_writing(self):
@@ -942,6 +969,7 @@ class ResearchStudioPanel(QWidget):
         editable = bool(ver and ver == self._draft_store.current_version)
         for field in (self.w_target_text, self.w_proposed_text, self.w_reason, self.btn_w_compare):
             field.setEnabled(editable)
+        self.btn_w_pending.setVisible(bool(editable and self._draft_store.pending_proposals))
         self.btn_w_history.setEnabled(bool(ver))
         self.btn_w_history.setText("History" + (f" · {ver['version_id']}" if ver else ""))
         self.btn_w_undo.setEnabled(editable and bool(ver["parent_version_id"]))
@@ -968,7 +996,11 @@ class ResearchStudioPanel(QWidget):
 
     def _show_diff(self, diff):
         flags = [key for key in ("numbers_changed", "units_changed", "citations_changed",
-                 "tables_changed", "formulas_changed", "claim_strength_increased") if diff[key]]
+                 "tables_changed", "formulas_changed", "claim_strength_increased") if diff.get(key)]
+        if diff.get("claim_strength_changed") and not diff.get("claim_strength_increased"):
+            flags.append("claim_strength_changed")
+        if diff.get("measurements_locked"):
+            flags.append("approved_data_locked")
         summary = " · ".join(key.replace("_", " ").capitalize() for key in flags)
         lines = [summary or "No risk flags detected"]
         for line in diff["unified_diff"].splitlines()[2:]:
@@ -979,6 +1011,7 @@ class ResearchStudioPanel(QWidget):
             else:
                 lines.append(line)
         self.w_diff.setPlainText("\n".join(lines))
+        self.w_diff.show()
 
     def _select_preview(self):
         if not self.w_preview.textCursor().hasSelection() or not self.w_target_text.isEnabled():
@@ -1006,6 +1039,8 @@ class ResearchStudioPanel(QWidget):
         self._reset_target()
         self.w_target_text.setText(text[start:end])
         self._span = (start, end)
+        self.w_target_text.hide()
+        self.btn_w_suggest.setEnabled(self.tasks.worker is None)
         self.w_proposed_text.setPlainText(text[start:end])
         self.w_reason.clear()
 
@@ -1017,7 +1052,77 @@ class ResearchStudioPanel(QWidget):
                                      or self._review_report["review_id"] != self._linked_finding["review_id"]):
             raise ValueError("Evidence changed. Check the passage again.")
 
-    def _compare_writing_proposal(self):
+    def _suggest_revision(self, task):
+        if not self._draft_store or not self._span or self.tasks.worker is not None:
+            self.w_status.setText("Select an editable passage first.")
+            return
+        try:
+            self._check_origin()
+            store, span = self._draft_store, self._span
+            draft = store.current_version
+            note = self.w_reason.text().strip()
+            initial = self.w_proposed_text.toPlainText()
+            if initial != draft["content"][span[0]:span[1]]:
+                choice = QMessageBox.question(self, "Replace the current edit?",
+                    "Use the selected draft passage for a new suggestion? The current replacement will be discarded.",
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+                if choice != QMessageBox.Yes:
+                    return
+            call, omitted = ASSIST.prepare_revision(self._base, self.w_ms_path.text().strip(),
+                draft, *span, task, note, report=self._review_report, finding=self._linked_finding)
+
+            def deliver(response):
+                if (store is not self._draft_store or span != self._span
+                        or draft != store.current_version or self.w_proposed_text.toPlainText() != initial
+                        or self.w_reason.text().strip() != note):
+                    raise ValueError("Selection changed. Kept the current edit.")
+                self._check_origin()
+                replacement = response.content.strip()
+                if not replacement or len(replacement) > 32000:
+                    raise ValueError("This suggestion is empty or too long.")
+                if replacement == initial:
+                    self.w_status.setText("The model proposed no change.")
+                    return
+                self.w_proposed_text.setPlainText(replacement)
+                ids = tuple(dict.fromkeys(e["source"] for e in json.loads(call.data)["evidence"]))
+                reason = task + (f" · {note}" if note else "") + f" · {response.model}"
+                self._compare_writing_proposal(origin="assistant", allowed=ids, reason=reason)
+
+            self.tasks.request(call, omitted, deliver, self.w_status, disable=(
+                self.w_ms_path, self.btn_w_load, self.w_versions, self.w_proposed_text, self.w_reason,
+                self.w_reader, self.w_preview, self.btn_w_undo, self.btn_w_compare))
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.w_status.setText(f"Cannot prepare suggestion · {exc}")
+
+    def _restore_pending(self):
+        if not self._draft_store:
+            return
+        try:
+            self._check_origin()
+            proposals = self._draft_store.pending_proposals
+            if not proposals:
+                raise ValueError("No pending proposal for this version.")
+            proposal = proposals[-1]
+            linked = None
+            if proposal.issue_id:
+                if not self._review_current():
+                    raise ValueError("Recheck this manuscript and its evidence before resuming the proposal.")
+                report = self._review_report
+                linked = next(({**f, "review_id": report["review_id"]} for f in report["findings"]
+                               if report["review_id"] + ":" + f["finding_id"] == proposal.issue_id), None)
+                if not linked:
+                    raise ValueError("The proposal refers to a different review.")
+            self.w_target_text.setText(proposal.original_excerpt)
+            self._span = (proposal.start, proposal.end)
+            self._linked_finding = linked
+            self.w_target_text.hide()
+            self.w_proposed_text.setPlainText(proposal.proposed_excerpt)
+            self.w_reason.setText(proposal.reason)
+            self._show_proposal(proposal, self._draft_store.compare_proposal(proposal))
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self.w_status.setText(f"Cannot resume comparison · {exc}")
+
+    def _compare_writing_proposal(self, _checked=False, *, origin="manual", allowed=None, reason=""):
         self._invalidate_proposal()
         if not self._draft_store:
             return
@@ -1040,18 +1145,25 @@ class ResearchStudioPanel(QWidget):
             f = self._linked_finding or {}
             issue = f"{self._review_report['review_id']}:{f['finding_id']}" if f else ""
             prop = self._draft_store.create_proposal(
-                start=start, end=end, proposed_excerpt=proposed, origin="manual",
-                issue_id=issue, allowed_source_ids=f.get("source_ids", ()),
-                reason=self.w_reason.text().strip() or "Manual revision")
+                start=start, end=end, proposed_excerpt=proposed, origin=origin,
+                issue_id=issue, allowed_source_ids=allowed or (),
+                reason=reason or self.w_reason.text().strip() or "Manual revision")
             diff = self._draft_store.compare_proposal(prop)
         except (OSError, ValueError, RuntimeError) as exc:
             self.w_status.setText(f"Could not compare · {exc}")
             return
+        self._show_proposal(prop, diff)
+
+    def _show_proposal(self, prop, diff):
         self._active_proposal = prop
         self._show_diff(diff)
-        self.btn_w_accept.setEnabled(not diff["tables_changed"])
+        self.btn_w_pending.hide()
+        self.btn_w_accept.show()
+        self.btn_w_reject.show()
+        locked = diff.get("measurements_locked") or diff["tables_changed"]
+        self.btn_w_accept.setEnabled(not locked)
         self.btn_w_reject.setEnabled(True)
-        self.w_status.setText("Tables are locked. Return to data approval." if diff["tables_changed"]
+        self.w_status.setText("Approved measurements and tables are locked. Return to data approval." if locked
                               else f"Compared with {prop.base_version_id}. Accept to create a new draft version.")
 
     def _commit_edit(self, action):
@@ -1066,6 +1178,7 @@ class ResearchStudioPanel(QWidget):
             else:
                 self._draft_store.reject_proposal(self._active_proposal, reason=self.w_reason.text())
                 self._invalidate_proposal()
+                self.btn_w_pending.setVisible(bool(self._draft_store.pending_proposals))
                 self.w_status.setText("Proposal rejected. The draft is unchanged.")
                 return
         except (OSError, ValueError, RuntimeError) as exc:
