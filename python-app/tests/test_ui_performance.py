@@ -143,10 +143,10 @@ def test_neutral_chart_series_remain_distinguishable_in_both_themes():
     theme_stylesheet(True)
 
 
-def test_primary_icon_uses_indigo_primary_text_ink_for_both_preference_values():
+def test_primary_icon_uses_clear_button_ink_for_both_preference_values():
     from core.ui_icons import VectorIconEngine
     from PySide6.QtGui import QIcon
-    engine = VectorIconEngine("download", "accent_ink")
+    engine = VectorIconEngine("download", "primary")
     theme_stylesheet(True)
     dark = engine.pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off).toImage()
     theme_stylesheet(False)
@@ -154,8 +154,8 @@ def test_primary_icon_uses_indigo_primary_text_ink_for_both_preference_values():
     opaque = [(x, y) for y in range(20) for x in range(20)
               if dark.pixelColor(x, y).alpha() > 200]
     assert opaque
-    # Match the light foreground of the primary button in every state.
-    expected = QColor(SLATE["accent_ink"])
+    # Primary actions have transparent backgrounds on the light canvas.
+    expected = QColor(SLATE["primary"])
     for image in (dark, light):
         for x, y in opaque:
             actual = image.pixelColor(x, y)
@@ -241,7 +241,7 @@ def test_buttons_keep_keyboard_focus_edge_without_inner_dots():
     host.activateWindow()
     APP.processEvents()
     try:
-        for button, focus_color in ((compare, "focus"), (primary, "primary_focus"), (toolbar, "focus")):
+        for button, focus_color in ((compare, "focus"), (primary, "focus"), (toolbar, "focus")):
             other.setFocus(Qt.TabFocusReason)
             APP.processEvents()
             before = button.grab().toImage()

@@ -15,13 +15,14 @@ from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QThread
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
     QScrollArea, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from . import workspace
 from .loading_skeleton import use_animation
 from .llm_router import LLMRouter, RouterConfig, RouterError
+from .ui_icons import ClearButton, icon
 from .workflow_engine import ResearchFlowEngine
 from .workflow_import import ImportDialog, read_table
 from .workflow_runtime import DesktopTransport, limits, settings_config
@@ -52,8 +53,11 @@ def _label(text, style="hint"):
     return label
 
 
-def _button(text, action, primary=False):
-    button = QPushButton(text)
+def _button(text, action, primary=False, symbol=None):
+    button = ClearButton(text)
+    if symbol:
+        button.setIcon(icon(symbol, "primary" if primary else "nav_ink"))
+        button.setIconSize(QSize(16, 16))
     if primary:
         button.setObjectName("primary")
     button.clicked.connect(action)
@@ -195,8 +199,8 @@ class WorkflowV1Widget(QWidget):
         self._study = _label("", "title")
         self._study.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         top.addWidget(self._study, 1)
-        self._new_btn = _button("New study", self._new)
-        self._open_btn = _button("Open study…", self._open)
+        self._new_btn = _button("New study", self._new, symbol="plus")
+        self._open_btn = _button("Open study…", self._open, symbol="folder-open")
         self._delete_btn = _button("Delete", self._delete)
         for button in (self._new_btn, self._open_btn, self._delete_btn):
             top.addWidget(button)
@@ -259,7 +263,7 @@ class WorkflowV1Widget(QWidget):
             widget.setAccessibleName(text)
             form.addWidget(_label(text, "sectionhead"))
             form.addWidget(widget, 1 if widget is self._idea_edit else 0)
-        self._save_idea_btn = _button("Save idea", self._on_save_idea)
+        self._save_idea_btn = _button("Save idea", self._on_save_idea, symbol="save")
         row = QHBoxLayout()
         row.addWidget(self._save_idea_btn)
         note = _label("Saved locally. You can review recipients before sending.")
@@ -293,7 +297,7 @@ class WorkflowV1Widget(QWidget):
         self._gate_note.setPlaceholderText("Optional note for this decision")
         gate.addWidget(self._gate_note)
         actions = QHBoxLayout()
-        self._approve_btn = _button("Approve plan", lambda: self._on_decide_gate(True), True)
+        self._approve_btn = _button("Approve plan", lambda: self._on_decide_gate(True), True, "check")
         self._reject_btn = _button("Request changes", lambda: self._on_decide_gate(False))
         actions.addStretch()
         actions.addWidget(self._reject_btn)
@@ -322,8 +326,8 @@ class WorkflowV1Widget(QWidget):
         self._budget_lbl.setWordWrap(True)
         footer.addWidget(self._budget_lbl, 1)
         if settings:
-            footer.addWidget(_button("Model settings", settings))
-        self._run_btn = _button("Continue", self._on_run, True)
+            footer.addWidget(_button("Model settings", settings, symbol="settings-2"))
+        self._run_btn = _button("Continue", self._on_run, True, "play")
         self._run_btn.setMinimumWidth(128)
         self._stop_btn = _button("Stop", self._on_stop)
         footer.addWidget(self._run_btn)

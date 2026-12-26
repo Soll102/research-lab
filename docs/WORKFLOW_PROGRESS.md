@@ -1,5 +1,21 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · nút trong suốt trên nền màu sau 1eb6576
+
+- Đã đo lại tại phần đệm bên phải, có tính tỷ lệ điểm ảnh và tránh nhãn canh trái. Cả 42/42 kiểm thử giao diện, hiệu năng và workflow desktop đều đạt. Bốn kiểu nút giữ nguyên màu nền khi nghỉ, hạ độ sáng khi rê chuột và bỏ hiệu ứng khi bật giảm chuyển động.
+- Đã đổi màu chữ và biểu tượng cho nút trong suốt, giữ nguyên bố cục và luồng duyệt. Tiếp theo chạy hồi quy trên mã đã commit. Chưa dựng gói, không có bản thảo mới.
+
+## Workflow v1.0 · thử độ trong trên bản sửa sau 1eb6576
+
+- Nhóm ngoại tuyến đạt 41/42. Ca mới đo một điểm trong nút trên nền thử khác màu bị lệch màu. Cần tách vùng chữ khỏi vùng đo trước khi kết luận về độ trong.
+- Điều hướng, lỗi khởi tạo, bàn phím và giảm chuyển động đều đạt. Tiếp theo kiểm tra lại vùng đo và chạy hồi quy. Không dựng gói, không đánh giá bản thảo.
+
+## Workflow v1.0 · kiểm tra 1eb6576 và đối chiếu nút với Novix
+
+- Bản nguồn sạch 1eb6576 đạt kiểm tra đầu vào và 388/388 kiểm thử cùng 44 kiểm thử con. Đây là kết quả trước khi đổi nút theo ảnh tham chiếu.
+- Trên bản đang chỉnh đã kiểm tra 5 ảnh Qt ở 3 kích thước, không chạy thêm workflow. Đối chiếu màu hiển thị cho thấy nền nút nghỉ trùng nền bên dưới, khi rê chuột có lớp phủ nhẹ và khi rời nút lớp phủ trở về 0. Ở 1024 × 576 đã thấy đủ 13 bước và biểu mẫu.
+- Tiếp theo kiểm thử độ trong trên nền khác màu và hồi quy bản nút mới. Chưa dựng gói, không có bản thảo mới.
+
 ## Workflow v1.0 · Clear · thu gọn trên 76ad37b
 
 - Ba ca Qt ngoại tuyến đạt 3/3 gồm mở cửa sổ, chuyển trang khi ẩn hoặc đổi nhanh và điều hướng bằng bàn phím khi giảm chuyển động. Kiểm tra 4 ảnh ở 3 kích thước, không chạy workflow mới.

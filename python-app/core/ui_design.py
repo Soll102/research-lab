@@ -132,17 +132,17 @@ def configure_typography(app):
 
 # Solid fallbacks also serve native Qt controls and custom-painted content.
 _CLEAR = {
-    "canvas": "#FBFBFC", "surface": "#FFFFFF", "raised": "#E9EBF1",
-    "rule": "#DFE1E7", "ink": "#303139", "strong": "#1E1F25",
-    "muted": "#5D606D", "disabled": "#626572", "accent": "#50577E",
-    "accent_hover": "#373D60", "accent_ink": "#FFFFFF", "error": "#A72A43",
-    "success": "#11654F", "working": "#50577E", "warning": "#974019",
-    "sidebar": "#F1F2F6", "nav_ink": "#33353E", "nav_active": "#FFFFFF",
-    "nav_hover": "#F9F9FB", "nav_focus": "#525DA1", "nav_muted": "#626675",
-    "well": "#F5F6F9", "selected": "#E9EBF6", "hover_fill": "#F1F2F7",
+    "canvas": "#FAFAFA", "surface": "#FFFFFF", "raised": "#EEEEEE",
+    "rule": "#EEEEEE", "ink": "#2E3138", "strong": "#23262D",
+    "muted": "#63656A", "disabled": "#626572", "accent": "#45484E",
+    "accent_hover": "#23262D", "accent_ink": "#FFFFFF", "error": "#A72A43",
+    "success": "#11654F", "working": "#45484E", "warning": "#974019",
+    "sidebar": "#F8F8F8", "nav_ink": "#4D5056", "nav_active": "#EEEEEE",
+    "nav_hover": "#F5F5F5", "nav_focus": "#525DA1", "nav_muted": "#626675",
+    "well": "#F8F8F8", "selected": "#EEEEEE", "hover_fill": "#F5F5F5",
     "disabled_bg": "#EFF0F3", "control_rule": "#797D89", "hover_rule": "#686E82",
-    "focus": "#525DA1", "primary_focus": "#F5F2FF", "secondary": "#484B59",
-    "primary": "#26272D", "primary_hover": "#3D3F48", "primary_pressed": "#14151B",
+    "focus": "#525DA1", "primary_focus": "#F5F2FF", "secondary": "#4D5056",
+    "primary": "#23262D", "primary_hover": "#3D3F48", "primary_pressed": "#14151B",
     "chart_input": "#63718B", "chart_output": "#147969", "chart_bg": "#FFFFFF",
     "chart_grid": "#E3E3ED", "chart_line": "#006ABD", "chart_baseline": "#878CA1",
 }

@@ -187,7 +187,7 @@ class StartPanel(QFrame):
         button = QPushButton(text)
         primary = self.actions.count() == 1
         button.setObjectName("primary" if primary else "resumeLink")
-        button.setIcon(icon(symbol, "accent_ink" if primary else "accent"))
+        button.setIcon(icon(symbol, "primary" if primary else "accent"))
         button.clicked.connect(callback)
         self.actions.insertWidget(self.actions.count() - 1, button)
         return button
@@ -482,7 +482,7 @@ class LabsSetup(QFrame):
         options.addWidget(self.plan)
         self.start_run = QPushButton("Start research")
         self.start_run.setObjectName("primary")
-        self.start_run.setIcon(icon("play", "accent_ink"))
+        self.start_run.setIcon(icon("play", "primary"))
         self.start_run.setMinimumHeight(34)
         options.addWidget(self.start_run)
         layout.addLayout(options)

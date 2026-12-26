@@ -1,7 +1,7 @@
 """Lucide SVG icons rendered at the requested size and device pixel ratio."""
 from pathlib import Path
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QIcon, QIconEngine, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QPushButton, QWidget
 from .ui_design import SLATE
@@ -79,7 +79,7 @@ def decorate_button(button):
         return
     if text != old:
         button.setText(text)
-    color = "accent_ink" if button.objectName() == "primary" else None
+    color = "primary" if button.objectName() == "primary" else None
     button.setIcon(icon(name, color))
     button.setIconSize(QSize(18, 18))
     if not button.accessibleName():
@@ -90,6 +90,62 @@ def decorate_button(button):
 def decorate_buttons(widget):
     for button in widget.findChildren(QPushButton):
         decorate_button(button)
+
+
+class ClearButton(QPushButton):
+    """Animate only the hover tint. Qt retains text, focus and input handling."""
+
+    def __init__(self, text, parent=None):
+        super().__init__(text, parent)
+        self._hover = None
+        self._opacity = 0.0
+
+    def _set_opacity(self, opacity):
+        self._opacity = opacity
+        self.update()
+
+    def _highlight(self, target):
+        from .loading_skeleton import use_animation
+        if self._hover is not None:
+            self._hover.stop()
+        if self._opacity == target:
+            return
+        if not use_animation(self):
+            self._set_opacity(target)
+            return
+        if self._hover is None:
+            self._hover = QVariantAnimation(self)
+            self._hover.setDuration(150)
+            self._hover.setEasingCurve(QEasingCurve.OutCubic)
+            self._hover.valueChanged.connect(self._set_opacity)
+        self._hover.setStartValue(self._opacity)
+        self._hover.setEndValue(target)
+        self._hover.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._highlight(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._highlight(0.0)
+
+    def hideEvent(self, event):
+        if self._hover is not None:
+            self._hover.stop()
+        self._opacity = 0.0
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        if self._opacity and self.isEnabled() and not self.isChecked() and not self.isDown():
+            with QPainter(self) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                tint = QColor(SLATE["primary"])
+                tint.setAlphaF(self._opacity * (0.015 if self.objectName() == "nav" else 0.04))
+                painter.setBrush(tint)
+                painter.drawRoundedRect(self.rect(), 8, 8)
+        super().paintEvent(event)
 
 
 class IconView(QWidget):

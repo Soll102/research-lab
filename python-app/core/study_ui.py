@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from . import research_project as P, research_results as R, research_workspace as RW, study_statistics, workspace as WS
 from .ui_design import FONT_BODY, SLATE, configure_labs_tool_scroll
-from .ui_icons import icon
+from .ui_icons import ClearButton, icon
 
 STAGES = ("Idea", "Research plan", "Experiment", "Analysis", "Writing", "Review & Export")
 FIELDS = ("novelty", "feasibility", "gap", "hypothesis", "method", "design",
@@ -40,11 +40,11 @@ def label(text, style="guideStep"):
 
 
 def button(text, callback, symbol="", primary=False):
-    widget = QPushButton(text)
+    widget = ClearButton(text)
     widget.setMinimumHeight(34)
     widget.setObjectName("primary" if primary else "resumeLink")
     if symbol:
-        widget.setIcon(icon(symbol, "accent_ink" if primary else "accent"))
+        widget.setIcon(icon(symbol, "primary" if primary else "accent"))
     widget.clicked.connect(lambda _=False: callback())
     return widget
 

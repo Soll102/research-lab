@@ -37,7 +37,7 @@ from . import bookmark_library as BL
 from . import run_spec as RS
 from .content_safety import SensitiveContentError, check_content, web_link
 from .ui_design import SLATE, action_row, configure_labs_tool_scroll, configure_typography
-from .ui_icons import IconView, NAV_ICONS, decorate_button, decorate_buttons, icon
+from .ui_icons import ClearButton, IconView, NAV_ICONS, decorate_button, decorate_buttons, icon
 from .discovery_ui import (
     DiscoveryRow, DiscoveryWorkspace, ItemInspector, RepositoryTable, SourceRail,
     display_count, text_label,
@@ -1260,7 +1260,7 @@ class MainWindow(QMainWindow):
                 row.addWidget(toggle)
                 v.addLayout(row)
             for key in keys:
-                button = QPushButton(self._sidebar_labels[key])
+                button = ClearButton(self._sidebar_labels[key])
                 button.setCheckable(True)
                 button.setMinimumHeight(36)
                 button.setObjectName("nav")
@@ -1328,7 +1328,7 @@ class MainWindow(QMainWindow):
         add_group("DISCOVER", ("ai", "papers", "saved", "news", "trend", "bench"))
         self._sync_discover()
         v.addStretch(1)
-        self.btn_sidebar_guide = QPushButton("Quick guide    F1")
+        self.btn_sidebar_guide = ClearButton("Quick guide    F1")
         self.btn_sidebar_guide.setObjectName("sidebarSubNav")
         self.btn_sidebar_guide.setIcon(icon("book-open", "nav_ink"))
         self.btn_sidebar_guide.setAccessibleName("Quick guide · F1")

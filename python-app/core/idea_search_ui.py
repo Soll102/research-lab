@@ -60,7 +60,7 @@ class PaperSearchDialog(QDialog):
         tools = QHBoxLayout()
         self.start = QPushButton()
         self.start.setObjectName("primary")
-        self.start.setIcon(icon("search", "accent_ink"))
+        self.start.setIcon(icon("search", "primary"))
         self.stop = QPushButton("Stop")
         self.stop.setObjectName("danger")
         self.limit = _label("")

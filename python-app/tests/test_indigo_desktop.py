@@ -35,13 +35,65 @@ def test_indigo_roles_render_with_three_distinct_local_faces():
 
 def test_clear_desktop_keeps_native_surfaces_opaque_and_navigation_readable():
     sheet = design.theme_stylesheet()
-    assert design.SLATE["primary"] == "#26272D"
-    assert design.SLATE["sidebar"] == "#F1F2F6"
+    assert design.SLATE["primary"] == "#23262D"
+    assert design.SLATE["sidebar"] == "#F8F8F8"
     assert design.SLATE["surface"] == "#FFFFFF"
-    assert design.SLATE["canvas"] == "#FBFBFC"
+    assert design.SLATE["canvas"] == "#FAFAFA"
     assert design.SLATE["nav_ink"] != design.SLATE["accent_ink"]
     assert "QFrame#workflowPane" in sheet and "rgba(" in sheet
     assert not any(value in sheet.upper() for value in ("#BFA274", "#D1B68B", "#A88C5F"))
+
+
+def test_clear_button_preserves_parent_color_and_only_tints_on_hover(monkeypatch):
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QWidget
+    from core import loading_skeleton
+    from core.ui_icons import ClearButton
+
+    APP.setStyleSheet(design.theme_stylesheet())
+    host = QWidget()
+    host.setStyleSheet("QWidget#sample { background: #CAE9FF; }")
+    host.setObjectName("sample")
+    host.resize(220, 180)
+    buttons = []
+    for i, name in enumerate(("nav", "primary", "resumeLink", "")):
+        button = ClearButton("Action", host)
+        button.setObjectName(name)
+        button.setGeometry(10, i * 40 + 5, 200, 36)
+        button.setFocusPolicy(Qt.NoFocus)
+        buttons.append(button)
+    host.show()
+    APP.processEvents()
+    try:
+        for button in buttons:
+            def sample():
+                # Sample the right padding, clear of left-aligned nav labels.
+                image = host.grab().toImage()
+                dpr = image.devicePixelRatio()
+                return image.pixelColor(round((button.x() + button.width() - 12) * dpr),
+                                        round((button.y() + 18) * dpr))
+
+            with monkeypatch.context() as motion:
+                motion.setattr(loading_skeleton, "use_animation", lambda _: True)
+                button._highlight(0.0)
+                if button._hover:
+                    button._hover.setCurrentTime(button._hover.duration())
+                assert sample() == QColor("#CAE9FF")
+                button._highlight(1.0)
+                assert button._hover.state() == QAbstractAnimation.Running
+                assert button._hover.duration() == 150
+                button._hover.setCurrentTime(150)
+                assert sample().red() < QColor("#CAE9FF").red()
+            monkeypatch.setenv("AI_LABS_REDUCE_MOTION", "1")
+            button._highlight(0.0)
+            assert button._hover.state() == QAbstractAnimation.Stopped
+            assert sample() == QColor("#CAE9FF")
+            button.setEnabled(False)
+            assert sample() == QColor("#CAE9FF")
+    finally:
+        host.close()
+        host.deleteLater()
 
 
 def test_preview_maps_repeated_passage_after_astral_character_to_source(tmp_path):
