@@ -9,7 +9,7 @@ os.environ.setdefault("NEWSREPORTS_NO_AUTO_MODEL_REFRESH", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 from core import storage, ui_main, services, news_feeds
@@ -58,15 +58,24 @@ def offline_transport(monkeypatch):
 @pytest.fixture
 def win(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "store.json")
-    APP.setStyleSheet(theme_stylesheet(True))
+    previous_style = APP.styleSheet()
+    dark_style = theme_stylesheet(True)
+    if previous_style != dark_style:
+        APP.setStyleSheet(dark_style)
     window = DiscoveryWindow()
     window.show()
     settle()
-    yield window
-    window.close()
-    window.deleteLater()
-    settle()
-    APP.setStyleSheet(theme_stylesheet(True))
+    try:
+        yield window
+    finally:
+        window.close()
+        window.deleteLater()
+        # processEvents does not flush deferred deletions without an event loop.
+        # Destroy only this fixture before applying a global stylesheet again.
+        APP.sendPostedEvents(window, QEvent.DeferredDelete)
+        settle()
+        if APP.styleSheet() != previous_style:
+            APP.setStyleSheet(previous_style)
 
 
 def settle():
