@@ -525,3 +525,77 @@ def test_retry_enforces_source_and_grant_after_wait_and_restart(eligible_attempt
         crew.retry_guard()
     with pytest.raises(PermissionError):
         CS.resume(old.dir, "offline", max_requests=16)
+
+
+def test_new_confirmation_replaces_stale_scope_but_resume_cannot(eligible_attempt, tmp_path):
+    from core import selective_rerun as R, sharing_store
+    old, _ = eligible_attempt
+    first = R.prepare_retry(old.dir, "reviewer", workspace_base=tmp_path)
+    previous = CS.retry_from(old.dir, "reviewer", "offline", retry_plan=first, max_requests=16)
+    previous.production_budget.reserve("first-review", 100, 50)
+    previous.production_budget.settle("first-review", {"usage_complete": True, "prompt": 51, "total": 20})
+    CS.save_usage(previous)
+    # A new sharing revision leaves the selected source authorized.
+    sharing_store.update_store(tmp_path, lambda s: s)
+    with pytest.raises(PermissionError, match="Review again"):
+        CS.resume(old.dir, "offline", max_requests=16)
+    with pytest.raises(PermissionError, match="Preview again"):
+        CS.retry_from(old.dir, "reviewer", "offline", retry_plan=first, max_requests=16)
+    fresh = R.prepare_retry(old.dir, "reviewer", workspace_base=tmp_path)
+    assert fresh.scope_sha256 != first.scope_sha256 and fresh.used == 8
+    current = CS.retry_from(old.dir, "reviewer", "offline", retry_plan=fresh, max_requests=16)
+    reopened = CS.resume(old.dir, "offline", max_requests=16)
+    assert reopened._progress["selective_retry"] == fresh.receipt()
+    assert reopened.production_budget.snapshot() == previous.production_budget.snapshot()
+    current.retry_guard()
+    reopened.retry_guard()
+    sharing_store.update_store(tmp_path, lambda s: s)
+    with pytest.raises(PermissionError, match="Review again"):
+        reopened.retry_guard()
+
+
+def test_retry_preflight_preserves_edit_after_archive_copy(eligible_attempt, tmp_path, monkeypatch):
+    from core.selective_rerun import prepare_retry
+    old, _ = eligible_attempt
+    plan = prepare_retry(old.dir, "writer", workspace_base=tmp_path)
+    article = old.dir / "08_report.md"
+    checkpoint = old.dir / "context/checkpoint.json"
+    prior = checkpoint.read_bytes()
+    write = WS.atomic_write
+
+    def edit_after_archive(path, data, **kwargs):
+        result = write(path, data, **kwargs)
+        if path.name == "manifest.json" and path.parent.parent.name == "retries":
+            article.write_bytes(b"Newer unsaved review")
+        return result
+
+    monkeypatch.setattr(WS, "atomic_write", edit_after_archive)
+    with pytest.raises(ValueError, match="Artifact changed"):
+        CS.retry_from(old.dir, "writer", "offline", retry_plan=plan, max_requests=16)
+    assert article.read_bytes() == b"Newer unsaved review"
+    assert checkpoint.read_bytes() == prior
+
+
+def test_retry_rollback_restores_only_its_own_writes(eligible_attempt, tmp_path, monkeypatch):
+    from core.selective_rerun import prepare_retry
+    old, _ = eligible_attempt
+    plan = prepare_retry(old.dir, "writer", workspace_base=tmp_path)
+    article = old.dir / "08_report.md"
+    originals = {rel: (old.dir / rel).read_bytes() for rel in (
+        "context/checkpoint.json", "context/resume.json", "peer_review.json", "context/writing_checkpoint.json")}
+    publish = CS._publish_retry_file
+
+    def fail_publication(staged, target):
+        if staged.name.startswith(".new-") and target.name == "resume.json":
+            assert not article.exists()
+            article.write_bytes(b"New manuscript created during rollback")
+            raise OSError("interrupted marker publication")
+        publish(staged, target)
+
+    monkeypatch.setattr(CS, "_publish_retry_file", fail_publication)
+    with pytest.raises(OSError, match="interrupted marker publication"):
+        CS.retry_from(old.dir, "writer", "offline", retry_plan=plan, max_requests=16)
+    assert article.read_bytes() == b"New manuscript created during rollback"
+    assert all((old.dir / name).read_bytes() == data for name, data in originals.items())
+    archive, = (old.dir / "context/retries").iterdir()
+    assert (archive / "08_report.md").read_bytes() == old.report.encode()

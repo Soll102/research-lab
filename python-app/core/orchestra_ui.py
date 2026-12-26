@@ -15,7 +15,11 @@ class OrchestraControls(QScrollArea):
         v.setAlignment(Qt.AlignTop)
         self.engine=QComboBox();self.engine.setObjectName('labsEngine');self.engine.setAccessibleName('Research writing engine')
         self.engine.addItem('Labs (default)','labs');self.engine.addItem('PaperOrchestra — adapted, isolated','paper_orchestra_adapted');v.addWidget(self.engine)
-        self.engine.currentIndexChanged.connect(lambda _:self.engineSelected.emit(self.engine.currentData()))
+        self._busy=False
+        self.engine.currentIndexChanged.connect(self._selection_changed)
+        self.runtime_help=QLabel('PaperOrchestra options (not required by Labs)')
+        self.runtime_help.setWordWrap(True);v.addWidget(self.runtime_help)
+        v.addWidget(QLabel('Prepared runtime manifest (JSON)'))
         self.manifest=QLineEdit();self.manifest.setPlaceholderText('Prepared runtime manifest JSON path');self.manifest.setAccessibleName('Prepared engine runtime manifest');v.addWidget(self.manifest)
         from .budget import FREE_MODELS
         self.writer=QComboBox();self.reflection=QComboBox()
@@ -23,7 +27,11 @@ class OrchestraControls(QScrollArea):
         for name,model in FREE_MODELS.items():
             if model.vision:self.writer.addItem(name);self.reflection.addItem(name)
         preferred='nvidia/nemotron-3.5-super-vl:free'
-        for combo in (self.writer,self.reflection):combo.setCurrentText(preferred);v.addWidget(combo)
+        for label,combo in (('Adapted writer model',self.writer),('Adapted reflection model',self.reflection)):
+            heading=QLabel(label);heading.setBuddy(combo);v.addWidget(heading)
+            combo.setPlaceholderText('No compatible free vision model in My pool')
+            combo.setToolTip('Select an enabled, compatible free vision model in Settings > Free model catalog.')
+            combo.setCurrentText(preferred);v.addWidget(combo)
         self.execution=QCheckBox('Allow TeX and refinement to run');self.execution.setToolTip('Allow the adapted worker to execute TeX/refinement with the explicitly shared inputs.');self.execution.setAccessibleName('External engine execution consent');v.addWidget(self.execution)
         self.setup=QPushButton('Prepare optional runtime…');self.setup.setObjectName('labsOrchestraSetup');self.setup.clicked.connect(self.setupRequested)
         self.check=QPushButton('Check selected runtime');self.check.clicked.connect(self.diagnosticRequested)
@@ -41,23 +49,52 @@ class OrchestraControls(QScrollArea):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
         configure_labs_tool_scroll(self, body, "Experimental engine controls")
-    def set_diagnostic(self,record):self.status.setText(str(record.get('status','unknown'))+': '+str(record.get('error') or 'Prepared adapted runtime is available.'))
+        self._update_engine_controls()
+    def _update_engine_controls(self):
+        adapted=self.engine.currentData()=='paper_orchestra_adapted'
+        for w in (self.manifest,self.writer,self.reflection,self.execution,self.setup):
+            w.setEnabled(adapted and not self._busy)
+        self.engine.setEnabled(not self._busy)
+        self.check.setEnabled(not self._busy)
+        self.stop.setEnabled(self._busy)
+    def _selection_changed(self,_index):
+        self.execution.setChecked(False)
+        self._update_engine_controls()
+        if self.engine.currentData()=='labs':
+            self.set_labs_diagnostic()
+        else:
+            self.status.setText('PaperOrchestra selected. Prepare or select a reviewed runtime manifest, '
+                                'and check the selected runtime before starting. No engine job has started.')
+        self.engineSelected.emit(self.engine.currentData())
+    def set_labs_diagnostic(self):
+        self.status.setText('Labs is the built-in research engine. No optional runtime manifest is required. '
+                            'Model readiness, quota and permissions are checked separately when starting an AI run. '
+                            'No provider request or engine job was started.')
+    def set_diagnostic(self,record):
+        status=str(record.get('status','unknown'))
+        detail=record.get('error') or ('Prepared adapted runtime is available.' if record.get('available')
+                                      else 'Adapted runtime availability has not been verified.')
+        self.status.setText('PaperOrchestra runtime: '+status+'. '+str(detail))
     def set_job(self,record):
         self.record=record;self.open_artifact.setEnabled(bool(record.get('document')))
-        self.status.setText('Adapted engine: '+str(record.get('execution_status','unknown'))+'. Manuscript needs independent review. '+str(record.get('error') or ''))
+        detail='Manuscript needs independent review.' if record.get('document') else 'No manuscript is available.'
+        self.status.setText('Adapted engine: '+str(record.get('execution_status','unknown'))+'. '+detail+' '+str(record.get('error') or ''))
     def set_busy(self,busy):
-        for w in (self.engine,self.manifest,self.writer,self.reflection,self.execution,self.setup,self.check):w.setEnabled(not busy)
-        self.stop.setEnabled(busy)
+        self._busy=bool(busy);self._update_engine_controls()
 
 class OrchestraController(QObject):
     def __init__(self,window,panel):
         super().__init__(window);self.window=window;self.panel=panel;self.worker=None;self.stop_flag={'stop':False};self.close_when_done=False;self.root=None
-        panel.setupRequested.connect(lambda:self.action(self.setup));panel.diagnosticRequested.connect(lambda:self.action(self.diagnostic))
+        panel.setupRequested.connect(lambda:self.runtime_action(self.setup));panel.diagnosticRequested.connect(lambda:self.runtime_action(self.diagnostic))
         panel.cancelRequested.connect(self.cancel);panel.artifactRequested.connect(lambda:self.action(self.open_artifact))
         panel.engineSelected.connect(lambda _:panel.execution.setChecked(False))
     def action(self,fn):
         try:return fn()
         except (ValueError,PermissionError,OSError,KeyError,TypeError) as exc:self.panel.set_job({'execution_status':'failed','error':str(exc),'document':None})
+    def runtime_action(self,fn):
+        try:return fn()
+        except (ValueError,PermissionError,OSError,KeyError,TypeError) as exc:
+            self.panel.set_diagnostic({'status':'unavailable','available':False,'error':str(exc)})
     def launch(self,worker,done):
         if self.window._workspace_busy():raise ValueError('Wait for the active workspace job')
         self.worker=worker;self.window._set_workspace_busy(True)
@@ -67,6 +104,8 @@ class OrchestraController(QObject):
             if self.close_when_done:self.window.close()
         worker.finished.connect(finished);worker.start()
     def setup(self):
+        if self.panel.engine.currentData()!='paper_orchestra_adapted':
+            self.panel.set_labs_diagnostic();return
         from .workers import Worker
         from tools.orchestra_worker.build_runtime import build
         lock,_=QFileDialog.getOpenFileName(self.panel,'Select explicitly reviewed prepared dependency lock','','JSON (*.json)')
@@ -83,11 +122,18 @@ class OrchestraController(QObject):
         if not raw:raise ValueError('Select an explicitly prepared runtime manifest first')
         path=Path(raw).absolute();return json.loads(read_record(unlinked(path.parent,path.name)))
     def diagnostic(self):
+        if self.panel.engine.currentData()=='labs':
+            self.panel.set_labs_diagnostic();return
         from .workers import Worker
         from .orchestra_jobs import orchestra_runtime_diagnostic
-        worker=Worker(orchestra_runtime_diagnostic,self.runtime());self.launch(worker,self.panel.set_diagnostic)
+        worker=Worker(orchestra_runtime_diagnostic,self.runtime())
+        worker.failed.connect(lambda error:self.panel.set_diagnostic(
+            {'status':'unavailable','available':False,'error':str(error)}))
+        self.launch(worker,self.panel.set_diagnostic)
     def start(self):return self.action(self._start)
     def _start(self):
+        if self.panel.engine.currentData()!='paper_orchestra_adapted':
+            self.panel.set_labs_diagnostic();return
         from . import crew_research as C,research_project as P,research_sharing as S,storage
         from .orchestra_jobs import make_orchestra_request
         from .venue_profiles import resolve_profile
@@ -97,7 +143,7 @@ class OrchestraController(QObject):
         if options.get('research_mode')!='paper_from_existing_results':raise ValueError('Adapted engine requires an approved existing-results project')
         if not self.panel.execution.isChecked():raise PermissionError('Explicit adapted execution consent is unchecked')
         project=P.load_project(materials.base,options['project_file']);approval=P.load_approval(materials.base,options['project_file'],project,materials.inventory);grants=C._optional(materials.base,'research_sharing.json',S.empty_store())
-        inventory,registry=C.prepare_bundle(project,materials.base,materials.preview)
+        inventory,registry=C.restore_bundle(project,materials.base,materials.preview)
         inventory={**inventory,'contents':{m['sha256']:P.read_bytes(P.unlinked(materials.preview,m['snapshot'])).decode('utf-8-sig') for m in inventory['materials'] if m['role']!='figure'}}
         sources=[]
         prior=getattr(self.window,'_crew_run_dir','')

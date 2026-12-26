@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import copy
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,7 +91,7 @@ def read_json(base: Path, name: str) -> dict:
     return data
 
 
-def checkpoint(crew, ctx: dict, **progress) -> None:
+def checkpoint(crew, ctx: dict, *, _write=None, **progress) -> None:
     if not enabled(crew):
         return
     workspace_id = getattr(crew, "_checkpoint_workspace_id", "")
@@ -140,9 +141,10 @@ def checkpoint(crew, ctx: dict, **progress) -> None:
             record["excluded_grant_ids"] = list(crew._excluded_grant_ids)
         record['research_project']['state_sha256']=PROTOCOL.digest(record['state'])
         record['research_project']['context_sha256']=PROTOCOL.digest(record['context'])
-    crew._write("context/checkpoint.json", json.dumps(record, ensure_ascii=False, indent=2))
+    write = _write or crew._write
+    write("context/checkpoint.json", json.dumps(record, ensure_ascii=False, indent=2))
     # The GUI reads only this small marker, not a potentially 32 MB source record.
-    crew._write("context/resume.json", json.dumps({
+    write("context/resume.json", json.dumps({
         "schema": SCHEMA, "status": record["status"],
         "workspace_id": record.get("workspace_id", ""),
         "workspace_root": record["workspace_root"],
@@ -179,6 +181,15 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     max_requests is a fresh session allowance; total call/token counters survive.
     Validate the frozen inputs before changing anything in the existing run.
     """
+    return _rehydrate(run_dir, api_key, replacement=None, allow_run=allow_run, should_stop=should_stop,
+                      log=log, gate=gate, max_requests=max_requests, power_step_timeout=power_step_timeout,
+                      allow_completed=allow_completed, semi_autonomous=semi_autonomous,
+                      expected_workspace_id=expected_workspace_id, review_only=review_only)
+
+
+def _rehydrate(run_dir, api_key, *, replacement, allow_run=False, should_stop=None, log=None, gate=None,
+               max_requests=0, power_step_timeout=900, allow_completed=False, semi_autonomous=False,
+               expected_workspace_id="", review_only=False):
     from .crew import Crew
     from . import crew_protocol as PROTOCOL
 
@@ -313,7 +324,16 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew.research_protocol = (record.get("context") or {}).get("research_protocol")
     crew._resume_checkpoint = record
     crew._progress = record.get("progress") or {}
-    if crew._progress.get("selective_retry") and not review_only:
+    if replacement is not None:
+        # Starting a new confirmed attempt replaces the old scope. Ordinary
+        # Resume must always apply the saved guard, even after sharing changes.
+        from .selective_rerun import bind_retry_guard, verify_retry
+        verify_retry(replacement)
+        crew._check_stop()
+        guard_record = {**record, "progress": {"retry_from": replacement.node,
+                                               "selective_retry": replacement.receipt()}}
+        bind_retry_guard(crew, guard_record, typed)
+    elif crew._progress.get("selective_retry") and not review_only:
         from .selective_rerun import bind_retry_guard
         bind_retry_guard(crew, record, typed)
     crew._log("resume", "Resumed saved research state", ok=True,
@@ -322,6 +342,15 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
         crew._log("resume", "Removed unavailable models from saved roles", ok=True,
                   note=", ".join(retired_models))
     return crew
+
+
+def _publish_retry_file(staged: Path, target: Path) -> None:
+    """Publish without replacing a file another application may have created."""
+    if os.name == "nt":
+        staged.rename(target)
+    else:
+        os.link(staged, target)
+        staged.unlink()
 
 
 def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=None, **resume_kwargs):
@@ -339,7 +368,7 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=
     base = Path(run_dir).resolve()
     if retry_plan is not None:
         from .selective_rerun import verify_retry
-        if base != retry_plan.run_dir or node_name != retry_plan.node:
+        if base != retry_plan.run_dir or node_name != retry_plan.node or resume_kwargs.get("review_only"):
             raise ValueError("Wrong attempt for this rerun confirmation.")
         verify_retry(retry_plan)
         resume_kwargs["allow_run"] = False
@@ -389,18 +418,12 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=
         context["human_decisions"] = copy.deepcopy(original["context"]["human_decisions"])
     if options.get("chat_context"):
         context["has_chat_context"] = True
-    # Resume validates schema, workflow, input bytes and current permissions
+    # Rehydration validates schema, workflow, input bytes and current permissions
     # before the archive or any active artifact is changed.
-    crew = resume(base, api_key, allow_completed=node_name in {"writer", "reviewer"}, **resume_kwargs)
+    crew = _rehydrate(base, api_key, replacement=retry_plan,
+                      allow_completed=node_name in {"writer", "reviewer"}, **resume_kwargs)
     if not enabled(crew):
         raise ValueError("Retry requires a checkpointed long run")
-    if retry_plan is not None:
-        from .selective_rerun import bind_retry_guard
-        from .research_project import validate_project_resume
-        verify_retry(retry_plan)
-        crew._check_stop()
-        guard_record = {**original, "progress": {"retry_from": node_name, "selective_retry": retry_plan.receipt()}}
-        bind_retry_guard(crew, guard_record, validate_project_resume(base, original))
     report_bytes = None
     if node_name == "reviewer":
         if (base / "08_report.md").is_symlink():
@@ -470,18 +493,36 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=
         manifest["prior_revision_rounds"] = int(progress.get("prior_revision_rounds",0))+int(progress.get("revise_rounds",0))
         manifest["base_report_sha256"] = PROTOCOL.digest(crew.report)
     WS.atomic_write(archive / "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
-    # Copies are durable first. If checkpoint replacement fails, restore every
-    # original active artifact from that archive; the prior attempt remains usable.
+    # Preflight is read-only. In particular, an external edit detected here
+    # must never be "rolled back" from the older archived copy.
+    expected = {item["path"]: item["sha256"] for item in archived}
+    for relative, path in files:
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected[relative]:
+            raise ValueError(f"Artifact changed while preparing retry: {relative}")
+    if retry_plan is not None:
+        verify_retry(retry_plan)
+        crew._check_stop()
+
+    withdrawn = {}
+    published = {}
+
+    def publish(relative, text):
+        target = WS._jail(relative, base=base)
+        data = text.encode("utf-8")
+        staged = archive / f".new-{len(published)}"
+        WS.atomic_write(staged, data)
+        _publish_retry_file(staged, target)
+        published[target] = data
+
     try:
-        for relative, path in files:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != next(
-                    item["sha256"] for item in archived if item["path"] == relative):
+        # Move first, then verify the exact file we removed. A concurrent edit
+        # between preflight and removal is recoverable even if its bytes changed.
+        for index, (relative, path) in enumerate(files):
+            staged = archive / f".prior-{index}"
+            path.rename(staged)
+            withdrawn[path] = staged
+            if staged.is_symlink() or hashlib.sha256(staged.read_bytes()).hexdigest() != expected[relative]:
                 raise ValueError(f"Artifact changed while preparing retry: {relative}")
-        if retry_plan is not None:
-            verify_retry(retry_plan)
-            crew._check_stop()
-        for _, path in files:
-            path.unlink()
         if report_bytes is not None and WS._jail("08_report.md", base=base).read_bytes() != report_bytes:
             raise ValueError("Current article changed while preparing the review cycle")
         if node_name != "reviewer":
@@ -502,7 +543,7 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=
                 crew.review = context.get("result_review") or ""
             elif method_review:
                 crew.review = json.dumps(method_review, ensure_ascii=False)
-                crew._write("07_review.md", crew.review)
+                publish("07_review.md", crew.review)
         if "idea" in affected:
             crew.ideas = ""
         completed_layer = -1
@@ -519,15 +560,29 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=
                      "prior_review_archive":archive_rel}
         if retry_plan is not None:
             cycle["selective_retry"] = retry_plan.receipt()
-        checkpoint(crew, context, completed_layer=completed_layer, phase="layers", pending_gates=[],
+        checkpoint(crew, context, _write=publish, completed_layer=completed_layer, phase="layers", pending_gates=[],
                    completed_nodes=sorted(retained), graph_signature=signature, retry_from=node_name,
                    retry_archive=archive_rel, revise_rounds=0, revision_pending="", **cycle)
+        manifest["status"] = "committed"
+        WS.atomic_write(archive / "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
     except Exception:
-        for relative, _ in files:
-            WS.atomic_write(WS._jail(relative, base=base), WS._jail(relative, base=archive).read_bytes())
+        for path, data in published.items():
+            if not path.is_symlink() and path.is_file() and path.read_bytes() == data:
+                path.unlink()
+        for path, staged in withdrawn.items():
+            try:
+                _publish_retry_file(staged, path)
+            except FileExistsError:
+                # Preserve both the newer edit and the withdrawn file in this
+                # uncommitted archive. Keep restoring the other originals.
+                continue
         raise
-    manifest["status"] = "committed"
-    WS.atomic_write(archive / "manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
+    for staged in withdrawn.values():
+        try:
+            staged.unlink()
+        except OSError:
+            # A locked staging copy in the archive cannot undo the commit.
+            continue
     crew._resume_checkpoint = read_json(base, "context/checkpoint.json")
     crew._graph_context = context
     crew.retry_archive = str(archive)

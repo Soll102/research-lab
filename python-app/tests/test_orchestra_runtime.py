@@ -4,6 +4,17 @@ import sys,shutil
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
+@pytest.fixture(autouse=True)
+def isolated_model_catalog(tmp_path, monkeypatch):
+    # These are offline staging/denial tests, not compatibility tests of the
+    # operator's current model pool. Do not read or mutate their settings.
+    from core import storage, budget, services
+    monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "settings.json")
+    monkeypatch.setattr(budget, "FREE_MODELS", dict(budget._BUNDLED_FREE_MODELS))
+    monkeypatch.setattr(services.requests, "post", lambda *a, **k: pytest.fail("Unexpected provider request"))
+    monkeypatch.setattr(services.requests, "get", lambda *a, **k: pytest.fail("Unexpected provider request"))
+
+
 def test_runtime_absent_never_falls_back(monkeypatch):
     from core.orchestra_jobs import orchestra_runtime_diagnostic,adaptation_identity
     from core.research_engines import PIN

@@ -1,64 +1,76 @@
-# AI Labs
+# Research Lab
 
-AI Labs is a Windows desktop app for finding research papers, reviewing evidence, and drafting a report. In **Labs**, you can start with a question or work from results you already have. The app saves the sources, review decisions, and draft in a local workspace so you can return to them later.
+Research Lab is a Windows research workspace for finding papers and turning a question or existing results into a draft you can trace back to its evidence.
 
-![Labs setup in AI Labs: choose a research mode on the left and review progress on the right](docs/assets/labs-workspace.png)
+[Install](#install) · [First session](#first-session) · [Local data](#local-data) · [Build and test](#build-and-test)
 
-*The Labs setup from the current development build. Older builds may show additional setup controls.*
+**Supported:** Windows with Python 3.11 or later · **Status:** Development build · **Provider:** OpenRouter
 
-## Run on Windows
+![Research Lab setup showing the research and writing workflows](docs/assets/labs-workspace.png)
 
-Install Python 3.11 or later. From the repository root in PowerShell:
+*Pick a workflow on the left, then follow its review checkpoints on the right.*
 
-```powershell
+## Install
+
+From the repository root in PowerShell:
+
+~~~powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r python-app/requirements.txt
 .\.venv\Scripts\python.exe python-app/app.py
-```
+~~~
 
-For AI chat and Labs runs, add your OpenRouter API key in **Settings** or set `OPENROUTER_API_KEY` in `python-app/.env`. Use [`.env.example`](python-app/.env.example) as a template and keep the real file out of Git. The model list and quotas depend on OpenRouter.
+The **Research Lab** window opens without a provider key. To use AI Chat or run Labs, add an OpenRouter key in **Settings**, or set `OPENROUTER_API_KEY` in `python-app/.env` using [the example configuration](python-app/.env.example). Keep the real key out of Git.
 
-## Start a Labs run
+## First session
 
-| Choose | Use it when |
-| --- | --- |
-| **Nghiên cứu đề tài** (Research a topic) | You have a question and need to find, compare, and cite sources. |
-| **Viết từ kết quả** (Write from results) | You already have measurements, notes, or logs and want to turn them into a draft. Review those inputs in **Materials** before authorizing their use. |
+1. Open **Labs**, create or select a workspace, and choose **Research a topic**. For a draft based on measurements you already have, choose **Write from results** and explicitly approve which materials the app may use.
+2. Enter a focused question, such as “Compare exact and approximate attention for long-context Transformers. For each approach, identify the data, hardware, and metrics behind the reported results.”
+3. Select **Start research**. Review **Direction**, **Sources**, **Method**, and **Draft** when prompted. If an unanswered review pauses the run, resume it from **Runs**.
+4. Open **Report** for the draft and **Artifacts** for the sources and evidence ledger. Export the draft as Markdown or PDF when ready.
 
-1. Choose or create a workspace. Enter a focused question and attach material with **Chọn tệp** if needed. Open **Giới hạn** to adjust the defaults: 3,000 words and up to 80 model requests.
-2. Start the run. Labs pauses for your review of the **direction → sources → method → draft**. If a review is left unanswered for 15 minutes, use **Runs → Resume** to return without restarting.
-3. Read the draft in **Report**. Use **Artifacts** to check where claims came from and what the reviewer flagged.
+You can enter questions in Vietnamese; Labs drafts the article in English. The default workflows do not run new experiments. A completed draft still needs independent review.
 
-Try this as a first question:
+## Local data
 
-> Compare exact and approximate attention for long-context Transformers. For each method, note the datasets, hardware, and metrics used. Flag comparisons the published results don't support.
+| Data | Where to find it | What leaves the device |
+| --- | --- | --- |
+| App state and preferences | `%LOCALAPPDATA%/ResearchLab`; an existing populated `AILabs` or `NewsReports` folder is reused | Kept locally as app state. Text used in an AI request is sent to the configured provider. |
+| Research outputs | Your selected workspace, under `runs/<run-id>/` | Search terms go to discovery services. Text from selected attachments may go to the model provider during a run. |
+| Provider key | **Settings**, environment variable, or local `python-app/.env` | Used to authenticate API requests. Do not attach it to reports or issue logs. |
 
-You can enter the question in Vietnamese; Labs drafts the article in English. The two default modes do not run new experiments. [Experimental execution](python-app/README.md) requires separate setup and permission.
+To restore a project elsewhere, back up the selected workspace, including its `runs` folder. Look for `08_report.md`, `evidence_ledger.json`, and `human_decisions.json` when reviewing a previous run.
 
-## What stays in the workspace
+## Build and test
 
-- **Sources and evidence:** `01_papers.json`, `01i_citation_map.json`, and `evidence_ledger.json`.
-- **Review decisions:** `human_decisions.json` and unresolved findings in `readiness.json`.
-- **Draft and resume state:** `08_report.md` and `context/checkpoint.json`.
+The runtime install above uses `requirements.txt`. For the isolated Windows test
+environment, install the hash-locked test dependencies and check them before
+running the offline runner:
 
-These files live in the workspace's `runs/<run-id>/` folder. Exports include Markdown, PDF, BibTeX, RIS, and LaTeX. A reviewed draft still needs your own check before publication. Text from attachments may be sent to the configured AI provider during a run.
+~~~powershell
+# From the repository root; the virtual environment must already exist.
+.\.venv\Scripts\python.exe -m pip install --disable-pip-version-check --require-hashes -r python-app/requirements-win-test.lock.txt
+.\.venv\Scripts\python.exe -m pip check
+~~~
 
-Outside Labs, use **Papers** to browse papers, **News** and **Trending** to follow tech news and GitHub projects, **Saved** for bookmarks, and **AI** for separate chat conversations.
+`tests/run_offline.py` creates a disposable source/profile tree and has four
+explicit modes. Run all four when checking a development change:
 
-## Benchmarks and development
+~~~powershell
+.\.venv\Scripts\python.exe -I -B -X utf8 python-app/tests/run_offline.py collect
+.\.venv\Scripts\python.exe -I -B -X utf8 python-app/tests/run_offline.py test
+.\.venv\Scripts\python.exe -I -B -X utf8 python-app/tests/run_offline.py validate-labs
+.\.venv\Scripts\python.exe -I -B -X utf8 python-app/tests/run_offline.py validate-research
+~~~
 
-- [LabsPaperBench](python-app/benchmarks/labs/README.md): compare writing, discovery, and full-pipeline runs against a single-pass baseline. **Labs → Công cụ → Benchmark** opens the panel.
-- [PaperWritingBench](python-app/benchmarks/paper_writing/README.md): writing evaluation with separate model and human review.
-- [LabsResearchBench](python-app/benchmarks/research/README.md): research and material-handling checks.
-- [Technical guide](python-app/README.md): architecture, workspaces, exports, and Windows packaging.
+These are offline development checks. They do not call a provider or certify a
+package, CI run, or release.
 
-```powershell
-# Validate local benchmark inputs without calling a model
-.\.venv\Scripts\python.exe python-app/benchmarks/labs/benchmark.py validate
+For Windows packaging, see the [build guide](python-app/BUILD_WINDOWS.md) and [technical guide](python-app/README.md). For a startup issue, record the operating system, the app version or commit, and the exact error after redacting credentials and private data.
 
-# Run offline regression tests
-.\.venv\Scripts\python.exe -m pip install pytest pytest-subtests
-.\.venv\Scripts\python.exe -m pytest python-app/tests -q
-```
+## More documentation
 
-AI Labs uses Python and PySide6. The source entry point is `python-app/app.py`; research and desktop code live in `python-app/core/`.
+- [Technical guide](python-app/README.md): app architecture, research workspaces, experimental execution, and exports.
+- [LabsPaperBench](python-app/benchmarks/labs/README.md): compare runs against a single-pass baseline.
+- [PaperWritingBench](python-app/benchmarks/paper_writing/README.md): evaluate writing separately from model and human review.
+- [LabsResearchBench](python-app/benchmarks/research/README.md): check research and material handling.
