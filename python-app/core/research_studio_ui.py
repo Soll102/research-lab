@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QMenu,
     QScrollArea,
+    QSizePolicy,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
 
 from . import bounded_agent as AGENT
 from . import manuscript_reviewer as REVIEWER
+from . import review_checks as CHECKS
 from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
 from . import workspace as WS
@@ -393,6 +395,14 @@ class ResearchStudioPanel(QWidget):
         self.btn_rev_edit.clicked.connect(self._edit_finding)
         head.addWidget(self.btn_rev_edit)
         rv.addLayout(head)
+        self.rev_location = QComboBox()
+        self.rev_location.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.rev_location.setMinimumContentsLength(12)
+        self.rev_location.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.rev_location.setAccessibleName("Open claim or evidence location")
+        self.rev_location.currentIndexChanged.connect(self._show_review_location)
+        self.rev_location.hide()
+        rv.addWidget(self.rev_location)
         self.rev_inspector = _reader("Claim, evidence and review history")
         self.rev_inspector.setMinimumHeight(126)
         rv.addWidget(self.rev_inspector, 1)
@@ -428,6 +438,8 @@ class ResearchStudioPanel(QWidget):
         self._review_ms_sha = ""
         self._decisions = []
         self.rev_findings.clear()
+        self.rev_location.hide()
+        self._review_detail = ""
         self.rev_inspector.clear()
         self.rev_inspector.setToolTip("")
         self.rev_inspector.setPlaceholderText("Select a finding to inspect the claim, source lines and decisions.")
@@ -499,20 +511,23 @@ class ResearchStudioPanel(QWidget):
         self._render_review_findings()
 
     def _review_current(self):
+        return self._validated_inputs() is not None
+
+    def _validated_inputs(self):
         report = self._review_report
         if not report:
-            return False
+            return None
         try:
             path, text, version, sources = self._review_inputs()
             if (path == report["manuscript_path"] and version == report["version_id"]
                     and sha(text.encode()) == self._review_ms_sha
                     and [src.to_dict() for src in sources] == report["sources"]):
-                return True
+                return text, sources
         except (OSError, ValueError, KeyError, TypeError, csv.Error):
             pass
         self._clear_review()
         self.rev_status.setText("Review out of date. Check the manuscript and sources again.")
-        return False
+        return None
 
     def _render_review_findings(self):
         self.rev_findings.clear()
@@ -522,7 +537,9 @@ class ResearchStudioPanel(QWidget):
         for f in sorted(self._review_report["findings"], key=lambda row: row["start"]):
             if self.rev_filter.currentIndex() and f["status"] != wanted:
                 continue
-            label = f["category"].replace("_", " ").capitalize()
+            label = {"measurement_verified": "Number and unit match",
+                     "citation_linked_needs_semantic_check": "Citation linked",
+                     "evidence_needed": "Evidence needed"}.get(f["category"], f["category"].replace("_", " ").capitalize())
             excerpt = " ".join(f["claim"].split())
             location = f"Page {f['page']}" if f.get("page") else f"Line {f['line']}"
             item = QListWidgetItem(f"{location}   ·   {label}\n{excerpt[:94]}{'…' if len(excerpt)>94 else ''}")
@@ -537,12 +554,17 @@ class ResearchStudioPanel(QWidget):
     def _show_finding_detail(self, current, _previous):
         self._sync_review_actions()
         self.rev_decision_reason.clear()
+        self.rev_location.clear()
+        self.rev_location.hide()
         if current is None or not self._review_report:
             self.rev_inspector.clear()
             return
         f = current.data(Qt.UserRole)
         location = f"Page {f['page']}" if f.get("page") else f"Line {f['line']}"
-        lines = [f"{f['severity'].upper()}   ·   {f['status'].replace('_', ' ')}   ·   {location}",
+        self.rev_location.addItem("Overview", {})
+        self.rev_location.addItem(f"Manuscript   ·   {location}", {"claim": True})
+        status = "Number and unit match" if f["category"] == "measurement_verified" else f["status"].replace("_", " ")
+        lines = [f"{f['severity'].upper()}   ·   {status}   ·   {location}",
                  "", f["claim"], "", f["reason"]]
         if f["suggestion"]:
             lines.append(f["suggestion"])
@@ -550,15 +572,63 @@ class ResearchStudioPanel(QWidget):
             if src["source_id"] not in f["source_ids"]:
                 continue
             lines.extend(["", f"{src['source_id']}   ·   {src['path']}   ·   {src['scope'].replace('_',' ')}"])
-            for q in f["source_quotes"]:
-                if q["source_id"] == src["source_id"]:
-                    location = f"Page {q['page']}" if q.get("page") else f"Line {q['line']}"
-                    lines.append(f"{location}   ·   {q['quote']}")
+            quotes = [q for q in f["source_quotes"] if q["source_id"] == src["source_id"]]
+            if not quotes:
+                self.rev_location.addItem(f"{src['source_id']}   ·   No exact match", {"source_id": src["source_id"]})
+            for q in quotes:
+                name = CHECKS.location_label(q)
+                location = name[0].upper() + name[1:]
+                if q.get("matched_unit"):
+                    location += f"   ·   {q['matched_unit']}"
+                self.rev_location.addItem(f"{src['source_id']}   ·   {location}", q)
+                lines.append(f"{location}   ·   {q['quote']}")
+        self.rev_location.setToolTip("Open the selected version at the exact passage or table cell.")
+        self.rev_location.show()
         for d in self._decisions:
             if d.get("finding_id") == f["finding_id"]:
                 lines.extend(["", f"{d['decision']} by {d['reviewer']}   ·   {d['decided_at'][:10]}", d.get("reason", "")])
         self.rev_inspector.setToolTip(f"{f['finding_id']} · {f['category']}")
-        self.rev_inspector.setPlainText("\n".join(lines))
+        self._review_detail = "\n".join(lines)
+        self.rev_inspector.setPlainText(self._review_detail)
+
+    def _show_review_location(self, index):
+        item = self.rev_findings.currentItem()
+        if index < 0 or not item or not self._review_report:
+            return
+        if index == 0:
+            if hasattr(self, "_review_detail"):
+                self.rev_inspector.setPlainText(self._review_detail)
+            return
+        target = self.rev_location.itemData(index)
+        checked = self._validated_inputs()
+        if not checked:
+            return
+        manuscript, sources = checked
+        finding = item.data(Qt.UserRole)
+        if target.get("claim"):
+            text, a, b = manuscript, finding["start"], finding["end"]
+            expected = finding["claim"]
+        else:
+            src = next((s for s in sources if s.source_id == target["source_id"]), None)
+            if not src:
+                return
+            text = src.text
+            if "start" not in target:
+                self.rev_inspector.setPlainText("No exact match. Source preview\n\n" + text[:5000])
+                return
+            a, b = target["start"], target["end"]
+            expected = target["matched_text"]
+        if not 0 <= a < b <= len(text) or text[a:b] != expected:
+            self.rev_inspector.setPlainText("This location could not be verified. Check again.")
+            return
+        left = max(0, a - 2200)
+        excerpt = text[left:b + 2200].replace("\f", "\n")
+        self.rev_inspector.setPlainText(excerpt)
+        cursor = self.rev_inspector.textCursor()
+        cursor.setPosition(len(excerpt[:a-left].encode("utf-16-le")) // 2)
+        cursor.setPosition(len(excerpt[:b-left].encode("utf-16-le")) // 2, QTextCursor.KeepAnchor)
+        self.rev_inspector.setTextCursor(cursor)
+        self.rev_inspector.centerCursor()
 
     def _record_review_decision(self, decision):
         item = self.rev_findings.currentItem()

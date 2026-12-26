@@ -306,3 +306,32 @@ def test_pdf_inspector_is_read_only_and_checks_the_physical_file(tmp_path):
     write_document("draft.pdf", 650)
     assert not panel._review_current()
     panel.close()
+
+
+def test_inspector_jumps_to_second_claim_and_exact_csv_cell_and_disables_changed_source(tmp_path):
+    _app()
+    claim = "The delay was 11 ms [1]."
+    draft = "🧭 Context.\n\n" + claim + "\n\n" + claim
+    (tmp_path / "draft.md").write_bytes(draft.encode())
+    csv = 'label,value,unit\n"🏷️, trial",11,ms\n'
+    (tmp_path / "evidence.csv").write_bytes(csv.encode())
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.rev_sources_path.setText("evidence.csv")
+    panel.btn_check_locally.click()
+    panel.rev_findings.setCurrentRow(panel.rev_findings.count() - 1)
+    panel.rev_location.setCurrentIndex(1)
+    cursor = panel.rev_inspector.textCursor()
+    assert cursor.selectedText() == claim
+    assert cursor.selectionStart() == len(draft[:draft.rindex(claim)].encode("utf-16-le")) // 2
+    panel.rev_location.setCurrentIndex(2)
+    assert "Row 2" in panel.rev_location.currentText()
+    assert "value" in panel.rev_location.currentText()
+    assert panel.rev_inspector.textCursor().selectedText() == "11"
+    panel.rev_location.setCurrentIndex(0)
+    assert "Number and unit match" in panel.rev_inspector.toPlainText()
+    (tmp_path / "evidence.csv").write_text("label,value,unit\ntrial,11,s\n")
+    panel.rev_location.setCurrentIndex(2)
+    assert not panel._review_report and not panel.btn_rev_confirm.isEnabled()
+    assert "out of date" in panel.rev_status.text()
+    panel.close()

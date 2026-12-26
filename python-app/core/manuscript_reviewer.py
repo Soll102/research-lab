@@ -15,7 +15,6 @@ Capabilities:
 """
 from __future__ import annotations
 
-from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -25,6 +24,7 @@ from uuid import uuid4
 
 from . import crew_evidence as EVIDENCE
 from . import workspace as WS
+from . import review_checks as CHECKS
 from .research_project import json_bytes, read_bytes, read_record, sha, unlinked
 
 REVIEW_STATE_FILE = ".labs-manuscript-review.json"
@@ -42,32 +42,8 @@ SEVERITIES = ("high", "medium", "low", "info")
 HUMAN_DECISIONS = ("confirm", "dismiss", "request_revision")
 
 _CITE_RE = re.compile(r"\[(\d+(?:\s*[-–,]\s*\d+)*)\]")
-_NUM_UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)(?!\w)",
-    re.IGNORECASE,
-)
-_UNIT_CANON = {
-    "ms": "ms",
-    "millisecond": "ms",
-    "milliseconds": "ms",
-    "s": "s",
-    "sec": "s",
-    "second": "s",
-    "seconds": "s",
-    "us": "us",
-    "µs": "us",
-    "microsecond": "us",
-    "microseconds": "us",
-    "ns": "ns",
-    "%": "%",
-    "percent": "%",
-    "mb": "mb",
-    "gb": "gb",
-    "gib": "gib",
-    "mib": "mib",
-    "kb": "kb",
-    "kib": "kib",
-}
+_NUM_UNIT_RE = CHECKS.MEASUREMENT
+_UNIT_CANON = CHECKS.UNITS
 
 
 @dataclass(frozen=True)
@@ -144,6 +120,8 @@ def _extract_cite_numbers(text: str) -> list[int]:
                     lo, hi = int(bounds[0].strip()), int(bounds[1].strip())
                     if lo <= hi and hi - lo <= 50:
                         out.extend(range(lo, hi + 1))
+                    else:
+                        out.append(-1)
             elif part.isdigit():
                 out.append(int(part))
     return out
@@ -152,7 +130,7 @@ def _extract_cite_numbers(text: str) -> list[int]:
 def _extract_measurements(text: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for m in _NUM_UNIT_RE.finditer(text):
-        val = m.group(1)
+        val = CHECKS.number_key(m.group(1))
         unit = _UNIT_CANON.get(m.group(2).lower(), m.group(2).lower())
         out.append((val, unit))
     return out
@@ -246,31 +224,22 @@ def load_review_documents(base: str | Path, manuscript_rel: str, source_rels=())
     return text, file_digest, tuple(sources)
 
 
-def _source_hits(source: ReviewSource, values: set[str]) -> dict:
-    """Scan each source once. Keep one traceable occurrence per value and unit."""
-    hits = {}
-    if source.scope == "metadata":
-        return hits
-    line = 1
-    offset = 0
-    for match in _NUM_UNIT_RE.finditer(source.text):
-        value = match.group(1)
-        if value not in values:
-            continue
-        unit = _UNIT_CANON[match.group(2).lower()]
-        by_unit = hits.setdefault(value, {})
-        if unit in by_unit:
-            continue
-        line += source.text.count("\n", offset, match.start())
-        offset = match.start()
-        by_unit[unit] = {
-            "source_id": source.source_id, "source_sha256": source.sha256,
-            "scope": source.scope, "matched_value": value, "matched_unit": unit,
-            "line": line, "start": match.start(), "end": match.end(),
-            "page": bisect_right(source.page_starts, match.start()) if source.page_starts else None,
-            "quote": source.text[max(0, match.start() - 40):match.end() + 40].strip(),
-        }
-    return hits
+def _finding_record(finding: ReviewFinding, text: str, pdf: bool) -> dict:
+    result = finding.to_dict()
+    quotes = finding.source_quotes
+    ids = {q["source_id"] for q in quotes}
+    if finding.category == "ambiguous_evidence":
+        location = "ambiguous"
+    elif not quotes:
+        location = "unlocated"
+    elif ids != set(finding.source_ids) or finding.category == "measurement_not_found":
+        location = "partial"
+    else:
+        location = "located"
+    # A matching quantity or literal span is not a judgment about the surrounding claim.
+    result.update(evidence_location=location, semantic_status="unverified",
+                  page=text.count("\f", 0, finding.start) + 1 if pdf else None)
+    return result
 
 
 def check_locally(
@@ -306,7 +275,7 @@ def check_locally(
         )
 
     values = {v for c in candidates[:120] for v, _ in _extract_measurements(c["claim"])}
-    matches = {id(src): _source_hits(src, values) for src in source_list} if values else {}
+    matches = {id(src): CHECKS.source_hits(src, values) for src in source_list} if values else {}
     for idx, cand in enumerate(candidates[:120], start=1):
         claim = cand["claim"]
         start = cand["start"]
@@ -315,6 +284,15 @@ def check_locally(
         cites = _extract_cite_numbers(claim)
         measurements = _extract_measurements(claim)
         fid = f"L{idx:03d}"
+
+        if -1 in cites:
+            findings.append(ReviewFinding(
+                finding_id=fid, claim=claim, start=start, end=end, line=line, status="missing_source",
+                severity="medium", category="invalid_citation_range",
+                reason="A citation range is reversed or too large to resolve.",
+                suggestion="Check each citation number and split long ranges.",
+            ))
+            continue
 
         # Without a reference set there is no valid citation range to compare against.
         if not source_list and (cites or measurements):
@@ -352,9 +330,15 @@ def check_locally(
             exact_quotes = []
             unmatched_vals = []
             conflicts = []
+            ambiguous = False
+            linked_ids = tuple(src.source_id for src in search_pool)
             for val, unit in dict.fromkeys(measurements):
-                hits = [{**hit, "expected_unit": unit} for src in search_pool
-                        for hit in matches[id(src)].get(val, {}).values()]
+                hits = []
+                for src in search_pool:
+                    by_unit = matches[id(src)].get(val, {})
+                    for occurrences in by_unit.values():
+                        ambiguous |= len(occurrences) > 1
+                        hits.extend({**hit, "expected_unit": unit} for hit in occurrences)
                 if len({hit["matched_unit"] for hit in hits}) > 1:
                     conflicts.extend(hits)
                 elif not hits:
@@ -364,13 +348,22 @@ def check_locally(
                 else:
                     unit_mismatch_quotes.extend(hits)
 
+            if ambiguous and not conflicts:
+                findings.append(ReviewFinding(
+                    finding_id=fid, claim=claim, start=start, end=end, line=line,
+                    status="uncertain", severity="medium", category="ambiguous_evidence",
+                    reason="A value appears more than once in the same source.",
+                    suggestion="Compare the candidate locations and identify the intended observation.",
+                    source_ids=linked_ids, source_quotes=tuple(exact_quotes + unit_mismatch_quotes),
+                ))
+                continue
             if conflicts:
                 findings.append(ReviewFinding(
                     finding_id=fid, claim=claim, start=start, end=end, line=line,
                     status="uncertain", severity="medium", category="conflicting_units",
                     reason="The same value occurs with different units in the selected evidence.",
                     suggestion="Check which observation the sentence describes.",
-                    source_ids=tuple(dict.fromkeys(q["source_id"] for q in conflicts)),
+                    source_ids=linked_ids,
                     source_quotes=tuple(conflicts),
                 ))
                 continue
@@ -391,7 +384,7 @@ def check_locally(
                             f"but '{q['matched_unit']}' in source {q['source_id']}."
                         ),
                         suggestion=f"Correct the unit to '{q['matched_unit']}' or verify the unit conversion.",
-                        source_ids=tuple(sorted({item["source_id"] for item in unit_mismatch_quotes})),
+                        source_ids=linked_ids if cites else tuple(sorted({item["source_id"] for item in unit_mismatch_quotes})),
                         source_quotes=tuple(unit_mismatch_quotes),
                     )
                 )
@@ -409,9 +402,18 @@ def check_locally(
                         category="measurement_not_found",
                         reason=f"Measurement(s) {', '.join(unmatched_vals)} were not found verbatim in the linked source(s).",
                         suggestion="Verify the number against the source table or cite the exact observation.",
-                        source_ids=tuple(s.source_id for s in search_pool),
+                        source_ids=linked_ids, source_quotes=tuple(exact_quotes),
                     )
                 )
+                continue
+            if exact_quotes and cites and set(linked_ids) != {q["source_id"] for q in exact_quotes}:
+                findings.append(ReviewFinding(
+                    finding_id=fid, claim=claim, start=start, end=end, line=line,
+                    status="uncertain", severity="medium", category="partial_evidence",
+                    reason="Only some of the cited sources contain this measurement.",
+                    suggestion="Check the role of each citation.",
+                    source_ids=linked_ids, source_quotes=tuple(exact_quotes),
+                ))
                 continue
             if exact_quotes:
                 findings.append(
@@ -424,7 +426,7 @@ def check_locally(
                         status="supported",
                         severity="info",
                         category="measurement_verified",
-                        reason="Value and unit match the attached source verbatim (local check only; semantic support requires human/AI review).",
+                        reason="The number and unit match. The meaning of the claim still needs review.",
                         suggestion="",
                         source_ids=tuple(sorted({item["source_id"] for item in exact_quotes})),
                         source_quotes=tuple(exact_quotes),
@@ -434,7 +436,10 @@ def check_locally(
 
         # 3. Non-measurement claim: mark whether a valid citation links it or it remains unverified.
         if cites:
-            linked_ids = tuple(by_cite_idx[c].source_id for c in cites)
+            linked_ids = tuple(by_cite_idx[c].source_id for c in dict.fromkeys(cites))
+            literal = _CITE_RE.sub("", claim).strip(" \n\t.,;:!?")
+            locations = [CHECKS.literal_hits(by_cite_idx[c], literal) for c in dict.fromkeys(cites)]
+            ambiguous = any(len(hits) > 1 for hits in locations)
             findings.append(
                 ReviewFinding(
                     finding_id=fid,
@@ -444,10 +449,11 @@ def check_locally(
                     line=line,
                     status="unverified",
                     severity="info",
-                    category="citation_linked_needs_semantic_check",
+                    category="ambiguous_evidence" if ambiguous else "citation_linked_needs_semantic_check",
                     reason="Citation index resolves to an attached source; semantic support has not been checked locally.",
                     suggestion="Inspect the linked source or run Review with AI on this claim.",
                     source_ids=linked_ids,
+                    source_quotes=tuple(hit for group in locations for hit in group),
                 )
             )
         else:
@@ -466,14 +472,25 @@ def check_locally(
                 )
             )
 
+    for index, (category, reason, line, start, end) in enumerate(CHECKS.document_checks(text), 1):
+        if index > 120:
+            limitations.append("Additional table or calculation issues were omitted.")
+            break
+        findings.append(ReviewFinding(
+            finding_id=f"C{index:03d}", claim=text[start:end], start=start, end=end, line=line,
+            status="contradicted", severity="high", category=category, reason=reason,
+            suggestion="Check the row against the header." if category.startswith("table_")
+            else "Check the operands, rounding and stated result.",
+        ))
+
     counts = {status: 0 for status in CLAIM_STATUSES}
     for f in findings:
         counts[f.status] = counts.get(f.status, 0) + 1
 
     evidence = [s.to_dict() for s in source_list]
-    # Old no-source decisions referred to different findings about citation errors.
-    identity = sha([REVIEW_SCHEMA, manuscript_path, version_id, ms_sha, kind,
-                    evidence or "no-evidence-v2"])
+    records = [_finding_record(f, text, manuscript_path.lower().endswith(".pdf")) for f in findings]
+    # Never attach a decision to a recycled line number after a change in the checker.
+    identity = sha([REVIEW_SCHEMA, manuscript_path, version_id, ms_sha, kind, evidence, records])
     return {
         "schema": REVIEW_SCHEMA,
         "manuscript_path": manuscript_path,
@@ -489,8 +506,7 @@ def check_locally(
             "counts": counts,
             "issues_count": sum(1 for f in findings if f.severity in ("high", "medium")),
         },
-        "findings": [{**f.to_dict(), "page": text.count("\f", 0, f.start) + 1 if manuscript_path.lower().endswith(".pdf") else None}
-                     for f in findings],
+        "findings": records,
     }
 
 
@@ -632,10 +648,14 @@ def export_review_report(
         )
         lines.append(f"- Claim: {f.get('claim', '')}")
         lines.append(f"- Reason: {f.get('reason', '')}")
+        lines.append(f"- Location: {f.get('evidence_location', 'unlocated')} · Meaning: {f.get('semantic_status', 'unverified')}")
+        if f.get("page"):
+            lines.append(f"- Manuscript page: {f['page']}")
         if f.get("source_ids"):
             lines.append(f"- Sources: {', '.join(f['source_ids'])}")
         for q in f.get("source_quotes", ()):
-            lines.append(f"- {q['source_id']} · {q['scope']} · line {q.get('line', '?')} "
+            lines.append(f"- {q['source_id']} · {q['scope']} · {CHECKS.location_label(q)} "
+                         f"· characters {q['start'] + 1}–{q['end']} "
                          f"· SHA-256 {q['source_sha256']} — {q['quote']}")
         if f.get("suggestion"):
             lines.append(f"- Suggestion: {f['suggestion']}")
