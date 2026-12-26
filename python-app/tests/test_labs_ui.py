@@ -2215,7 +2215,21 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(win._project_nav.isVisible())
             self.assertFalse(win.labs_results_panel.isVisible())
             self.assertEqual(win.sidebar_scroll.width(), 220)
+            # Home may fit without scrolling when discovery is collapsed. Verify
+            # both the compact list and the genuinely overflowing expanded list.
+            viewport = win.sidebar_scroll.viewport()
+            for control in (win.btn_new_study, win.nav["crew"], win.btn_discover, win.nav["settings"]):
+                win.sidebar_scroll.ensureWidgetVisible(control)
+                APP.processEvents()
+                self.assertTrue(control.isVisible())
+                self.assertTrue(viewport.rect().contains(
+                    control.rect().translated(control.mapTo(viewport, control.rect().topLeft()))))
+            self.assertFalse(win.nav["papers"].isVisible())
+            QTest.mouseClick(win.btn_discover, Qt.LeftButton)
+            APP.processEvents()
+            self.assertTrue(win.nav["papers"].isVisible())
             self.assertGreater(win.sidebar_scroll.verticalScrollBar().maximum(), 0)
+            self.assertEqual(win.sidebar_scroll.horizontalScrollBar().maximum(), 0)
             settings = win.nav["settings"]
             win.sidebar_scroll.ensureWidgetVisible(settings)
             APP.processEvents()
