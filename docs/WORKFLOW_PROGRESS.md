@@ -726,6 +726,8 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | ui41a · `bfc29c6` + giao diện dự án | Hai lượt Qt ngoại tuyến, 29 kiểm thử đạt, 1 thất bại, 10 kiểm tra con đạt | Lượt đầu phát hiện màu ô bị che, lượt sau đã hiển thị 25 phép đo. Kiểm tra điều hướng còn đòi thanh cũ. Tiếp theo đối chiếu trên nhánh mới. |
 | ui41b · `0cf43e1` + thanh xanh | 20 kiểm thử giao diện đạt, 125 ngoài bộ lọc. Lượt chụp đầu dừng do kịch bản gọi mục menu cũ | Đã thay bố cục dự án, bỏ biểu đồ trên hai màn hình và kiểm tra lọc. Tiếp theo chụp trực tiếp theo bước. |
 | ui41c · `0cf43e1` + thanh xanh | Chụp lại Qt ngoại tuyến thành công, xem nhật ký và ma trận với dữ liệu tổng hợp | Đã xác nhận thanh điều hướng, mốc thời gian, ghi chú và ma trận. Chưa chạy toàn bộ kiểm thử, gọi mô hình hay đóng gói. Tiếp theo đánh giá với dự án thực tế. |
+| ui42a · `eaf8bf6` + thanh bên | Một lượt Qt ngoại tuyến và 7 kiểm thử đạt, 118 ngoài bộ lọc | 9 mục chia đều, tự ẩn biểu tượng khi thiếu chiều cao. Tên ứng dụng bị cắt khi thanh cuộn xuất hiện. Tiếp theo tăng chiều rộng tối thiểu của Workspace. |
+| ui42b · `eaf8bf6` + Workspace | Lượt Qt thứ hai, 7 kiểm thử đạt, 118 ngoài bộ lọc. Kiểm tra từ 420 đến 1.000 px chiều cao | Tên ứng dụng hiện đủ khi có thanh cuộn. Đã kiểm tra các nút nằm trong khung và không chồng nhau. Chưa kiểm thử toàn bộ ứng dụng hoặc đóng gói. Tiếp theo kiểm tra thêm với mức thu phóng Windows khác. |
 
 
 ## 26/12/2026 · Giao diện Indigo và R1–R5 từ mã nguồn

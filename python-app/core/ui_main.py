@@ -985,6 +985,7 @@ class MainWindow(QMainWindow):
         self.sidebar_reveal_rail.setVisible(False)
         layout.addWidget(self.sidebar_reveal_rail)
         self.project_rail = self._build_project_rail()
+        self.project_rail.installEventFilter(self)
         layout.addWidget(self.project_rail)
 
         self._sidebar_mode = "expanded"
@@ -1073,10 +1074,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if getattr(self, "_sidebar_mode", "expanded") == "expanded" and hasattr(self, "main_splitter"):
-            target = max(180, min(360, getattr(self, "_sidebar_expanded_width", 220)))
+            target = max(200, min(360, getattr(self, "_sidebar_expanded_width", 220)))
             self.main_splitter.setSizes([target, max(200, self.width() - target)])
-        if hasattr(self, "project_rail"):
-            self._fit_project_rail()
         if hasattr(self, "labs_gate_scroll"):
             self._fit_labs_gate()
 
@@ -1094,7 +1093,7 @@ class MainWindow(QMainWindow):
         scroll.setObjectName("sidebarScroll")
         side.setMinimumWidth(0)
         configure_labs_tool_scroll(scroll, side, "Application navigation")
-        scroll.setMinimumWidth(180)
+        scroll.setMinimumWidth(200)
         scroll.setMaximumWidth(360)
         scroll.resize(220, scroll.height())
         scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
@@ -1105,6 +1104,7 @@ class MainWindow(QMainWindow):
         rail = QFrame()
         rail.setObjectName("projectRail")
         self.rail_buttons = {}
+        self._rail_links = []
         self._full_workspace = False
         layout = QVBoxLayout(rail)
         from PySide6.QtWidgets import QToolButton
@@ -1120,12 +1120,11 @@ class MainWindow(QMainWindow):
             control.setIconSize(QSize(18, 18))
             control.setAccessibleName(title)
             control.setToolTip(title)
-            control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            control.setMinimumHeight(42)
-            control.setMaximumHeight(78)
-            control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            control.setMinimumHeight(26)
+            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            self._rail_links.append(control)
             control.clicked.connect(lambda _: callback())
-            layout.addWidget(control)
+            layout.addWidget(control, 1)
             return control
 
         add("Home", "flask-conical", self._show_home)
@@ -1135,13 +1134,20 @@ class MainWindow(QMainWindow):
             btn = add(name, symbol, lambda i=stage: self.study.go(i))
             btn.setCheckable(True)
             self.rail_buttons[stage] = btn
-        layout.addStretch()
         add("Workspace", "panel-left-close", self._toggle_workspace)
         rail.hide()
         return rail
 
     def _fit_project_rail(self):
-        self.project_rail.setFixedWidth(108)
+        # Measure rendered labels, including the literal ampersand in Review & Export.
+        links = self._rail_links
+        width = max(b.fontMetrics().horizontalAdvance(b.accessibleName()) for b in links)
+        self.project_rail.setFixedWidth(max(116, width + 24))
+        available = self.project_rail.contentsRect().height() - 8
+        stacked = available >= len(links) * (links[0].fontMetrics().height() + 32)
+        style = Qt.ToolButtonTextUnderIcon if stacked else Qt.ToolButtonTextOnly
+        for link in links:
+            link.setToolButtonStyle(style)
 
     def _toggle_workspace(self):
         self._full_workspace = not self._full_workspace
@@ -1247,7 +1253,7 @@ class MainWindow(QMainWindow):
         self._sidebar_quick_box = QWidget()
         self._sidebar_quick_box.setObjectName("studioShortcuts")
         qv = QVBoxLayout(self._sidebar_quick_box)
-        qv.setContentsMargins(0, 6, 0, 0)
+        qv.setContentsMargins(0, 0, 0, 0)
         qv.setSpacing(2)
         self._sidebar_quick_buttons = {}
         for key, title, symbol, target in (
@@ -1260,13 +1266,12 @@ class MainWindow(QMainWindow):
             link.setCheckable(True)
             self._sidebar_quick_buttons[key] = link
             qv.addWidget(link)
-        qv.addSpacing(8)
         self._project_nav = QWidget()
         self._project_nav.setObjectName("projectNav")
         qv.addWidget(self._project_nav)
         qv = QVBoxLayout(self._project_nav)
-        qv.setContentsMargins(0, 0, 0, 0)
-        qv.setSpacing(3)
+        qv.setContentsMargins(0, 8, 0, 0)
+        qv.setSpacing(2)
         q_head = self._project_heading = QLabel("CURRENT PROJECT")
         q_head.setObjectName("navGroup")
         self._sidebar_group_labels.append(q_head)
@@ -1278,7 +1283,7 @@ class MainWindow(QMainWindow):
         self._sidebar_quick_buttons["overview"] = overview
         qv.addWidget(overview)
         for i, key in enumerate(("idea", "research", "experiment", "analysis", "writer", "reviewer")):
-            btn = QPushButton(f"  {i+1:02}     " + STAGES[i].replace("&", "&&"))
+            btn = QPushButton(f"{i+1:02}   " + STAGES[i].replace("&", "&&"))
             btn.setCheckable(True)
             btn.setObjectName("studyStep")
             btn.setToolTip(STAGES[i])
@@ -1346,7 +1351,7 @@ class MainWindow(QMainWindow):
     def _on_sidebar_splitter_moved(self, _pos: int, _index: int) -> None:
         if getattr(self, "_sidebar_mode", "expanded") == "expanded":
             w = self.sidebar_scroll.width()
-            if w >= 180:
+            if w >= 200:
                 self._sidebar_expanded_width = w
 
     def _toggle_sidebar_hidden(self) -> None:
@@ -1378,7 +1383,7 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "_sidebar_brand_lbl"):
             self._sidebar_brand_lbl.setVisible(not compact)
-        self._sidebar_mark.setVisible(not compact and self.sidebar.width() >= 200)
+        self._sidebar_mark.setVisible(not compact and self.sidebar.width() >= 208)
         self.btn_sidebar_compact.setAccessibleName("Expand sidebar" if compact else "Compact sidebar")
         if hasattr(self, "btn_sidebar_hide"):
             self.btn_sidebar_hide.setVisible(not compact)
@@ -1401,8 +1406,8 @@ class MainWindow(QMainWindow):
             self.sidebar_scroll.setMaximumWidth(64)
             self.main_splitter.setSizes([64, max(400, self.width() - 64)])
         else:
-            target = max(180, min(360, getattr(self, "_sidebar_expanded_width", 220)))
-            self.sidebar_scroll.setMinimumWidth(180)
+            target = max(200, min(360, getattr(self, "_sidebar_expanded_width", 220)))
+            self.sidebar_scroll.setMinimumWidth(200)
             self.sidebar_scroll.setMaximumWidth(360)
             self.main_splitter.setSizes([target, max(400, self.width() - target)])
 
@@ -6744,8 +6749,10 @@ class MainWindow(QMainWindow):
         scroll keeps the flag honest, so the next content growth does not yank
         the view back down (e.g. when the model combo popup closes).
         """
+        if ev.type() == QEvent.Resize and obj is getattr(self, "project_rail", None):
+            self._fit_project_rail()
         if ev.type() == QEvent.Resize and obj is getattr(self, "sidebar", None):
-            self._sidebar_mark.setVisible(self._sidebar_mode == "expanded" and ev.size().width() >= 200)
+            self._sidebar_mark.setVisible(self._sidebar_mode == "expanded" and ev.size().width() >= 208)
         if ev.type() == QEvent.MouseButtonPress:
             cid = obj.property("cid")
             if cid:

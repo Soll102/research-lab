@@ -661,3 +661,7 @@ QToolButton#railLink { color: white; background: transparent; border: 1px solid 
 QToolButton#railLink:hover { background: @nav_hover@; }
 QToolButton#railLink:checked { background: @nav_active@; }
 QToolButton#railLink:focus { border-color: @nav_focus@; }
+
+QFrame#sidebar QPushButton#sidebarSubNav, QFrame#sidebar QPushButton#studyStep {
+  font-size: 13px; padding: 5px 5px; min-height: 20px;
+}

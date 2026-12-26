@@ -420,6 +420,26 @@ class LabsUiTests(unittest.TestCase):
             win.rail_buttons[3].click()
             self.assertEqual(win.study.book.state["experiment_notes"], "Changed the batch size.")
             self.assertTrue(win.rail_buttons[3].isChecked())
+            for height in (500, 750, 1000, 420, 750):
+                win.resize(1050, height)
+                APP.processEvents()
+                links = win._rail_links
+                heights = [btn.height() for btn in links]
+                self.assertLessEqual(max(heights) - min(heights), 1)
+                for btn in links:
+                    self.assertTrue(win.project_rail.rect().contains(btn.geometry()))
+                    self.assertGreaterEqual(btn.width(), btn.fontMetrics().horizontalAdvance(btn.accessibleName()) + 16)
+                for first, second in zip(links, links[1:]):
+                    self.assertLess(first.geometry().bottom(), second.geometry().top())
+            self.assertEqual(links[0].toolButtonStyle(), Qt.ToolButtonTextUnderIcon)
+            win.resize(930, 420)
+            win._toggle_workspace()
+            APP.processEvents()
+            brand = win._sidebar_brand_lbl
+            self.assertGreaterEqual(brand.width(), brand.fontMetrics().horizontalAdvance(brand.text()))
+            win.rail_switch.click()
+            win.resize(1200, 750)
+            APP.processEvents()
             win._set_sidebar_mode("compact")
             self.assertTrue(win.project_jump.isVisible())
             win.project_jump.menu().actions()[2].trigger()
