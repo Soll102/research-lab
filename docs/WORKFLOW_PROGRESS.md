@@ -1,5 +1,11 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Clear · lượt tích hợp đầu trên 20c4976
+
+- Kiểm thử Qt ngoại tuyến trên bản đang sửa đạt 62/66. Bốn ca cửa sổ chính và lần mở xem trước đầu dừng do Qt gọi sự kiện ẩn trước khi tạo bộ chuyển động. Đã đảo thứ tự khởi tạo.
+- Sau sửa đã mở được 3 ảnh kiểm tra ở 2 kích thước. Một lượt mô phỏng với 5 yêu cầu giả lập dừng đúng tại bước 07 chờ duyệt, chưa có bản thảo. Không gọi dịch vụ thật hoặc dựng gói.
+- Đã đổi bảng màu, lớp nền và chuyển động trên bố cục cũ. Tiếp theo tối ưu chiều cao nhỏ, kiểm tra chế độ giảm chuyển động và chạy lại nhóm hồi quy.
+
 ## Workflow v1.0 · Tổng kết tích hợp desktop
 
 - **`ab3fde2` · kiểm tra bằng mã trích từ Git.** Kiểm tra đầu vào phát hành đạt. 362 ca và 44 kiểm tra con đạt trong 219,03 giây, 0 lỗi. Phạm vi gồm lõi 13 bước, Qt Workflow và Labs, tìm bài, danh mục và biên phát hành. Không cộng trùng các lượt trước. Đã xác minh chuyển Home sau đổi trang đầu và chạy hết nhóm đã gặp lỗi bộ nhớ.

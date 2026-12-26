@@ -1,4 +1,4 @@
-"""Indigo desktop contracts, verified against actual Qt widgets and assets."""
+"""Desktop theme contracts, verified against actual Qt widgets and assets."""
 import os
 import sys
 from pathlib import Path
@@ -33,12 +33,14 @@ def test_indigo_roles_render_with_three_distinct_local_faces():
         widget.deleteLater()
 
 
-def test_indigo_has_no_graphite_or_brass_fallback():
+def test_clear_desktop_keeps_native_surfaces_opaque_and_navigation_readable():
     sheet = design.theme_stylesheet()
-    assert design.SLATE["primary"] == "#006ABD"
-    assert design.SLATE["sidebar"] == "#005BA7"
+    assert design.SLATE["primary"] == "#26272D"
+    assert design.SLATE["sidebar"] == "#F1F2F6"
     assert design.SLATE["surface"] == "#FFFFFF"
-    assert design.SLATE["canvas"] == "#FFFFFF"
+    assert design.SLATE["canvas"] == "#FBFBFC"
+    assert design.SLATE["nav_ink"] != design.SLATE["accent_ink"]
+    assert "QFrame#workflowPane" in sheet and "rgba(" in sheet
     assert not any(value in sheet.upper() for value in ("#BFA274", "#D1B68B", "#A88C5F"))
 
 

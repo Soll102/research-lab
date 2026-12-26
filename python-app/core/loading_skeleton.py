@@ -1,10 +1,10 @@
-"""Lightweight, accessible placeholders for real async loading surfaces."""
+"""Lightweight page transitions and accessible async loading surfaces."""
 from __future__ import annotations
 
 import math
 import weakref
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QObject, QRectF, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QStackedWidget, QStyle, QVBoxLayout, QWidget
 
@@ -14,6 +14,44 @@ from .ui_design import SLATE
 def use_animation(widget):
     from .labs_ui import reduced_motion
     return not reduced_motion() and widget.style().styleHint(QStyle.SH_Widget_Animation_Duration, None, widget) != 0
+
+
+class PageTransition(QWidget):
+    """Briefly soften an incoming page without capturing or disabling its controls."""
+
+    def __init__(self, stack):
+        super().__init__(stack)
+        self.setObjectName("pageTransition")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._fade = QVariantAnimation(self)
+        self.hide()
+        self._fade.setDuration(160)
+        self._fade.setStartValue(100)
+        self._fade.setEndValue(0)
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._fade.valueChanged.connect(lambda _: self.update())
+        self._fade.finished.connect(self.hide)
+        stack.currentChanged.connect(self._reveal)
+
+    def _reveal(self, index):
+        self.hide()
+        stack = self.parentWidget()
+        if index < 0 or not stack.isVisible() or not use_animation(stack):
+            return
+        self.setGeometry(stack.rect())
+        self.raise_()
+        self.show()
+        self._fade.start()
+
+    def hideEvent(self, event):
+        self._fade.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        color = QColor(SLATE["canvas"])
+        color.setAlpha(self._fade.currentValue())
+        with QPainter(self) as painter:
+            painter.fillRect(event.rect(), color)
 
 
 class _SharedPulse(QObject):

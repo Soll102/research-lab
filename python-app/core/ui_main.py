@@ -43,7 +43,7 @@ from .discovery_ui import (
     display_count, text_label,
 )
 from .workers import CrewWorker, PolishWorker, Worker, StreamWorker
-from .loading_skeleton import LoadingSurface
+from .loading_skeleton import LoadingSurface, PageTransition
 
 NAV_ITEMS = [
     ("news", "News"),
@@ -1057,6 +1057,7 @@ class MainWindow(QMainWindow):
             self.pages[key] = page
             self.stack.addWidget(page)
 
+        self._transition = PageTransition(self.stack)
         self.setStatusBar(QStatusBar())
         provider, model = storage.get_api_provider(), storage.get_model()
         self.lbl_model = QLabel(

@@ -11,15 +11,16 @@ import threading
 import uuid
 import weakref
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QSignalBlocker
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QThread, Signal, QSize, QSignalBlocker
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
-    QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from . import workspace
+from .loading_skeleton import use_animation
 from .llm_router import LLMRouter, RouterConfig, RouterError
 from .workflow_engine import ResearchFlowEngine
 from .workflow_import import ImportDialog, read_table
@@ -107,6 +108,51 @@ class _WorkflowWorker(QThread):
                 self.error = "Could not recover the last checkpoint. Reopen the study before continuing."
 
 
+class _StepList(QListWidget):
+    """Keep the marker attached to the selected row, including during scrolling."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("workflowSteps")
+        self._marker = QFrame(self.viewport())
+        self._marker.setObjectName("workflowMarker")
+        self._marker.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._marker.setFixedSize(3, 16)
+        self._marker.hide()
+        self._slide = QPropertyAnimation(self._marker, b"pos", self)
+        self._slide.setDuration(155)
+        self._slide.setEasingCurve(QEasingCurve.OutCubic)
+        self.currentRowChanged.connect(lambda _: self._align_marker(animate=True))
+        self.verticalScrollBar().valueChanged.connect(lambda _: self._align_marker())
+
+    def _align_marker(self, animate=False):
+        self._slide.stop()
+        rect = self.visualItemRect(self.currentItem())
+        if not rect.isValid() or not rect.intersects(self.viewport().rect()):
+            self._marker.hide()
+            return
+        target = QPoint(1, rect.y() + (rect.height() - self._marker.height()) // 2)
+        if animate and self._marker.isVisible() and use_animation(self):
+            self._slide.setStartValue(self._marker.pos())
+            self._slide.setEndValue(target)
+            self._slide.start()
+        else:
+            self._marker.move(target)
+        self._marker.show()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._align_marker()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._align_marker()
+
+    def hideEvent(self, event):
+        self._slide.stop()
+        super().hideEvent(event)
+
+
 class WorkflowV1Widget(QWidget):
     stateChanged = Signal(object)
 
@@ -138,9 +184,11 @@ class WorkflowV1Widget(QWidget):
                             title="Untitled study", max_requests=requests, max_tokens=tokens)
 
     def _build_ui(self, settings):
+        self.setObjectName("workflow")
+        self.setAttribute(Qt.WA_StyledBackground)
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 18, 24, 16)
-        root.setSpacing(14)
+        root.setContentsMargins(18, 14, 18, 12)
+        root.setSpacing(10)
         top = QHBoxLayout()
         top.addWidget(_label("Workflow v1.0", "deskHeading"))
         top.addSpacing(10)
@@ -155,14 +203,16 @@ class WorkflowV1Widget(QWidget):
         root.addLayout(top)
 
         split = QSplitter(Qt.Horizontal)
+        split.setObjectName("workflowSplit")
         split.setChildrenCollapsible(False)
         left = QWidget()
+        left.setObjectName("workflowRail")
         rail = QVBoxLayout(left)
-        rail.setContentsMargins(0, 0, 12, 0)
+        rail.setContentsMargins(0, 10, 10, 0)
+        rail.setSpacing(10)
         self._progress = _label("", "sectionhead")
         rail.addWidget(self._progress)
-        self._step_list = QListWidget()
-        self._step_list.setObjectName("workflowSteps")
+        self._step_list = _StepList()
         self._step_list.setMinimumWidth(218)
         self._step_list.setAccessibleName("Research steps")
         self._step_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
@@ -173,10 +223,11 @@ class WorkflowV1Widget(QWidget):
         rail.addWidget(self._step_list)
         split.addWidget(left)
 
-        self._pane = QWidget()
+        self._pane = QFrame()
+        self._pane.setObjectName("workflowPane")
         pane = QVBoxLayout(self._pane)
-        pane.setContentsMargins(14, 0, 0, 0)
-        pane.setSpacing(10)
+        pane.setContentsMargins(16, 14, 16, 14)
+        pane.setSpacing(8)
         self._phase = _label("", "workflowPhase")
         pane.addWidget(self._phase)
         heading = QHBoxLayout()
@@ -190,7 +241,7 @@ class WorkflowV1Widget(QWidget):
         self._idea_frame = QFrame()
         form = QVBoxLayout(self._idea_frame)
         form.setContentsMargins(0, 0, 0, 0)
-        form.setSpacing(9)
+        form.setSpacing(6)
         self._title_edit = QLineEdit()
         self._title_edit.setPlaceholderText("A short name for this study")
         self._title_edit.setMaxLength(150)
@@ -245,8 +296,17 @@ class WorkflowV1Widget(QWidget):
         actions.addWidget(self._approve_btn)
         gate.addLayout(actions)
         pane.addWidget(self._gate_frame)
-        split.addWidget(self._pane)
-        split.setSizes([247, 780])
+        for frame in (self._idea_frame, self._csv_frame, self._gate_frame):
+            frame.setObjectName("workflowFields")
+        scroll = QScrollArea()
+        scroll.setObjectName("workflowScroll")
+        scroll.setAccessibleName("Step details")
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self._pane)
+        self._pane.setAutoFillBackground(False)
+        scroll.viewport().setAutoFillBackground(False)
+        split.addWidget(scroll)
+        split.setSizes([230, 780])
         split.setStretchFactor(1, 1)
         root.addWidget(split, 1)
         self._status_lbl = _label("")
@@ -265,6 +325,7 @@ class WorkflowV1Widget(QWidget):
         footer.addWidget(self._stop_btn)
         root.addLayout(footer)
         self._step_list.currentRowChanged.connect(self._select)
+        self._step_list.currentRowChanged.connect(lambda _: scroll.verticalScrollBar().setValue(0))
 
     def state(self):
         return self._state
@@ -381,7 +442,7 @@ class WorkflowV1Widget(QWidget):
             item = self._step_list.item(idx)
             item.setText(f"{badge}    {_LABELS[idx]}")
             item.setToolTip(f"{STEP_METADATA[step].title_en} · {_STATUS[rec.status]}")
-            item.setSizeHint(QSize(0, 34))
+            item.setSizeHint(QSize(0, 32))
         self._progress.setText(f"Progress    {complete} / 13 steps")
         self._delete_btn.setEnabled(bool(s.steps[StepId.S01_IDEA].payload))
         self._step_list.setCurrentRow(STEP_ORDER.index(s.current_step))

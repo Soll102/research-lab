@@ -130,29 +130,28 @@ def configure_typography(app):
     app.setFont(font)
     return font.family()
 
-# Only navigation lives on a dark background. All semantic roles for content
-# (including graphs, tables and dialogs) use the light document surface.
-_INDIGO = {
-    "canvas": "#FFFFFF", "surface": "#FFFFFF", "raised": "#E6E5F2",
-    "rule": "#DCDDE8", "ink": "#18344E", "strong": "#102D49",
-    "muted": "#55576F", "disabled": "#62657A", "accent": "#006ABD",
-    "accent_hover": "#004982", "accent_ink": "#FFFFFF", "error": "#A72A43",
-    "success": "#11654F", "working": "#006ABD", "warning": "#974019",
-    "sidebar": "#005BA7", "nav_ink": "#FFFFFF", "nav_active": "#004982",
-    "nav_hover": "#006ABD", "nav_focus": "#FFFFFF", "nav_muted": "#E0F3FF",
-    "well": "#F2F8FE", "selected": "#E4F3FF", "hover_fill": "#EBF5FF",
-    "disabled_bg": "#EEEEF4", "control_rule": "#7A7D94", "hover_rule": "#746C9B",
-    "focus": "#006ABD", "primary_focus": "#F5F2FF", "secondary": "#474A62",
-    "primary": "#006ABD", "primary_hover": "#005BA7", "primary_pressed": "#004982",
+# Solid fallbacks also serve native Qt controls and custom-painted content.
+_CLEAR = {
+    "canvas": "#FBFBFC", "surface": "#FFFFFF", "raised": "#E9EBF1",
+    "rule": "#DFE1E7", "ink": "#303139", "strong": "#1E1F25",
+    "muted": "#5D606D", "disabled": "#626572", "accent": "#50577E",
+    "accent_hover": "#373D60", "accent_ink": "#FFFFFF", "error": "#A72A43",
+    "success": "#11654F", "working": "#50577E", "warning": "#974019",
+    "sidebar": "#F1F2F6", "nav_ink": "#33353E", "nav_active": "#FFFFFF",
+    "nav_hover": "#F9F9FB", "nav_focus": "#525DA1", "nav_muted": "#626675",
+    "well": "#F5F6F9", "selected": "#E9EBF6", "hover_fill": "#F1F2F7",
+    "disabled_bg": "#EFF0F3", "control_rule": "#797D89", "hover_rule": "#686E82",
+    "focus": "#525DA1", "primary_focus": "#F5F2FF", "secondary": "#484B59",
+    "primary": "#26272D", "primary_hover": "#3D3F48", "primary_pressed": "#14151B",
     "chart_input": "#63718B", "chart_output": "#147969", "chart_bg": "#FFFFFF",
     "chart_grid": "#E3E3ED", "chart_line": "#006ABD", "chart_baseline": "#878CA1",
 }
-SLATE = dict(_INDIGO)
+SLATE = dict(_CLEAR)
 
 
 def set_theme(dark: bool = True) -> None:
     SLATE.clear()
-    SLATE.update(_INDIGO)
+    SLATE.update(_CLEAR)
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()

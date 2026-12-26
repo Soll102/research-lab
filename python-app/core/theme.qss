@@ -1,23 +1,50 @@
-/* Indigo Academic — one shared palette for the desktop. */
+/* Clear desktop. Composite only within the window, keeping popups opaque. */
 QMainWindow { background: @canvas@; }
-QListWidget#workflowSteps { border: none; padding: 0; outline: none; }
-QListWidget#workflowSteps::item { padding-left: 10px; border-radius: 5px; }
-QListWidget#workflowSteps::item:hover { background: @hover_fill@; }
-QListWidget#workflowSteps::item:selected { background: @selected@; color: @accent_hover@; }
-QListWidget#workflowSteps:focus { border: 1px solid @focus@; }
-QLabel#workflowPhase { color: @accent@; font-size: 12px; font-weight: 550; letter-spacing: 1px; }
-QTextEdit#workflowReview { border: 1px solid @rule@; padding: 12px; font-size: 15px; }
+QWidget#pageTransition { background: transparent; }
+QFrame#workflowMarker { background: @accent@; border-radius: 1px; }
+QWidget#workflow {
+  background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+      stop:0 #F0F1FA, stop:0.48 @canvas@, stop:1 #EDF4F7);
+}
+QSplitter#workflowSplit, QWidget#workflowRail, QScrollArea#workflowScroll,
+QFrame#workflowFields { background: transparent; border: none; }
+QSplitter#workflowSplit::handle { width: 2px; background: transparent; }
+QSplitter#workflowSplit::handle:hover { background: @rule@; }
+QFrame#workflowPane {
+  background: rgba(255, 255, 255, 184); border: 1px solid rgba(57, 61, 84, 30); border-radius: 16px;
+}
+QFrame#workflowPane QLineEdit, QFrame#workflowPane QPlainTextEdit#deskEdit, QTextEdit#workflowReview {
+  background: rgba(248, 249, 252, 165); border: 1px solid rgba(57, 61, 84, 48);
+  border-radius: 9px; padding: 7px 10px;
+}
+QFrame#workflowPane QLineEdit:hover, QFrame#workflowPane QPlainTextEdit#deskEdit:hover {
+  border-color: @control_rule@;
+}
+QFrame#workflowPane QLineEdit:focus, QFrame#workflowPane QPlainTextEdit#deskEdit:focus,
+QTextEdit#workflowReview:focus { background: @surface@; border-color: @focus@; }
+QListWidget#workflowSteps {
+  background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 0; outline: none;
+}
+QListWidget#workflowSteps::item { padding-left: 10px; border-radius: 8px; color: @secondary@; }
+QListWidget#workflowSteps::item:hover { background: rgba(255, 255, 255, 145); }
+QListWidget#workflowSteps::item:selected { background: rgba(98, 108, 172, 30); color: @accent_hover@; }
+QListWidget#workflowSteps:focus { border-color: @focus@; }
+QLabel#workflowPhase { background: transparent; color: @accent@; font-size: 12px; font-weight: 550; letter-spacing: 1px; }
+QTextEdit#workflowReview { padding: 12px; font-size: 15px; }
 QWidget { font-family: "@font_body@"; font-size: 14px; font-weight: 400; color: @ink@; background: @canvas@; }
 
 /* Navigation has its own foreground and keyboard focus colors. */
 QFrame#sidebar, QFrame#projectRail, QScrollArea#sidebarScroll, QFrame#sidebarRail {
   background: @sidebar@; border: 0;
 }
+QFrame#sidebar, QFrame#projectRail {
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #EBEDF6, stop:0.55 @sidebar@, stop:1 #EAF1F5);
+}
 QFrame#brandMark, QWidget#studioShortcuts, QWidget#projectNav, QWidget#iconView {
   background: transparent; border: none;
 }
 QLabel#brand, QLabel#railBrand {
-  font-family: "@font_title@"; background: transparent; color: @accent_ink@;
+  font-family: "@font_title@"; background: transparent; color: @strong@;
   font-size: 16px; font-weight: 465;
 }
 QLabel#railBrand { font-size: 18px; }
@@ -25,16 +52,16 @@ QLabel#navGroup { background: transparent; color: @nav_muted@; font-size: 11px; 
 QPushButton#nav, QPushButton#nav_active, QPushButton#studyStep, QPushButton#sidebarSubNav,
 QPushButton#railLink, QPushButton#sidebarCtrl {
   color: @nav_ink@; background: transparent; text-align: left;
-  border: 1px solid transparent; border-left: 3px solid transparent;
-  border-radius: 6px; padding: 7px 10px; font-size: 14px; font-weight: 400;
+  border: 1px solid transparent;
+  border-radius: 8px; padding: 6px 10px; font-size: 14px; font-weight: 400;
 }
 QPushButton#sidebarCtrl { border: 1px solid transparent; padding: 3px 2px; min-width: 17px; font-size: 13px; text-align: center; }
 QPushButton#nav:hover, QPushButton#railLink:hover, QPushButton#sidebarCtrl:hover,
 QPushButton#sidebarSubNav:hover, QPushButton#studyStep:hover {
-  background: @nav_hover@; color: @accent_ink@;
+  background: rgba(255, 255, 255, 138); color: @strong@;
 }
 QPushButton#nav_active, QPushButton#railLink:checked, QPushButton#studyStep:checked, QPushButton#sidebarSubNav:checked {
-  background: @nav_active@; color: @accent_ink@; border-left-color: @nav_focus@; font-weight: 465;
+  background: rgba(255, 255, 255, 220); color: @strong@; border-color: rgba(57, 61, 84, 24); font-weight: 465;
 }
 QFrame#sidebar QPushButton[keyboardFocus="true"]:focus, QPushButton#railLink[keyboardFocus="true"]:focus,
 QPushButton#railLink:checked[keyboardFocus="true"]:focus { border-color: @nav_focus@; }
@@ -67,7 +94,7 @@ QPushButton, QToolButton {
   background: @surface@; color: @ink@; border: 1px solid @rule@;
   /* A single explicit outer focus edge replaces Qt's dotted inner outline. */
   outline: 0;
-  border-radius: 5px; padding: 6px 12px;
+  border-radius: 8px; padding: 6px 12px;
 }
 QPushButton:hover, QToolButton:hover { background: @hover_fill@; border-color: @hover_rule@; }
 QPushButton:pressed, QToolButton:pressed { background: @selected@; border-color: @hover_rule@; }
@@ -663,7 +690,7 @@ QTextBrowser#draftPreview:focus { border-color: @focus@; }
 QWidget#studio QLabel#sectionhead { font-size: 16px; }
 QWidget#studio QTabBar::tab:selected { color: @accent@; border-bottom-color: @primary@; }
 
-QToolButton#railLink { color: white; background: transparent; border: 1px solid transparent;
+QToolButton#railLink { color: @nav_ink@; background: transparent; border: 1px solid transparent;
   border-radius: 0; padding: 0; font-size: 12px; font-weight: 500; }
 QToolButton#railLink:hover { background: @nav_hover@; }
 QToolButton#railLink:checked { background: @nav_active@; }
