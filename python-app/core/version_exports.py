@@ -5,13 +5,13 @@ from pathlib import Path
 import tempfile
 
 from . import crew_imported_citations, crew_latex, crew_metadata, crew_polish, draft_formats
-from . import manuscript_reviewer, workspace
+from . import manuscript_reviewer, project_results, workspace
 from .research_project import canonical, json_bytes, read_bytes, sha, unlinked
 from .writing_assistant import DraftVersionStore
 
 
 def verify(base, path, version):
-    """Reject a changed origin, stale history entry, or an invented version."""
+    """Check both saved version history and the current approval for imported tables."""
     imported, _, _ = manuscript_reviewer.load_manuscript_and_sources(base, path)
     if path.lower().endswith(".pdf"):
         raise ValueError("Text-layer PDF is available for read-only review.")
@@ -19,6 +19,7 @@ def verify(base, path, version):
     current = store.get_version(version["version_id"])
     if current != version or sha(version["content"].encode("utf-8")) != version["sha256"]:
         raise ValueError("This version changed. Reopen the draft before exporting.")
+    project_results.verify_draft(base, path, version["content"])
     return store
 
 

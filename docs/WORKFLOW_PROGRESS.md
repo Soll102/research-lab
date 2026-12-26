@@ -835,3 +835,9 @@ Kiểm thử trong hồ sơ tạm với dữ liệu tổng hợp, không gọi d
 **Tổng kết ngày 26/12/2026 · Mã ứng dụng đến `c9b2644`.** S25, S26, S32, S34 và S39 chia theo tệp, không trùng nhau. Tổng cộng 162 tệp kiểm thử, 3099 ca đạt, 93 kiểm tra con đạt, 19 bỏ qua và không còn ca thất bại trong đợt này. 17 ca thiếu dữ liệu lưu trữ tùy chọn và 2 ca cần quyền tạo liên kết tượng trưng. Tập lệnh cũ được gọi qua bộ kiểm tra riêng. Các nhóm lấy mã tại thời điểm bắt đầu từng nhóm. 12 ca mới so với đợt chia nhóm được chạy trong các đợt kiểm tra riêng, gồm 10 ca danh mục, 1 ca làm mới bảng trước khi viết và 1 ca theo dõi Agent. Không cộng các bộ hồi quy chồng lặp hoặc coi đây là một lần chạy 3130 ca trên cùng bản.
 
 **Cần nghiệm thu riêng** với người đọc độc lập cho EVID-01, đánh giá nhận định, thời gian thao tác và đối chiếu chi phí với dịch vụ thật theo roadmap. Chưa có bản thảo nào được duyệt trong các lượt này. Chưa đóng gói hoặc tạo EXE mới.
+
+## Kiểm tra backend và bổ sung quy trình · 26/12/2026
+
+| Lượt và phiên bản | Phạm vi | Kết quả ngoại tuyến | Đã làm, giới hạn và bước tiếp |
+|---|---|---|---|
+| S40 · `a36706a` + kiểm tra khi xuất | Xuất từ Writing, bảng trong bản sửa, đồng bộ lại số liệu, ghi chú cục bộ và thư mục tài liệu | 7 đạt, mã 0, 10,72 giây | Đối chiếu bảng với hồ sơ duyệt như Review, chặn bảng lỗi nguồn, trùng hoặc dùng số liệu cũ. Chưa xác nhận nội dung khoa học. Tiếp theo nối đánh giá ý tưởng, thiết kế và thống kê theo điều kiện. |

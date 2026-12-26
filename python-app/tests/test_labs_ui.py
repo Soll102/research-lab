@@ -718,6 +718,34 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(table, win.labs_studio_panel.w_reader.toPlainText())
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_writing_exports_recheck_the_approved_table_and_its_origin(self):
+        from core import project_results, version_exports
+        win = self.window()
+        desk, studio = win.study, win.labs_studio_panel
+        self.load_results(win, approve=True)
+        desk.go(3)
+        desk.transfer_table.click()
+        desk.go(4)
+        base = desk.panel.base
+        path, version = studio._selected_draft()
+        version_exports.verify(base, path, version)
+        table = desk.fields["interpretation"].toPlainText()
+        without_origin = table[table.index("| ID | Method |"):]
+        with self.assertRaisesRegex(ValueError, "origin"):
+            project_results.verify_draft(base, path, without_origin)
+        with self.assertRaisesRegex(ValueError, "one complete table"):
+            project_results.verify_draft(base, path, table + "\n\n" + without_origin)
+        source = base / "data/trials.jsonl"
+        source.write_bytes(source.read_bytes().replace(b"0.125", b"0.155"))
+        with patch.object(studio, "_save_draft") as save:
+            for fmt in ("md", "pdf", "zip"):
+                studio._export_version(fmt)
+                self.assertIn("Export blocked", studio.w_status.text())
+            save.assert_not_called()
+        with self.assertRaises(ValueError):
+            version_exports.verify(base, path, version)
+        self.assertFalse(list((base / "exports").glob("*-v1.*")))
+
     def test_reapprove_before_first_draft_refreshes_only_the_generated_table(self):
         win = self.window()
         desk = win.study

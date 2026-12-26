@@ -29,17 +29,23 @@ def snapshot(base, project_file, draft):
 
 def _span(text):
     if _START not in text:
+        if _TABLE.search(text):
+            raise ValueError("The imported results table is missing its origin. Restore the full block in Analysis.")
         return None
     start = text.index(_START)
-    match = _TABLE.search(text, start)
-    if not match or text.count(_START) != 1:
+    match = _TABLE.search(text)
+    if (not match or match.start() < start or text.count(_START) != 1
+            or _TABLE.search(text, match.end())):
         raise ValueError("Check the imported results block. Keep one complete table in the draft.")
     return start, match.end()
 
 
 def verify_draft(base, draft, text):
     """Reject changed numbers, conditions and missing provenance on checked exports."""
-    if not draft.startswith("notes/drafts/") or _START not in text:
+    if not draft.startswith("notes/drafts/"):
+        return None
+    span = _span(text)
+    if not span:
         return None
     from .research_workspace import discover_projects, project_draft_path
     catalog = discover_projects(base)
@@ -47,7 +53,6 @@ def verify_draft(base, draft, text):
     if not owner or owner.project_id in catalog.duplicate_project_ids:
         raise ValueError("Check the project identity before reviewing imported results.")
     expected, _ = snapshot(base, owner.relative_path, draft)
-    span = _span(text)
     if text[slice(*span)] != expected:
         raise ValueError("Results differ from approved data. Refresh the table in Analysis.")
     return project.sha(expected.encode())

@@ -1351,8 +1351,8 @@ class ResearchStudioPanel(PilotUi, QWidget):
     def _export_version(self, fmt="md"):
         try:
             path, version = self._selected_draft()
-            EXPORTS.verify(self._base, path, version)
             if fmt in ("md", "pdf"):
+                EXPORTS.verify(self._base, path, version)
                 self._save_draft(path, version["version_id"], version["content"], fmt, self.w_status)
             else:
                 data = EXPORTS.render(self._base, path, version, fmt)
