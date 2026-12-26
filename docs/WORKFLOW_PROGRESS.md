@@ -1,5 +1,9 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Tìm tài liệu và duyệt kế hoạch
+
+- **V1.3–V1.5 phần lõi · `fcbd932` + sửa tại máy.** 28 ca ngoại tuyến đạt trong 12,73 giây, gồm 3 ca lỗi trước sửa, HTTP mô phỏng qua bộ đọc thật, arXiv dự phòng, hủy tìm, hai cổng duyệt, SQLite và chạy 13 bước giả lập. Đối chiếu nội dung trước khi chuyển bước, trả kế hoạch về bước 05 khi từ chối và tính số bài từ kết quả thật của bộ tìm. Chưa thử mạng hoặc đánh giá bản thảo. Tiếp theo nối giao diện, cấu hình và kiểm tra hồi quy.
+
 ## Workflow v1.0 · Tích hợp desktop
 
 - **V0.6 · `f47a005` + lõi 13 bước có sẵn tại máy và khai báo phụ thuộc.** Kiểm thử ngoại tuyến từ mã nguồn gồm trạng thái, engine, Qt, danh mục và biên dựng gói đạt 208/208 trong 86,19 giây. Kiểm tra đầu vào phát hành đạt. Đồng bộ đầu vào runtime và test, giữ nguyên lock đến V5.

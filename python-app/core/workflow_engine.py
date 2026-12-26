@@ -23,10 +23,11 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from .llm_router import LLMRouter, ModelTier
-from .stats_engine import StatisticsReport, analyze_csv, analyze_observations
+from .content_safety import check_content
 from .workflow_store import WorkflowStore
 from .workflow_v1 import (
     GATE_STEPS,
+    PLAN_STEPS,
     STEP_METADATA,
     STEP_ORDER,
     StepId,
@@ -115,6 +116,22 @@ class ReviewCritique(BaseModel):
     major_issues: list[str] = Field(default_factory=list)
     minor_issues: list[str] = Field(default_factory=list)
     actionable_fixes: list[str] = Field(default_factory=list)
+
+
+def screened_payload(screening, papers, queries):
+    """Only retrieved records can enter the included set or bibliography."""
+    key = lambda title: " ".join(title.casefold().split())
+    included = {key(title) for title in screening.included_titles}
+    excluded = {key(title): reason for title, reason in screening.excluded_reasons.items()}
+    titles = [p["title"] for p in papers]
+    kept = [title for title in titles if key(title) in included]
+    reasons = {t: excluded.get(key(t), "Not selected") for t in titles if t not in kept}
+    return dict(screening.model_dump(), papers=papers, queries_used=queries,
+                total_found=len(papers), included_titles=kept, excluded_reasons=reasons)
+
+
+def included_papers(lit):
+    return [p for p in lit.get("papers", []) if p["title"] in lit.get("included_titles", [])]
 
 
 SearchFn = Callable[[str, int], list[dict[str, Any]]]
@@ -206,8 +223,7 @@ class ResearchFlowEngine:
     def _persist(self, state: WorkflowState, event_kind: str, step: StepId, summary: str = "") -> WorkflowState:
         state.budget = self.router.budget.model_copy(deep=True)
         if self.store is not None:
-            detail = f"{step.value}: {summary}" if summary else step.value
-            self.store.save_state(state, event_kind=event_kind, event_detail=detail)
+            self.store.save_state(state, event_kind=event_kind, event_detail=step.value)
         return state
 
     def _emit(self, step: StepId, msg: str) -> None:
@@ -225,10 +241,35 @@ class ResearchFlowEngine:
         clean = idea_text.strip()
         if not clean:
             raise ValueError("Research idea cannot be empty.")
+        check_content([state.title, clean, domain, constraints])
         state = start_step(state, StepId.S01_IDEA)
         payload = {"idea": clean, "domain": domain.strip(), "constraints": constraints.strip()}
         state = complete_step(state, StepId.S01_IDEA, payload=payload, summary=clean[:160])
         return self._persist(state, "step_completed", StepId.S01_IDEA, "Idea submitted")
+
+    def edit_plan(self, state, step, payload):
+        """Validate manual edits using generation schemas. Preserve search provenance."""
+        record = state.steps[step]
+        if step not in PLAN_STEPS[1:] or record.status not in (StepStatus.COMPLETED, StepStatus.STALE):
+            raise ValueError("Select a completed plan step.")
+        check_content(payload)
+        schema = {
+            StepId.S02_NOVELTY_FEASIBILITY: NoveltyAssessment,
+            StepId.S03_LITERATURE: LiteratureScreening,
+            StepId.S04_RESEARCH_GAP: ResearchGapReport,
+            StepId.S05_HYPOTHESIS_METHOD: HypothesisMethodPlan,
+            StepId.S06_EXPERIMENT_DESIGN: ExperimentDesign,
+        }[step]
+        validated = schema.model_validate(payload)
+        data = validated.model_dump()
+        if step == StepId.S03_LITERATURE:
+            data = screened_payload(validated, record.payload["papers"], record.payload["queries_used"])
+            if data["included_titles"] != validated.included_titles:
+                raise ValueError("Only retrieved titles may be included, in their original order.")
+        if record.status == StepStatus.COMPLETED and data == record.payload:
+            return state
+        updated = complete_step(state, step, payload=data, summary="Edited locally")
+        return self._persist(updated, "step_edited", step)
 
     def submit_results(
         self,
@@ -267,6 +308,7 @@ class ResearchFlowEngine:
         note: str = "",
         scope_summary: str = "",
     ) -> WorkflowState:
+        check_content([note, scope_summary])
         state = decide_gate(state, gate_step, approved=approved, note=note, scope_summary=scope_summary)
         return self._persist(state, "gate_decided", gate_step, "approved" if approved else "rejected")
 
@@ -299,8 +341,9 @@ class ResearchFlowEngine:
             state = handler(state)
             return self._persist(state, "step_completed", step_id, state.steps[step_id].summary)
         except Exception as exc:
-            state = fail_step(state, step_id, str(exc))
-            self._persist(state, "step_failed", step_id, str(exc))
+            # Do not persist provider exceptions, validation inputs or request headers.
+            state = fail_step(state, step_id, type(exc).__name__)
+            self._persist(state, "step_failed", step_id)
             raise
 
     def run_until_pause(self, state: WorkflowState) -> WorkflowState:
@@ -345,6 +388,8 @@ class ResearchFlowEngine:
         papers: list[dict[str, Any]] = []
         if self._search_fn is not None:
             papers = list(self._search_fn(idea_text, 10))
+        if not papers:
+            raise ValueError("No candidate papers found. Refine the idea or retry the search.")
         screening, _ = self.router.complete_structured(
             system="You are a PRISMA systematic review screener. Screen candidate papers for relevance.",
             user=(
@@ -354,13 +399,13 @@ class ResearchFlowEngine:
             schema_cls=LiteratureScreening,
             tier=ModelTier.CHEAP,
         )
-        payload = screening.model_dump()
-        payload["papers"] = papers
-        summary = f"Found {len(papers)} candidate(s); included {len(screening.included_titles)} paper(s)."
+        payload = screened_payload(screening, papers, list(getattr(self._search_fn, "queries", (idea_text,))))
+        summary = f"Found {len(papers)} candidate(s), included {len(payload['included_titles'])} paper(s)."
         return complete_step(state, StepId.S03_LITERATURE, payload=payload, summary=summary)
 
     def _run_s04_gap(self, state: WorkflowState) -> WorkflowState:
         lit = state.steps[StepId.S03_LITERATURE].payload
+        lit = dict(lit, papers=included_papers(lit))
         idea = state.steps[StepId.S01_IDEA].payload
         gap, _ = self.router.complete_structured(
             system="Identify concrete, verifiable research gaps grounded in the screened literature.",
@@ -375,12 +420,15 @@ class ResearchFlowEngine:
 
     def _run_s05_hypothesis(self, state: WorkflowState) -> WorkflowState:
         gap = state.steps[StepId.S04_RESEARCH_GAP].payload
+        decision = state.approvals.get(StepId.S07_USER_APPROVAL)
+        feedback = decision.reviewer_note if decision and decision.decision == "rejected" else ""
         novelty = state.steps[StepId.S02_NOVELTY_FEASIBILITY].payload
         plan, _ = self.router.complete_structured(
             system="Formulate testable scientific hypotheses and a reproducible methodology.",
             user=(
                 f"Research gap: {json.dumps(gap, ensure_ascii=False)}\n"
-                f"Feasibility context: {json.dumps(novelty, ensure_ascii=False)}"
+                f"Feasibility context: {json.dumps(novelty, ensure_ascii=False)}\n"
+                f"Plan revision request: {feedback}"
             ),
             schema_cls=HypothesisMethodPlan,
             tier=ModelTier.STRONG,
@@ -413,6 +461,7 @@ class ResearchFlowEngine:
         )
 
     def _run_s09_statistics(self, state: WorkflowState) -> WorkflowState:
+        from .stats_engine import StatisticsReport, analyze_csv, analyze_observations
         exec_data = state.steps[StepId.S08_EXECUTION].payload
         metric_col = str(exec_data.get("metric_col", "")).strip()
         group_col = str(exec_data.get("group_col", "")).strip()
@@ -437,7 +486,7 @@ class ResearchFlowEngine:
         context = {
             "title": state.title,
             "idea": state.steps[StepId.S01_IDEA].payload,
-            "literature": state.steps[StepId.S03_LITERATURE].payload,
+            "literature": included_papers(state.steps[StepId.S03_LITERATURE].payload),
             "gap": state.steps[StepId.S04_RESEARCH_GAP].payload,
             "hypothesis_method": state.steps[StepId.S05_HYPOTHESIS_METHOD].payload,
             "design": state.steps[StepId.S06_EXPERIMENT_DESIGN].payload,
@@ -503,6 +552,18 @@ class ResearchFlowEngine:
         stats_md = str(state.steps[StepId.S09_STATISTICS].payload.get("tables_markdown", ""))
         reviews: list[dict[str, Any]] = []
 
+        decision = state.approvals.get(StepId.S12_FINAL_APPROVAL)
+        if decision and decision.decision == "rejected":
+            prior = state.steps[StepId.S11_REVIEW_REVISION].payload
+            state = request_revision_round(state, note="User requested revision")
+            revised = self.router.complete_text(
+                system="Revise the draft as requested while preserving verified numbers and citations.",
+                user=f"Request: {decision.reviewer_note}\nVerified tables: {stats_md}\nDraft: {prior['markdown']}",
+                tier=ModelTier.STRONG,
+            )
+            current_md = revised.content.strip()
+            reviews.extend(prior["reviews"])
+
         for _ in range(state.max_revision_rounds):
             critique, _ = self.router.complete_structured(
                 system="You are a strict peer reviewer. Check statistical consistency, logic, and clarity.",
@@ -511,7 +572,8 @@ class ResearchFlowEngine:
                 tier=ModelTier.CHEAP,
             )
             reviews.append(critique.model_dump())
-            if critique.approved or critique.score >= 8.0 or not critique.actionable_fixes:
+            if (critique.approved or critique.score >= 8.0 or not critique.actionable_fixes
+                    or state.revision_round >= state.max_revision_rounds):
                 break
 
             state = request_revision_round(state, note=f"Auto revision after score {critique.score:.1f}")
@@ -560,7 +622,7 @@ class ResearchFlowEngine:
             or state.steps[StepId.S10_REPORT_WRITING].payload.get("markdown", "")
         )
         sections = state.steps[StepId.S10_REPORT_WRITING].payload.get("sections", {})
-        papers = state.steps[StepId.S03_LITERATURE].payload.get("papers", [])
+        papers = included_papers(state.steps[StepId.S03_LITERATURE].payload)
         stats_payload = state.steps[StepId.S09_STATISTICS].payload
 
         md_path = out_dir / "report.md"

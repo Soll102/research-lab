@@ -61,12 +61,12 @@ def suggest_queries(question: str) -> tuple[str, ...]:
     return plan([keywords, f"{keywords} systematic review", alternate], PROVIDERS).queries
 
 
-def _clean(row):
+def _clean(row, *, allow_arxiv=False):
     if not isinstance(row, dict):
         raise ValueError("Invalid publication record.")
     paper = crew_metadata.normalize({k: row[k] for k in _FIELDS if k in row}, required=True)
     if (not web_link(paper["url"]) or not isinstance(paper.get("arxiv_id", ""), str)
-            or paper.get("source") not in PROVIDERS):
+            or paper.get("source") not in (PROVIDERS + ("arXiv",) if allow_arxiv else PROVIDERS)):
         raise ValueError("Invalid publication record.")
     data = {k: paper[k] for k in _FIELDS if k in paper}
     check_content(data)
@@ -81,14 +81,14 @@ def _terms(text):
         "systematic", "review", "evidence", "empirical"}
 
 
-def _rank(queries, previous, rows):
+def _rank(queries, previous, rows, *, allow_arxiv=False):
     """Prefer overlap in titles, then abstract coverage. Never merge conflicting IDs."""
     terms = _terms(" ".join(queries))
     anchors = _terms(queries[0])
     candidates = []
     for row in rows[:10]:
         try:
-            candidates.append(_clean(row))
+            candidates.append(_clean(row, allow_arxiv=allow_arxiv))
         except (TypeError, ValueError, KeyError):
             continue
     ranked = []
@@ -99,7 +99,7 @@ def _rank(queries, previous, rows):
                 or (anchors and not anchors.intersection(title | abstract))):
             continue
         score = 3 * len(title) + len(abstract - title)
-        ranked.append((score, _clean(paper)))
+        ranked.append((score, _clean(paper, allow_arxiv=allow_arxiv)))
     ranked.sort(key=lambda pair: -pair[0])
     return [paper for _, paper in ranked[:MAX_PAPERS]]
 
@@ -220,32 +220,7 @@ class ProjectSearch:
         return state
 
     def _fetch(self, query, provider, stopped, deadline):
-        def get(url, **kwargs):
-            self._check()
-            remaining = deadline - time.monotonic()
-            if url != _ENDPOINTS[provider] or stopped() or remaining <= 0:
-                raise ValueError("Search stopped.")
-            kwargs["timeout"] = (min(4, remaining), min(10, remaining))
-            try:
-                with requests.get(url, allow_redirects=False, stream=True, **kwargs) as reply:
-                    if reply.status_code != 200:
-                        raise ValueError("Index unavailable.")
-                    data = bytearray()
-                    for chunk in reply.iter_content(65536):
-                        if len(data) + len(chunk) > 2_000_000 or stopped() or time.monotonic() >= deadline:
-                            raise ValueError("Search response limit reached.")
-                        data.extend(chunk)
-                    result = requests.Response()
-                    result.status_code = 200
-                    result._content = bytes(data)
-                    return result
-            except requests.RequestException as exc:
-                # Disable the feed adapter's transparent retry. One reserved step = at most one GET.
-                raise ValueError("Index unavailable.") from exc
-
-        if provider == "OpenAlex":
-            return services.fetch_openalex_hot(query, year_from=1900, per_page=10, http_get=get)
-        return services.fetch_crossref(query, limit=10, http_get=get)
+        return fetch_index(query, provider, stopped, deadline, self._check)
 
     def reference_file(self, selected):
         """Export only checked bibliographic records. No project edits or grants here."""
@@ -264,3 +239,38 @@ class ProjectSearch:
             else:
                 WS.atomic_write(path, data, base=self.base)
         return path
+
+
+def fetch_index(query, provider, stopped, deadline, check):
+    """One bounded metadata GET shared by saved projects and the 13-step workflow."""
+    from .config import ARXIV_API
+    endpoint = ARXIV_API if provider == "arXiv" else _ENDPOINTS[provider]
+
+    def get(url, **kwargs):
+        check()
+        remaining = deadline - time.monotonic()
+        if url != endpoint or stopped() or remaining <= 0:
+            raise ValueError("Search stopped.")
+        kwargs["timeout"] = (min(4, remaining), min(10, remaining))
+        try:
+            with requests.get(url, allow_redirects=False, stream=True, **kwargs) as reply:
+                if reply.status_code != 200:
+                    raise ValueError("Index unavailable.")
+                data = bytearray()
+                for chunk in reply.iter_content(65536):
+                    if len(data) + len(chunk) > 2_000_000 or stopped() or time.monotonic() >= deadline:
+                        raise ValueError("Search response limit reached.")
+                    data.extend(chunk)
+                result = requests.Response()
+                result.status_code = 200
+                result._content = bytes(data)
+                return result
+        except requests.RequestException as exc:
+            # Disable the feed adapter's transparent retry. One reserved step = at most one GET.
+            raise ValueError("Index unavailable.") from exc
+
+    if provider == "arXiv":
+        return services._arxiv_query(f"all:{query}", 10, "relevance", http_get=get)
+    if provider == "OpenAlex":
+        return services.fetch_openalex_hot(query, year_from=1900, per_page=10, http_get=get)
+    return services.fetch_crossref(query, limit=10, http_get=get)

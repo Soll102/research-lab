@@ -264,24 +264,31 @@ def _step_satisfied(record: StepRecord) -> bool:
     return record.status == StepStatus.COMPLETED
 
 
+def _record_digest(record: StepRecord) -> str:
+    return _canonical_sha256({"payload": record.payload, "artifact_path": record.artifact_path,
+                              "summary": record.summary})
+
+
 def can_enter_step(state: WorkflowState, step_id: StepId) -> tuple[bool, str]:
     """Return (allowed, reason) enforcing linear prerequisites and gate hashes."""
     idx = STEP_INDEX[step_id]
     for prev in STEP_ORDER[:idx]:
         prev_rec = state.steps[prev]
-        if not _step_satisfied(prev_rec):
+        if prev_rec.step_id != prev or not _step_satisfied(prev_rec):
             return False, f"Upstream step {prev.value} is {prev_rec.status.value}."
+        if prev not in GATE_STEPS and prev_rec.content_sha256 != _record_digest(prev_rec):
+            return False, f"Upstream step {prev.value} has changed. Review it again."
 
     if idx > STEP_INDEX[StepId.S07_USER_APPROVAL]:
         receipt = state.approvals.get(StepId.S07_USER_APPROVAL)
-        if receipt is None or receipt.decision != "approved":
+        if receipt is None or receipt.gate_step != StepId.S07_USER_APPROVAL or receipt.decision != "approved":
             return False, "Gate #1 (S07_USER_APPROVAL) has not been approved."
         if receipt.target_sha256 != compute_plan_hash(state):
             return False, "Gate #1 approval is stale: plan hash changed since approval."
 
     if idx > STEP_INDEX[StepId.S12_FINAL_APPROVAL]:
         receipt = state.approvals.get(StepId.S12_FINAL_APPROVAL)
-        if receipt is None or receipt.decision != "approved":
+        if receipt is None or receipt.gate_step != StepId.S12_FINAL_APPROVAL or receipt.decision != "approved":
             return False, "Gate #2 (S12_FINAL_APPROVAL) has not been approved."
         if receipt.target_sha256 != compute_manuscript_hash(state):
             return False, "Gate #2 approval is stale: manuscript hash changed since approval."
@@ -295,6 +302,8 @@ def _clone(state: WorkflowState) -> WorkflowState:
 
 def _mark_downstream_stale(state: WorkflowState, after_step: StepId) -> None:
     idx = STEP_INDEX[after_step]
+    if idx < STEP_INDEX[StepId.S11_REVIEW_REVISION]:
+        state.revision_round = 0
     for downstream in STEP_ORDER[idx + 1:]:
         rec = state.steps[downstream]
         if rec.status != StepStatus.PENDING:
@@ -339,13 +348,12 @@ def complete_step(
     now = _utc_now()
     data = dict(payload or {})
     rec = nxt.steps[step_id]
-    new_hash = _canonical_sha256({"payload": data, "artifact_path": artifact_path, "summary": summary})
-    changed_existing = bool(rec.content_sha256) and rec.content_sha256 != new_hash
-
     rec.status = StepStatus.COMPLETED
     rec.payload = data
     rec.artifact_path = artifact_path
     rec.summary = summary
+    new_hash = _record_digest(rec)
+    changed_existing = bool(rec.content_sha256) and rec.content_sha256 != new_hash
     rec.content_sha256 = new_hash
     rec.error_message = ""
     if not rec.started_at:
@@ -392,6 +400,8 @@ def decide_gate(
 ) -> WorkflowState:
     if gate_step not in GATE_STEPS:
         raise WorkflowTransitionError(f"{gate_step.value} is not a human approval gate.")
+    if state.current_step != gate_step or state.steps[gate_step].status != StepStatus.WAITING_APPROVAL:
+        raise WorkflowTransitionError("This gate is not awaiting approval.")
     allowed, reason = can_enter_step(state, gate_step)
     if not allowed:
         raise WorkflowTransitionError(f"Cannot decide {gate_step.value}: {reason}")
@@ -420,8 +430,14 @@ def decide_gate(
         if idx + 1 < len(STEP_ORDER):
             nxt.current_step = STEP_ORDER[idx + 1]
     else:
+        target = StepId.S05_HYPOTHESIS_METHOD if gate_step == StepId.S07_USER_APPROVAL else StepId.S11_REVIEW_REVISION
+        if target == StepId.S11_REVIEW_REVISION and state.revision_round >= state.max_revision_rounds:
+            raise WorkflowTransitionError("Revision limit reached. Edit the plan to start a new draft.")
         _mark_downstream_stale(nxt, gate_step)
-        nxt.current_step = gate_step
+        nxt.steps[target].status = StepStatus.STALE
+        if target == StepId.S05_HYPOTHESIS_METHOD:
+            nxt.steps[StepId.S06_EXPERIMENT_DESIGN].status = StepStatus.STALE
+        nxt.current_step = target
 
     nxt.updated_at = now
     return nxt
