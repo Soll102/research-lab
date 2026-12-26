@@ -368,4 +368,7 @@ def test_workflow_v1_widget_offscreen_smoke(tmp_path: Path):
     assert widget.state().steps[StepId.S01_IDEA].status == StepStatus.COMPLETED
     assert widget.state().current_step == StepId.S02_NOVELTY_FEASIBILITY
     widget.close()
+    from PySide6.QtCore import QEvent
+    widget.deleteLater()
+    app.sendPostedEvents(widget, QEvent.DeferredDelete)
     assert app is not None

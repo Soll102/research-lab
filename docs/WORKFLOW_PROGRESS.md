@@ -1,5 +1,13 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Xác minh nhập bảng
+
+- **`f8138e1` + nhập bảng và dọn cửa sổ Qt.** 38/38 ca ngoại tuyến đạt trong 10,50 giây, gồm kiểm tra cửa sổ nhỏ, dữ liệu thiếu, CSV và JSON. Mỗi ca nhập dùng 14 hàng giả, xem trước 10, phân tích ở bước 09 rồi dừng tại 10. Lũy kế vẫn 5 yêu cầu giả từ bước 02–06 cho mỗi ca. Chưa đánh giá bản thảo. Tiếp theo chạy lại toàn nhóm bị ngắt.
+
+## Workflow v1.0 · Nhập kết quả
+
+- **`f8138e1` + nhập bảng tại máy.** Lượt ghép kiểm thử workflow, tìm kiếm, Labs UI và biên phát hành bị dừng sau mốc 59% do lỗi truy cập bộ nhớ Windows khi fixture Qt hoàn nguyên stylesheet. Không tính lượt này là đạt. Kiểm tra đầu vào phát hành chạy riêng sau lỗi đạt. Đã thêm xem trước CSV/JSON và tách thống kê cục bộ. Tiếp theo dọn cửa sổ thử nghiệm trước khi chuyển ca và chạy lại nhóm ghép. Không gọi thật hay dựng gói.
+
 ## Workflow v1.0 · Dừng và chuyển nghiên cứu
 
 - **`c67efb4` + sửa giao diện và ràng buộc tiêu đề.** 11/11 ca desktop đạt trong 5,86 giây. Đã kiểm tra hình Qt 1280×760, hướng dẫn bước 02, tìm/mở/xóa, chặn dùng duyệt cũ sau đổi tên, dừng sau 1 lượt giả và tiếp tục đến 07 với lũy kế 5 lượt. Chưa kiểm tra toàn bộ nhóm liên quan trên cùng bản, chưa gọi thật hay duyệt bài. Tiếp theo kiểm tra hồi quy và danh mục phát hành.

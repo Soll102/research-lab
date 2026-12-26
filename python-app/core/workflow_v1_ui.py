@@ -1,7 +1,9 @@
 """Desktop workspace for the thirteen-step research workflow."""
 from __future__ import annotations
 
+import csv
 from html import escape
+from pathlib import Path
 import re
 import sqlite3
 import threading
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
 from . import workspace
 from .llm_router import LLMRouter, RouterConfig, RouterError
 from .workflow_engine import ResearchFlowEngine
+from .workflow_import import ImportDialog, read_table
 from .workflow_runtime import DesktopTransport, limits, settings_config
 from .workflow_search import LiteratureSearch
 from .workflow_v1 import (
@@ -82,7 +85,10 @@ class _WorkflowWorker(QThread):
 
     def run(self):
         try:
-            self.state = self.engine.run_until_pause(self.state)
+            if self.state.current_step == StepId.S09_STATISTICS:
+                self.state = self.engine.run_step(self.state, StepId.S09_STATISTICS)
+            else:
+                self.state = self.engine.run_until_pause(self.state)
         except Exception as exc:
             self.error = (str(exc) if isinstance(exc, RouterError)
                           else "Step interrupted. Check the inputs and connection, then retry.")
@@ -99,7 +105,7 @@ class WorkflowV1Widget(QWidget):
                  settings=None, router_config=None, transport=None, search_fn=None, parent=None):
         super().__init__(parent)
         self._store = store
-        self._run_root = run_root
+        self._run_root = Path(run_root)
         self._workspace_id = workspace_id
         self._base = workspace_base
         self._router_config = router_config or RouterConfig()
@@ -207,13 +213,9 @@ class WorkflowV1Widget(QWidget):
         self._csv_frame = QFrame()
         csv = QHBoxLayout(self._csv_frame)
         csv.setContentsMargins(0, 0, 0, 0)
-        self._metric_edit = QLineEdit()
-        self._metric_edit.setPlaceholderText("Metric column")
-        self._group_edit = QLineEdit()
-        self._group_edit.setPlaceholderText("Group (optional)")
-        self._import_csv_btn = _button("Import CSV…", self._on_import_csv, True)
-        for w in (self._metric_edit, self._group_edit, self._import_csv_btn):
-            csv.addWidget(w)
+        self._import_csv_btn = _button("Import CSV or JSON…", self._on_import_csv, True)
+        csv.addWidget(self._import_csv_btn)
+        csv.addStretch()
         pane.addWidget(self._csv_frame)
         self._gate_frame = QFrame()
         gate = QVBoxLayout(self._gate_frame)
@@ -256,7 +258,7 @@ class WorkflowV1Widget(QWidget):
     def _remember(self):
         self._drafts[self._state.run_id] = (
             self._title_edit.text(), self._idea_edit.toPlainText(), self._domain.text(), self._constraints.text(),
-            self._gate_note.text(), self._metric_edit.text(), self._group_edit.text())
+            self._gate_note.text())
 
     def load_state(self, state: WorkflowState):
         if self.busy or state.workspace_id != self._workspace_id:
@@ -267,11 +269,10 @@ class WorkflowV1Widget(QWidget):
         idea = state.steps[StepId.S01_IDEA].payload
         fields = self._drafts.pop(state.run_id, (
             state.title if idea else "", idea.get("idea", ""), idea.get("domain", ""), idea.get("constraints", ""),
-            "", "", ""))
+            ""))
         self._title_edit.setText(fields[0])
         self._idea_edit.setPlainText(fields[1])
-        for widget, text in zip((self._domain, self._constraints, self._gate_note,
-                                 self._metric_edit, self._group_edit), fields[2:]):
+        for widget, text in zip((self._domain, self._constraints, self._gate_note), fields[2:]):
             widget.setText(text)
         self._status_lbl.setText("")
         self._refresh_ui()
@@ -399,6 +400,8 @@ class WorkflowV1Widget(QWidget):
             self._run_btn.setText("Review and start…")
         elif step == StepId.S13_EXPORT:
             self._run_btn.setText("Exported" if s.is_finished() else "Export report")
+        elif step == StepId.S09_STATISTICS:
+            self._run_btn.setText("Analyze locally")
         elif waiting or step == StepId.S08_EXECUTION:
             self._run_btn.setEnabled(False)
             self._run_btn.setText("Awaiting review" if waiting else "Awaiting data")
@@ -417,7 +420,7 @@ class WorkflowV1Widget(QWidget):
             body = (f"<b>{'plan' if plan else 'manuscript'}_sha256</b><br><code>{digest}</code>"
                     f"<p>{escape(self._budget_lbl.text())}</p>")
             if plan:
-                body += (f"<p>Next, import a CSV for local analysis. Writing and review use up to "
+                body += (f"<p>Next, import CSV or JSON for local analysis. Writing and review use up to "
                          f"{6 + 3 * s.max_revision_rounds} model requests within the remaining budget "
                          f"of {max(0,b.max_requests-b.confirmed_http_attempts-b.reserved_requests)} requests. "
                          "You will be asked before sending the title, idea, included papers, plan, statistics, "
@@ -440,10 +443,14 @@ class WorkflowV1Widget(QWidget):
                          f"{len(p['papers'])-kept} excluded   ·   {kept} included</p>"
                          + _details({k:v for k,v in p.items() if k != "total_found"})
                          + "".join(f"<hr>{_details(paper)}" for paper in p["papers"]))
-        elif step == StepId.S08_EXECUTION and not rec.payload:
-            view.setPlainText("Enter the exact column names from your CSV before importing. "
-                              "The metric must be numeric. Use a group column to compare conditions."
+        elif step == StepId.S08_EXECUTION and (not rec.payload or rec.status == StepStatus.STALE):
+            view.setPlainText("Preview up to 10 rows and choose the columns to import. "
+                              "Use a UTF-8 CSV with headers or a JSON array of objects (up to 4 MiB)."
                               if can_enter_step(s, step)[0] else "Approve the plan in step 07 to import your results.")
+        elif step == StepId.S08_EXECUTION or (step == StepId.S09_STATISTICS and step == s.current_step):
+            source = s.steps[StepId.S08_EXECUTION].payload
+            view.setHtml(f"<h3>{len(source.get('rows', [])):,} observations</h3>" +
+                         _details({k:v for k,v in source.items() if k != "rows"}))
         elif step == StepId.S13_EXPORT and s.is_finished():
             view.setPlainText(f"Report exported to\n{rec.artifact_path}\n\n" + "\n".join(rec.payload["files"]))
         elif rec.payload.get("markdown") or rec.payload.get("tables_markdown"):
@@ -574,14 +581,17 @@ class WorkflowV1Widget(QWidget):
         dialog.deleteLater()
 
     def _on_import_csv(self):
-        metric = self._metric_edit.text().strip()
-        if not metric:
-            self._status_lbl.setText("Enter the metric column name.")
+        path, _ = QFileDialog.getOpenFileName(self, "Select results", "", "Results (*.csv *.json)")
+        if not path:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Select CSV", "", "CSV (*.csv)")
-        if path:
-            self._change(lambda engine: engine.submit_results(self._state, csv_path=path,
-                         metric_col=metric, group_col=self._group_edit.text().strip()))
+        try:
+            dialog = ImportDialog(*read_table(path), self)
+        except (OSError, ValueError, csv.Error, RecursionError) as exc:
+            self._status_lbl.setText(str(exc) if isinstance(exc, ValueError) else "Cannot read this table.")
+            return
+        if dialog.exec() and (self._state.current_step == StepId.S08_EXECUTION or self._confirm_edit()):
+            self._change(lambda engine: engine.submit_results(self._state, **dialog.selection()))
+        dialog.deleteLater()
 
     def _on_decide_gate(self, approved):
         step = self._selected_step()
@@ -606,7 +616,7 @@ class WorkflowV1Widget(QWidget):
         search = self._search_fn
         try:
             self._check_workspace()
-            if step != StepId.S13_EXPORT and self._base:
+            if step not in (StepId.S09_STATISTICS, StepId.S13_EXPORT) and self._base:
                 config = settings_config()
                 state.budget.max_requests = config.max_requests
                 state.budget.max_tokens = config.max_tokens

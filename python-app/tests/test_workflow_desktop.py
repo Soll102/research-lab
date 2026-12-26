@@ -98,7 +98,8 @@ def test_arxiv_fallback_bounded_and_cancellable(monkeypatch):
 def qt(tmp_path, monkeypatch):
     import socket
     from PySide6.QtWidgets import QApplication
-    from core import config, storage, workspace, ui_design
+    from PySide6.QtCore import QEvent
+    from core import config, storage, workspace
 
     monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("Unexpected network"))
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
@@ -107,10 +108,14 @@ def qt(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "settings.json")
     monkeypatch.setattr(storage, "_credential", lambda _: "")
     app = QApplication.instance() or QApplication([])
-    previous = app.styleSheet()
-    app.setStyleSheet(ui_design.theme_stylesheet(True))
+    existing = set(app.topLevelWidgets())
     yield app
-    app.setStyleSheet(previous)
+    for window in app.topLevelWidgets():
+        if window not in existing and window.isWindow() and window.parent() is None:
+            window.close()
+            window.deleteLater()
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
+    app.processEvents()
 
 
 def finish(qt, widget):
@@ -314,3 +319,53 @@ def test_title_change_invalidates_old_receipt(plan):
     updated = engine.submit_idea(approved, idea_text="Sparse attention")
     assert PLAN not in updated.approvals
     assert updated.current_step == NOVELTY
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_review_columns_and_analyze_offline(qt, tmp_path, fmt, plan, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QFileDialog, QTableWidget
+    from core.workflow_v1_ui import WorkflowV1Widget
+    engine, state = plan
+    engine.approve_gate(state, PLAN, approved=True)
+    path = tmp_path / ("table." + fmt)
+    rows = [dict(group="AB"[i % 2], score=i, index=i+1, ignored="unused") for i in range(14)]
+    path.write_text(json.dumps(rows) if fmt == "json" else
+                    "group,score,index,ignored\n" + "".join(
+                        f"{r['group']},{r['score']},{r['index']},unused\n" for r in rows), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    widget = WorkflowV1Widget(store=engine.store, run_root=tmp_path, workspace_base=tmp_path / "workspace")
+    widget.show()
+    def select_columns():
+        dialog = qt.activeModalWidget()
+        if dialog.findChild(QTableWidget).rowCount() != 10 or dialog.metric.currentText() != "score":
+            dialog.reject()
+            return
+        dialog.group.setCurrentText("group")
+        dialog.x.setCurrentText("index")
+        dialog.confirm.click()
+    QTimer.singleShot(0, select_columns)
+    widget._import_csv_btn.click()
+    assert widget._selected_step() == STATS
+    assert "ignored" not in widget.state().steps[RESULTS].payload["rows"][0]
+    widget._run_btn.click()
+    finish(qt, widget)
+    assert widget._selected_step() == DRAFT
+    assert widget.state().steps[STATS].payload["total_rows"] == 14
+    assert widget.state().budget.confirmed_http_attempts == 5
+    widget.close()
+
+
+def test_bad_table_columns_are_blocked(qt, tmp_path):
+    from core.workflow_import import ImportDialog, read_table
+    path = tmp_path / "data.csv"
+    path.write_text("a,b\nNaN,1\n,2\n")
+    dialog = ImportDialog(*read_table(path))
+    assert dialog.metric.currentText() == "b"
+    dialog.metric.setCurrentText("a")
+    assert not dialog.confirm.isEnabled()
+    assert "2 rows" in dialog.info.text()
+    path.write_text("a,a\n1,2\n")
+    with pytest.raises(ValueError):
+        read_table(path)
+    dialog.close()
