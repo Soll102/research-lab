@@ -33,7 +33,10 @@ ENTRY_INPUTS = (
     "core/crew_entailment.py", "core/free_model_pool_ui.py", "core/loading_skeleton.py",
     "core/news_feeds.py", "core/news_social.py", "core/news_social_ui.py", "core/run_summary.py",
     "core/bounded_agent.py", "core/manuscript_reviewer.py", "core/model_gateway.py", "core/research_projects_ui.py", "core/research_studio_ui.py", "core/research_workspace.py", "core/run_coordinator.py", "core/run_finalize.py", "core/run_history.py", "core/run_presentation.py", "core/run_record.py", "core/runs_presenter.py", "core/selective_rerun.py", "core/writing_assistant.py",
-    "tools/orchestra_worker/adapter.py",
+    "core/agent_pilot.py", "core/agent_pilot_ui.py", "core/pilot_evidence.py",
+    "core/draft_science.py", "core/passage_assistance.py", "core/project_results.py",
+    "core/review_checks.py", "core/studio_requests.py", "core/studio_tasks_ui.py",
+    "core/version_exports.py", "tools/orchestra_worker/adapter.py",
 )
 
 

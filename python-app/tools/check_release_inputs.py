@@ -18,7 +18,7 @@ from pathlib import Path
 # Includes the entry import closure, every startup page and their first-party
 # dependencies. New core source is inventoried too; removals need contract review.
 REQUIRED_CORE_MODULES = tuple("""
-__init__ _reviewed_experiment_inputs _sealed_experiment_inputs atomic_io bench_data bench_ui bookmark_library bounded_agent budget chat config content_safety credentials crew
+__init__ _reviewed_experiment_inputs _sealed_experiment_inputs agent_pilot agent_pilot_ui atomic_io bench_data bench_ui bookmark_library bounded_agent budget chat config content_safety credentials crew
 crew_analysis crew_article crew_article_review crew_autonomous crew_bench
 crew_citation_validation crew_citations crew_claim_batch crew_claims crew_code_review crew_context
 crew_deep crew_editorial crew_ensemble crew_entailment crew_evidence crew_gap crew_graph crew_imported_citations
@@ -28,17 +28,17 @@ crew_report_contract crew_research crew_rerank crew_results crew_revision crew_s
 crew_state crew_stats crew_task_validation crew_taxonomy crew_tools crew_usage
 crew_verifier crew_web crew_web_tools discovery_ui draft_formats experiment_batch experiment_batch_ui
 backup experiment_profiles experiment_settings experiment_ui feed_http fixed_regression_handoff free_model_pool_ui
-idea_search idea_search_ui isolated_jobs labs_presenter labs_ui study_ui loading_skeleton local_cache
+draft_science idea_search idea_search_ui isolated_jobs labs_presenter labs_ui study_ui loading_skeleton local_cache
 manuscript_contract manuscript_reviewer material_review md model_catalog model_gateway model_health model_policy
 news_feeds news_social news_social_ui orchestra_broker
-orchestra_jobs orchestra_ui profile_lock providers research_authoring_ui run_spec
+orchestra_jobs orchestra_ui passage_assistance pilot_evidence profile_lock project_results providers research_authoring_ui run_spec
 research_documents research_engines research_export research_figures research_import
 privacy_retention privacy_retention_ui send_preview send_preview_ui sharing_store
 research_materials_ui research_project research_projects_ui research_quality_data research_quality_ui
 research_resources research_results research_reviews research_sharing research_studio_ui research_workspace run_budget run_coordinator run_finalize run_history
-run_presentation run_record run_summary runs_presenter
+review_checks run_presentation run_record run_summary runs_presenter
 sandbox sandbox_experiments sandbox_files selective_rerun
-services skills storage token_hud ui_design ui_icons ui_main venue_profiles workers
+services skills storage studio_requests studio_tasks_ui token_hud ui_design ui_icons ui_main venue_profiles version_exports workers
 workspace workspace_branch workspace_ui writing_assistant
 """.split())
 # Exact OCI maintenance resources; never copy the worker tree wholesale.
