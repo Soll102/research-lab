@@ -1,5 +1,14 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Tổng kết tích hợp desktop
+
+- **`ab3fde2` · kiểm tra bằng mã trích từ Git.** Kiểm tra đầu vào phát hành đạt. 362 ca và 44 kiểm tra con đạt trong 219,03 giây, 0 lỗi. Phạm vi gồm lõi 13 bước, Qt Workflow và Labs, tìm bài, danh mục và biên phát hành. Không cộng trùng các lượt trước. Đã xác minh chuyển Home sau đổi trang đầu và chạy hết nhóm đã gặp lỗi bộ nhớ.
+- Đã tích hợp V1 ngoại tuyến, nhập bảng và phân tích cục bộ V2.1, xem bản sửa V3.2. Desktop dùng bộ định tuyến hai tầng với đường gửi OpenRouter Free hiện có để áp dụng hạn mức ngày. Xem [hướng dẫn](workflow-v1-desktop.md). Còn kiểm tra dịch vụ thật, sandbox, thống kê bổ sung, biểu đồ, đối chiếu số liệu và trích dẫn, PDF/ZIP và các điều kiện V4–V5. Chưa nghiệm thu toàn bộ ứng dụng, chưa duyệt bản thảo thật, không dựng EXE.
+
+## Workflow v1.0 · Kiểm tra hiển thị
+
+- **`ab3fde2` · PySide6 ngoại tuyến 1366×800.** Xem hai màn hình tạo và duyệt kế hoạch, chạy giả đến bước 07 với lũy kế 5 yêu cầu, 750 token mô phỏng. Đang chờ duyệt kế hoạch, chưa thực nghiệm hoặc đánh giá bài. Ảnh nằm ngoài Git. Tiếp theo đối chiếu kết quả kiểm thử từ bản trích Git.
+
 ## Workflow v1.0 · Chuyển từ Workflow về Home
 
 - **`590b771` + cập nhật ca điều hướng.** 42/42 ca đạt trong 14,30 giây, gồm xác nhận trang khởi động Workflow, mở Home và giữ các thao tác dự án, thiết lập, thanh bên, hai cổng, nhập bảng và xuất. Tiếp theo chạy lại cả nhóm từ bản trích Git. Chưa có pilot thật hoặc đánh giá độc lập.
