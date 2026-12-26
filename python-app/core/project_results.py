@@ -42,20 +42,26 @@ def _span(text):
 
 def verify_draft(base, draft, text):
     """Reject changed numbers, conditions and missing provenance on checked exports."""
+    digest, _ = verify_table_binding(base, draft, text)
+    return digest
+
+
+def verify_table_binding(base, draft, text):
+    """Return separate digests for the table and the decision authorizing its rows."""
     if not draft.startswith("notes/drafts/"):
-        return None
+        return None, None
     span = _span(text)
     if not span:
-        return None
+        return None, None
     from .research_workspace import discover_projects, project_draft_path
     catalog = discover_projects(base)
     owner = next((p for p in catalog.projects if project_draft_path(p.relative_path, p.project_id) == draft), None)
     if not owner or owner.project_id in catalog.duplicate_project_ids:
         raise ValueError("Check the project identity before reviewing imported results.")
-    expected, _ = snapshot(base, owner.relative_path, draft)
+    expected, approval_digest = snapshot(base, owner.relative_path, draft)
     if text[slice(*span)] != expected:
         raise ValueError("Results differ from approved data. Refresh the table in Analysis.")
-    return project.sha(expected.encode())
+    return project.sha(expected.encode()), approval_digest
 
 
 def table_digest(text):

@@ -47,14 +47,14 @@ def preview(base, report, decisions):
     if saved != decisions:
         raise ValueError("Review decisions changed. Check the manuscript again.")
     _check_decisions(fresh, saved)
-    table = project_results.verify_draft(base, path, text)
+    table, approval = project_results.verify_table_binding(base, path, text)
     binding = {
         "schema": 1, "scope": "local_markdown_only", "workspace_id": catalog.workspace_id,
         "workspace_root_sha256": sha(str(base).encode()), "project_id": owner.project_id,
         "project_sha256": sha(load_project(base, owner.relative_path)), "manuscript_path": path,
         "original_sha256": origin_hash, "version_id": version, "manuscript_sha256": sha(text.encode()),
         "review_id": fresh["review_id"], "decisions_sha256": sha(saved), "table_sha256": table,
-        "evidence_sha256": [s.sha256 for s in sources],
+        "observation_approval_sha256": approval, "evidence_sha256": [s.sha256 for s in sources],
     }
     return text, binding
 

@@ -813,6 +813,28 @@ class LabsUiTests(unittest.TestCase):
         self.assertFalse(studio.local_approval.isVisible())
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_renewed_observation_approval_invalidates_the_open_signoff_even_for_same_numbers(self):
+        from core import manuscript_reviewer, project_results, project_signoff
+        win = self.window()
+        self.load_results(win, approve=True)
+        desk = win.study
+        desk.go(3)
+        panel = desk.panel
+        path = desk.book.outline
+        table, digest = project_results.snapshot(panel.base, panel.relative, path)
+        draft = panel.base / path
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_bytes(table.encode())
+        report = manuscript_reviewer.check_locally(table, manuscript_path=path, version_id="v1")
+        _, binding = project_signoff.preview(panel.base, report, [])
+        self.assertEqual(binding["observation_approval_sha256"], digest)
+        panel.reviewer.setText("Second reader")
+        panel.approve_selected()
+        self.assertEqual(project_results.snapshot(panel.base, panel.relative, path)[0], table)
+        with self.assertRaisesRegex(ValueError, "changed during approval"):
+            project_signoff.save(panel.base, report, [], binding, "Author")
+        self.assertFalse(list((panel.base / "exports").glob("*/approval.json")))
+
     def test_reapprove_before_first_draft_refreshes_only_the_generated_table(self):
         win = self.window()
         desk = win.study
