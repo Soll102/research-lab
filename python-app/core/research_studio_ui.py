@@ -51,6 +51,7 @@ from . import passage_assistance as ASSIST
 from .studio_tasks_ui import StudioTasks
 from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
+from . import version_exports as EXPORTS
 from . import workspace as WS
 from .research_project import read_bytes, read_record, sha, unlinked
 from .ui_design import FONT_TITLE, SLATE, configure_labs_tool_scroll
@@ -794,8 +795,22 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_pdf = QPushButton("Draft PDF")
         self.btn_w_pdf.setToolTip("Save the selected English draft in workspace exports. No translation or model calls.")
         self.btn_w_pdf.clicked.connect(lambda: self._export_version("pdf"))
-        self.btn_w_pdf.setVisible(self._render_pdf is not None)
-        for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_export, self.btn_w_pdf):
+        self.btn_w_export.hide()
+        self.btn_w_pdf.hide()
+        self.btn_w_formats = QPushButton("Export")
+        menu = QMenu(self.btn_w_formats)
+        menu.setToolTipsVisible(True)
+        menu.addAction("Markdown", self.btn_w_export.click)
+        if self._render_pdf is not None:
+            menu.addAction("Draft PDF · English", self.btn_w_pdf.click)
+        self.w_formats = {}
+        for key, title in (("zip", "LaTeX project (.zip)"), ("bib", "BibTeX"), ("ris", "RIS")):
+            self.w_formats[key] = menu.addAction(title, lambda _=False, k=key: self._export_version(k))
+        menu.addSeparator()
+        menu.addAction("Attach bibliography…", self._choose_bibliography)
+        menu.aboutToShow.connect(self._refresh_formats)
+        self.btn_w_formats.setMenu(menu)
+        for button in (self.btn_w_load, self.btn_w_undo, self.btn_w_formats):
             row.addWidget(button)
         v.addLayout(form)
         self.w_status = _hint()
@@ -980,6 +995,8 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_export.setText("Markdown" + suffix)
         self.btn_w_export.setToolTip("Save this version in workspace exports.")
         self.btn_w_pdf.setText("Draft PDF" + suffix)
+        self.btn_w_formats.setText("Export" + suffix)
+        self.btn_w_formats.setEnabled(bool(ver))
         if ver:
             self.w_reader.setPlainText(ver["content"])
             available = self.w_preview.display(ver["content"])
@@ -1201,12 +1218,74 @@ class ResearchStudioPanel(QWidget):
         self.tabs.setCurrentIndex(0)
         self._run_local_review()
 
-    def _export_version(self, fmt="md"):
+    def _selected_draft(self):
         item = self.w_versions.currentItem()
         if not item or not self._draft_store:
-            return
-        version = self._draft_store.get_version(item.data(Qt.UserRole))
-        self._save_draft(self.w_ms_path.text().strip(), version["version_id"], version["content"], fmt, self.w_status)
+            raise ValueError("Choose a draft version.")
+        return self.w_ms_path.text().strip(), self._draft_store.get_version(item.data(Qt.UserRole))
+
+    def _refresh_formats(self):
+        try:
+            path, version = self._selected_draft()
+            for key, action in self.w_formats.items():
+                reason = EXPORTS.blocked_reason(self._base, path, version, key)
+                action.setEnabled(not reason)
+                action.setToolTip(reason or f"Save a local copy of {version['version_id']}.")
+        except (OSError, ValueError, RuntimeError, KeyError) as exc:
+            self.w_status.setText(str(exc))
+
+    def _choose_bibliography(self):
+        try:
+            path, version = self._selected_draft()
+            base = self._base
+            filename, _ = QFileDialog.getOpenFileName(self, "Choose references in citation order",
+                str(base), "Bibliography (*.bib *.ris *.json)")
+            if not filename:
+                return
+            source = Path(filename)
+            data = read_bytes(unlinked(source.parent, source.name))
+            citations = EXPORTS.inspect_catalog(data, version)
+            if not citations:
+                raise ValueError("No numbered citations in this version.")
+            external = not source.is_relative_to(base)
+            message = ("Copy this bibliography into the workspace and attach it" if external else "Attach this bibliography")
+            message += f" to {version['version_id']} in file order?\n\n"
+            message += "\n".join(f"[{i}] {title[:100]}" for i, title in citations[:8])
+            if len(citations) > 8:
+                message += f"\n… and {len(citations) - 8} more."
+            confirm = QMessageBox(self)
+            confirm.setWindowTitle("Check citation order")
+            confirm.setTextFormat(Qt.PlainText)
+            confirm.setText(message)
+            confirm.setDetailedText("\n".join(f"[{i}] {title}" for i, title in citations))
+            confirm.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+            confirm.setDefaultButton(QMessageBox.Cancel)
+            if confirm.exec() != QMessageBox.Yes:
+                return
+            if self._base != base or self._selected_draft() != (path, version):
+                raise ValueError("The selected version changed.")
+            if external:
+                relative = f"notes/references/{sha(data)[:16]}-{source.name}"
+                _save_copy(base, relative, data, reuse=True)
+            else:
+                relative = source.relative_to(base).as_posix()
+            EXPORTS.bind(base, path, version, relative, sha(data))
+            self.w_status.setText(f"Attached {len(citations)} cited entries to {version['version_id']}.")
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            self.w_status.setText(f"Cannot attach bibliography · {exc}")
+
+    def _export_version(self, fmt="md"):
+        try:
+            path, version = self._selected_draft()
+            EXPORTS.verify(self._base, path, version)
+            if fmt in ("md", "pdf"):
+                self._save_draft(path, version["version_id"], version["content"], fmt, self.w_status)
+            else:
+                data = EXPORTS.render(self._base, path, version, fmt)
+                name = _save_copy(self._base, f"exports/{Path(path).stem}-{version['version_id']}.{fmt}", data)
+                self.w_status.setText(f"Saved {name} in this workspace. Draft only.")
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, IndexError) as exc:
+            self.w_status.setText(f"Export blocked · {exc}")
 
     def _save_draft(self, path, version_id, text, fmt, status):
         stem = Path(path).stem

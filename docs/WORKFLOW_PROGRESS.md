@@ -763,3 +763,5 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R301 · `993766c` | Chỉnh một phần công thức, dấu âm, bảng Markdown không có vạch biên, đảo trích dẫn, sửa một chữ số đã duyệt | 3 thất bại, 9 đạt · mã 1 · 2.5 giây | Khóa theo dữ liệu đã duyệt và giữ đề xuất đang chờ khi mở lại. |
 | R302 · `993766c` | Kiểm tra sửa đúng phạm vi, khóa số liệu, công thức, vị trí và lịch sử chỉnh sửa sau khi mở lại | 21 đạt · mã 0 · 8.5 giây | Gắn các thao tác gợi ý vào so sánh và bật xuất theo phiên bản. |
 | R303 · `b8384e5` | Năm kiểu gợi ý trên một đoạn, mở lại đề xuất, chấp nhận, hoàn tác, kiểm tra bản thảo gốc và lượt gửi mô phỏng | 39 đạt · mã 0 · 12.5 giây | Hoàn thiện xuất LaTeX và BibTeX có xác thực trích dẫn trên bản chọn. |
+| R304 · `b51e979` | LaTeX, BibTeX, RIS, đúng phiên bản, loại mục không trích dẫn, chống thay tệp trước khi lưu và luồng Qt | 58 đạt · mã 0 · 14.0 giây | Kiểm tra bố cục thật và các giới hạn định dạng trước R4. |
+| D13 · `b51e979` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 8.1 giây | Đối chiếu màn hình Writing, Reviewer, Projects trên Qt sau khi hợp nhất lệnh xuất. |
