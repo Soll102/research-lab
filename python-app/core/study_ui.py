@@ -1453,9 +1453,8 @@ class StudyDesk(QScrollArea):
 
     def _approved(self):
         if self.panel.registry and self.panel.inventory:
-            from .crew_research import _optional
             try:
-                approval = _optional(self.panel.base, "research_approval.json")
+                approval = P.load_approval(self.panel.base, self.panel.relative, self.panel.project, self.panel.inventory)
                 R.verify_approval(self.panel.registry, approval, self.panel.inventory["sha256"])
                 return set(approval["selected_ids"])
             except (OSError, ValueError, TypeError, KeyError):
@@ -1497,9 +1496,8 @@ class StudyDesk(QScrollArea):
         self._populate_trials()
 
     def _add_table(self):
-        from .crew_research import _optional
         try:
-            approval = _optional(self.panel.base, "research_approval.json")
+            approval = P.load_approval(self.panel.base, self.panel.relative, self.panel.project, self.panel.inventory)
             R.verify_approval(self.panel.registry, approval, self.panel.inventory["sha256"])
             for item in self.panel.inventory["materials"]:
                 if P.sha(P.read_bytes(P.unlinked(self.panel.base, item["path"]))) != item["sha256"]:

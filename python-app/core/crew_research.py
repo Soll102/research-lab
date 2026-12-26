@@ -88,7 +88,7 @@ def prepare(crew):
     if getattr(crew,'venue_profile',None):
         crew._write('research/venue.json',json.dumps(crew.venue_profile,ensure_ascii=False,indent=2))
     crew.research_project=project; crew.material_inventory=inventory; crew.results_registry=registry
-    crew.research_approval=_optional(crew.workspace_base,'research_approval.json')
+    crew.research_approval = P.load_approval(crew.workspace_base, crew.project_file, project, inventory)
     crew.research_grants=_optional(crew.workspace_base,'research_sharing.json',S.empty_store())
     S.validate_store(crew.research_grants)
     crew._research_original_grants=copy.deepcopy(crew.research_grants)
@@ -107,7 +107,7 @@ def refresh(crew):
         if P.sha(data)!=m['sha256'] or len(data)!=m['bytes']: raise ValueError('Research snapshot integrity changed')
     if P.load_project(crew.workspace_base,crew.project_file) != crew.research_project:
         raise ValueError('Active research project changed; start a new attempt')
-    approval=_optional(crew.workspace_base,'research_approval.json')
+    approval = P.load_approval(crew.workspace_base, crew.project_file, crew.research_project, crew.material_inventory)
     if approval != crew.research_approval: raise ValueError('Research approval changed; start a new attempt')
     excluded = getattr(crew, "_excluded_grant_ids", ())
     live = S.branch_permissions(_optional(crew.workspace_base, 'research_sharing.json', S.empty_store()), excluded)

@@ -286,3 +286,29 @@ def test_text_pdf_import_preserves_pages_and_does_not_attach_a_second_copy(qapp,
         panel.import_file(tmp_path / "paper.pdf", "measurements")
     assert panel.materials.rowCount() == 1
     panel.close()
+
+
+def test_sibling_projects_in_one_workspace_reopen_distinct_approved_observations(qapp, tmp_path):
+    from core.research_materials_ui import ResearchMaterialsPanel
+    from core import research_results as results
+    p = project_fixture(tmp_path)
+    (tmp_path / "research").mkdir()
+    (tmp_path / "research_project.json").unlink()
+    panel = ResearchMaterialsPanel(tmp_path)
+    for name in ("alpha", "beta"):
+        rel = f"research/{name}.json"
+        (tmp_path / rel).write_text(json.dumps({**p, "project_id": name}))
+        panel.load_project(rel)
+        panel.validate_inputs()
+        assert panel.project_state["approval"] is None
+        panel.observations.topLevelItem(0).setCheckState(0, Qt.Checked)
+        panel.reviewer.setText(name)
+        panel.approve_selected()
+    for name in ("alpha", "beta", "alpha"):
+        other = ResearchMaterialsPanel(tmp_path)
+        other.load_project(f"research/{name}.json")
+        approval = other.project_state["approval"]
+        results.verify_approval(other.registry, approval, other.inventory["sha256"])
+        assert approval["reviewer"] == name and not other.project_state["sharing"]["grants"]
+        other.close()
+    panel.close()

@@ -447,7 +447,7 @@ class ResearchMaterialsPanel(QWidget):
         if p is None:raise ValueError('Project file is missing; enter project fields and save a new project')
         store, stamp = SS.read_store(self._base())
         state = {'sharing': store, 'sharing_stamp': stamp,
-                 'approval': CR._optional(self.base, 'research_approval.json')}
+                 'approval': P.load_approval(self.base, relative, p)}
         self._reset_review()
         self.relative=relative; self.project_path.setText(relative); self.project=p
         self.project_id.setText(p['project_id']); self.question.setText(p['question']); self.mode.setCurrentIndex(self.mode.findData(p['mode']))
@@ -463,6 +463,7 @@ class ResearchMaterialsPanel(QWidget):
             restored = MR.load_review(self.base, relative, p)
             if restored is not None:
                 self.preview, self.inventory, self.registry = restored
+                self.project_state["approval"] = P.load_approval(self.base, relative, p, self.inventory)
                 self._render_review()
                 feedback = 'Restored verified local validation. Approval and sharing remain separate.'
             else:
@@ -514,6 +515,7 @@ class ResearchMaterialsPanel(QWidget):
             self.review_restore_reason = 'Validation did not complete. Review the materials and validate again.'
             raise
         self.preview, self.inventory, self.registry = preview, inventory, registry
+        self.project_state["approval"] = P.load_approval(self.base, self.relative, p, inventory)
         self.review_restore_reason = ''
         self._render_review()
         self.steps.setCurrentIndex(2)
@@ -555,7 +557,16 @@ class ResearchMaterialsPanel(QWidget):
              if self.observations.topLevelItem(i).checkState(0)==Qt.Checked]
         a=R.approve_registry(self.registry,ids,reviewer=self.reviewer.text(),approved_at=datetime.now(timezone.utc).isoformat(),
                              inventory_sha256=self.inventory['sha256'])
-        self._persist('research_approval',a); self.project_state['approval']=a
+        with WS.metadata_update(self.base):
+            if P.load_project(self.base, self.relative) != self.project:
+                raise ValueError("Saved project changed. Validate it again before approval.")
+            live = CR.restore_bundle(self.project, self.base, self.preview)
+            if live != (self.inventory, self.registry):
+                raise ValueError("Inputs changed. Validate the new sources before approval.")
+            if self.project_state["approval"] != P.load_approval(self.base, self.relative, self.project, self.inventory):
+                raise ValueError("Approval changed. Reopen the project before replacing a decision.")
+            WS.atomic_write(P.approval_path(self.base, self.relative, self.project), P.canonical(a), base=self.base)
+        self.project_state["approval"] = a
         self._show_artifacts(); self.approvalChanged.emit(a)
         self.findings.setPlainText(R.render_observations(self.registry,ids)+'\n\n'+json.dumps(a['trial_context'],ensure_ascii=False,indent=2))
         self._set_feedback(f'Approval saved for {len(ids)} observation(s). Sharing still requires separate consent.','success')
@@ -662,7 +673,7 @@ class ResearchMaterialsPanel(QWidget):
             raise ValueError('Validate changed research materials before starting') from exc
         if self.inventory != inventory or self.registry != registry:
             raise ValueError('Validate changed research materials before starting')
-        approval=CR._optional(self.base,'research_approval.json')
+        approval=P.load_approval(self.base, self.relative, self.project, inventory)
         sharing=CR._optional(self.base,'research_sharing.json',S.empty_store())
         from .providers import current_config
         recipient = current_config().recipient

@@ -123,6 +123,30 @@ def load_project(base: Path, relative: str = 'research_project.json') -> dict | 
     return validate_project(json_bytes(read_bytes(path)))
 
 
+def approval_path(base, relative, project):
+    """Keep the original default-project location and isolate named projects."""
+    path = relative_path(relative)
+    if path == "research_project.json":
+        return unlinked(base, "research_approval.json")
+    key = sha([path, project["project_id"]])
+    return unlinked(base, f".labs-approvals/{key}.json")
+
+
+def load_approval(base, relative, project, inventory=None):
+    target = approval_path(base, relative, project)
+    if target.exists():
+        return json_bytes(read_record(target))
+    # Older versions used a single workspace file. Only use a legacy result
+    # for a named project when the exact inventory already proves its identity.
+    if inventory and relative != "research_project.json":
+        legacy = unlinked(base, "research_approval.json")
+        if legacy.is_file():
+            data = json_bytes(read_record(legacy))
+            if isinstance(data, dict) and data.get("inventory_sha256") == inventory["sha256"]:
+                return data
+    return None
+
+
 def _snapshot_plan(project: dict, base: Path, run: Path):
     project = validate_project(project)
     prepared, inventory = [], []
@@ -318,7 +342,8 @@ def validate_project_resume(run: Path, record: dict) -> dict | None:
         if current_path.stat().st_size!=material['bytes'] or sha(read_bytes(current_path))!=material['sha256']:
             raise ValueError('Workspace material changed; start a new frozen attempt')
     from .crew_research import _optional
-    if _optional(workspace,'research_approval.json')!=values['approval']: raise ValueError('Current approval changed')
+    if load_approval(workspace, saved['project_file'], project, inventory) != values['approval']:
+        raise ValueError('Current approval changed')
     live = S.branch_permissions(_optional(workspace, 'research_sharing.json', S.empty_store()),
                                 record.get("excluded_grant_ids", []))
     old={g['id']:g for g in values['sharing']['grants']}; current={g['id']:g for g in live['grants']}

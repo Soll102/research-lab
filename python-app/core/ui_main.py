@@ -4708,15 +4708,15 @@ class MainWindow(QMainWindow):
                 raise RS.RunSpecError("The saved project is missing. Reload it in Materials.")
             project_version = RS.fingerprint_bytes(RP.canonical(project))
             material_paths = [str(m.get("path") or "") for m in project.get("materials", [])]
-            for name in ("research_approval.json", "research_sharing.json"):
-                path = RP.unlinked(base, name)
-                if path.is_file():
-                    digest = RS.fingerprint_bytes(path.read_bytes())
-                    if name == "research_approval.json":
-                        approval_sha256 = digest
-                    else:
-                        sharing_sha256 = digest
             panel = self.workspace_panel.research_panel
+            approval = RP.load_approval(base, project_file, project, panel.inventory)
+            if approval != panel.project_state.get("approval"):
+                raise RS.RunSpecError("Approval changed. Reopen the project in Research materials.")
+            if approval is not None:
+                approval_sha256 = RP.sha(approval)
+            sharing_path = RP.unlinked(base, "research_sharing.json")
+            if sharing_path.is_file():
+                sharing_sha256 = RS.fingerprint_bytes(RP.read_record(sharing_path))
             if panel.inventory is None or panel.registry is None or panel.project != project:
                 raise RS.RunSpecError("Validate this project in Research materials before starting.")
             preview = SP.build_send_preview(

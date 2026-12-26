@@ -96,7 +96,7 @@ class OrchestraController(QObject):
         options=materials.start_options()
         if options.get('research_mode')!='paper_from_existing_results':raise ValueError('Adapted engine requires an approved existing-results project')
         if not self.panel.execution.isChecked():raise PermissionError('Explicit adapted execution consent is unchecked')
-        project=P.load_project(materials.base,options['project_file']);approval=C._optional(materials.base,'research_approval.json');grants=C._optional(materials.base,'research_sharing.json',S.empty_store())
+        project=P.load_project(materials.base,options['project_file']);approval=P.load_approval(materials.base,options['project_file'],project,materials.inventory);grants=C._optional(materials.base,'research_sharing.json',S.empty_store())
         inventory,registry=C.prepare_bundle(project,materials.base,materials.preview)
         inventory={**inventory,'contents':{m['sha256']:P.read_bytes(P.unlinked(materials.preview,m['snapshot'])).decode('utf-8-sig') for m in inventory['materials'] if m['role']!='figure'}}
         sources=[]
