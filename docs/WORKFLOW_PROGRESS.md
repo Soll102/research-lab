@@ -1,5 +1,10 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+**Kết quả điều hướng · Lượt 33.** Qt nguồn `bfc29c6` + bản sửa menu tại máy đạt 23 ca và 28 kiểm tra con. Advanced tools mở trực tiếp, đã chuyển Workspace files sang thanh bên và giữ điều hướng dự án, lịch sử, trợ giúp F1 và công cụ thí nghiệm. Tiếp theo thu gọn hàng nút, kiểm tra focus chuột và bàn phím. Chưa chạy trên EXE hay gọi model.
+
+### Lượt 33 · 26/12/2026 · Điều hướng sau đánh giá R0
+- Chủ dự án đã hoàn tất đánh giá R0. Trên nền `bfc29c6` cùng thay đổi tại máy, kiểm tra ban đầu ở Qt nguồn có 1 đạt, 1 lỗi đúng tại nút More cũ, 3 kiểm tra con đạt. Bổ sung kiểm tra danh sách phẳng và lối mở tệp, tiếp theo kiểm tra lại các đường dẫn sau khi bỏ mục trùng. Chưa nghiệm thu bản phát hành hoặc đánh giá bản thảo mới.
+
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 
 **Sprint 1 · [Lượt 28 trên Qt nguồn](#quality-28).** Đã khôi phục hai workflow sau lỗi với model miễn phí. A đến cổng duyệt cuối với bản nêu khoảng trống bằng chứng. B dừng khi viết Abstract. Hai run mới dùng 40 yêu cầu và 179.369 token, ngoài phép xác minh model riêng. Chưa có bài được duyệt và chưa dựng lại EXE ở phiên bản này.

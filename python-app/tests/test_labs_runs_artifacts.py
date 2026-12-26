@@ -354,7 +354,7 @@ class RunsAndArtifactsTests(unittest.TestCase):
         for width, height in ((1000, 760), (1280, 720), (1440, 900)):
             with self.subTest(size=(width, height)):
                 win.resize(width, height)
-                win.labs_more_actions["runs"].trigger()
+                win._open_labs_destination("runs")
                 APP.processEvents()
                 self.assertEqual((win.width(), win.height()), (width, height))
                 search = win.txt_labs_runs_search

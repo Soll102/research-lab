@@ -100,7 +100,7 @@ def completion(record: dict, *, at_limit: bool, limit_notice: str) -> Completion
     if blocked:
         return Completion("warning", limit_notice, f"{limit_notice} {usage}", "paused")
     if status == "awaiting_approval":
-        message = "Awaiting your approval — open More → Saved runs → Resume."
+        message = "Awaiting your approval — open Saved runs → Resume."
         return Completion("warning", message, f"Human approval required · {usage}", "paused", waiting=True)
     if status == "rejected":
         return Completion("warning", "Rejected at a review gate.", f"Rejected at a gate · {usage}", "paused")

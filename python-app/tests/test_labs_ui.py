@@ -1451,16 +1451,23 @@ class LabsUiTests(unittest.TestCase):
         QTest.mouseClick(win.btn_labs_more, Qt.LeftButton)
         QTest.qWait(140)
         self.assertTrue(win.labs_more_menu.isVisible())
-        files = win.labs_more_actions["files"]
+        self.assertEqual(win.btn_labs_more.text(), "Advanced tools")
+        actions = [a for a in win.labs_more_menu.actions() if not a.isSeparator()]
+        self.assertTrue(all(a.menu() is None for a in actions))
+        self.assertEqual(set(actions), set(win.labs_more_actions.values()))
+        self.assertEqual(set(win.labs_more_actions), {
+            "setup", "progress", "report", "authoring", "roles", "quality",
+            "engine", "usage", "rerun", "agent"})
+        usage = win.labs_more_actions["usage"]
         QTest.mouseClick(win.labs_more_menu, Qt.LeftButton,
-                         pos=win.labs_more_menu.actionGeometry(files).center())
+                         pos=win.labs_more_menu.actionGeometry(usage).center())
         APP.processEvents()
-        self.assertTrue(win.workspace_panel.isVisible())
+        self.assertTrue(win.labs_usage_page.isVisible())
         routes = {"files": win.workspace_panel, "materials": win.workspace_panel.research_panel,
                   "runs": win.labs_runs_page, "usage": win.labs_usage_page}
         for key, widget in routes.items():
             with self.subTest(route=key):
-                win.labs_more_actions[key].trigger()
+                win._open_labs_destination(key)
                 self.assertTrue(widget.isVisible())
                 self.assertFalse(win.labs_results_panel.isVisible())
                 self.assertFalse(win.labs_setup_scroll.isVisible())
@@ -1598,7 +1605,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn("Saved", win.lbl_sandbox_settings.text())
         self.assertFalse(S.read().enabled)
         self.assertEqual(S.read().profile, "ml-cpu")
-        self.assertTrue(win.labs_more_actions["experiments"].isEnabled())
+        self.assertTrue(win.labs_utility_pages["experiments"][0].isEnabled())
         self.assertFalse(win.btn_start_experiment.isEnabled())
         self.assertFalse(win.btn_regression_batch.isEnabled())
         page.deleteLater()
@@ -1630,7 +1637,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(hasattr(dialog, "profile"))
             self.assertIsNone(dialog.request)
         with patch.object(U.ExperimentDialog, "exec", display):
-            win.labs_more_actions["experiments"].trigger()
+            win._labs_show_experiments()
             self.assertIs(win.labs_tools.currentWidget(), win.labs_utility_stack)
             self.assertEqual(win.lbl_labs_tool_page.text(), "Experiments")
             win.btn_start_experiment.click()
@@ -1660,7 +1667,7 @@ class LabsUiTests(unittest.TestCase):
             for label, widgets in controls.items():
                 with self.subTest(viewport=(width,height), tool=label):
                     key = next(key for key, (_, title) in win.labs_utility_pages.items() if label == title)
-                    win.labs_more_actions[key].trigger()
+                    win._open_labs_destination(key)
                     APP.processEvents()
                     scroll = win.labs_utility_stack.currentWidget()
                     self.assertIsInstance(scroll, QScrollArea)
@@ -1705,7 +1712,7 @@ class LabsUiTests(unittest.TestCase):
             seen.append(dialog.jobs_root.name)
             self.assertIsNone(dialog.plan)
         with patch.object(U.RegressionBatchDialog, "exec", display):
-            win.labs_more_actions["experiments"].trigger()
+            win._labs_show_experiments()
             win.btn_regression_batch.click()
         self.assertEqual(seen, ["approved-batches"])
         self.assertIsNone(win._isolated_experiment_dialog)
@@ -1792,7 +1799,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertTrue(win.sidebar_scroll.isVisible())
             self.assertFalse(win.sidebar_reveal_rail.isVisible())
 
-            # Everyday tools are direct, experimental tools live in More.
+            # Everyday tools are direct, experimental tools live in Advanced tools.
             win.study_home.routes[3].click()
             APP.processEvents()
             self.assertIs(win.stack.currentWidget(), win.pages["crew"])
@@ -1807,6 +1814,10 @@ class LabsUiTests(unittest.TestCase):
             APP.processEvents()
             self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 3)
 
+            win._sidebar_quick_buttons["files"].click()
+            APP.processEvents()
+            self.assertIs(win.labs_tools.currentWidget(), win.workspace_panel)
+            self.assertTrue(win._sidebar_quick_buttons["files"].isChecked())
             win._sidebar_quick_buttons["projects"].click()
             APP.processEvents()
             self.assertIs(win.labs_tools.currentWidget(), win.labs_projects_panel)
@@ -1835,7 +1846,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertEqual(win.labs_setup.choices.checkedId(), 0)
             guide.go.click()
             self.assertEqual(win.labs_setup.choices.checkedId(), 1)
-            win.labs_more_actions["guide"].trigger()
+            win.btn_sidebar_guide.click()
             self.assertEqual(guide.topic.currentRow(), 8)
             guide.topic.setCurrentRow(7)
             guide.go.click()
@@ -1914,7 +1925,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertGreater(win.labs_setup_scroll.verticalScrollBar().maximum(), 0)
         self.assertEqual(win.labs_setup_scroll.horizontalScrollBar().maximum(), 0)
         win.labs_setup_scroll.ensureWidgetVisible(win.labs_setup.requests)
-        win.labs_more_actions["files"].trigger()
+        win._open_labs_destination("files")
         self.assertTrue(win.labs_workspace_bar.isVisible())
         self.assertFalse(win.labs_setup_scroll.isVisible())
         win.labs_more_actions["setup"].trigger()
@@ -1927,7 +1938,7 @@ class LabsUiTests(unittest.TestCase):
         legacy = {"labs_focus_results": True, "labs_panel_sizes": [320, 800],
                   "labs_panel_sizes_compact": [400, 100], "labs_progress_sizes": [200, 400, 240]}
         storage.set_settings(legacy)
-        win.labs_more_actions["files"].trigger()
+        win._open_labs_destination("files")
         splitter = win.workspace_panel.splitter
         splitter.setSizes([220, 340])
         splitter.splitterMoved.emit(220, 1)
@@ -1976,7 +1987,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertFalse(worker.options["run_experiments"])
         self.assertIsNone(worker.options["resume_from"])
         self.assertFalse(win.btn_ws_open.isEnabled())
-        win.labs_more_actions["files"].trigger()
+        win._open_labs_destination("files")
         self.assertTrue(win.btn_crew_stop.isVisible())
         self.assertFalse(win.labs_results_panel.isVisible())
         win._on_gate({"stage": "literature", "summary": "Evidence summary. " * 100,

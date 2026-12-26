@@ -32,7 +32,7 @@ from .ui_design import configure_labs_tool_scroll
 
 
 class ResearchProjectsPanel(QWidget):
-    """Compact R1 Projects & Library view integrated under Labs → More → Projects."""
+    """Compact R1 Projects & Library view in the workspace sidebar."""
 
     openMaterialsRequested = Signal(str)  # relative project path
     openRunRequested = Signal(str)        # absolute run directory

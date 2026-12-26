@@ -1189,7 +1189,8 @@ class MainWindow(QMainWindow):
         self._sidebar_quick_buttons = {}
         for key, title, symbol, target in (
                 ("projects", "Projects && Library", "folder-open", lambda: self._open_labs_destination("projects")),
-                ("runs", "Saved runs", "refresh-cw", lambda: self._open_labs_destination("runs"))):
+                ("runs", "Saved runs", "refresh-cw", lambda: self._open_labs_destination("runs")),
+                ("files", "Workspace files", "copy", lambda: self._open_labs_destination("files"))):
             link = button(title, target, symbol)
             link.setObjectName("sidebarSubNav")
             link.setCheckable(True)
@@ -1257,7 +1258,15 @@ class MainWindow(QMainWindow):
 
     def _open_labs_destination(self, key: str) -> None:
         self._set_page("crew")
-        action = getattr(self, "labs_more_actions", {}).get(key)
+        pages = {"projects": self.labs_projects_panel, "runs": self.labs_runs_page,
+                 "files": self.workspace_panel}
+        if key in pages:
+            return self._show_labs_tool(pages[key])
+        if key == "materials":
+            return self._labs_open_materials()
+        if key == "experiments":
+            return self._labs_show_experiments()
+        action = self.labs_more_actions.get(key)
         if action is not None:
             action.trigger()
 
@@ -2486,15 +2495,14 @@ class MainWindow(QMainWindow):
         self.btn_crew_stop.hide()
         self.btn_crew_stop.clicked.connect(self._on_crew_stop)
         head.addWidget(self.btn_crew_stop)
-        self.btn_labs_more = QPushButton("More")
+        self.btn_labs_more = QPushButton("Advanced tools")
         self.btn_labs_more.setMinimumHeight(34)
-        self.btn_labs_more.setAccessibleName("More tools")
-        from .labs_ui import LabsMenu
         from PySide6.QtGui import QShortcut, QKeySequence
         self._guide_shortcut = QShortcut(QKeySequence("F1"), self)
         self._guide_shortcut.activated.connect(self._show_labs_guide)
-        self.btn_labs_more.setIcon(icon("ellipsis"))
-        self.labs_more_menu = LabsMenu(self.btn_labs_more)
+        self.btn_labs_more.setIcon(icon("settings-2"))
+        self.labs_more_menu = QMenu(self.btn_labs_more)
+        self.labs_more_menu.setObjectName("labsMenu")
         self.btn_labs_more.setMenu(self.labs_more_menu)
         self.labs_more_actions = {}
         head.addWidget(self.btn_labs_more)
@@ -2804,31 +2812,7 @@ class MainWindow(QMainWindow):
         self.workspace_panel.baseChanged.connect(self.study.project_changed)
         setup.workflowChanged.connect(self.study.project_changed)
 
-        menu = self.labs_more_menu
-
-        def more(key, label, symbol, hint, callback):
-            action = menu.destination(label, symbol, hint)
-            action.triggered.connect(callback)
-            self.labs_more_actions[key] = action
-
-        menu.heading("WORKSPACE")
-        more("home", "Home", "folder-open", "Start or reopen a project", self._show_home)
-        more("projects", "Projects && Library", "folder-open", "Browse projects and linked sources",
-             lambda: self._show_labs_tool(self.labs_projects_panel))
-        more("materials", "Research materials", "plus", "Prepare inputs and sharing permissions",
-             self._labs_open_materials)
-        more("files", "Workspace files", "copy", "Manage files in the workspace",
-             lambda: self._show_labs_tool(self.workspace_panel))
-        more("runs", "Saved runs", "refresh-cw", "Read reports or resume a study",
-             lambda: self._show_labs_tool(self.labs_runs_page))
-        menu.heading("RESEARCH TOOLS")
-        more("studio", "Manuscript review", "check", "Check a local manuscript and its evidence",
-             lambda: self._open_labs_studio_tab(0))
-        more("writing", "Writing", "pencil", "Edit a draft and view versions", lambda: self._open_labs_studio_tab(1))
-        more("experiments", "Experiments", "flask-conical", "Configure experiments and sandbox",
-             self._labs_show_experiments)
-        advanced = menu.addMenu(icon("settings-2", "accent"), "Advanced tools")
-        advanced.setObjectName("labsMenu")
+        advanced = self.labs_more_menu
         for key, action, title in (("setup", self.btn_labs_setup, "Configure AI run"),
                                    ("progress", self.btn_labs_progress, "Run progress"),
                                    ("report", self.btn_labs_review, "Run report")):
@@ -2850,9 +2834,6 @@ class MainWindow(QMainWindow):
             action = advanced.addAction(icon(symbol), label)
             action.triggered.connect(lambda _=False, i=tab: self._open_labs_studio_tab(i))
             self.labs_more_actions[key] = action
-        menu.addSeparator()
-        more("guide", "Quick guide   ·   F1", "book-open", "Hướng dẫn sử dụng  /  English",
-             self._show_labs_guide)
         self.labs_tools.currentChanged.connect(self._labs_tools_changed)
 
         # ---- HITL gate panel (hidden until a gate fires) ----
@@ -3803,7 +3784,7 @@ class MainWindow(QMainWindow):
             panel = self.workspace_panel.research_panel
             panel.set_base(base)
             panel.load_project(rel)
-            panel._set_feedback("Notes saved. Code has not run. Use More > Experiments to review a script or fixed batch.")
+            panel._set_feedback("Notes saved. Code has not run. Use Experiment > Experiment tools to review a script or fixed batch.")
             self._show_labs_tool(panel)
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, "Experiments", str(exc))
@@ -3815,7 +3796,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Saved experiment project",
                 "This project is not sent to a model or executed automatically. Its question, methods and "
-                "data remain in Materials. To run a separate script, choose More > Experiments > "
+                "data remain in Materials. To run a separate script, choose Experiment > Experiment tools > "
                 "Review and run a script, then explicitly select the script and data for that job.")
             return
         self._labs_open_isolated_experiment()
@@ -4147,7 +4128,7 @@ class MainWindow(QMainWindow):
 
     _RUN_LIMIT_NOTICE = "Run request limit reached; start a new run. Saved results are still available."
     _LEGACY_EXPERIMENT_NOTICE = ("Open only: this saved experiment used the old generate-and-run workflow. "
-                                 "To run code, prepare and approve a new isolated job in More > Experiments.")
+                                 "To run code, prepare and approve a new isolated job in Experiment > Experiment tools.")
 
     @staticmethod
     def _labs_legacy_experiment(record):
@@ -7141,7 +7122,7 @@ class MainWindow(QMainWindow):
         self.chk_model_refresh = QCheckBox("Refresh the public catalog at launch and on schedule")
         self.chk_model_refresh.setToolTip(
             "This reads public metadata only. It needs no API key, does not use inference quota, "
-            "and does not add models. Change the refresh interval under Home → More → Advanced tools → Models and roles.")
+            "and does not add models. Change the refresh interval under Advanced tools → Models and roles.")
         self.chk_model_refresh.setChecked(bool(storage.get_setting("models_auto_refresh", True)))
         self.chk_model_refresh.toggled.connect(self._set_auto_model_scan)
         models_layout.addWidget(self.chk_model_refresh)

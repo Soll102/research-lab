@@ -770,6 +770,9 @@ class StudyDesk(QScrollArea):
         elif page is win.labs_runs_page:
             self.active_key = "runs"
             title = "Saved runs"
+        elif page is win.workspace_panel:
+            self.active_key = "files"
+            title = "Workspace files"
         elif page is self:
             stage = self.stage
             title = STAGES[stage] if stage >= 0 else "Overview"

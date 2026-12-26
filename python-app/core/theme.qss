@@ -500,11 +500,8 @@ QMenu#labsMenu {
   background: @surface@; border: 1px solid @rule@; padding: 6px;
 }
 QMenu#labsMenu::item { background: transparent; padding: 9px 32px 9px 12px; border-radius: 6px; }
-QMenu#labsMenu::item:selected, QFrame#menuDestination[selected="true"] { background: @selected@; }
+QMenu#labsMenu::item:selected { background: @selected@; }
 QMenu#labsMenu::separator { height: 1px; background: @rule@; margin: 5px 8px; }
-QFrame#menuDestination { background: @surface@; border-radius: 7px; min-width: 298px; }
-QLabel#menuHeading { background: @surface@; color: @accent@; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding: 8px 10px 4px; }
-QLabel#menuMark { background: @hover_fill@; padding: 7px; border-radius: 8px; }
 QLabel#menuName { background: transparent; color: @strong@; font-size: 14px; font-weight: 600; }
 QLabel#studyTitle { background: transparent; color: @strong@; font-size: 23px; font-weight: 600; }
 QLabel#guideNumber { color: @accent@; background: @hover_fill@; font-size: 15px; font-weight: 600; padding: 5px 7px; border-radius: 6px; }

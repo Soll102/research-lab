@@ -8,79 +8,17 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout, QMenu,
-    QListWidget, QScrollArea, QWidgetAction,
+    QButtonGroup, QComboBox, QDialog, QFormLayout, QFrame, QHBoxLayout,
+    QListWidget, QScrollArea,
     QLabel, QPushButton, QRadioButton, QSizePolicy, QSpinBox, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from . import storage, workspace as WS
 from .content_safety import check_content, web_link
 from .ui_icons import icon
-
-
-class LabsMenu(QMenu):
-    """Keep QMenu keyboard/submenu handling and give each destination a short purpose."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setObjectName("labsMenu")
-        self._highlight = None
-        self.hovered.connect(self._select_row)
-        self.aboutToHide.connect(lambda: self._select_row(None))
-
-    def heading(self, text):
-        label = QLabel(text)
-        label.setObjectName("menuHeading")
-        label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        action = QWidgetAction(self)
-        action.setEnabled(False)
-        action.setDefaultWidget(label)
-        self.addAction(action)
-
-    def destination(self, title, symbol, hint):
-        action = QWidgetAction(self)
-        action.setText(title)
-        action.setStatusTip(hint)
-        action.setIcon(icon(symbol, "accent"))
-        row = QFrame()
-        row.setObjectName("menuDestination")
-        row.setAttribute(Qt.WA_TransparentForMouseEvents)
-        row.setAccessibleName(title.replace("&&", "&"))
-        row.setAccessibleDescription(hint)
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(10, 5, 14, 5)
-        layout.setSpacing(11)
-        mark = QLabel()
-        mark.setObjectName("menuMark")
-        mark.setPixmap(action.icon().pixmap(QSize(18, 18), self.devicePixelRatioF()))
-        layout.addWidget(mark)
-        lines = QVBoxLayout()
-        lines.setSpacing(0)
-        name = QLabel(row.accessibleName())
-        name.setObjectName("menuName")
-        lines.addWidget(name)
-        desc = QLabel(hint)
-        desc.setObjectName("hint")
-        lines.addWidget(desc)
-        layout.addLayout(lines, 1)
-        action.setDefaultWidget(row)
-        self.addAction(action)
-        return action
-
-    def _select_row(self, action):
-        row = action.defaultWidget() if isinstance(action, QWidgetAction) else None
-        if row is self._highlight:
-            return
-        for widget in (self._highlight, row):
-            if widget is not None:
-                widget.setProperty("selected", widget is row)
-                widget.style().unpolish(widget)
-                widget.style().polish(widget)
-                widget.update()
-        self._highlight = row
 
 
 # Button names stay in English in both languages so they match the actual controls.
