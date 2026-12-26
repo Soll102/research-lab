@@ -48,6 +48,16 @@ def button(text, callback, symbol="", primary=False):
     return widget
 
 
+def measurement_location(location):
+    parts = [f"{key.replace('_', ' ').capitalize()} {value}" for key, value in location.items()
+             if isinstance(value, (str, int)) and value != ""]
+    columns = location.get("columns", {})
+    names = [columns.get(k, {}).get("name") for k in ("value", "unit")]
+    if any(names):
+        parts.append(", ".join(filter(None, names)))
+    return " · ".join(parts)
+
+
 def card(layout, title):
     frame = QFrame()
     frame.setObjectName("card")
@@ -512,6 +522,7 @@ class StudyHome(QScrollArea):
         self.count = label("Projects", "deskHeading")
         bar.addWidget(self.count)
         self.blank_space = QWidget()
+        self.blank_space.setObjectName("gridTools")
         bar.addWidget(self.blank_space, 1)
         self.query = search_field("Search projects or questions")
         self.query.textChanged.connect(self._filter)
@@ -880,18 +891,27 @@ class StudyDesk(QScrollArea):
         side.addStretch()
 
     def _experiment(self, box):
-        tools = card(box, "Experiment workspace")
-        self.protocol = label("")
-        tools.addWidget(self.protocol)
-        actions(tools, button("Experiment tools", self.win._labs_show_experiments, "flask-conical", True),
-                button("Add results", lambda: self.materials(1), "plus"),
-                button("Saved runs", self.open_runs, "refresh-cw"))
-        tools.addWidget(label("Choose a script or a fixed batch in Experiment tools. Review the inputs before running. "
-                              "Attach the resulting measurements in Materials to analyse them.", "hint"))
+        tools = QHBoxLayout()
+        self.protocol = label("", "hint")
+        self.protocol.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        tools.addWidget(self.protocol, 1)
+        tools.addWidget(button("Saved runs", self.open_runs, "refresh-cw"))
+        tools.addWidget(button("Add results", lambda: self.materials(1), "plus"))
+        tools.addWidget(button("Experiment tools", self.win._labs_show_experiments, "settings-2", True))
+        box.addLayout(tools)
         journal = QHBoxLayout()
         journal.setSpacing(24)
         box.addLayout(journal)
         history = card(journal, "Experiment journal")
+        self.journal_groups = FilterBox()
+        self.journal_groups.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.journal_groups.setAccessibleName("Experiment measurement series")
+        self.journal_groups.currentIndexChanged.connect(self._journal_series)
+        history.addWidget(self.journal_groups)
+        self.journal_chart = GreenLineGraph()
+        history.addWidget(self.journal_chart)
+        self.journal_empty = label("Add measurements or a linked run to see results here.", "hint")
+        history.addWidget(self.journal_empty)
         filters = QHBoxLayout()
         self.run_query = search_field("Search by run or review status")
         self.run_query.textChanged.connect(self._filter_history)
@@ -903,7 +923,7 @@ class StudyDesk(QScrollArea):
         filters.addWidget(self.run_scope)
         history.addLayout(filters)
         self.history = data_grid("Compare linked runs", ["Run", "Execution", "Review", "Requests", "Tokens"])
-        self.history.setFixedHeight(245)
+        self.history.setFixedHeight(206)
         self.history.setColumnHidden(3, True)
         self.history.setColumnHidden(4, True)
         self.history.setColumnCount(6)
@@ -925,6 +945,7 @@ class StudyDesk(QScrollArea):
         self.open_run = button("Open selected run", self._open_run)
         inspect.addWidget(self.open_run)
         actions(history, button("Refresh", lambda: self.go(2), "refresh-cw"))
+        history.addStretch()
 
 
     def _analysis(self, box):
@@ -1335,8 +1356,31 @@ class StudyDesk(QScrollArea):
     def _continue(self):
         self.next_action()
 
+    def _journal_series(self):
+        group = self.journal_groups.currentData() or []
+        self.journal_chart.setVisible(bool(group))
+        if not group:
+            self.journal_chart.set_series([])
+            return
+        rows = [r for r in group if r["trial_status"] == "succeeded"]
+        unit = group[0].get("unit") or ""
+        title = group[0]["metric"] + (f" ({unit})" if unit else "")
+        self.journal_chart.set_series(self._series(rows), title=title, unit=unit)
+        self.journal_chart.setToolTip("Validated inputs. Use Analysis to inspect individual observations and approval.")
+
     def _run_data(self):
-        self.protocol.setText(self.fields["method"].toPlainText()[:400] or "Describe your method in Research plan before experimenting.")
+        method = self.fields["method"].toPlainText().strip()
+        self.protocol.setText((method[:78] + ("…" if len(method) > 78 else "")) or "Set your method in Research plan.")
+        self.protocol.setToolTip(method)
+        self.journal_groups.blockSignals(True)
+        self.journal_groups.clear()
+        for key, rows in grouped_trials((self.panel.registry or {}).get("observations", [])).items():
+            experiment, dataset, split, metric, unit, aggregation = key
+            self.journal_groups.addItem(f"{metric} ({unit}) · {dataset} / {split} · {experiment} · {aggregation}", rows)
+        self.journal_groups.blockSignals(False)
+        self.journal_groups.setVisible(self.journal_groups.count() > 1)
+        self.journal_empty.setVisible(not self.journal_groups.count() and not self.runs)
+        self._journal_series()
         self.history.clear()
         self.history.setSortingEnabled(False)
         for run in self.runs:
@@ -1514,10 +1558,14 @@ class StudyDesk(QScrollArea):
         else:
             self.detail.setText("No matches. Clear the search or select All trials.")
 
+    @staticmethod
+    def _series(rows):
+        return [(f"Trial {row['id']}", float(Decimal(row["value"])))
+                for row in rows if row["trial_status"] == "succeeded"]
+
     def _update_trial_graph(self, rows):
-        points = [(f"Trial {row['id']}", float(Decimal(row["value"])))
-                  for row in rows if row["trial_status"] == "succeeded"]
-        metric_label = self.groups.currentText() or "Observations"
+        points = self._series(rows)
+        metric_label = self.groups.currentText().split("  ·  ")[0] or "Observations"
         unit = (rows[0].get("unit") or "") if rows else ""
         self.trend_graph.set_series(points, title=metric_label, unit=unit)
         self.trend_graph.setToolTip(
@@ -1545,7 +1593,8 @@ class StudyDesk(QScrollArea):
             self.matrix.headerItem().setToolTip(
                 column, "Position among visible trials for this method, not the trial ID."
             )
-        self.matrix.header().setMinimumSectionSize(85)
+        self.matrix.header().setMinimumSectionSize(76)
+        self.matrix.header().setDefaultSectionSize(92)
         self.matrix.header().setSectionResizeMode(0, QHeaderView.Interactive)
         self.matrix.header().resizeSection(0, 175)
         for method, trials in methods.items():
@@ -1568,7 +1617,7 @@ class StudyDesk(QScrollArea):
             item.setText(width+1, str(median(numbers)) if numbers else "—")
             item.setTextAlignment(width+1, Qt.AlignCenter)
             self.matrix.addTopLevelItem(item)
-        self.matrix.setFixedHeight(56 + 40 * min(7, len(methods)))
+        self.matrix.setFixedHeight(64 + 40 * min(7, len(methods)))
         self.matrix.setCurrentItem(self.matrix.topLevelItem(0), 1)
 
     def _matrix_detail(self):
@@ -1586,7 +1635,7 @@ class StudyDesk(QScrollArea):
 
     def _show_measurement(self, row):
         source = row["binding"]
-        location = " / ".join(f"{k.replace('_', ' ')} {v}" for k, v in source["location"].items())
+        location = measurement_location(source["location"])
         approval = "Approved" if row["id"] in self.approved else "Not approved"
         val_txt = f"{row['value']} {row.get('unit') or ''}".strip() if row.get("value") is not None else row.get("trial_status", "")
         legend = row.get("reason") or "Scale: deeper indigo indicates a higher value."

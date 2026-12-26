@@ -40,3 +40,42 @@ def test_indigo_has_no_graphite_or_brass_fallback():
     assert design.SLATE["surface"] == "#FFFFFF"
     assert design.SLATE["canvas"] == "#F5F5F9"
     assert not any(value in sheet.upper() for value in ("#BFA274", "#D1B68B", "#A88C5F"))
+
+
+def test_preview_maps_repeated_passage_after_astral_character_to_source(tmp_path):
+    from PySide6.QtGui import QTextCursor
+    from core.research_studio_ui import ResearchStudioPanel
+
+    text = "# Sensor 🔬\n\nSame words.\n\n## Results\n\nSame words.\n"
+    (tmp_path / "draft.md").write_bytes(text.encode())
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.open_report_history("draft.md", text)
+    assert panel.w_versions.isHidden()
+    assert panel.w_preview.toPlainText().startswith("Sensor 🔬")
+    cursor = panel.w_preview.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    cursor.movePosition(QTextCursor.PreviousBlock)
+    cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+    panel.w_preview.setTextCursor(cursor)
+    start = text.rindex("Same words.")
+    assert panel._span == (start, start + len("Same words."))
+    panel.w_proposed_text.setPlainText("Second passage.")
+    panel.btn_w_compare.click()
+    panel.btn_w_accept.click()
+    assert panel.w_reader.toPlainText() == text[:start] + "Second passage.\n"
+    panel.btn_w_history.click()
+    panel.w_versions.setCurrentRow(1)
+    assert panel.w_preview.toPlainText().count("Same words.") == 2
+    assert not panel.btn_w_compare.isEnabled()
+    panel.set_workspace(None)
+    assert not panel.w_preview.toPlainText()
+    panel.deleteLater()
+
+
+def test_measurement_location_uses_cell_names_instead_of_mapping_repr():
+    from core.study_ui import measurement_location
+
+    spot = {"row": 8, "columns": {"value": {"index": 3, "name": "Output"}, "unit": {"name": "Unit"}}}
+    assert measurement_location(spot) == "Row 8 · Output, Unit"
+    assert measurement_location({"page": 7, "line": 2}) == "Page 7 · Line 2"

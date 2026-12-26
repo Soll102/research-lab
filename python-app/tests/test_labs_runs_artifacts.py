@@ -129,11 +129,13 @@ class RunsAndArtifactsTests(unittest.TestCase):
         self.windows = []
 
     def tearDown(self):
+        from PySide6.QtCore import QEvent
         for window in self.windows:
             if hasattr(window, "_workers"):
                 wait_until(lambda w=window: not any(x.isRunning() for x in w._workers), timeout=3.0)
             window.close()
             window.deleteLater()
+            APP.sendPostedEvents(window, QEvent.DeferredDelete)
         APP.processEvents()
         for item in reversed(self.patches):
             item.stop()

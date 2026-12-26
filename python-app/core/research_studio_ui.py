@@ -11,12 +11,13 @@ Wires the pure-Python R2-R5 engines directly into Labs without adding external n
 from __future__ import annotations
 
 import csv
+import re
 import tempfile
 from io import StringIO
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCursor
+from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCursor, QTextCharFormat, QTextFormat
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -34,6 +35,9 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QTabWidget,
+    QTabBar,
+    QTextBrowser,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -44,7 +48,7 @@ from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
 from . import workspace as WS
 from .research_project import read_bytes, sha, unlinked
-from .ui_design import SLATE, configure_labs_tool_scroll
+from .ui_design import FONT_TITLE, SLATE, configure_labs_tool_scroll
 
 
 def _paths(value):
@@ -119,6 +123,71 @@ def _column(split):
     split.setHandleWidth(14)
     split.addWidget(body)
     return body, layout
+
+
+class DraftPreview(QTextBrowser):
+    """Format only section headings. No HTML, images or external links are loaded."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("draftPreview")
+        self.setAccessibleName("Draft preview. Select text to edit.")
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.setMinimumHeight(155)
+
+    def display(self, text):
+        # Keep one block per original line. The block number and length delta
+        # identify the raw Markdown offset even for repeated text after emoji.
+        if len(text) > 180_000 or text.count("\n") > 4000:
+            self.clear()
+            return False
+        lines = text.split("\n")
+        headings = {}
+        fenced = False
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced = not fenced
+            match = re.match(r"^(#{1,6})[ \t]+", line)
+            if match and not fenced:
+                headings[i] = len(match[1])
+                lines[i] = line[match.end():]
+        self.setPlainText("\n".join(lines))
+        doc = self.document()
+        doc.setDocumentMargin(20)
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        for index, level in headings.items():
+            block = doc.findBlockByNumber(index)
+            if not block.isValid():
+                continue
+            cursor.setPosition(block.position())
+            cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+            style = QTextCharFormat()
+            style.setFontFamilies([FONT_TITLE])
+            style.setFontWeight(375 if level == 1 else 440)
+            style.setProperty(QTextFormat.FontPixelSize, 27 if level == 1 else 19)
+            style.setForeground(QColor(SLATE["strong"]))
+            cursor.mergeCharFormat(style)
+        cursor.endEditBlock()
+        self.verticalScrollBar().setValue(0)
+        return True
+
+    def selection_in(self, source):
+        selection = self.textCursor()
+        if not selection.hasSelection():
+            return None
+        result = source.textCursor()
+        for pos, mode in ((selection.selectionStart(), QTextCursor.MoveAnchor),
+                          (selection.selectionEnd(), QTextCursor.KeepAnchor)):
+            shown = self.document().findBlock(pos)
+            raw = source.document().findBlockByNumber(shown.blockNumber())
+            if not raw.isValid() or raw.length() < shown.length():
+                return None
+            result.setPosition(raw.position() + raw.length() - shown.length() + pos - shown.position(), mode)
+        if result.selectedText() != selection.selectedText():
+            return None
+        return result
 
 
 class ResearchStudioPanel(QWidget):
@@ -530,6 +599,7 @@ class ResearchStudioPanel(QWidget):
             self.rev_status.setText("Check the latest edit before revising this passage.")
             return
         self.tabs.setCurrentIndex(1)
+        self.w_mode.setCurrentIndex(1)
         cursor = self.w_reader.textCursor()
         positions = [len(current["content"][:i].encode("utf-16-le")) // 2 for i in (f["start"], f["end"])]
         cursor.setPosition(positions[0])
@@ -549,7 +619,7 @@ class ResearchStudioPanel(QWidget):
         form = QFormLayout()
         self.w_ms_path = QLineEdit("draft.md")
         row = self._file_row(form, "Draft", self.w_ms_path)
-        self.btn_w_load = QPushButton("Open history")
+        self.btn_w_load = QPushButton("Open")
         self.btn_w_load.clicked.connect(self._load_writing_store)
         self.btn_w_undo = QPushButton("Undo")
         self.btn_w_undo.clicked.connect(lambda: self._commit_edit("undo"))
@@ -568,8 +638,16 @@ class ResearchStudioPanel(QWidget):
         split.setChildrenCollapsible(False)
         left, lv = _column(split)
         history = QHBoxLayout()
-        history.addWidget(_heading("Version history"), 1)
-        self.btn_w_recheck = QPushButton("Recheck latest edit")
+        self.w_mode = QTabBar()
+        self.w_mode.addTab("Preview")
+        self.w_mode.addTab("Markdown")
+        self.w_mode.setAccessibleName("Draft view")
+        self.w_mode.setExpanding(False)
+        history.addWidget(self.w_mode, 1)
+        self.btn_w_history = QPushButton("History")
+        self.btn_w_history.setCheckable(True)
+        history.addWidget(self.btn_w_history)
+        self.btn_w_recheck = QPushButton("Recheck")
         self.btn_w_recheck.clicked.connect(self._recheck)
         history.addWidget(self.btn_w_recheck)
         lv.addLayout(history)
@@ -579,11 +657,19 @@ class ResearchStudioPanel(QWidget):
         self.w_versions.setMinimumHeight(60)
         self.w_versions.currentItemChanged.connect(self._preview_version)
         lv.addWidget(self.w_versions)
+        self.w_versions.hide()
+        self.btn_w_history.toggled.connect(self.w_versions.setVisible)
         self.w_reader = _reader("Select a passage in the current draft")
         self.w_reader.setMinimumHeight(155)
         self.w_reader.setPlaceholderText("Open a draft and select the passage to revise.")
         self.w_reader.selectionChanged.connect(self._select_passage)
-        lv.addWidget(self.w_reader, 1)
+        self.w_preview = DraftPreview()
+        self.w_preview.selectionChanged.connect(self._select_preview)
+        self.w_views = QStackedWidget()
+        self.w_views.addWidget(self.w_preview)
+        self.w_views.addWidget(self.w_reader)
+        self.w_mode.currentChanged.connect(self.w_views.setCurrentIndex)
+        lv.addWidget(self.w_views, 1)
         right, rv = _column(split)
         rv.addWidget(_heading("Edit passage"))
         self.w_target_text = QLineEdit()
@@ -615,7 +701,10 @@ class ResearchStudioPanel(QWidget):
         self._diff_colors = _DiffColors(self.w_diff.document())
         self.w_diff.setPlaceholderText("Compare to see changes in numbers, units, citations and claims.")
         rv.addWidget(self.w_diff, 1)
-        split.setSizes([420, 460])
+        right.setMinimumWidth(290)
+        split.setSizes([740, 340])
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
         v.addWidget(split, 1)
         self.w_ms_path.textChanged.connect(self._clear_writing)
         self.w_target_text.textChanged.connect(self._reset_target)
@@ -682,6 +771,7 @@ class ResearchStudioPanel(QWidget):
     def _preview_version(self, item, previous=None):
         self._reset_target()
         self.w_reader.clear()
+        self.w_preview.clear()
         self.w_target_text.clear()
         self.w_proposed_text.clear()
         self.w_reason.clear()
@@ -689,6 +779,8 @@ class ResearchStudioPanel(QWidget):
         editable = bool(ver and ver == self._draft_store.current_version)
         for field in (self.w_target_text, self.w_proposed_text, self.w_reason, self.btn_w_compare):
             field.setEnabled(editable)
+        self.btn_w_history.setEnabled(bool(ver))
+        self.btn_w_history.setText("History" + (f" · {ver['version_id']}" if ver else ""))
         self.btn_w_undo.setEnabled(editable and bool(ver["parent_version_id"]))
         self.btn_w_recheck.setEnabled(editable)
         self.btn_w_export.setEnabled(bool(ver))
@@ -699,6 +791,11 @@ class ResearchStudioPanel(QWidget):
         self.btn_w_pdf.setText("Draft PDF" + suffix)
         if ver:
             self.w_reader.setPlainText(ver["content"])
+            available = self.w_preview.display(ver["content"])
+            if not available:
+                self.w_mode.setCurrentIndex(1)
+            self.w_mode.setTabEnabled(0, available)
+            self.w_mode.setTabToolTip(0, "" if available else "Use Markdown for long drafts.")
             self.w_status.setText(f"{ver['version_id']}   ·   " + (
                 "Current draft · Select text to edit. Changes need review." if editable
                 else "Earlier version · Read only. Select the newest version to edit."))
@@ -719,6 +816,17 @@ class ResearchStudioPanel(QWidget):
             else:
                 lines.append(line)
         self.w_diff.setPlainText("\n".join(lines))
+
+    def _select_preview(self):
+        if not self.w_preview.textCursor().hasSelection() or not self.w_target_text.isEnabled():
+            return
+        raw = self.w_preview.selection_in(self.w_reader)
+        if raw is None:
+            self._reset_target()
+            self.w_target_text.clear()
+            self.w_status.setText("Selection includes hidden markup. Select the exact passage in Markdown.")
+            return
+        self.w_reader.setTextCursor(raw)
 
     def _select_passage(self):
         cursor = self.w_reader.textCursor()

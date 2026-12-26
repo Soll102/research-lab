@@ -645,3 +645,13 @@ QLabel#observationDetail {
   background: @well@; color: @ink@; border: 1px solid @rule@; border-radius: 6px;
   padding: 10px 12px; font-size: 13px;
 }
+
+/* The preview uses local plain-text blocks and never loads remote Markdown. */
+QTextBrowser#draftPreview {
+  background: @surface@; border: 1px solid @rule@; border-radius: 6px;
+  font-size: 17px; padding: 8px 12px; selection-background-color: @selected@;
+  selection-color: @strong@;
+}
+QTextBrowser#draftPreview:focus { border-color: @focus@; }
+QWidget#studio QLabel#sectionhead { font-size: 16px; }
+QWidget#studio QTabBar::tab:selected { color: @accent@; border-bottom-color: @primary@; }
