@@ -235,3 +235,54 @@ def test_saved_review_cannot_cross_workspace_even_with_identical_project(qapp,tm
     copytree(panel.preview,second/"runs"/panel.preview.name)
     restarted=ResearchMaterialsPanel(second);restarted.load_project("research_project.json")
     assert restarted.registry is None and "Validate" in restarted.feedback.text()
+
+
+def test_local_doi_import_is_idempotent_and_distinguishes_bibliography_from_evidence(qapp, tmp_path):
+    from core.research_materials_ui import ResearchMaterialsPanel
+    from core import crew_imported_citations as citations
+    panel = ResearchMaterialsPanel(tmp_path)
+    panel.import_doi("https://doi.org/10.1234/Example", "Methods in context")
+    panel.import_doi("doi:10.1234/example", "Methods in context")
+    assert panel.materials.rowCount() == 1
+    path = tmp_path / panel.materials.item(0, 2).text()
+    assert panel.materials.item(0, 1).text() == "reference"
+    records, _, _ = citations.collect({"materials": [{"id": "example", "role": "reference",
+                                                       "content": path.read_text("utf-8")}]})
+    assert records[0]["doi"] == "10.1234/example"
+    assert records[0]["citation_status"] == "bibliography_only"
+    with pytest.raises(ValueError):
+        panel.import_doi("not a DOI")
+    assert panel.materials.rowCount() == 1
+    assert not (tmp_path / "research_sharing.json").exists()
+    panel.close()
+
+
+def test_text_pdf_import_preserves_pages_and_does_not_attach_a_second_copy(qapp, tmp_path):
+    import fitz
+    from core.research_materials_ui import ResearchMaterialsPanel
+    from core.manuscript_reviewer import load_manuscript_and_sources, check_locally
+    panel = ResearchMaterialsPanel(tmp_path)
+    with fitz.open() as doc:
+        doc.new_page().insert_text((70, 70), "Study design")
+        doc.new_page().insert_text((70, 70), "Latency was 27 ms.")
+        doc.save(tmp_path / "paper.pdf")
+    panel.import_file(tmp_path / "paper.pdf", "reference")
+    panel.import_file(tmp_path / "paper.pdf", "reference")
+    rel = panel.materials.item(0, 2).text()
+    assert panel.materials.rowCount() == 1 and rel.endswith(".txt")
+    (tmp_path / "draft.md").write_bytes(b"The study reports a latency of 27 ms [1].")
+    text, _, sources = load_manuscript_and_sources(tmp_path, "draft.md", [rel, "paper.pdf"])
+    for src in sources:
+        assert src.page_starts[0] == 0 and src.text[src.page_starts[1]:].startswith("Latency")
+        assert src.scope == "pdf_text"
+    quote = check_locally(text, sources)["findings"][0]["source_quotes"][0]
+    assert quote["page"] == 2
+    with fitz.open() as blank:
+        blank.new_page()
+        blank.save(tmp_path / "scan.pdf")
+    with pytest.raises(ValueError, match="OCR"):
+        panel.import_file(tmp_path / "scan.pdf", "reference")
+    with pytest.raises(ValueError, match="Reference"):
+        panel.import_file(tmp_path / "paper.pdf", "measurements")
+    assert panel.materials.rowCount() == 1
+    panel.close()

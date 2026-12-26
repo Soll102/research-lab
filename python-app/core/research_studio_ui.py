@@ -47,7 +47,7 @@ from . import manuscript_reviewer as REVIEWER
 from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
 from . import workspace as WS
-from .research_project import read_bytes, sha, unlinked
+from .research_project import read_bytes, read_record, sha, unlinked
 from .ui_design import FONT_TITLE, SLATE, configure_labs_tool_scroll
 
 
@@ -72,7 +72,7 @@ def _save_copy(base, relative, data, *, reuse=False):
                 WS.atomic_write(target, data, base=base)
                 return name
             if reuse:
-                if read_bytes(target) == data:
+                if read_record(target) == data:
                     return name
                 raise ValueError("The local copy changed. Choose a different name.")
     raise ValueError("Too many copies. Move earlier exports first.")
@@ -274,10 +274,12 @@ class ResearchStudioPanel(QWidget):
         if sources:
             files, _ = QFileDialog.getOpenFileNames(
                 self, "Choose evidence in citation order", str(self._base),
-                "Evidence (*.md *.markdown *.txt *.csv *.tsv *.json *.jsonl *.bib *.log)")
+                "Evidence (*.md *.markdown *.txt *.csv *.tsv *.json *.jsonl *.bib *.ris *.log *.pdf)")
         else:
             path, _ = QFileDialog.getOpenFileName(
-                self, "Choose a manuscript", str(self._base), "Manuscript (*.md *.markdown *.txt)")
+                self, "Choose a manuscript", str(self._base),
+                "Manuscript (*.md *.markdown *.txt *.pdf)" if field is self.rev_ms_path
+                else "Editable draft (*.md *.markdown *.txt)")
             files = [path] if path else []
         if not files:
             return
@@ -290,8 +292,14 @@ class ResearchStudioPanel(QWidget):
                     rel = path.relative_to(self._base).as_posix()
                     unlinked(self._base, rel)
                 else:
-                    data = read_bytes(path)
-                    data.decode("utf-8-sig")
+                    safe_path = unlinked(path.parent, path.name)
+                    if path.suffix.lower() == ".pdf":
+                        data = read_record(safe_path)
+                        if not data.startswith(b"%PDF-"):
+                            raise ValueError("The chosen file is not a PDF.")
+                    else:
+                        data = read_bytes(safe_path)
+                        data.decode("utf-8-sig")
                     rel = f"notes/review/{sha(data)[:16]}-{path.name}"
                     external.append((rel, data))
                 paths.append(rel)
@@ -431,8 +439,14 @@ class ResearchStudioPanel(QWidget):
         for button in (self.btn_rev_confirm, self.btn_rev_request, self.btn_rev_dismiss, self.btn_rev_edit):
             button.setEnabled(bool(self._review_report and self.rev_findings.currentItem()))
         version = self._review_report["version_id"] if self._review_report else ""
-        self.btn_export_checked.setText(f"Export draft {version}".strip())
-        for button in (self.btn_export_review_md, self.btn_export_review_json, self.btn_export_checked):
+        pdf = self.rev_ms_path.text().strip().lower().endswith(".pdf")
+        self.rev_version.setVisible(not pdf)
+        self.btn_rev_edit.setVisible(not pdf)
+        self.btn_rev_edit.setEnabled(not pdf and bool(self._review_report and self.rev_findings.currentItem()))
+        self.btn_export_checked.setVisible(not pdf)
+        self.btn_export_checked.setText("Export draft" if pdf else f"Export draft {version}".strip())
+        self.btn_export_checked.setEnabled(not pdf and bool(self._review_report))
+        for button in (self.btn_export_review_md, self.btn_export_review_json):
             button.setEnabled(bool(self._review_report))
 
     def add_library_source(self, path, digest):
@@ -452,11 +466,13 @@ class ResearchStudioPanel(QWidget):
 
     def _review_inputs(self):
         path = self.rev_ms_path.text().strip()
-        text, _, sources = REVIEWER.load_manuscript_and_sources(
+        text, digest, sources = REVIEWER.load_review_documents(
             self._base, path, _paths(self.rev_sources_path.text()))
         for src in sources:
             if self._library_hashes.get(src.path, src.sha256) != src.sha256:
                 raise ValueError("Library source changed. Refresh Projects and add it again.")
+        if path.lower().endswith(".pdf"):
+            return path, text, "pdf-" + digest, sources
         store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
         current = store.current_version if self.rev_version.currentIndex() == 0 else None
         return path, current["content"] if current else text, current["version_id"] if current else "v1", sources
@@ -477,7 +493,7 @@ class ResearchStudioPanel(QWidget):
         self._review_ms_sha = report["manuscript_sha256"]
         summary = report["summary"]
         self.rev_status.setText(" · ".join([
-            version, f"{summary['total_claims']} passages checked",
+            "Read-only PDF" if version.startswith("pdf-") else version, f"{summary['total_claims']} passages checked",
             f"{summary['issues_count']} high or medium issues" if sources else "Evidence not checked",
             *report["limitations"]]))
         self._render_review_findings()
@@ -508,7 +524,8 @@ class ResearchStudioPanel(QWidget):
                 continue
             label = f["category"].replace("_", " ").capitalize()
             excerpt = " ".join(f["claim"].split())
-            item = QListWidgetItem(f"Line {f['line']}   ·   {label}\n{excerpt[:94]}{'…' if len(excerpt)>94 else ''}")
+            location = f"Page {f['page']}" if f.get("page") else f"Line {f['line']}"
+            item = QListWidgetItem(f"{location}   ·   {label}\n{excerpt[:94]}{'…' if len(excerpt)>94 else ''}")
             item.setData(Qt.UserRole, f)
             self.rev_findings.addItem(item)
         if self.rev_findings.count():
@@ -524,7 +541,8 @@ class ResearchStudioPanel(QWidget):
             self.rev_inspector.clear()
             return
         f = current.data(Qt.UserRole)
-        lines = [f"{f['severity'].upper()}   ·   {f['status'].replace('_', ' ')}   ·   Line {f['line']}",
+        location = f"Page {f['page']}" if f.get("page") else f"Line {f['line']}"
+        lines = [f"{f['severity'].upper()}   ·   {f['status'].replace('_', ' ')}   ·   {location}",
                  "", f["claim"], "", f["reason"]]
         if f["suggestion"]:
             lines.append(f["suggestion"])
@@ -534,7 +552,8 @@ class ResearchStudioPanel(QWidget):
             lines.extend(["", f"{src['source_id']}   ·   {src['path']}   ·   {src['scope'].replace('_',' ')}"])
             for q in f["source_quotes"]:
                 if q["source_id"] == src["source_id"]:
-                    lines.append(f"Line {q['line']}   ·   {q['quote']}")
+                    location = f"Page {q['page']}" if q.get("page") else f"Line {q['line']}"
+                    lines.append(f"{location}   ·   {q['quote']}")
         for d in self._decisions:
             if d.get("finding_id") == f["finding_id"]:
                 lines.extend(["", f"{d['decision']} by {d['reviewer']}   ·   {d['decided_at'][:10]}", d.get("reason", "")])
@@ -560,7 +579,7 @@ class ResearchStudioPanel(QWidget):
         self._show_finding_detail(item, None)
 
     def _export_checked(self, fmt):
-        if not self._review_current():
+        if self.rev_ms_path.text().strip().lower().endswith(".pdf") or not self._review_current():
             return
         try:
             path, text, version, _ = self._review_inputs()
@@ -588,6 +607,8 @@ class ResearchStudioPanel(QWidget):
             return
         f = item.data(Qt.UserRole)
         report = self._review_report
+        if report["manuscript_path"].lower().endswith(".pdf"):
+            return
         self.w_ms_path.setText(report["manuscript_path"])
         self._load_writing_store()
         if not self._draft_store:
@@ -752,6 +773,8 @@ class ResearchStudioPanel(QWidget):
             return
         try:
             path = self.w_ms_path.text().strip()
+            if path.lower().endswith(".pdf"):
+                raise ValueError("PDF is read-only. Open it in Reviewer or choose a text draft.")
             text, _, _ = REVIEWER.load_manuscript_and_sources(self._base, path)
             store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
             store.initialize(text, note="Original file")

@@ -15,6 +15,7 @@ Capabilities:
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -78,6 +79,7 @@ class ReviewSource:
     scope: str = "full_text"  # "abstract", "full_text", "observation"
     citation_index: int | None = None
     path: str = ""
+    page_starts: tuple[int, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -88,6 +90,8 @@ class ReviewSource:
             "citation_index": self.citation_index,
             "path": self.path,
             "chars": len(self.text),
+            "text_sha256": sha(self.text.encode("utf-8")),
+            "pages": len(self.page_starts),
         }
 
 
@@ -154,47 +158,99 @@ def _extract_measurements(text: str) -> list[tuple[str, str]]:
     return out
 
 
+def page_starts(text: str) -> tuple[int, ...]:
+    return (0, *(i + 1 for i, ch in enumerate(text) if ch == "\f"))
+
+
+def _local_source(sp: Path):
+    from .research_documents import local_pdf_text
+    suffix = sp.suffix.lower()
+    if suffix == ".pdf":
+        text, digest = local_pdf_text(sp)
+        return text, digest, "pdf_text", page_starts(text)
+    if suffix not in (".md", ".markdown", ".txt", ".log", ".csv", ".tsv", ".json", ".jsonl", ".bib", ".ris"):
+        raise ValueError("Choose a readable text, table, bibliography or PDF source.")
+    raw = read_bytes(sp)
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    if sp.name.lower().endswith(".pdf.txt"):
+        return text, sha(raw), "pdf_text", page_starts(text)
+    scope = "observation" if suffix in (".csv", ".tsv", ".json", ".jsonl") else "full_text"
+    if suffix in (".bib", ".ris", ".json"):
+        from .crew_imported_citations import parse_material
+        records, _ = parse_material(text)
+        if len(records) == 1 and isinstance(records[0], dict):
+            row = records[0]
+            full = next((row[k] for k in ("extended", "full_text", "content", "text")
+                         if isinstance(row.get(k), str) and row[k].strip()), None)
+            if full:
+                scope, text = "full_text", full
+            elif isinstance(row.get("abstract"), str) and row["abstract"].strip():
+                scope, text = "abstract", row["abstract"]
+            else:
+                scope = "metadata"
+        elif suffix in (".bib", ".ris") or records:
+            scope = "metadata"
+    return text, sha(raw), scope, ()
+
+
 def load_manuscript_and_sources(
     base: str | Path,
     manuscript_rel: str,
     source_rels: list[str] | tuple[str, ...] = (),
 ) -> tuple[str, str, tuple[ReviewSource, ...]]:
-    """Read an existing Markdown/text manuscript and local source files safely."""
+    """Compatibility interface returning the normalized text fingerprint."""
+    text, file_digest, sources = load_review_documents(base, manuscript_rel, source_rels)
+    return text, sha(text.encode("utf-8")), sources
+
+
+def load_review_documents(base: str | Path, manuscript_rel: str, source_rels=()):
+    """Read bounded local evidence and bind reviews to the original document bytes."""
+
     root = Path(base).expanduser().resolve()
     ms_path = unlinked(root, manuscript_rel)
     if not ms_path.is_file():
         raise FileNotFoundError(f"Manuscript not found: {manuscript_rel}")
-    if ms_path.suffix.lower() not in (".md", ".txt", ".markdown"):
-        raise ValueError("Only Markdown (.md, .markdown) and plain text (.txt) manuscripts are supported in R2.")
-    raw = read_bytes(ms_path)
-    text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-    ms_sha = sha(text.encode("utf-8"))
-
+    if ms_path.suffix.lower() == ".pdf":
+        from .research_documents import local_pdf_text
+        text, file_digest = local_pdf_text(ms_path)
+    elif ms_path.suffix.lower() in (".md", ".txt", ".markdown"):
+        raw = read_bytes(ms_path)
+        file_digest = sha(raw)
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    else:
+        raise ValueError("Choose a Markdown, plain text or text-layer PDF manuscript.")
+    if len(source_rels) > 32:
+        raise ValueError("Choose up to 32 local evidence files per review.")
     sources: list[ReviewSource] = []
+    total = 0
     for idx, rel in enumerate(source_rels, start=1):
         sp = unlinked(root, rel)
         if not sp.is_file():
             raise FileNotFoundError(f"Source not found: {rel}")
-        s_raw = read_bytes(sp)
-        s_text = s_raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
-        scope = "observation" if sp.suffix.lower() in (".csv", ".json", ".jsonl") else "full_text"
+        s_text, digest, scope, pages = _local_source(sp)
+        total += len(s_text.encode("utf-8"))
+        if total > 16 * 1024 * 1024:
+            raise ValueError("The combined evidence text exceeds 16 MiB.")
         sources.append(
             ReviewSource(
                 source_id=f"S{idx}",
                 title=sp.stem,
                 text=s_text,
-                sha256=sha(s_raw),
+                sha256=digest,
+                page_starts=pages,
                 scope=scope,
                 citation_index=idx,
                 path=rel,
             )
         )
-    return text, ms_sha, tuple(sources)
+    return text, file_digest, tuple(sources)
 
 
 def _source_hits(source: ReviewSource, values: set[str]) -> dict:
     """Scan each source once. Keep one traceable occurrence per value and unit."""
     hits = {}
+    if source.scope == "metadata":
+        return hits
     line = 1
     offset = 0
     for match in _NUM_UNIT_RE.finditer(source.text):
@@ -211,6 +267,7 @@ def _source_hits(source: ReviewSource, values: set[str]) -> dict:
             "source_id": source.source_id, "source_sha256": source.sha256,
             "scope": source.scope, "matched_value": value, "matched_unit": unit,
             "line": line, "start": match.start(), "end": match.end(),
+            "page": bisect_right(source.page_starts, match.start()) if source.page_starts else None,
             "quote": source.text[max(0, match.start() - 40):match.end() + 40].strip(),
         }
     return hits
@@ -237,6 +294,10 @@ def check_locally(
     findings: list[ReviewFinding] = []
     limitations: list[str] = []
 
+    if manuscript_path.lower().endswith(".pdf") or any(s.page_starts for s in source_list):
+        limitations.append("PDF text only. Figures and reading order are not verified.")
+    if any(s.scope == "metadata" for s in source_list):
+        limitations.append("Bibliography metadata does not establish a claim.")
     if len(candidates) > 120:
         limitations.append("Only 120 selected passages were checked.")
     if not source_list:
@@ -428,7 +489,8 @@ def check_locally(
             "counts": counts,
             "issues_count": sum(1 for f in findings if f.severity in ("high", "medium")),
         },
-        "findings": [f.to_dict() for f in findings],
+        "findings": [{**f.to_dict(), "page": text.count("\f", 0, f.start) + 1 if manuscript_path.lower().endswith(".pdf") else None}
+                     for f in findings],
     }
 
 

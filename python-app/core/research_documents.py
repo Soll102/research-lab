@@ -13,7 +13,7 @@ def _read(path,limit):
 def _stop(should_stop):
     if should_stop and should_stop():raise InterruptedError('Saved document comparison stopped; partial files retained')
 
-def extract_pdf_review(path,*,should_stop=None):
+def extract_pdf_review(path,*,should_stop=None, page_break="\n\n"):
     import fitz
     data=_read(path,32*1024*1024);paragraphs=[];texts=[];size=0
     with fitz.open(stream=data,filetype='pdf') as doc:
@@ -24,15 +24,40 @@ def extract_pdf_review(path,*,should_stop=None):
             if page.rect.width*page.rect.height*4>16000000:raise ValueError('PDF rendered page would exceed pixel budget')
             text=page.get_text('text');size+=len(text.encode())
             if size>2*1024*1024:raise ValueError('PDF review text exceeds 2 MiB')
-            texts.append(text)
+            texts.append(text.replace('\f', ' ') if page_break == '\f' else text)
             for j,part in enumerate(re.split(r'\n\s*\n',text)):
                 if not part.strip():continue
                 paragraphs.append({'id':f'page-{i+1}-paragraph-{j+1}','page':i+1,'paragraph':j+1,'text':part.strip(),'sha256':sha(part.strip().encode())})
-    text='\n\n'.join(texts)
+    text=page_break.join(texts)
     record={'schema':1,'format':'pdf','document_sha256':sha(data),'text':text,'text_sha256':sha(text.encode()),'pages':count,'paragraphs':paragraphs,
             'extractor':{'name':'PyMuPDF','version':fitz.VersionBind,'policy':'text-v1'},
             'coverage':{'text':'extracted' if text.strip() else 'empty','visuals':'unassessed','reading_order':'not_independently_established'}}
     record['sha256']=sha(record);return record
+
+def local_pdf_text(path):
+    """Read a PDF into page-separated text without guessing OCR or a reading order."""
+    try:
+        record = extract_pdf_review(path, page_break="\f")
+    except (RuntimeError, ImportError, OSError) as exc:
+        raise ValueError("Cannot read this PDF. Choose an unlocked PDF with a text layer.") from exc
+    text = record["text"].replace("\r\n", "\n").replace("\r", "\n")
+    if not text.strip():
+        raise ValueError("This PDF has no readable text. OCR is not available.")
+    if len(text.encode()) > 2 * 1024 * 1024:
+        raise ValueError("PDF review text exceeds 2 MiB.")
+    return text, record["document_sha256"]
+
+
+def doi_metadata(doi, title=""):
+    """A local identifier is bibliography metadata, never a retrieved manuscript."""
+    value = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", doi.strip(), flags=re.I).lower()
+    if len(value) > 512 or not re.fullmatch(r"10\.[0-9]{4,9}/[-._;()/:a-z0-9]+", value):
+        raise ValueError("Enter one DOI, such as 10.1234/example.")
+    name = " ".join(title.split())
+    if len(name) > 500:
+        raise ValueError("The title must be 500 characters or less.")
+    return canonical({"id": value, "doi": value, "title": name, "url": "https://doi.org/" + value})
+
 
 def extract_tex_review(path):
     data=_read(path,2*1024*1024);text=data.decode('utf8');macros=re.findall(r'\\(?:newcommand|renewcommand|def|input|include|csname)\b',text)

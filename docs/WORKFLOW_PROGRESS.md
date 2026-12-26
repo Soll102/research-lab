@@ -749,3 +749,7 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R105 · `6fa0792` | Liên kết theo hồ sơ gốc, chỉ mục thay đổi, kiểm tra nội dung, DOI và lịch sử | 18 đạt · mã 0 · 4.9 giây | Mở và ghi chú trên đúng phiên bản trong Qt, kiểm tra quyền khi đổi nơi lưu. |
 | R106 · `6fa0792` | Chọn bản lưu cũ, ghi chú theo phiên bản, đổi tệp trong hộp thoại, chuyển dự án và mở lại | 18 đạt · mã 0 · 8.6 giây | Kiểm tra trạng thái duyệt riêng với trạng thái chạy, nguồn PDF và DOI. |
 | D12 · `c19981f` | Trạng thái chạy và duyệt bằng tiếng Anh, ẩn nhắc model chat trong Labs, thanh điều hướng | 44 đạt, 3 kiểm tra con đạt · mã 0 · 7.4 giây | Đối chiếu các trang và chú giải nguồn sau khi thêm DOI và PDF. |
+| R107 · `e63fedb` | Nhập DOI và PDF có lớp chữ, phân trang, thiếu chữ, tài liệu trùng | 2 thất bại · mã 1 · 3.4 giây | Bổ sung hai cách nhập không gọi dịch vụ và bảo toàn trang. |
+| R108 · `e63fedb` | Nhập tài liệu, trích PDF theo trang, hạn mức, DOI, phê duyệt và kiểm tra trích dẫn | 33 đạt · mã 0 · 6.0 giây | Kiểm tra giao diện khi chọn PDF, chặn sửa trực tiếp và bảo đảm không tự chia sẻ. |
+| R109 · `e63fedb` | Đọc bản thảo và nguồn PDF chỉ đọc, vị trí trang 2, thay bố cục và chặn xuất sai bản | 43 đạt · mã 0 · 8.3 giây | Kiểm tra trình đọc nguyên trang trong cấu hình Windows và nhập bảng chứng cứ. |
+| R110 · `e63fedb` | Kiểm tra trình đọc Qt và quy tắc gói bằng mã nguồn, khôi phục dự án, cách ly quyền khi đổi workspace | 38 đạt · mã 0 · 25.9 giây | Giữ EXE ở cuối. Tiếp tục kiểm tra vị trí bảng, phép tính và quyết định trong Reviewer. |

@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFormLayout, QFrame, QHeaderView,
-    QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
     QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -141,6 +141,9 @@ class ResearchMaterialsPanel(QWidget):
         self.import_btn.clicked.connect(lambda: self._action(self._choose_file))
         row.addWidget(self.import_role)
         row.addWidget(self.import_btn)
+        self.doi_btn = QPushButton("Add DOI")
+        self.doi_btn.clicked.connect(lambda: self._action(self._choose_doi))
+        row.addWidget(self.doi_btn)
         self.add_btn=QPushButton('Add row'); self.add_btn.setMinimumHeight(38); self.add_btn.clicked.connect(self._add_material)
         self.remove_btn=QPushButton('Remove selected'); self.remove_btn.setEnabled(False); self.remove_btn.setMinimumHeight(38); self.remove_btn.clicked.connect(self._remove_material)
         row.addWidget(self.add_btn); row.addWidget(self.remove_btn); row.addStretch(1); materials_card.insertLayout(2, row)
@@ -237,15 +240,44 @@ class ResearchMaterialsPanel(QWidget):
         self.feedback.setVisible(bool(text))
         self.feedback.style().unpolish(self.feedback); self.feedback.style().polish(self.feedback)
 
+    def _choose_doi(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Add a reference")
+        dialog.setMinimumWidth(430)
+        form = QFormLayout(dialog)
+        doi, title = QLineEdit(), QLineEdit()
+        doi.setPlaceholderText("10.1234/example")
+        title.setPlaceholderText("Optional · required for the bibliography")
+        form.addRow("DOI", doi)
+        form.addRow("Title", title)
+        info = QLabel("Stores metadata locally. No online lookup or sharing.")
+        info.setWordWrap(True)
+        form.addRow(info)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.import_doi(doi.text(), title.text())
+        dialog.deleteLater()
+
+    def import_doi(self, doi, title=""):
+        from .research_documents import doi_metadata
+        data = doi_metadata(doi, title)
+        self._attach_material(Path("doi.json"), "reference", "json", data)
+
     def _choose_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose research material", str(self._base()),
-            "Data and references (*.json *.jsonl *.csv *.md *.txt *.log *.bib *.ris)")
+            "Data and references (*.json *.jsonl *.csv *.md *.txt *.log *.bib *.ris *.pdf)")
         if not path:
             return
         source = Path(path)
-        if not source.is_relative_to(self._base()):
+        pdf = source.suffix.lower() == ".pdf"
+        if pdf or not source.is_relative_to(self._base()):
+            message = ("Store page-separated text in notes/imports? Images and reading order are not verified."
+                       if pdf else "Store a local copy under notes/imports?")
             answer = QMessageBox.question(self, "Copy into this workspace?",
-                "Store a local copy under notes/imports? Sharing requires a separate decision.",
+                message + " Sharing requires a separate decision.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Yes:
                 return
@@ -253,17 +285,49 @@ class ResearchMaterialsPanel(QWidget):
 
     def import_file(self, source, role):
         base = self._base()
+        source = Path(source).absolute()
+        if source.suffix.lower() == ".pdf":
+            from .research_documents import local_pdf_text
+            if role != "reference":
+                raise ValueError("Choose Reference for a PDF paper.")
+            text, digest = local_pdf_text(source)
+            self._attach_material(Path(f"{digest[:16]}.pdf.txt"), "reference", "text", text.encode())
+            return
         fmt = P.TEXT_FORMATS.get(source.suffix.lower())
-        if self.materials.rowCount() >= 8 or not fmt or role not in P.ROLES:
+        if not fmt or role not in P.ROLES:
             raise ValueError("Choose a supported text or data file. A project can have up to eight materials.")
         if role == "measurements" and fmt not in ("json", "jsonl", "csv"):
             raise ValueError("Measurements require JSON, JSONL or CSV. Choose Reference for a paper.")
         local = source.is_relative_to(base)
         relative = source.relative_to(base).as_posix() if local else ""
-        data = P.read_bytes(P.unlinked(base, relative) if local else source)
+        data = P.read_bytes(P.unlinked(base, relative) if local else P.unlinked(source.parent, source.name))
+        self._attach_material(source, role, fmt, data, relative)
+
+    def _attach_material(self, source, role, fmt, data, relative=""):
+        base = self._base()
         data.decode("utf-8-sig")
         digest = P.sha(data)
-        if not local:
+        existing_ids = set()
+        for row in range(self.materials.rowCount()):
+            id_cell = self.materials.item(row, 0)
+            if id_cell:
+                existing_ids.add(id_cell.text())
+            cell = self.materials.item(row, 2)
+            if not cell or not cell.text():
+                continue
+            try:
+                if P.sha(P.read_bytes(P.unlinked(base, cell.text()))) == digest:
+                    self.materials.setCurrentCell(row, 0)
+                    self._set_feedback("This content is already attached. The matching row is selected.")
+                    return
+            except (OSError, ValueError):
+                continue
+        if self.materials.rowCount() >= 8:
+            raise ValueError("A project can have up to eight materials.")
+        source_id = f"input-{digest[:10]}"
+        while source_id in existing_ids:
+            source_id += "-2"
+        if not relative:
             relative = f"notes/imports/{digest[:16]}-{source.name}"
             with WS.metadata_update(base):
                 path = P.unlinked(base, relative)
@@ -280,7 +344,7 @@ class ResearchMaterialsPanel(QWidget):
                 mapping_text = ""
         row = self.materials.rowCount()
         self.materials.insertRow(row)
-        for col, value in enumerate((f"input-{digest[:10]}", role, relative, fmt, mapping_text)):
+        for col, value in enumerate((source_id, role, relative, fmt, mapping_text)):
             self.materials.setItem(row, col, QTableWidgetItem(value))
         self.materials.setCurrentCell(row, 0)
         self._load_mapping_editor(row)
@@ -609,6 +673,6 @@ class ResearchMaterialsPanel(QWidget):
 
     def set_busy(self,busy:bool)->None:
         for widget in (self.steps,self.mapping_editor,self.use_project,self.project_path,self.load_btn,self.project_id,self.mode,self.question,self.materials,
-             self.add_btn,self.remove_btn,self.save_btn,self.validate_btn,self.observations,self.reviewer,
+             self.add_btn,self.remove_btn,self.doi_btn,self.import_btn,self.save_btn,self.validate_btn,self.observations,self.reviewer,
              self.approve_btn,self.artifacts,self.scope,self.recipient,self.derivations,self.grant_btn,self.grants,self.revoke_btn):
             widget.setEnabled(not busy)

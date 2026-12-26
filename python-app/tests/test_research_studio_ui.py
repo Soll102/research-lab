@@ -273,3 +273,36 @@ def test_writing_compare_citation_only_edit_does_not_flag_number_changes(tmp_pat
     panel.w_proposed_text.setPlainText(amended.replace("14.2", "24.2"))
     panel.btn_w_compare.click()
     assert "Numbers changed" in panel.w_diff.toPlainText()
+
+
+def test_pdf_inspector_is_read_only_and_checks_the_physical_file(tmp_path):
+    import fitz
+    _app()
+
+    def write_document(name, width):
+        with fitz.open() as doc:
+            doc.new_page(width=width)
+            doc.new_page(width=width).insert_text((72, 72), "Response latency was 25 ms [1].")
+            doc.save(tmp_path / name)
+
+    write_document("draft.pdf", 550)
+    write_document("source.pdf", 600)
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.rev_ms_path.setText("draft.pdf")
+    panel.rev_sources_path.setText("source.pdf")
+    panel.btn_check_locally.click()
+    assert "Read-only PDF" in panel.rev_status.text()
+    assert "Page 2" in panel.rev_findings.currentItem().text()
+    assert panel.rev_inspector.toPlainText().count("Page 2") == 2
+    assert not panel.btn_rev_edit.isEnabled() and not panel.btn_export_checked.isEnabled()
+    assert panel.btn_export_review_json.isEnabled()
+    panel.w_ms_path.setText("draft.pdf")
+    panel.btn_w_load.click()
+    assert "read-only" in panel.w_status.text()
+    assert not list(tmp_path.glob(".labs-draft*"))
+    # A new layout with identical extracted text cannot inherit the previous review.
+    (tmp_path / "draft.pdf").unlink()
+    write_document("draft.pdf", 650)
+    assert not panel._review_current()
+    panel.close()

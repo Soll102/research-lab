@@ -24,3 +24,11 @@ def test_pdf_page_limit(tmp_path):
     for _ in range(65):doc.new_page()
     p=tmp_path/'large.pdf';doc.save(p);doc.close()
     with pytest.raises(ValueError):extract_pdf_review(p)
+
+
+def test_page_reader_dependencies_remain_available_to_the_desktop_app():
+    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtPdfWidgets import QPdfView
+    assert QPdfDocument and QPdfView
+    script = (Path(__file__).resolve().parents[1] / "build_exe.ps1").read_text("utf-8-sig")
+    assert '"PySide6.QtPdf"' not in script and '"PySide6.QtPdfWidgets"' not in script
