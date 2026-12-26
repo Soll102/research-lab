@@ -1,5 +1,22 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · hoàn tất kiểm thử nút trong suốt aebd45a
+
+- Bản nguồn sạch đạt kiểm tra đầu vào và 389/389 kiểm thử chính cùng 44 kiểm thử con. Tính cả 6 nhóm giao diện riêng đã ghi bên dưới, tổng hai bộ không trùng là 486 kiểm thử và 69 kiểm thử con đạt. Không cộng lại các lượt thử trước.
+- Hoàn thành đối chiếu giao diện và hồi quy Qt ngoại tuyến. Ảnh và video dùng dữ liệu mô phỏng. Chưa dựng EXE, không chạy mô hình thật hay duyệt bản thảo.
+- Tiếp theo kiểm tra trực quan trên màn hình Windows thật ở các mức DPI khi nghiệm thu giao diện.
+
+## Workflow v1.0 · các màn hình dùng chung bảng màu aebd45a
+
+- Bản nguồn sạch đạt 97/97 kiểm thử và 25 kiểm thử con ở 6 nhóm giao diện gồm tìm kiếm, bảng đối chiếu, tài liệu, dự án, biên tập và xác minh mô hình. Kiểm tra đầu vào đạt.
+- Đã kiểm tra các màn ngoài workflow trong môi trường Qt ngoại tuyến. Còn chờ nhóm hồi quy chính. Không dựng gói, không chạy nghiên cứu thật hay đánh giá bản thảo.
+
+## Workflow v1.0 · ghi hình giao diện aebd45a
+
+- Một lượt mới dùng 5 yêu cầu giả lập, dừng tại bước 07 chờ duyệt kế hoạch. Đây là lượt độc lập để kiểm tra giao diện, chưa có bản thảo được đánh giá.
+- Đã kiểm tra ảnh màn ý tưởng, màn duyệt, ảnh đối chiếu và giải mã đủ 298 khung hình xem trước. Ảnh và video nằm ngoài Git. Không dùng dịch vụ AI thật và không dựng gói.
+- Đang chờ kiểm thử hồi quy bản nguồn sạch.
+
 ## Workflow v1.0 · nút trong suốt trên nền màu sau 1eb6576
 
 - Đã đo lại tại phần đệm bên phải, có tính tỷ lệ điểm ảnh và tránh nhãn canh trái. Cả 42/42 kiểm thử giao diện, hiệu năng và workflow desktop đều đạt. Bốn kiểu nút giữ nguyên màu nền khi nghỉ, hạ độ sáng khi rê chuột và bỏ hiệu ứng khi bật giảm chuyển động.
