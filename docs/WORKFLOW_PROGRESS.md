@@ -772,3 +772,5 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R405 · `72a0910` | Tương tác Qt với lượt khảo sát đã hoàn thành, hủy, đổi bản thảo, xác nhận, khôi phục và dự án thí nghiệm cũ | 11 đạt · mã 0 · 8.8 giây | Đối chiếu màn hình R4, kiểm tra sau bước chờ quota và chuyển sang agent R5. |
 | D14 · `bc2c793` | Chiều rộng tên app với thanh bên hiện, thu gọn, ẩn và hiện lại | 2 đạt · mã 0 · 5.4 giây | Đối chiếu ảnh tại ba độ rộng, kể cả khi có thanh cuộn. |
 | D15 · `bc2c793` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 8.2 giây | Kiểm tra nhãn thương hiệu và bản xem trước của lượt chạy đã có chi phí mô phỏng. |
+| R501 · `fdc2448` | Giới hạn trong kế hoạch, sao chép trạng thái, đóng đột ngột, ghi đè giữa hai cửa sổ và thử lại sau khi mở | 4 thất bại, 4 đạt · mã 1 · 2.0 giây | Khóa kế hoạch đã duyệt, lưu bước đang gửi, chặn gửi trùng và giữ nguyên trần lũy kế. |
+| R502 · `fdc2448` | Kế hoạch bất biến, ghi đầu ra từng bước, giới hạn trên lần tiếp tục, xác nhận khi chưa rõ kết quả, đồng bộ khi mở lại | 16 đạt · mã 0 · 7.8 giây | Nối bộ điều khiển với dữ liệu cục bộ, bằng chứng có vị trí và OpenRouter mô phỏng. |

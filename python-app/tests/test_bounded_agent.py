@@ -174,3 +174,94 @@ def test_agent_limits_enforce_pilot_bounds_and_no_forbidden_imports():
                 assert alias.name.split(".")[0] not in forbidden
         elif isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in forbidden
+
+
+def test_plan_and_state_are_immutable_to_callers_and_untrusted_steps(tmp_path):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    plan["approved"] = True
+    plan["limits"]["max_requests"] = 2000
+    runner.state["plan"]["approved"] = True
+    assert runner.run(lambda *a: pytest.fail("No approval"))["stop_reason"] == "plan_not_approved"
+    runner.approve_plan(reviewer="reviewer")
+
+    def execute(step, prior):
+        step["tool"] = "run_arbitrary_command"
+        for result in prior.values():
+            result["forged"] = True
+        return {"status": "ok", "output": {"normal": True}}
+
+    st = runner.run(execute)
+    assert all(s["tool"] != "run_arbitrary_command" for s in st["plan"]["steps"])
+    assert all("forged" not in output for output in st["step_outputs"].values())
+    assert st["plan"]["limits"]["max_requests"] == 20
+
+
+def test_agent_rejects_changed_plan_and_stale_process(tmp_path):
+    from core.bounded_agent import AGENT_STATE_FILE
+    import json
+    plan = _plan()
+    first = BoundedAgentRunner(tmp_path, plan)
+    other = BoundedAgentRunner(tmp_path, plan)
+    first.approve_plan(reviewer="one")
+    with pytest.raises(ValueError, match="changed"):
+        other.approve_plan(reviewer="two")
+    path = tmp_path / AGENT_STATE_FILE
+    data = json.loads(path.read_bytes())
+    data["plan"]["steps"][0]["tool"] = "upload"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        BoundedAgentRunner(tmp_path, plan)
+    with pytest.raises(ValueError):
+        first.run(lambda *a: pytest.fail("Stale plan was used"))
+
+
+def test_interrupted_step_keeps_prior_work_and_requires_explicit_resolution(tmp_path):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    runner.approve_plan(reviewer="one")
+    calls = []
+
+    def interrupted(step, ctx):
+        calls.append(step["step_id"])
+        if step["step_id"] == "build_matrix":
+            raise SystemExit("simulated termination")
+        return {"status": "ok", "requests": 1, "tokens": 95, "output": {"accepted": True}}
+
+    with pytest.raises(SystemExit):
+        runner.run(interrupted)
+    reopened = BoundedAgentRunner(tmp_path, plan)
+    result = reopened.run(interrupted)
+    assert result["stop_reason"] == "ambiguous_prior_dispatch"
+    assert calls == ["extract_findings", "build_matrix"]
+    assert result["requests_used"] == 1 and result["tokens_used"] == 95
+    with pytest.raises(ValueError):
+        reopened.resolve_ambiguous_step(already_completed=False, reviewer="")
+    reopened.resolve_ambiguous_step(already_completed=False, reviewer="one")
+    final_state = reopened.run(lambda step, ctx: {"status": "ok", "output": {}})
+    assert final_state["status"] == "awaiting_review"
+
+
+def test_retry_and_final_deadline_cannot_be_reset_by_reopening(tmp_path):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    runner.approve_plan(reviewer="rev")
+    attempts = []
+
+    def transient(step, ctx):
+        attempts.append(step["step_id"])
+        return {"status": "retryable_error", "requests": 1}
+
+    assert runner.run(transient)["stop_reason"] == "retry_limit_reached"
+    assert BoundedAgentRunner(tmp_path, plan).run(transient)["stop_reason"] == "retry_limit_reached"
+    assert len(attempts) == 2
+    clock = FakeClock()
+    late = BoundedAgentRunner(tmp_path / "late", _plan(max_seconds=5), clock=clock)
+    late.approve_plan(reviewer="rev")
+
+    def expire(step, ctx):
+        if step["step_id"] == "local_check":
+            clock.advance(6)
+        return {"status": "ok", "output": {}}
+
+    assert late.run(expire)["stop_reason"] == "time_limit_reached"
