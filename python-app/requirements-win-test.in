@@ -1,6 +1,5 @@
 -r requirements-win-build.in
 pytest==9.1.1
-# Orchestra's import-contract tests load the vendored models and progress
-# adapters. Keep these test-only dependencies out of the runtime build lock.
-pydantic==2.12.5
+# Workflow dependencies, including Pydantic, come from the runtime inputs.
+# Orchestra's progress adapter also needs tqdm during import-contract tests.
 tqdm==4.70.0

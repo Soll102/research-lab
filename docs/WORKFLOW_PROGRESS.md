@@ -1,5 +1,10 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Tích hợp desktop
+
+- **V0.6 · `f47a005` + lõi 13 bước có sẵn tại máy và khai báo phụ thuộc.** Kiểm thử ngoại tuyến từ mã nguồn gồm trạng thái, engine, Qt, danh mục và biên dựng gói đạt 208/208 trong 86,19 giây. Kiểm tra đầu vào phát hành đạt. Đồng bộ đầu vào runtime và test, giữ nguyên lock đến V5.
+- **Kiểm tra trước khi sửa V1 trên cùng nền.** 3/3 ca mới thất bại đúng điểm cần sửa. Từ chối kế hoạch còn ở bước 07, sửa nội dung mà giữ mã băm cũ vẫn mở bước 08, số bài sàng lọc do model báo khác danh sách thật. Tiếp theo sửa các lỗi này và tích hợp cửa sổ chính. Không gửi API, chưa đánh giá bài hay dựng EXE.
+
 ## 26/12/2026 · Chỉ dựng EXE khi hoàn thành toàn bộ roadmap R0–R5
 
 **Quyết định của chủ dự án.** Từ đây, triển khai và kiểm thử từng mốc trên mã nguồn. Hoãn dựng EXE, đo trên gói và nghiệm thu Windows tới sau R5. Không dùng bản thử trước quyết định này làm bản giao.

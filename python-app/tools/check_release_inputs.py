@@ -38,8 +38,8 @@ research_materials_ui research_project research_projects_ui research_quality_dat
 research_resources research_results research_reviews research_sharing research_studio_ui research_workspace run_budget run_coordinator run_finalize run_history
 review_checks run_presentation run_record run_summary runs_presenter
 sandbox sandbox_experiments sandbox_files selective_rerun
-services skills storage studio_requests studio_tasks_ui token_hud ui_design ui_icons ui_main venue_profiles version_exports workers
-workspace workspace_branch workspace_ui writing_assistant
+services skills stats_engine storage studio_requests studio_tasks_ui token_hud ui_design ui_icons ui_main venue_profiles version_exports workers
+llm_router workflow_engine workflow_store workflow_v1 workflow_v1_ui workspace workspace_branch workspace_ui writing_assistant
 """.split())
 # Exact OCI maintenance resources; never copy the worker tree wholesale.
 EXPERIMENT_WORKER_FILES = (
