@@ -2382,6 +2382,9 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(win.sidebar_reveal_rail.isVisible())
             self.assertEqual(win.sidebar_scroll.width(), 220)
 
+            brand = win._sidebar_brand_lbl
+            self.assertGreaterEqual(brand.width(), brand.fontMetrics().horizontalAdvance(brand.text()))
+
             # Compact mode (icon rail)
             win.btn_sidebar_compact.click()
             APP.processEvents()

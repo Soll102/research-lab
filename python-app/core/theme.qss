@@ -21,7 +21,7 @@ QPushButton#railLink, QPushButton#sidebarCtrl {
   border: 1px solid transparent; border-left: 3px solid transparent;
   border-radius: 6px; padding: 7px 10px; font-size: 14px; font-weight: 400;
 }
-QPushButton#sidebarCtrl { padding: 3px; min-width: 17px; font-size: 13px; text-align: center; }
+QPushButton#sidebarCtrl { border: 1px solid transparent; padding: 3px 2px; min-width: 17px; font-size: 13px; text-align: center; }
 QPushButton#nav:hover, QPushButton#railLink:hover, QPushButton#sidebarCtrl:hover,
 QPushButton#sidebarSubNav:hover, QPushButton#studyStep:hover {
   background: @nav_hover@; color: @accent_ink@;
