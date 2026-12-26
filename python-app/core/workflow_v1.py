@@ -137,6 +137,7 @@ class BudgetSnapshot(BaseModel):
 
     confirmed_http_attempts: int = Field(default=0, ge=0)
     reserved_requests: int = Field(default=0, ge=0)
+    reserved_tokens: int = Field(default=0, ge=0)
     actual_tokens: int | None = Field(default=None, ge=0)
     max_requests: int = Field(default=40, ge=1)
     max_tokens: int = Field(default=500_000, ge=1_000)

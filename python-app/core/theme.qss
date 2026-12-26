@@ -1,5 +1,12 @@
 /* Indigo Academic — one shared palette for the desktop. */
 QMainWindow { background: @canvas@; }
+QListWidget#workflowSteps { border: none; padding: 0; outline: none; }
+QListWidget#workflowSteps::item { padding-left: 10px; border-radius: 5px; }
+QListWidget#workflowSteps::item:hover { background: @hover_fill@; }
+QListWidget#workflowSteps::item:selected { background: @selected@; color: @accent_hover@; }
+QListWidget#workflowSteps:focus { border: 1px solid @focus@; }
+QLabel#workflowPhase { color: @accent@; font-size: 12px; font-weight: 550; letter-spacing: 1px; }
+QTextEdit#workflowReview { border: 1px solid @rule@; padding: 12px; font-size: 15px; }
 QWidget { font-family: "@font_body@"; font-size: 14px; font-weight: 400; color: @ink@; background: @canvas@; }
 
 /* Navigation has its own foreground and keyboard focus colors. */

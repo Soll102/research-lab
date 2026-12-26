@@ -92,3 +92,148 @@ def test_arxiv_fallback_bounded_and_cancellable(monkeypatch):
     with pytest.raises(RouterCancelled):
         LiteratureSearch("tree canopy", lambda: bool(calls))("tree canopy", 10)
     assert len(calls) == 1
+
+
+@pytest.fixture
+def qt(tmp_path, monkeypatch):
+    import socket
+    from PySide6.QtWidgets import QApplication
+    from core import config, storage, workspace, ui_design
+
+    monkeypatch.setattr(socket.socket, "connect", lambda *args: pytest.fail("Unexpected network"))
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(config, "storage_dir", lambda: tmp_path / "workspace")
+    monkeypatch.setattr(workspace, "legacy_runs_dir", lambda: tmp_path / "legacy")
+    monkeypatch.setattr(storage, "_db_path", lambda: tmp_path / "settings.json")
+    monkeypatch.setattr(storage, "_credential", lambda _: "")
+    app = QApplication.instance() or QApplication([])
+    previous = app.styleSheet()
+    app.setStyleSheet(ui_design.theme_stylesheet(True))
+    yield app
+    app.setStyleSheet(previous)
+
+
+def finish(qt, widget):
+    assert widget._worker.wait(7000)
+    qt.processEvents()
+    assert not widget.busy
+
+
+def test_main_navigation_and_workspace_isolation(qt, monkeypatch, tmp_path):
+    from core import ui_main, workspace
+    monkeypatch.setattr(ui_main.MainWindow, "_refresh_quota", lambda *_: None)
+    win = ui_main.MainWindow(offline_check=True)
+    win.resize(1280, 760)
+    win.show()
+    qt.processEvents()
+    assert win.stack.currentWidget() == win.pages["workflow"]
+    assert win.workflow._step_list.count() == 13
+    assert win.workflow._run_btn.isVisible()
+    win.workflow._title_edit.setText("First study")
+    win.workflow._idea_edit.setPlainText("Sparse attention")
+    win.workflow._save_idea_btn.click()
+    win.workflow._run_btn.click()
+    assert "API key" in win.workflow._status_lbl.text()
+    win.nav["crew"].click()
+    assert win.stack.currentWidget() == win.pages["crew"]
+    win.nav["workflow"].click()
+    assert win.workflow._title_edit.text() == "First study"
+    monkeypatch.setattr(workspace, "active_base", lambda: tmp_path / "B")
+    win._bind_workflow()
+    assert not win.workflow._idea_edit.toPlainText()
+    win.close()
+    win.deleteLater()
+
+
+def test_qt_reopen_edit_approve_and_invalidate(qt, tmp_path):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialogButtonBox, QPlainTextEdit
+    from core.workflow_v1_ui import WorkflowV1Widget
+
+    transport, calls = _make_full_mock_transport()
+    def open_page():
+        panel = WorkflowV1Widget(store=WorkflowStore(tmp_path / "db"), run_root=tmp_path,
+                                 transport=transport, search_fn=papers)
+        panel.show()
+        return panel
+
+    widget = open_page()
+    widget._idea_edit.setPlainText("Sparse attention")
+    widget._run_btn.click()
+    assert not widget._new_btn.isEnabled()
+    finish(qt, widget)
+    assert widget._selected_step() == PLAN
+    assert len(calls) == 5
+    widget.close()
+    widget = open_page()
+    assert widget._selected_step() == PLAN and widget._approve_btn.isVisible()
+    assert "plan_sha256" in widget._output_view.toPlainText()
+    widget._reject_btn.click()
+    assert widget._selected_step() == METHOD
+    assert widget._edit_btn.isVisible()
+
+    def edit():
+        dialog = qt.activeModalWidget()
+        dialog.findChildren(QPlainTextEdit)[1].setPlainText("New design")
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Save).click()
+    QTimer.singleShot(0, edit)
+    widget._edit_btn.click()
+    assert widget._selected_step() == DESIGN
+    widget._run_btn.click()
+    finish(qt, widget)
+    assert len(calls) == 6
+    assert widget.state().budget.confirmed_http_attempts == 6
+    widget._approve_btn.click()
+    assert widget._selected_step() == RESULTS
+    widget._step_list.setCurrentRow(3)
+    QTimer.singleShot(0, edit)
+    widget._edit_btn.click()
+    state = widget.state()
+    assert state.current_step == METHOD
+    assert all(state.steps[k].status == StepStatus.STALE for k in [METHOD, DESIGN, PLAN])
+    assert PLAN not in state.approvals
+    assert not can_enter_step(state, RESULTS)[0]
+    widget.close()
+
+
+def test_request_accounting_and_settings(qt, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from core import workflow_runtime as runtime
+    from core.workflow_v1_ui import WorkflowV1Widget
+    from PySide6.QtWidgets import QMessageBox
+    from core import budget
+
+    settings = {"workflow_requests": 6, "workflow_tokens": 100000}
+    monkeypatch.setattr(runtime.storage, "get_setting", lambda k, default="", **kw: settings.get(k, default))
+    monkeypatch.setattr(runtime.storage, "get_model", lambda: "default:free")
+    monkeypatch.setattr(runtime.storage, "get_openrouter_api_key", lambda: "synthetic-test-credential")
+    monkeypatch.setattr(runtime.model_catalog, "assignments",
+                        lambda: {"writer": "strong:free", "reviewer": "cheap:free"})
+    monkeypatch.setattr(runtime.model_policy, "require_free_model",
+                        lambda *a, **kw: SimpleNamespace(max_out=4096, context=128000))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _: QMessageBox.Yes)
+    admitted = []
+    monkeypatch.setattr(budget.BUDGET, "wait_slot", lambda *a, **kw: admitted.append(a[1]))
+    monkeypatch.setattr(budget.BUDGET, "record", lambda *a, **kw: None)
+    fake, calls = _make_full_mock_transport()
+
+    def complete(messages, key, model, *, before_post, stats, **kw):
+        before_post("test")
+        stats.update(http_attempts=1, usage={"usage_complete": True, "prompt": 100, "total": 50})
+        return fake(model, messages)["content"]
+
+    monkeypatch.setattr(runtime.services, "chat_complete", complete)
+    store = WorkflowStore(tmp_path / "db")
+    widget = WorkflowV1Widget(store=store, run_root=tmp_path, workspace_base=tmp_path / "workspace",
+                              search_fn=papers)
+    widget._idea_edit.setPlainText("Sparse attention")
+    widget._run_btn.click()
+    finish(qt, widget)
+    assert widget._selected_step() == PLAN, widget._status_lbl.text()
+    assert admitted == ["cheap:free"] * 3 + ["strong:free"] * 2
+    state = store.load_state(widget.state().run_id)
+    assert state.budget.max_requests == 6 and state.budget.actual_tokens == 750
+    assert state.budget.reserved_requests == state.budget.reserved_tokens == 0
+    assert "synthetic-test-credential" not in state.model_dump_json()
+    assert not any("synthetic-test-credential" in e.detail for e in store.list_events(state.run_id))
+    widget.close()

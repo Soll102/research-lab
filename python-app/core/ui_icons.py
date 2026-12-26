@@ -56,7 +56,7 @@ def icon(name, color=None):
     return _ICONS[key]
 
 
-NAV_ICONS = {"news": "newspaper", "trend": "trending-up", "papers": "book-open",
+NAV_ICONS = {"workflow": "flask-conical", "news": "newspaper", "trend": "trending-up", "papers": "book-open",
              "bench": "leaderboard", "ai": "message-square", "crew": "flask-conical",
              "saved": "bookmark", "settings": "settings-2"}
 BUTTON_ICONS = {

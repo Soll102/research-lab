@@ -13,6 +13,8 @@ from copy import deepcopy
 import html
 import json
 import re
+import sqlite3
+import hashlib
 import sys
 import threading
 import time
@@ -26,7 +28,7 @@ from PySide6.QtGui import QDesktopServices, QIcon, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QDialog, QFormLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStatusBar,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QStatusBar,
     QStyle, QStyleOptionToolButton, QStylePainter, QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -50,6 +52,7 @@ NAV_ITEMS = [
     ("bench", "Leaderboard"),
     ("ai", "AI Chat"),
     ("crew", "Home"),
+    ("workflow", "Workflow v1.0"),
     ("saved", "Bookmarks"),
     ("settings", "Settings"),
 ]
@@ -1044,6 +1047,7 @@ class MainWindow(QMainWindow):
             "bench": self._build_bench_page,
             "ai": self._build_ai_page,
             "crew": self._build_crew_page,
+            "workflow": self._build_workflow_page,
             "saved": self._build_saved_page,
             "settings": self._build_settings_page,
         }
@@ -1063,6 +1067,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.lbl_model)
 
         self._show_home()
+        self._set_page("workflow")
         if not self._offline_check:
             self._startup_work.start(50)
         decorate_buttons(self)
@@ -1273,7 +1278,7 @@ class MainWindow(QMainWindow):
         from .study_ui import STAGES, button
         self.btn_new_study = button("New research", lambda: self._new_study(), "plus", True)
         v.addWidget(self.btn_new_study)
-        add_group("WORKSPACE", ("crew",))
+        add_group("WORKSPACE", ("workflow", "crew"))
 
         self._sidebar_quick_box = QWidget()
         self._sidebar_quick_box.setObjectName("studioShortcuts")
@@ -1341,6 +1346,38 @@ class MainWindow(QMainWindow):
         self.btn_discover.setAccessibleName("Hide discovery feeds" if expanded else "Show discovery feeds")
         for key in ("papers", "saved", "news", "trend", "bench"):
             self.nav[key].setVisible(compact or expanded or getattr(self, "_active_page", None) == key)
+
+    def _build_workflow_page(self):
+        page = QWidget()
+        self.workflow_layout = QVBoxLayout(page)
+        self.workflow_layout.setContentsMargins(0, 0, 0, 0)
+        self.workflow = None
+        self._bind_workflow()
+        return page
+
+    def _bind_workflow(self):
+        from . import workspace
+        from .workflow_store import WorkflowStore
+        from .workflow_v1_ui import WorkflowV1Widget
+        while self.workflow_layout.count():
+            self.workflow_layout.takeAt(0).widget().deleteLater()
+        self.workflow = None
+        try:
+            base = workspace.active_base()
+            # SQLite is private profile state. Keep it out of synchronized output folders.
+            identity = hashlib.sha256(str(base).casefold().encode("utf-8")).hexdigest()
+            store = WorkflowStore(config.data_dir() / "workflow-v1.sqlite3")
+            self.workflow = WorkflowV1Widget(
+                store=store, run_root=base / "exports" / "workflow", workspace_id=identity,
+                settings=self._show_model_pool_settings, workspace_base=base)
+            self.workflow_layout.addWidget(self.workflow)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            notice = QLabel("Cannot open workflow history. Check your workspace and profile, then retry.")
+            notice.setWordWrap(True)
+            self.workflow_layout.addWidget(notice, 0, Qt.AlignCenter)
+            retry = QPushButton("Retry")
+            retry.clicked.connect(self._bind_workflow)
+            self.workflow_layout.addWidget(retry, 0, Qt.AlignCenter)
 
     def _show_home(self):
         self.study.flush()
@@ -1446,7 +1483,7 @@ class MainWindow(QMainWindow):
             self.lbl_model.setVisible(key == "ai")
         # Hidden discovery pages must not impose their height on the Labs workspace.
         self.stack.setSizePolicy(QSizePolicy.Preferred,
-                                 QSizePolicy.Ignored if key == "crew" else QSizePolicy.Preferred)
+                                 QSizePolicy.Ignored if key in ("crew", "workflow") else QSizePolicy.Preferred)
         if key == "news" and hasattr(self, "cbo_source") and self.isVisible() and not getattr(self, "_news_loaded", False):
             self._news_loaded = True
             self.load_news(False)
@@ -3978,6 +4015,11 @@ class MainWindow(QMainWindow):
             self._pending_layout = {}
 
     def closeEvent(self, event):
+        workflow = getattr(self, "workflow", None)
+        if workflow and not workflow.can_close(self.close):
+            event.ignore()
+            self.statusBar().showMessage("Stopping Workflow and saving progress…")
+            return
         if hasattr(self, "study") and not self.study.flush():
             if QMessageBox.question(self, "Unsaved research notes",
                     "The notebook could not be saved. Close and discard unsaved edits?",
@@ -4604,6 +4646,8 @@ class MainWindow(QMainWindow):
         self.lbl_workspace.setToolTip(WS.label())
 
     def _workspace_busy(self):
+        if getattr(self, "workflow", None) and self.workflow.busy:
+            return True
         return any(worker is not None and worker.isRunning() for worker in
                    (getattr(self, "_crew_worker", None), getattr(self, "_polish_worker", None),
                      getattr(getattr(getattr(self, "labs_studio_panel", None), "tasks", None), "worker", None),
@@ -4669,6 +4713,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Workspace", f"Could not use that folder: {e}")
 
     def _workspace_changed(self):
+        if hasattr(self, "workflow_layout"):
+            self._bind_workflow()
         self._cancel_run_catalog()
         self._display_run_catalog({}, None, None)
         self.txt_labs_runs_search.clear()
@@ -7356,6 +7402,21 @@ class MainWindow(QMainWindow):
         self.txt_model.setText(storage.get_setting("openrouter_model", "") or "")
         add_field(openrouter_form, "Chat model ID", self.txt_model)
 
+        from .workflow_runtime import limits
+        workflow_form = add_form(add_card(
+            "Workflow v1.0", "Screening uses the Reviewer model and design uses the Writer model. "
+            "Each defaults to your chat model. Limits apply to the whole study, including retries."))
+        requests, tokens = limits()
+        self.workflow_requests = QSpinBox()
+        self.workflow_requests.setRange(1, 500)
+        self.workflow_requests.setValue(requests)
+        self.workflow_tokens = QSpinBox()
+        self.workflow_tokens.setRange(1000, 5_000_000)
+        self.workflow_tokens.setSingleStep(10_000)
+        self.workflow_tokens.setValue(tokens)
+        add_field(workflow_form, "Maximum requests", self.workflow_requests)
+        add_field(workflow_form, "Maximum tokens", self.workflow_tokens)
+
         custom_form = add_form(add_card(
             "Custom API provider",
             "OpenAI-compatible chat completions endpoint. Use HTTPS; localhost HTTP is allowed for local servers."))
@@ -7766,6 +7827,8 @@ class MainWindow(QMainWindow):
         try:
             storage.set_settings({
                 **fields,
+                "workflow_requests": self.workflow_requests.value(),
+                "workflow_tokens": self.workflow_tokens.value(),
                 "api_provider": self.cbo_provider.currentData(),
                 "custom_api_base_url": self.txt_custom_base.text().strip(),
                 "custom_api_model": self.txt_custom_model.text().strip(),

@@ -54,7 +54,9 @@ class RouterConfig(BaseModel):
     timeout_s: float = Field(default=120.0, gt=0.0)
     max_input_chars: int = Field(default=48_000, ge=2_000)
     max_repair_attempts: int = Field(default=1, ge=0, le=2)
-    api_key: str = ""
+    api_key: str = Field(default="", repr=False, exclude=True)
+    max_requests: int = Field(default=40, ge=1)
+    max_tokens: int = Field(default=500_000, ge=1_000)
     api_base: str = ""
 
 
@@ -171,7 +173,8 @@ class LLMRouter:
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config or RouterConfig()
-        self.budget = (budget or BudgetSnapshot()).model_copy(deep=True)
+        self.budget = (budget or BudgetSnapshot(max_requests=self.config.max_requests,
+                                                max_tokens=self.config.max_tokens)).model_copy(deep=True)
         self._transport = transport or litellm_transport
         self._should_stop = should_stop or (lambda: False)
 
@@ -181,11 +184,11 @@ class LLMRouter:
     def _preflight(self) -> None:
         if self._should_stop():
             raise RouterCancelled("Execution cancelled before LLM dispatch.")
-        if self.budget.confirmed_http_attempts >= self.budget.max_requests:
+        if self.budget.confirmed_http_attempts + self.budget.reserved_requests >= self.budget.max_requests:
             raise RouterBudgetExceeded(
                 f"Request budget exhausted ({self.budget.confirmed_http_attempts}/{self.budget.max_requests})."
             )
-        if self.budget.actual_tokens is not None and self.budget.actual_tokens >= self.budget.max_tokens:
+        if (self.budget.actual_tokens or 0) + self.budget.reserved_tokens >= self.budget.max_tokens:
             raise RouterBudgetExceeded(
                 f"Token budget exhausted ({self.budget.actual_tokens}/{self.budget.max_tokens})."
             )
@@ -285,5 +288,5 @@ class LLMRouter:
                 )
 
         raise RouterStructuredOutputError(
-            f"Model output failed validation for {schema_cls.__name__}: {last_error}"
+            f"Model output failed validation for {schema_cls.__name__}."
         )

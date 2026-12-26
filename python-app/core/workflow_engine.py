@@ -219,6 +219,7 @@ class ResearchFlowEngine:
         self._search_fn = search_fn
         self._experiment_runner = experiment_runner
         self._on_progress = on_progress or (lambda _step, _msg: None)
+        self.active_state = None
 
     def _persist(self, state: WorkflowState, event_kind: str, step: StepId, summary: str = "") -> WorkflowState:
         state.budget = self.router.budget.model_copy(deep=True)
@@ -322,6 +323,7 @@ class ResearchFlowEngine:
             return state
 
         state = start_step(state, step_id)
+        self.active_state = state
         self._persist(state, "step_started", step_id, STEP_METADATA[step_id].title_en)
         self._emit(step_id, f"Running {STEP_METADATA[step_id].title_en}...")
 

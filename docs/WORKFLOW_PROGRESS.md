@@ -1,5 +1,13 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Mở lại và sửa trên Qt
+
+- **V1 · `c26fcce` + giao diện và bộ gửi desktop.** 8/8 ca đạt trong 20,12 giây. Đã mở cửa sổ chính không khóa, kiểm tra tách workspace và 2 tầng model qua dịch vụ giả, chạy đến bước 07, mở lại và từ chối, sửa 05 rồi chạy lại 06. Lũy kế 6 yêu cầu giả cho lượt có sửa, sửa 04 sau khi duyệt hủy biên nhận. Ảnh giao diện cho thấy bước 02 hướng dẫn chưa đúng và nút bị cắt ở chiều rộng nhỏ. Tiếp theo sửa hiển thị, kiểm tra dừng, đổi nghiên cứu và hồi quy. Chưa có đánh giá khoa học.
+
+## Workflow v1.0 · Điều hướng
+
+- **V1.1–V1.2 · `c26fcce` + tích hợp tại máy.** 29 ca đạt trong 30,50 giây, gồm nhóm 28 ca trước và hồi quy thanh bên Qt. Kiểm tra đầu vào phát hành đạt. Đã nối trang chính, cài đặt và lịch sử. Chưa xác minh đủ chuỗi thao tác trên GUI hoặc chất lượng bản thảo. Tiếp theo kiểm tra lưu/mở, chỉnh sửa, hủy và hạn mức ngoại tuyến.
+
 ## Workflow v1.0 · Tìm tài liệu và duyệt kế hoạch
 
 - **V1.3–V1.5 phần lõi · `fcbd932` + sửa tại máy.** 28 ca ngoại tuyến đạt trong 12,73 giây, gồm 3 ca lỗi trước sửa, HTTP mô phỏng qua bộ đọc thật, arXiv dự phòng, hủy tìm, hai cổng duyệt, SQLite và chạy 13 bước giả lập. Đối chiếu nội dung trước khi chuyển bước, trả kế hoạch về bước 05 khi từ chối và tính số bài từ kết quả thật của bộ tìm. Chưa thử mạng hoặc đánh giá bản thảo. Tiếp theo nối giao diện, cấu hình và kiểm tra hồi quy.
