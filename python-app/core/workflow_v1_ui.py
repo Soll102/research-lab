@@ -11,17 +11,19 @@ import threading
 import uuid
 import weakref
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QThread, Signal, QSize, QSignalBlocker
-from PySide6.QtGui import QTextDocument
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, QThread, Signal, QSize, QSignalBlocker
+from PySide6.QtGui import QColor, QTextDocument
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-    QScrollArea, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import workspace
 from .loading_skeleton import use_animation
 from .llm_router import LLMRouter, RouterConfig, RouterError
+from .ui_design import SLATE
 from .ui_icons import ClearButton, icon
 from .workflow_engine import ResearchFlowEngine
 from .workflow_import import ImportDialog, read_table
@@ -33,17 +35,45 @@ from .workflow_v1 import (
 )
 
 _LABELS = (
-    "Research idea", "Novelty & feasibility", "Literature search", "Research gap",
-    "Hypothesis & method", "Experiment design", "Review plan", "Collect results",
-    "Statistics", "Write report", "Peer review", "Final sign-off", "Export report",
+    "Idea", "Feasibility", "Literature", "Research gap",
+    "Hypothesis", "Design", "Review plan", "Results",
+    "Statistics", "Writing", "Peer review", "Sign-off", "Export",
 )
-_PHASES = ("Discovery", "Design", "Experiment", "Writing & export")
 _STATUS = {
     StepStatus.PENDING: "Pending", StepStatus.RUNNING: "Running",
     StepStatus.WAITING_APPROVAL: "Awaiting review", StepStatus.COMPLETED: "Complete",
     StepStatus.APPROVED: "Approved", StepStatus.REJECTED: "Changes requested",
     StepStatus.STALE: "Needs update", StepStatus.FAILED: "Interrupted",
 }
+_MODES = (
+    ("Deep Survey", "book-open", "Literature synthesis"),
+    ("Idea Spark", "star", "Novelty & gap analysis"),
+    ("Method Design", "flask-conical", "Hypothesis & protocol"),
+    ("Auto Analysis", "chart-no-axes-combined", "CSV statistical study"),
+)
+_USE_CASES = (
+    (
+        "Sparse Attention Latency Study",
+        "Compare block-sparse and dense attention under matched memory budgets on long-context benchmarks.",
+        "Machine Learning Systems",
+        "Fixed sequence length 8k, latency and accuracy metrics",
+        "Method Design",
+    ),
+    (
+        "Federated Clinical Risk Model",
+        "Propose a federated learning setup to evaluate predictive accuracy across heterogeneous hospital cohorts.",
+        "Biomedical Informatics",
+        "Preserve local privacy; report AUROC and 95% CI",
+        "Deep Survey",
+    ),
+    (
+        "Urban Canopy Thermal Effect",
+        "Quantify street-level cooling differences between dense tree canopy and impervious pavement blocks.",
+        "Environmental Science",
+        "Two-group and multi-site statistical comparison",
+        "Auto Analysis",
+    ),
+)
 
 
 def _label(text, style="hint"):
@@ -88,6 +118,41 @@ class _LocalDocument(QTextDocument):
         return None
 
 
+class _UseCaseCard(QFrame):
+    """Clickable starter template card inspired by Novix's Explore Use Cases grid."""
+
+    def __init__(self, title, prompt, mode, on_pick, parent=None):
+        super().__init__(parent)
+        self.setObjectName("novixUseCaseCard")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setCursor(Qt.PointingHandCursor)
+        self._on_pick = on_pick
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 10)
+        lay.setSpacing(6)
+        head = _label(title, "novixCardTitle")
+        head.setWordWrap(True)
+        body = _label(prompt, "novixCardBody")
+        body.setWordWrap(True)
+        lay.addWidget(head)
+        lay.addWidget(body, 1)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 4, 0, 0)
+        self.action = _button(f"{mode}  →", on_pick)
+        self.action.setObjectName("novixCardLink")
+        self.action.setToolTip(f"Load template: {title}")
+        foot.addWidget(self.action)
+        foot.addStretch(1)
+        lay.addLayout(foot)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._on_pick()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class _WorkflowWorker(QThread):
     progress = Signal(object, str)
 
@@ -112,12 +177,47 @@ class _WorkflowWorker(QThread):
                 self.error = "Could not recover the last checkpoint. Reopen the study before continuing."
 
 
+class _StepDelegate(QStyledItemDelegate):
+    """Keep the label column still when a two-digit index becomes a status glyph."""
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        opt.widget.style().drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        painter.save()
+        rect = opt.rect
+        compact = opt.widget.compact
+        selected = bool(opt.state & QStyle.State_Selected)
+        dark = bool(getattr(opt.widget, "jenni_dark", False))
+        badge = index.data(Qt.UserRole + 1)
+        # Keep each step identifiable even when several are completed.
+        if compact:
+            badge = f"{index.row() + 1:02}"
+        if dark:
+            badge_color = "#FFFFFF" if selected else "#71717A"
+            text_color = "#FFFFFF" if selected else "#A1A1AA"
+        else:
+            badge_color = SLATE["strong" if selected else "muted"]
+            text_color = SLATE["strong" if selected else "secondary"]
+        painter.setPen(QColor(badge_color))
+        painter.drawText(rect if compact else QRect(rect.x() + 6, rect.y(), 24, rect.height()),
+                         Qt.AlignCenter, badge)
+        if not compact:
+            painter.setPen(QColor(text_color))
+            painter.drawText(rect.adjusted(36, 0, -4, 0), Qt.AlignLeft | Qt.AlignVCenter, index.data())
+        painter.restore()
+
+
 class _StepList(QListWidget):
     """Keep the marker attached to the selected row, including during scrolling."""
 
     def __init__(self):
         super().__init__()
         self.setObjectName("workflowSteps")
+        self.compact = False
+        self.jenni_dark = False
+        self.setItemDelegate(_StepDelegate(self))
         self._marker = QFrame(self.viewport())
         self._marker.setObjectName("workflowMarker")
         self._marker.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -159,6 +259,7 @@ class _StepList(QListWidget):
 
 class WorkflowV1Widget(QWidget):
     stateChanged = Signal(object)
+    darkModeChanged = Signal(bool)
 
     def __init__(self, *, store, run_root, workspace_id="default", workspace_base=None,
                  settings=None, router_config=None, transport=None, search_fn=None, parent=None):
@@ -190,21 +291,53 @@ class WorkflowV1Widget(QWidget):
     def _build_ui(self, settings):
         self.setObjectName("workflow")
         self.setAttribute(Qt.WA_StyledBackground)
+        self._jenni_dark = False
+        self.setProperty("jenniDark", False)
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 14, 18, 12)
-        root.setSpacing(10)
-        top = QHBoxLayout()
-        top.addWidget(_label("Workflow v1.0", "deskHeading"))
-        top.addSpacing(10)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Jenni-style slim top bar: study breadcrumb on left, minimal icon controls + Export + Assistant toggle on right
+        top_bar = QFrame()
+        top_bar.setObjectName("jenniTopBar")
+        top = QHBoxLayout(top_bar)
+        top.setContentsMargins(14, 7, 14, 7)
+        top.setSpacing(6)
         self._study = _label("", "title")
         self._study.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         top.addWidget(self._study, 1)
-        self._new_btn = _button("New study", self._new, symbol="plus")
-        self._open_btn = _button("Open study…", self._open, symbol="folder-open")
-        self._delete_btn = _button("Delete", self._delete)
-        for button in (self._new_btn, self._open_btn, self._delete_btn):
+        self._new_btn = _button("New", self._new, symbol="plus")
+        self._open_btn = _button("Open…", self._open, symbol="folder-open")
+        self._delete_btn = _button("Delete", self._delete, symbol="trash-2")
+        for button, title in ((self._new_btn, "New study"), (self._open_btn, "Open study"),
+                              (self._delete_btn, "Delete study")):
+            button.setToolTip(title)
+            button.setAccessibleName(title)
             top.addWidget(button)
-        root.addLayout(top)
+        self._dark_toggle = QToolButton()
+        self._dark_toggle.setObjectName("stepToggle")
+        self._dark_toggle.setCheckable(True)
+        self._dark_toggle.setIcon(icon("moon", "nav_ink"))
+        self._dark_toggle.setToolTip("Switch Studio Dark / Light mode")
+        self._dark_toggle.setAccessibleName("Toggle studio dark mode")
+        self._dark_toggle.toggled.connect(self._set_jenni_dark)
+        top.addWidget(self._dark_toggle)
+        self._export_jump_btn = QPushButton("Export")
+        self._export_jump_btn.setObjectName("jenniExportBtn")
+        self._export_jump_btn.setIcon(icon("download", "nav_ink"))
+        self._export_jump_btn.setIconSize(QSize(14, 14))
+        self._export_jump_btn.setToolTip("Jump to Step 13 Export")
+        self._export_jump_btn.clicked.connect(lambda: self._step_list.setCurrentRow(len(STEP_ORDER) - 1))
+        top.addWidget(self._export_jump_btn)
+        self._assist_toggle = QToolButton()
+        self._assist_toggle.setObjectName("stepToggle")
+        self._assist_toggle.setCheckable(True)
+        self._assist_toggle.setChecked(True)
+        self._assist_toggle.setIcon(icon("message-square", "nav_ink"))
+        self._assist_toggle.setToolTip("Show / hide Research Assistant pane")
+        self._assist_toggle.setAccessibleName("Toggle assistant pane")
+        top.addWidget(self._assist_toggle)
+        root.addWidget(top_bar)
 
         split = QSplitter(Qt.Horizontal)
         split.setObjectName("workflowSplit")
@@ -212,12 +345,24 @@ class WorkflowV1Widget(QWidget):
         left = QWidget()
         left.setObjectName("workflowRail")
         rail = QVBoxLayout(left)
-        rail.setContentsMargins(0, 10, 10, 0)
-        rail.setSpacing(10)
+        rail.setContentsMargins(8, 10, 6, 8)
+        rail.setSpacing(4)
+        rail_header = QHBoxLayout()
+        rail_header.setContentsMargins(4, 0, 4, 4)
         self._progress = _label("", "sectionhead")
-        rail.addWidget(self._progress)
+        rail_header.addWidget(self._progress, 1)
+        self._step_toggle = QToolButton()
+        self._step_toggle.setObjectName("stepToggle")
+        self._step_toggle.setIcon(icon("panel-left-close"))
+        self._step_toggle.setFocusPolicy(Qt.StrongFocus)
+        self._step_toggle.setCheckable(True)
+        self._step_toggle.setToolTip("Collapse steps")
+        self._step_toggle.setAccessibleName("Collapse steps")
+        rail_header.addWidget(self._step_toggle, 0, Qt.AlignCenter)
+        rail.addLayout(rail_header)
         self._step_list = _StepList()
-        self._step_list.setMinimumWidth(218)
+        self._step_list.setMinimumWidth(38)
+        self._step_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._step_list.setAccessibleName("Research steps")
         self._step_list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         for step in STEP_ORDER:
@@ -230,46 +375,108 @@ class WorkflowV1Widget(QWidget):
         self._pane = QFrame()
         self._pane.setObjectName("workflowPane")
         pane = QVBoxLayout(self._pane)
-        pane.setContentsMargins(16, 14, 16, 14)
+        pane.setContentsMargins(24, 18, 24, 18)
         pane.setSpacing(8)
-        self._phase = _label("", "workflowPhase")
-        pane.addWidget(self._phase)
-        heading = QHBoxLayout()
-        self._step_header = _label("", "deskHeading")
-        self._step_header.setWordWrap(True)
-        heading.addWidget(self._step_header, 1)
+        self._edit_bar = QWidget()
+        self._edit_bar.setObjectName("workflowFields")
+        edit_row = QHBoxLayout(self._edit_bar)
+        edit_row.setContentsMargins(0, 0, 0, 0)
+        edit_row.addStretch(1)
         self._edit_btn = _button("Edit step", self._edit)
-        heading.addWidget(self._edit_btn)
-        pane.addLayout(heading)
+        edit_row.addWidget(self._edit_btn)
+        self._edit_bar.hide()
+        pane.addWidget(self._edit_bar)
 
+        # Jenni-style distraction-free document canvas for Step 01 (title H1 + section heading + clean body)
         self._idea_frame = QFrame()
-        form = QVBoxLayout(self._idea_frame)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setSpacing(6)
+        outer = QHBoxLayout(self._idea_frame)
+        outer.setContentsMargins(0, 6, 0, 6)
+        outer.setSpacing(0)
+        outer.addStretch(1)
+
+        center = QWidget()
+        center.setObjectName("workflowFields")
+        center.setMaximumWidth(680)
+        center.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        form = QVBoxLayout(center)
+        form.setContentsMargins(4, 2, 4, 2)
+        form.setSpacing(10)
+
         self._title_edit = QLineEdit()
-        self._title_edit.setPlaceholderText("A short name for this study")
+        self._title_edit.setObjectName("jenniDocTitleInput")
+        self._title_edit.setPlaceholderText("Untitled Research Study")
         self._title_edit.setMaxLength(150)
+        self._title_edit.setAccessibleName("Study title")
+        form.addWidget(self._title_edit)
+
+        sec_head = _label("Research Question & Scope", "jenniSectionHeading")
+        form.addWidget(sec_head)
+
         self._idea_edit = QPlainTextEdit()
         self._idea_edit.setObjectName("deskEdit")
-        self._idea_edit.setMinimumHeight(80)
-        self._idea_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        self._idea_edit.setPlaceholderText("What do you want to investigate? Describe the question, population and outcome.")
+        self._idea_edit.setMinimumHeight(110)
+        self._idea_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._idea_edit.setAccessibleName("Research question")
+        self._idea_edit.setPlaceholderText(
+            "In this study, we will investigate… Describe the core question, target population, and expected outcome."
+        )
+        form.addWidget(self._idea_edit, 1)
+
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(8)
         self._domain = QLineEdit()
-        self._domain.setPlaceholderText("Optional field or discipline")
+        self._domain.setPlaceholderText("Field / discipline (optional)")
+        self._domain.setAccessibleName("Domain")
         self._constraints = QLineEdit()
-        self._constraints.setPlaceholderText("Optional limits on data, time or methods")
-        for text, widget in (("Study title", self._title_edit), ("Research question", self._idea_edit),
-                             ("Domain", self._domain), ("Constraints", self._constraints)):
-            widget.setAccessibleName(text)
-            form.addWidget(_label(text, "sectionhead"))
-            form.addWidget(widget, 1 if widget is self._idea_edit else 0)
-        self._save_idea_btn = _button("Save idea", self._on_save_idea, symbol="save")
-        row = QHBoxLayout()
-        row.addWidget(self._save_idea_btn)
-        note = _label("Saved locally. You can review recipients before sending.")
-        note.setWordWrap(True)
-        row.addWidget(note, 1)
-        form.addLayout(row)
+        self._constraints.setPlaceholderText("Constraints, dataset or metrics (optional)")
+        self._constraints.setAccessibleName("Constraints")
+        meta_row.addWidget(self._domain, 2)
+        meta_row.addWidget(self._constraints, 3)
+        form.addLayout(meta_row)
+
+        # Compact Jenni-clean action row + subtle mode selector
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self._save_idea_btn = _button("Save draft", self._on_save_idea, symbol="save")
+        bar.addWidget(self._save_idea_btn)
+        self._ready_text = _label("Saved locally · Method Design", "jenniAssistSub")
+        self._ready_text.setWordWrap(True)
+        bar.addWidget(self._ready_text, 1)
+        self._quick_start_btn = QPushButton("Continue study →")
+        self._quick_start_btn.setObjectName("novixSubmitBtn")
+        self._quick_start_btn.setAccessibleName("Start study")
+        self._quick_start_btn.clicked.connect(self._on_run)
+        bar.addWidget(self._quick_start_btn)
+        form.addLayout(bar)
+
+        # Subtle mode selector strip (2x2 compact grid so narrow 800px windows never overflow horizontally)
+        self._mode_pill = QFrame()
+        self._mode_pill.setObjectName("novixActionPill")
+        self._mode_pill.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        pill_lay = QGridLayout(self._mode_pill)
+        pill_lay.setContentsMargins(4, 4, 4, 4)
+        pill_lay.setSpacing(4)
+        self._mode_group = QButtonGroup(self)
+        self._mode_group.setExclusive(True)
+        self._mode_buttons = {}
+        for idx, (label_text, sym, hint) in enumerate(_MODES):
+            chip = QPushButton(label_text)
+            chip.setObjectName("novixModeChip")
+            chip.setCheckable(True)
+            chip.setIcon(icon(sym, "nav_ink"))
+            chip.setIconSize(QSize(13, 13))
+            chip.setToolTip(hint)
+            chip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            chip.clicked.connect(lambda _=False, m=label_text, h=hint: self._apply_mode(m, h))
+            self._mode_group.addButton(chip, idx)
+            self._mode_buttons[label_text] = chip
+            pill_lay.addWidget(chip, idx // 2, idx % 2)
+        self._mode_buttons["Method Design"].setChecked(True)
+        form.addWidget(self._mode_pill)
+        form.addStretch(1)
+
+        outer.addWidget(center, 1000)
+        outer.addStretch(1)
         pane.addWidget(self._idea_frame, 1)
 
         self._view_mode = QComboBox()
@@ -309,36 +516,193 @@ class WorkflowV1Widget(QWidget):
         scroll = QScrollArea()
         scroll.setObjectName("workflowScroll")
         scroll.setAccessibleName("Step details")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidgetResizable(True)
+        self._pane.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         scroll.setWidget(self._pane)
         self._pane.setAutoFillBackground(False)
         scroll.viewport().setAutoFillBackground(False)
         split.addWidget(scroll)
-        split.setSizes([230, 780])
+
+        # Jenni-style collapsible right Research Assistant pane (scrolls cleanly on short windows)
+        self._assist_pane = QFrame()
+        self._assist_pane.setObjectName("jenniAssistPane")
+        self._assist_pane.setMinimumWidth(220)
+        self._assist_pane.setMaximumWidth(320)
+        assist_outer = QVBoxLayout(self._assist_pane)
+        assist_outer.setContentsMargins(0, 0, 0, 0)
+        assist_outer.setSpacing(0)
+
+        assist_scroll = QScrollArea()
+        assist_scroll.setObjectName("workflowScroll")
+        assist_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        assist_scroll.setWidgetResizable(True)
+        assist_body = QWidget()
+        assist_body.setObjectName("workflowFields")
+        assist_lay = QVBoxLayout(assist_body)
+        assist_lay.setContentsMargins(14, 14, 14, 14)
+        assist_lay.setSpacing(10)
+
+        a_head_row = QHBoxLayout()
+        a_head_row.setContentsMargins(0, 0, 0, 0)
+        a_head_row.addWidget(_label("Research Assistant", "jenniAssistHead"), 1)
+        self._assist_close = QToolButton()
+        self._assist_close.setObjectName("stepToggle")
+        self._assist_close.setIcon(icon("x", "nav_ink"))
+        self._assist_close.setToolTip("Hide assistant pane")
+        self._assist_close.clicked.connect(lambda: self._assist_toggle.setChecked(False))
+        a_head_row.addWidget(self._assist_close)
+        assist_lay.addLayout(a_head_row)
+
+        prompt_card = QFrame()
+        prompt_card.setObjectName("jenniPromptCard")
+        pc_lay = QVBoxLayout(prompt_card)
+        pc_lay.setContentsMargins(12, 10, 12, 10)
+        pc_lay.setSpacing(4)
+        self._assist_step_title = _label("Step 01 · Research Idea", "jenniAssistHead")
+        self._assist_step_title.setWordWrap(True)
+        self._assist_step_body = _label(
+            "Enter a title and research question on the left, or load a starter study below.",
+            "jenniAssistSub",
+        )
+        self._assist_step_body.setWordWrap(True)
+        pc_lay.addWidget(self._assist_step_title)
+        pc_lay.addWidget(self._assist_step_body)
+        assist_lay.addWidget(prompt_card)
+
+        assist_lay.addWidget(_label("Starter Templates", "jenniAssistSub"))
+        self._use_case_cards = []
+        for title_c, prompt_c, dom_c, cons_c, mode_c in _USE_CASES:
+            card = _UseCaseCard(
+                title_c,
+                prompt_c,
+                mode_c,
+                lambda _=False, t=title_c, p=prompt_c, d=dom_c, c=cons_c, m=mode_c:
+                self._apply_use_case(t, p, d, c, m),
+            )
+            assist_lay.addWidget(card)
+            self._use_case_cards.append(card)
+        assist_lay.addStretch(1)
+        assist_scroll.setWidget(assist_body)
+        assist_outer.addWidget(assist_scroll)
+        split.addWidget(self._assist_pane)
+
+        self._assist_toggle.toggled.connect(self._assist_pane.setVisible)
+
+        left.setMinimumWidth(158)
+        split.setSizes([168, 660, 272])
+        expanded_max = left.maximumWidth()
+        self._rail_width = 168
+
+        def toggle_steps(compact):
+            if compact:
+                self._rail_width = left.width()
+            self._progress.setVisible(not compact)
+            self._step_list.compact = compact
+            self._step_list.viewport().update()
+            left.setMinimumWidth(44 if compact else 158)
+            left.setMaximumWidth(44 if compact else expanded_max)
+            title = "Expand steps" if compact else "Collapse steps"
+            ic_color = "#D4D4D8" if self._jenni_dark else "nav_ink"
+            self._step_toggle.setIcon(icon("panel-left-open" if compact else "panel-left-close", ic_color))
+            self._step_toggle.setAccessibleName(title)
+            self._step_toggle.setToolTip(title)
+            width = 44 if compact else self._rail_width
+            assist_w = self._assist_pane.width() if self._assist_pane.isVisible() else 0
+            split.setSizes([width, max(1, split.width() - split.handleWidth() * 2 - width - assist_w), assist_w])
+
+        self._step_toggle.toggled.connect(toggle_steps)
         split.setStretchFactor(1, 1)
         root.addWidget(split, 1)
         self._status_lbl = _label("")
         self._status_lbl.setWordWrap(True)
         self._status_lbl.hide()
         root.addWidget(self._status_lbl)
-        footer = QHBoxLayout()
-        self._budget_lbl = _label("", "sectionhead")
-        self._budget_lbl.setWordWrap(True)
-        footer.addWidget(self._budget_lbl, 1)
-        if settings:
-            footer.addWidget(_button("Model settings", settings, symbol="settings-2"))
+        footer_bar = QFrame()
+        footer_bar.setObjectName("jenniFooterBar")
+        footer = QHBoxLayout(footer_bar)
+        footer.setContentsMargins(14, 6, 14, 6)
+        footer.addStretch(1)
         self._run_btn = _button("Continue", self._on_run, True, "play")
         self._run_btn.setMinimumWidth(128)
-        self._stop_btn = _button("Stop", self._on_stop)
+        self._stop_btn = _button("Stop", self._on_stop, symbol="square")
         footer.addWidget(self._run_btn)
         footer.addWidget(self._stop_btn)
-        root.addLayout(footer)
+        root.addWidget(footer_bar)
         self._step_list.currentRowChanged.connect(self._select)
         self._step_list.currentRowChanged.connect(lambda _: scroll.verticalScrollBar().setValue(0))
+
+    def _set_jenni_dark(self, enabled):
+        self._jenni_dark = bool(enabled)
+        self.setProperty("jenniDark", self._jenni_dark)
+        self._step_list.jenni_dark = self._jenni_dark
+        ic_color = "#D4D4D8" if self._jenni_dark else "nav_ink"
+        self._dark_toggle.setIcon(icon("sun" if self._jenni_dark else "moon", ic_color))
+        self._export_jump_btn.setIcon(icon("download", ic_color))
+        self._assist_toggle.setIcon(icon("message-square", ic_color))
+        self._assist_close.setIcon(icon("x", ic_color))
+        self._new_btn.setIcon(icon("plus", ic_color))
+        self._open_btn.setIcon(icon("folder-open", ic_color))
+        self._delete_btn.setIcon(icon("trash-2", ic_color))
+        self._save_idea_btn.setIcon(icon("save", ic_color))
+        self._stop_btn.setIcon(icon("square", ic_color))
+        self._step_toggle.setIcon(icon("panel-left-open" if self._step_list.compact else "panel-left-close", ic_color))
+        for label_text, sym, _ in _MODES:
+            self._mode_buttons[label_text].setIcon(icon(sym, ic_color))
+        self.style().unpolish(self)
+        self.style().polish(self)
+        for child in self.findChildren(QWidget):
+            child.style().unpolish(child)
+            child.style().polish(child)
+        self._step_list.viewport().update()
+        self.update()
+        self.darkModeChanged.emit(self._jenni_dark)
 
     def _set_status(self, message):
         self._status_lbl.setText(message)
         self._status_lbl.setVisible(bool(message))
+
+    def _apply_mode(self, mode_name, hint):
+        if not self._constraints.text().strip():
+            self._constraints.setPlaceholderText(f"{mode_name}: {hint}")
+        self._sync_ready_indicator()
+
+    def _apply_use_case(self, title, prompt, domain, constraints, mode_name):
+        if self.busy:
+            return
+        self._step_list.setCurrentRow(0)
+        self._title_edit.setText(title)
+        self._idea_edit.setPlainText(prompt)
+        self._domain.setText(domain)
+        self._constraints.setText(constraints)
+        if mode_name in self._mode_buttons:
+            self._mode_buttons[mode_name].setChecked(True)
+        self._idea_edit.setFocus()
+        self._sync_ready_indicator()
+
+    def _sync_ready_indicator(self):
+        if not hasattr(self, "_ready_text"):
+            return
+        s = getattr(self, "_state", None)
+        if self.busy:
+            text = "Running current step…"
+        elif s and s.current_step in GATE_STEPS and s.steps[s.current_step].status == StepStatus.WAITING_APPROVAL:
+            text = "Awaiting your review · Approve gate to continue"
+        elif s and any(r.status == StepStatus.FAILED for r in s.steps.values()):
+            text = "Step interrupted · Review message and retry"
+        else:
+            checked = self._mode_group.checkedButton() if hasattr(self, "_mode_group") else None
+            mode = f" · {checked.text()}" if checked else ""
+            text = f"Saved locally{mode}"
+        self._ready_text.setText(text)
+        if s and hasattr(self, "_assist_step_title"):
+            step = self._selected_step() if self._step_list.currentRow() >= 0 else s.current_step
+            meta = STEP_METADATA[step]
+            rec = s.steps[step]
+            self._assist_step_title.setText(f"Step {meta.number:02d} · {meta.title_en}")
+            self._assist_step_body.setText(
+                rec.summary or f"Status: {_STATUS[rec.status]}. Use the center workspace to review or advance."
+            )
 
     def state(self):
         return self._state
@@ -434,14 +798,16 @@ class WorkflowV1Widget(QWidget):
         except sqlite3.Error:
             self._set_status("Could not delete the study. Check profile permissions.")
 
+    def _budget_summary(self):
+        b = self._state.budget
+        tokens = f"{b.actual_tokens:,}" if b.actual_tokens is not None else "—"
+        return (f"{b.confirmed_http_attempts} / {b.max_requests} requests    ·    "
+                f"{tokens} / {b.max_tokens:,} tokens"
+                + (f"    ·    {b.reserved_requests} requests, {b.reserved_tokens:,} tokens held"
+                   if b.reserved_requests or b.reserved_tokens else ""))
+
     def _refresh_ui(self):
         s = self._state
-        b = s.budget
-        tokens = f"{b.actual_tokens:,}" if b.actual_tokens is not None else "—"
-        self._budget_lbl.setText(f"{b.confirmed_http_attempts} / {b.max_requests} requests    ·    "
-                                 f"{tokens} / {b.max_tokens:,} tokens"
-                                 + (f"    ·    {b.reserved_requests} requests, {b.reserved_tokens:,} tokens held"
-                                    if b.reserved_requests or b.reserved_tokens else ""))
         self._study.setText(s.title)
         self._study.setToolTip(f"{s.title}\n{s.run_id}")
         complete = 0
@@ -453,13 +819,16 @@ class WorkflowV1Widget(QWidget):
                                        StepStatus.FAILED: "!", StepStatus.WAITING_APPROVAL: "◆"}.get(
                                            rec.status, "●" if step == s.current_step else f"{idx+1:02}")
             item = self._step_list.item(idx)
-            item.setText(f"{badge}    {_LABELS[idx]}")
+            item.setText(_LABELS[idx])
+            item.setData(Qt.UserRole + 1, badge)
+            item.setData(Qt.AccessibleTextRole, f"Step {idx+1} · {STEP_METADATA[step].title_en} · {_STATUS[rec.status]}")
             item.setToolTip(f"{STEP_METADATA[step].title_en} · {_STATUS[rec.status]}")
-            item.setSizeHint(QSize(0, 31))
-        self._progress.setText(f"Progress    {complete} / 13 steps")
+            item.setSizeHint(QSize(0, 29))
+        self._progress.setText(f"Steps   {complete} / {len(STEP_ORDER)}")
         self._delete_btn.setEnabled(bool(s.steps[StepId.S01_IDEA].payload))
         self._step_list.setCurrentRow(STEP_ORDER.index(s.current_step))
         self._select()
+        self._sync_ready_indicator()
         self._run_btn.setVisible(not self.busy)
         self._stop_btn.setVisible(self.busy)
 
@@ -490,14 +859,13 @@ class WorkflowV1Widget(QWidget):
         s = self._state
         rec = s.steps[step]
         meta = STEP_METADATA[step]
-        phase = _PHASES[list(type(meta.phase)).index(meta.phase)]
-        self._phase.setText(f"{phase.upper()}     /     STEP {meta.number:02}     ·     {_STATUS[rec.status]}")
-        self._step_header.setText(meta.title_en.replace("&", "and"))
         idea = step == StepId.S01_IDEA
         waiting = step in GATE_STEPS and rec.status == StepStatus.WAITING_APPROVAL and step == s.current_step
         self._idea_frame.setVisible(idea)
         self._output_view.setVisible(not idea)
-        self._edit_btn.setVisible(step in PLAN_STEPS[1:] and bool(rec.payload) and can_enter_step(s, step)[0])
+        can_edit = step in PLAN_STEPS[1:] and bool(rec.payload) and can_enter_step(s, step)[0]
+        self._edit_bar.setVisible(can_edit)
+        self._edit_btn.setVisible(can_edit)
         self._csv_frame.setVisible(step == StepId.S08_EXECUTION and can_enter_step(s, step)[0])
         self._gate_frame.setVisible(waiting)
         manuscript = step in (StepId.S10_REPORT_WRITING, StepId.S11_REVIEW_REVISION) and bool(
@@ -518,7 +886,9 @@ class WorkflowV1Widget(QWidget):
         else:
             self._run_btn.setText("Continue…")
         if idea:
+            self._sync_ready_indicator()
             return
+        self._sync_ready_indicator()
         view = self._output_view
         if waiting:
             plan = step == StepId.S07_USER_APPROVAL
@@ -528,7 +898,7 @@ class WorkflowV1Widget(QWidget):
             digest = compute_plan_hash(s) if plan else compute_manuscript_hash(s)
             b = s.budget
             body = (f"<b>{'plan' if plan else 'manuscript'}_sha256</b><br><code>{digest}</code>"
-                    f"<p>{escape(self._budget_lbl.text())}</p>")
+                    f"<p>{escape(self._budget_summary())}</p>")
             if plan:
                 body += (f"<p>Next, import CSV or JSON for local analysis. Writing and review use up to "
                          f"{6 + 3 * s.max_revision_rounds} model requests within the remaining budget "
@@ -779,6 +1149,7 @@ class WorkflowV1Widget(QWidget):
         self._run_btn.setVisible(not busy)
         self._stop_btn.setVisible(busy)
         self._stop_btn.setEnabled(busy)
+        self._sync_ready_indicator()
 
     def _progress_step(self, step, message):
         if self.busy and not self._stop_event.is_set():

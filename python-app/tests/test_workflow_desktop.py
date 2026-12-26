@@ -267,6 +267,84 @@ def test_qt_reopen_edit_approve_and_invalidate(qt, tmp_path):
     widget.close()
 
 
+def test_novix_composer_modes_and_use_case_cards_populate_step_one(qt, tmp_path):
+    from PySide6.QtWidgets import QLabel, QPushButton
+    from core.workflow_v1_ui import WorkflowV1Widget
+
+    widget = WorkflowV1Widget(store=WorkflowStore(tmp_path / "db"), run_root=tmp_path,
+                              settings=lambda: None)
+    widget.resize(1280, 760)
+    widget.show()
+    qt.processEvents()
+    assert len(widget._use_case_cards) == 3
+    assert set(widget._mode_buttons) == {"Deep Survey", "Idea Spark", "Method Design", "Auto Analysis"}
+    # Removed clutter: no phase eyebrow / step title above Step 01 canvas, no footer budget / Model settings.
+    pane_labels = [lbl.text() for lbl in widget._pane.findChildren(QLabel)]
+    assert not any("STEP 01" in text or text == "Research Idea" for text in pane_labels)
+    assert not any("requests" in lbl.text() and "tokens" in lbl.text() for lbl in widget.findChildren(QLabel))
+    assert not any(btn.text() == "Model settings" for btn in widget.findChildren(QPushButton))
+    widget._mode_buttons["Deep Survey"].click()
+    assert "Deep Survey" in widget._ready_text.text()
+    widget._use_case_cards[0].action.click()
+    assert widget._title_edit.text() == "Sparse Attention Latency Study"
+    assert "block-sparse" in widget._idea_edit.toPlainText().lower()
+    assert widget._domain.text() == "Machine Learning Systems"
+    assert widget._mode_buttons["Method Design"].isChecked()
+    widget._save_idea_btn.click()
+    assert widget.state().steps[IDEA].status == StepStatus.COMPLETED
+    # Jenni-style Dark Studio toggle, collapsible Research Assistant pane & Export shortcut
+    widget._dark_toggle.click()
+    assert widget.property("jenniDark") is True
+    widget._assist_toggle.click()
+    assert not widget._assist_pane.isVisible()
+    widget._export_jump_btn.click()
+    assert widget._selected_step() == EXPORT
+    widget.close()
+
+
+def test_dark_studio_syncs_main_window_sidebar_and_restores_on_page_switch(qt, monkeypatch):
+    from PySide6.QtGui import QColor
+    from core import ui_design, ui_main
+
+    monkeypatch.setattr(ui_main.MainWindow, "_refresh_quota", lambda *_: None)
+    monkeypatch.setattr(ui_main, "enable_dark_title_bar", lambda *_: False)
+    qt.setStyleSheet(ui_design.theme_stylesheet())
+    win = ui_main.MainWindow(offline_check=True)
+    win.resize(1360, 820)
+    win.show()
+    qt.processEvents()
+
+    def sidebar_bg():
+        img = win.sidebar.grab().toImage()
+        dpr = img.devicePixelRatio()
+        return img.pixelColor(round((win.sidebar.width() - 12) * dpr), round((win.sidebar.height() // 2) * dpr))
+
+    assert not win.property("jenniDark")
+    assert sidebar_bg() == QColor("#F8F8F8")
+
+    win.workflow._dark_toggle.click()
+    qt.processEvents()
+    assert win.property("jenniDark") is True
+    assert sidebar_bg() == QColor("#161618")
+
+    win.nav["crew"].click()
+    qt.processEvents()
+    assert win.property("jenniDark") is False
+    assert sidebar_bg() == QColor("#F8F8F8")
+
+    win.nav["workflow"].click()
+    qt.processEvents()
+    assert win.property("jenniDark") is True
+    assert sidebar_bg() == QColor("#161618")
+
+    win.workflow._dark_toggle.click()
+    qt.processEvents()
+    assert win.property("jenniDark") is False
+    assert sidebar_bg() == QColor("#F8F8F8")
+    win.close()
+    win.deleteLater()
+
+
 def test_request_accounting_and_settings(qt, tmp_path, monkeypatch):
     from types import SimpleNamespace
     from core import workflow_runtime as runtime

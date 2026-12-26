@@ -57,7 +57,7 @@ def icon(name, color=None):
 
 
 NAV_ICONS = {"workflow": "flask-conical", "news": "newspaper", "trend": "trending-up", "papers": "book-open",
-             "bench": "leaderboard", "ai": "message-square", "crew": "flask-conical",
+             "bench": "leaderboard", "ai": "message-square", "crew": "house",
              "saved": "bookmark", "settings": "settings-2"}
 BUTTON_ICONS = {
     "Refresh": "refresh-cw", "Refresh Quota": "refresh-cw", "Search": "search", "Load papers": "download",
@@ -136,15 +136,30 @@ class ClearButton(QPushButton):
         self._opacity = 0.0
         super().hideEvent(event)
 
-    def paintEvent(self, event):
+    def _is_dark(self):
+        widget = self
+        while widget is not None:
+            if widget.property("jenniDark"):
+                return True
+            widget = widget.parentWidget()
+        return False
+
+    def _paint_highlight(self):
         if self._opacity and self.isEnabled() and not self.isChecked() and not self.isDown():
             with QPainter(self) as painter:
                 painter.setRenderHint(QPainter.Antialiasing)
                 painter.setPen(Qt.NoPen)
-                tint = QColor(SLATE["primary"])
-                tint.setAlphaF(self._opacity * (0.015 if self.objectName() == "nav" else 0.04))
+                if self._is_dark():
+                    tint = QColor("#FFFFFF")
+                    tint.setAlphaF(self._opacity * 0.07)
+                else:
+                    tint = QColor(SLATE["primary"])
+                    tint.setAlphaF(self._opacity * (0.015 if self.objectName() == "nav" else 0.04))
                 painter.setBrush(tint)
                 painter.drawRoundedRect(self.rect(), 8, 8)
+
+    def paintEvent(self, event):
+        self._paint_highlight()
         super().paintEvent(event)
 
 
@@ -155,6 +170,10 @@ class IconView(QWidget):
         self._name = name
         self._icon = icon(name, "nav_ink")
         self.setFixedSize(20, 20)
+
+    def set_color(self, color):
+        self._icon = icon(self._name, color)
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)

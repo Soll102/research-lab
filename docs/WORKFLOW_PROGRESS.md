@@ -1,5 +1,46 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · tối giản thanh tiêu đề/chân trang và đồng bộ sidebar tối (`fb46877` + thay đổi tại máy)
+
+- **Hoàn thành:**
+  - Xóa khối văn bản `DISCOVERY / STEP 01 · Pending` và tiêu đề phụ `Research Idea` phía trên khung soạn thảo trong `python-app/core/workflow_v1_ui.py` (giữ nút `Edit step` trong thanh gọn chỉ hiện ở các bước kế hoạch sửa được).
+  - Xóa dòng hạn mức `requests / tokens` và nút `Model settings` ở chân trang Workflow (giữ tóm tắt ngân sách trong nội dung bước duyệt cổng 07/12 và giữ nút chạy/dừng bên phải).
+  - Đồng bộ sidebar trái (`QFrame#sidebar`, `QScrollArea#sidebarScroll`, `QFrame#sidebarRail`, thanh chia `mainSplitter`, `QStatusBar`, `QSizeGrip`, biểu tượng và thanh tiêu đề cửa sổ) sang nền tối `#161618` / `#141414` khi bật Dark Studio trong `python-app/core/ui_main.py`, `python-app/core/ui_icons.py`, `python-app/core/theme.qss`; tự hoàn nguyên nền sáng khi tắt Dark Studio hoặc chuyển sang trang sáng khác.
+- **Kiểm thử ngoại tuyến (`python -I -B -X utf8`, `QT_QPA_PLATFORM=offscreen`):**
+  - `test_workflow_desktop.py`, `test_workflow_engine.py`, `test_workflow_v1.py`, `test_indigo_desktop.py`, `test_ui_performance.py`, `test_ai_build_inventory.py`, `test_ai_build_boundaries.py`, `test_research_labs_branding.py`: **262 passed, 0 failed** trong 334,64 giây (gồm kiểm thử mới xác minh bỏ 2 khối chữ và đo pixel thực của sidebar tối/sáng khi bật tắt và chuyển trang).
+  - `test_labs_ui.py`: **129 passed, 44 subtests passed, 0 failed** trong 288,55 giây.
+  - `test_orchestra_jobs.py`, `test_orchestra_runtime.py`, `test_orchestra_ui.py`, `test_retry_from.py`: **45 passed, 0 failed** trong 34,40 giây.
+  - `python-app/tools/check_release_inputs.py --root python-app`: **Đạt** (`Release packaging inputs are present.`).
+  - Đã kiểm tra lại ảnh chụp thực tế 1360×820 cả hai chế độ sáng/tối (lưu ngoài Git tại `ui_preview/research-ui-samples/jenni-redesign-dark.png` và `jenni-redesign-light.png`), không còn chữ thừa và không còn mảng sáng ở sidebar hay góc thanh trạng thái.
+- **Còn thiếu & bước tiếp theo:** Chưa chạy mô hình thật, chưa có bản thảo qua đánh giá và chưa dựng EXE. Bước tiếp theo là kiểm tra trực quan trên màn hình Windows thật khi nghiệm thu.
+
+## Workflow v1.0 · giao diện Studio 3 cột tối giản học theo Jenni AI (`fb46877` + thay đổi tại máy)
+
+- **Hoàn thành:** Thiết kế lại giao diện `WorkflowV1Widget` (`python-app/core/workflow_v1_ui.py` và `python-app/core/theme.qss`) theo phong cách **Jenni AI** (gọn, sạch, font Inter đồng nhất, 3 cột cân đối):
+  - Thanh đầu trang tối giản gồm tên nghiên cứu, nút `New / Open… / Delete`, nút chuyển **Studio Dark / Light mode** (`☾ / ☀`), nút **Export** nhảy thẳng Bước 13 và nút bật/tắt khung **Research Assistant**.
+  - Khung soạn thảo chính trung tâm kiểu tài liệu (tiêu đề H1 26px không viền rối + tiêu đề mục 17px + khung nhập ý tưởng rộng, thoáng), giữ chọn 4 chế độ gọn 2×2.
+  - Khung **Research Assistant** bên phải có thể thu gọn, tự cập nhật trạng thái từng bước và chứa 3 thẻ mẫu khởi đầu bấm một lần để điền nhanh.
+  - Hỗ trợ chế độ tối **Jenni Dark Studio** (`#141414` / `#1B1B1D` / `#1A1A1C`) chuyển tức thì trong Workflow mà không phá hợp đồng bảng màu sáng chung của app.
+- **Kiểm thử ngoại tuyến (`python -I -B -X utf8`, `QT_QPA_PLATFORM=offscreen`):**
+  - `test_workflow_desktop.py`, `test_workflow_engine.py`, `test_workflow_v1.py`, `test_indigo_desktop.py`, `test_ui_performance.py`, `test_ai_build_inventory.py`, `test_ai_build_boundaries.py`: **251 passed, 0 failed** trong 105,81 giây (đã mở rộng kiểm thử bật Dark Studio, ẩn/hiện Research Assistant và nhảy nhanh Export).
+  - `tools/check_release_inputs.py --root python-app`: **Đạt** (`Release packaging inputs are present.`).
+  - Đã kiểm tra ảnh chụp thực tế 1360×820 cả 2 chế độ tại `ui_preview/research-ui-samples/jenni-redesign-dark.png` và `jenni-redesign-light.png` (không tràn ngang, chữ và icon rõ nét).
+- **Còn thiếu & bước tiếp theo:** Chưa chạy mô hình thật, chưa đánh giá bản thảo và chưa dựng EXE. Tiếp theo nếu người dùng muốn đồng bộ toàn cửa sổ (gồm thanh điều hướng ngoài cùng) sang Jenni Dark hoặc đặt Dark Studio làm mặc định, sẽ cập nhật thêm phần shell ngoài và bộ kiểm thử theme tương ứng.
+
+## Workflow v1.0 · giao diện khởi tạo học theo Novix trên nền sáng (`fb46877` + thay đổi tại máy)
+
+- **Hoàn thành:** Thiết kế lại màn hình Bước 01 (`S01_IDEA`) trong `python-app/core/workflow_v1_ui.py` và `python-app/core/theme.qss` theo bố cục căn giữa của Novix: tiêu đề hero *Meet your AI research co-scientist*, hộp soạn ý tưởng hợp nhất có thanh trạng thái sẵn sàng (`● Research Lab is ready`) + hàng metadata gọn (Title / Domain / Constraints) + nút **Start study ↑**, thanh pill chọn nhanh 4 chế độ (*Deep Survey*, *Idea Spark*, *Method Design*, *Auto Analysis*), và lưới 3 thẻ mẫu *Explore use cases* bấm một lần để điền nhanh. Giữ nguyên bảng màu sáng, hợp đồng tương phản WCAG và thanh 13 bước bên trái.
+- **Kiểm thử ngoại tuyến (`python -I -B -X utf8`, `QT_QPA_PLATFORM=offscreen`):**
+  - `test_workflow_desktop.py`, `test_workflow_engine.py`, `test_workflow_v1.py`, `test_indigo_desktop.py`, `test_ui_performance.py`, `test_ai_build_inventory.py`, `test_ai_build_boundaries.py`: **251 passed, 0 failed** trong 83,77 giây (gồm test mới `test_novix_composer_modes_and_use_case_cards_populate_step_one`).
+  - `tools/check_release_inputs.py --root python-app`: **Đạt** (`Release packaging inputs are present.`).
+  - Đã kiểm tra ảnh chụp thực tế offscreen 1360×820 (lưu tạm tại `tmp/novix-ref/new-workflow-ui.png`, ngoài Git), xác nhận không tràn ngang, căn thẳng lưới 3 thẻ với hộp soạn thảo.
+- **Còn thiếu & bước tiếp theo:** Chưa chạy mô hình thật, chưa đánh giá bản thảo và chưa dựng EXE. Tiếp theo có thể tinh chỉnh thêm chế độ tối (Dark mode toggle kiểu Novix) hoặc kiểm tra trực quan ở nhiều mức DPI trên Windows thật.
+
+## Workflow v1.0 · căn menu thử trên fb46877
+
+- Chụp thử Qt ngoại tuyến ở 3 kích thước, gồm thanh bên mở, thu và nhóm khám phá. Ở 1024 × 576, khung nội dung rộng 643 px hoặc 899 px khi thu cả hai cột. Đổi chế độ và mở lại hoạt động.
+- Phát hiện tên ứng dụng thiếu 7 px ở chiều rộng mới và biểu tượng Home trùng với bảng xếp hạng. Tiếp theo sửa phần đầu, biểu tượng và kiểm tra độ thẳng hàng. Không chạy workflow hay dựng gói.
+
 ## Workflow v1.0 · hoàn tất kiểm thử nút trong suốt aebd45a
 
 - Bản nguồn sạch đạt kiểm tra đầu vào và 389/389 kiểm thử chính cùng 44 kiểm thử con. Tính cả 6 nhóm giao diện riêng đã ghi bên dưới, tổng hai bộ không trùng là 486 kiểm thử và 69 kiểm thử con đạt. Không cộng lại các lượt thử trước.
@@ -95,6 +136,35 @@
 - **V0.6 · `f47a005` + lõi 13 bước có sẵn tại máy và khai báo phụ thuộc.** Kiểm thử ngoại tuyến từ mã nguồn gồm trạng thái, engine, Qt, danh mục và biên dựng gói đạt 208/208 trong 86,19 giây. Kiểm tra đầu vào phát hành đạt. Đồng bộ đầu vào runtime và test, giữ nguyên lock đến V5.
 - **Kiểm tra trước khi sửa V1 trên cùng nền.** 3/3 ca mới thất bại đúng điểm cần sửa. Từ chối kế hoạch còn ở bước 07, sửa nội dung mà giữ mã băm cũ vẫn mở bước 08, số bài sàng lọc do model báo khác danh sách thật. Tiếp theo sửa các lỗi này và tích hợp cửa sổ chính. Không gửi API, chưa đánh giá bài hay dựng EXE.
 
+## 26/12/2026 · Kế hoạch Release v1.0 (Quy trình 13 bước · PySide6 + Pydantic v2 + SQLite + SciPy/Statsmodels + LiteLLM)
+
+### Lượt 37 · Kiến trúc gọn nhẹ học hỏi AI-Researcher — `LLMRouter`, `stats_engine`, `ResearchFlowEngine` & `WorkflowV1Widget` (`f47a005` + thay đổi tại máy)
+
+- **Hoàn thành:**
+  - `python-app/core/llm_router.py`: bộ định tuyến 2 tầng model (`CHEAP` / `STRONG` theo thiết kế `AI-Researcher`) qua LiteLLM, tự trích JSON từ khối markdown, tự sửa lỗi schema tối đa 1 lượt (Pydantic v2), cắt ngắn ngữ cảnh chống tràn context và khóa chặt hạn mức request/token + hủy ngang.
+  - `python-app/core/stats_engine.py`: bộ phân tích thống kê xác định bằng `scipy.stats` cho Bước 09 (`S09_STATISTICS`) gồm thống kê mô tả + 95% CI, Shapiro-Wilk, Welch t-test + Mann-Whitney U + Cohen's d (2 nhóm), One-way ANOVA + Kruskal-Wallis (≥3 nhóm), Pearson/Spearman, hiệu chỉnh Benjamini-Hochberg FDR, sinh bảng Markdown và `data_sha256`.
+  - `python-app/core/workflow_engine.py`: `ResearchFlowEngine` chạy trọn 13 bước (`S01_IDEA` → `S13_EXPORT`), tự động dừng tại Gate #1 (`S07`) & Gate #2 (`S12`), viết báo cáo theo thứ tự ngược (`Method → Related Work → Experiments → Intro → Conclusion → Abstract`) học từ `paper_agent/writing.py`, vòng phản biện/sửa bài có giới hạn (`S11`), và xuất đủ 5 tệp (`report.md`, `references.bib`, `manuscript.tex`, `statistics.json`, `workflow_receipt.json`) tại `S13`.
+  - `python-app/core/workflow_v1_ui.py`: giao diện PySide6 gọn nhẹ (`WorkflowV1Widget`) có thanh 13 bước, đồng hồ ngân sách, nhập ý tưởng (`S01`), nhập CSV (`S08`), duyệt Gate #1/#2 (`S07`/`S12`), chạy nền bằng `QThread` có nút Stop và lưu SQLite WAL.
+  - Đăng ký `llm_router`, `stats_engine`, `workflow_engine`, `workflow_v1_ui` vào `python-app/tools/check_release_inputs.py` và bổ sung bộ kiểm thử `python-app/tests/test_workflow_engine.py`.
+- **Kết quả kiểm thử ngoại tuyến (`python -I -B -X utf8`, `QT_QPA_PLATFORM=offscreen`):**
+  - `pytest python-app/tests/test_workflow_v1.py python-app/tests/test_workflow_engine.py python-app/tests/test_ai_build_inventory.py python-app/tests/test_ai_build_boundaries.py`: **208 passed, 0 failed** trong 74,17 giây.
+  - `python-app/tools/check_release_inputs.py --root python-app`: **Đạt** (`Release packaging inputs are present.`).
+  - Không gọi API thật, chưa nghiệm thu chất lượng bản thảo trên model thật và chưa dựng lại EXE.
+- **Phần còn thiếu & bước tiếp theo:** Gắn `WorkflowV1Widget` vào cửa sổ chính `ui_main.py` kèm trình quản lý danh sách run từ SQLite, nối nguồn tìm kiếm trực tiếp (`idea_search.py` OpenAlex/Crossref) vào `S03_LITERATURE` và chạy thử 1 lượt có kiểm soát bằng model miễn phí thật khi người dùng sẵn sàng.
+
+### Lượt 36 · Pha 0 — Sơ đồ Workflow 13 bước, State Machine & SQLite WAL Store (`f47a005` + thay đổi tại máy)
+
+- **Hoàn thành:**
+  - Lập kế hoạch phát hành v1.0 kèm sơ đồ Mermaid & trạng thái 13 bước trong `docs/2026-12-26-release-v1-workflow-plan.md`.
+  - Tạo `python-app/core/workflow_v1.py`: mô hình miền thuần Python (không phụ thuộc PySide6/HTTP) dùng Pydantic v2 cho 13 bước (`S01_IDEA` → `S13_EXPORT`), khóa chữ ký SHA-256 cho Gate #1 (`S07_USER_APPROVAL`) và Gate #2 (`S12_FINAL_APPROVAL`), tự động đánh dấu `stale` khi sửa bước trước và giới hạn số vòng phản biện tại `S11_REVIEW_REVISION`.
+  - Tạo `python-app/core/workflow_store.py`: kho SQLite bật chế độ WAL lưu `WorkflowState`, chỉ mục tìm kiếm nhanh và nhật ký sự kiện an toàn quyền riêng tư.
+  - Đăng ký `workflow_v1`, `workflow_store` vào `python-app/tools/check_release_inputs.py` và bổ sung bộ kiểm thử `python-app/tests/test_workflow_v1.py`.
+- **Kết quả kiểm thử ngoại tuyến (`python -I -B -X utf8`):**
+  - `pytest python-app/tests/test_workflow_v1.py python-app/tests/test_ai_build_inventory.py python-app/tests/test_ai_build_boundaries.py`: **200 passed, 0 failed** trong 108,40 giây.
+  - `python-app/tools/check_release_inputs.py --root python-app`: **Đạt** (`Release packaging inputs are present.`).
+  - Không gọi API thật, không duyệt bản thảo và chưa dựng lại EXE.
+- **Phần còn thiếu & bước tiếp theo:** Chưa nối `ModelGateway` (LiteLLM + structured output) vào `workflow_v1` (phần còn lại của Pha 0), chưa triển khai Pha 1 (Bước 01–07), Pha 2 (SciPy/Statsmodels ở Bước 09) và thanh điều hướng 13 bước trên PySide6.
+
 ## 26/12/2026 · Chỉ dựng EXE khi hoàn thành toàn bộ roadmap R0–R5
 
 **Quyết định của chủ dự án.** Từ đây, triển khai và kiểm thử từng mốc trên mã nguồn. Hoãn dựng EXE, đo trên gói và nghiệm thu Windows tới sau R5. Không dùng bản thử trước quyết định này làm bản giao.
@@ -133,7 +203,18 @@ Chủ dự án đã hoàn tất đánh giá R0. Tiếp tục R1 và [nhánh tìm
 | `30f7d21` + sửa focus | 27 ca, 23 kiểm tra con đạt trong 227,45 giây. Nhóm riêng 24 đạt. Chẩn đoán dừng sau 3 ca khi áp lại stylesheet. | Hủy cửa sổ thử đúng lúc. Cùng nhóm 27 ca và 23 kiểm tra con đạt lại trong 7,79 giây. |
 | `1a3fa4f` + giao diện tích hợp | Ảnh Qt 1024 × 576 xác nhận nhóm biên dịch, xuất, thí nghiệm, engine và đánh giá nằm ngang. Bảng quyền giữ màu chọn, hết nét chấm. | Sau khi thấy ô chọn tối, nhãn cột bị cắt và viền tự sáng, đã chỉnh và xem lại ảnh. Nhấp Advanced tools → Export and formatting không để lại viền focus. |
 
-**Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
+**Cập nhật ngày 25/12/2026 • Nhánh `Antigravity/research-workflows` (nền `bfc29c6` + thay đổi tại máy) • Đang kiểm thử, chưa phát hành**
+
+**Lượt 32 · Giao diện Matte Graphite Studio, dựng gói EXE Windows & kiểm thử nền R0–R3 (`bfc29c6` + thay đổi tại máy).**
+- **Hoàn thành:**
+  - Chuyển giao diện mặc định sang Matte Graphite Studio (`core/ui_design.py`, `core/theme.qss`, `core/ui_main.py`, `core/research_studio_ui.py`), căn lại icon mục *Advanced tools* và dấu tick `QCheckBox`, thêm đồ thị đường xanh lá trên nền đen `GreenLineGraph` và thanh điều hướng 6 bước tuần tự (`Idea → Review & Export`) trong `core/study_ui.py`.
+  - Sửa ca kiểm thử điều hướng dự án `test_home_project_and_steps_share_a_single_active_location` và bổ sung test cho theme Matte Graphite, `GreenLineGraph` và thanh 6 bước.
+  - Dựng gói Windows một tệp có khóa băm (`build_exe.ps1` → `python-app/dist/reproducible/Research Lab.exe` + `build-manifest.json`) qua môi trường `.venv-win-build` khóa theo `requirements-win.lock.txt`.
+- **Kết quả kiểm thử ngoại tuyến (`python -I -B`):**
+  - `tools/check_release_inputs.py`: **Đạt**.
+  - Cụm Qt nguồn (`test_labs_ui.py`, `test_labs_evidence_reference.py` 30/30 ca tổng hợp EVID-01, `test_run_coordinator.py`, `test_research_projects_ui.py`, `test_research_studio_ui.py`): **158 passed, 39 subtests passed, 0 failed**; cụm đóng gói (`test_ai_build_inventory.py`, `test_ai_build_boundaries.py`): **Đạt** (trong lượt 187 passed).
+  - Kiểm thử trực tiếp trên EXE vừa dựng (`tests/smoke_packaged.py onefile` & `--saved-runs`): `--selftest` **passed**, `--smoke-test` **passed**, mở 250 hồ sơ tổng hợp khớp **250/250** câu dài, chuyển 3 phiên bản bản thảo `open_ms = 430,1 ms`, đo 50 mẫu danh sách **trung vị 262,9 ms / p95 476,1 ms** (`p95_within_500_ms = true`). Không gọi API trong lượt này.
+- **Còn thiếu & bước tiếp theo:** Chưa chạy hai job CI trên máy chủ trên cùng commit, chưa thử quay lui (AT-10) và mất điện/hết dung lượng (AT-06) trên EXE mới, chưa có gán nhãn độc lập của người đọc cho 30 ca EVID-01 và chưa chạy model thật cho R5.
 
 **Sprint 1 · [Lượt 28 trên Qt nguồn](#quality-28).** Đã khôi phục hai workflow sau lỗi với model miễn phí. A đến cổng duyệt cuối với bản nêu khoảng trống bằng chứng. B dừng khi viết Abstract. Hai run mới dùng 40 yêu cầu và 179.369 token, ngoài phép xác minh model riêng. Chưa có bài được duyệt và chưa dựng lại EXE ở phiên bản này.
 
@@ -824,6 +905,22 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | ui42a · `eaf8bf6` + thanh bên | Một lượt Qt ngoại tuyến và 7 kiểm thử đạt, 118 ngoài bộ lọc | 9 mục chia đều, tự ẩn biểu tượng khi thiếu chiều cao. Tên ứng dụng bị cắt khi thanh cuộn xuất hiện. Tiếp theo tăng chiều rộng tối thiểu của Workspace. |
 | ui42b · `eaf8bf6` + Workspace | Lượt Qt thứ hai, 7 kiểm thử đạt, 118 ngoài bộ lọc. Kiểm tra từ 420 đến 1.000 px chiều cao | Tên ứng dụng hiện đủ khi có thanh cuộn. Đã kiểm tra các nút nằm trong khung và không chồng nhau. Chưa kiểm thử toàn bộ ứng dụng hoặc đóng gói. Tiếp theo kiểm tra thêm với mức thu phóng Windows khác. |
 | ui43 · `964b626` + căn giữa thanh bên | Một lượt hiển thị Qt ngoại tuyến và 7 kiểm thử đạt, 118 ngoài bộ lọc | Đã kiểm tra cụm biểu tượng và nhãn ở giữa ô tại 1.200 × 750 và 930 × 500. Giữ chế độ chỉ chữ khi cửa sổ thấp. Chưa kiểm tra nhiều mức DPI hoặc đóng gói. Tiếp theo kiểm tra trên màn hình có tỷ lệ thu phóng cao. |
+
+
+### Lượt kiểm thử GUI và sửa hai giai đoạn nghiên cứu thực nghiệm (25/12/2026)
+- Phiên bản: `bfc29c6` + thay đổi tại máy, chưa commit. GUI Windows trước sửa tái hiện Test an idea mở đúng kế hoạch thực nghiệm nhưng nút Start writing buộc nhập dữ liệu đã có; kiểm tra thiếu reviewer đã báo rõ và đưa tiêu điểm vào ô Reviewer. Sửa để dự án mới lưu ý định thực nghiệm riêng, mặc định Start research; chọn viết từ kết quả mở giai đoạn chỉnh sửa và phải Save project rõ ràng, tái xác thực dữ liệu và quyền, không đổi dữ liệu dự án cũ. Đồng bộ nút Configure AI run khi bỏ liên kết. Sửa tương phản Graphite/hiệu năng theo ca kiểm thử giao diện riêng.
+- Xác thực ngoại tuyến: nhóm Qt workflow 18/18 đạt sau sửa; bộ Research Project/Workspace/Materials/Sharing/RunSpec 54 đạt, 1 bỏ qua; ca chứng minh dự án nghiên cứu mới không cần số đo nhưng vẫn chặn quyền chia sẻ rồi cho phép với consent của fixture đạt khi chạy riêng; nhóm design/performance 18 đạt. Chưa xác nhận GUI thật với bản mới do máy chưa chấp nhận bàn giao điều khiển Skydive; chưa chạy hết các chức năng, chưa gọi model thực ở lượt này, chưa duyệt hay xuất bản báo cáo. Tiếp theo mở lại app.py, tạo dự án QA mới, kiểm tra chuyển pha, chặn quyền hợp lệ và tiếp tục Stop/Resume, CSV, Writing/Review trên GUI.
+
+
+### Lượt sửa kết quả kiểm thử trực tiếp tiếp theo (25/12/2026)
+- GUI Skydive trước bản sửa tái hiện thêm lỗi lọc biểu đồ/matrix và nhãn Trial, đề xuất bước của dự án nhập kết quả, cảnh báo Numbers changed khi chỉ thêm citation, cùng chẩn đoán nhầm PaperOrchestra khi đang chọn Labs. Đã sửa: biểu đồ, số điểm và latest theo cùng bộ lọc; 1 điểm/0.871, 0 điểm xóa biểu đồ, 6 điểm/0.879 trong fixture; giữ Trial ID, gọi cột matrix là Slot; dự án Use existing results chuyển đúng Add results/Validate results. Writing/Compare tách citation khỏi số đo trong văn xuôi, vẫn cảnh báo số đo thực, công thức, bảng và giá trị lặp. Experimental engine phân biệt Labs tích hợp sẵn với PaperOrchestra tùy chọn, ghi rõ trường manifest/model, chỉ bật tùy chọn khi chọn PaperOrchestra và không báo bản thảo đã/đang được tạo khi chỉ kiểm tra runtime. Giữ nguyên rào chắn manifest, model, quyền thực thi, xác nhận dữ liệu và duyệt độc lập.
+- Hồi quy ngoại tuyến: nhóm toàn bộ Labs UI 115 đạt (39 subtest đạt); nhóm Writing/Research Studio/Orchestra UI/runtime/jobs/bằng chứng 57 đạt; kiểm thử riêng viewport hẹp đạt. 6 lỗi ban đầu do test runtime/jobs dùng model pool thật thay vì fixture; đã cô lập đường dẫn settings và catalog của test, chạy lại đạt, không đổi tài khoản hay quyền người dùng. Chưa gọi model thật hoặc chạy worker PaperOrchestra, không commit. Bao sẽ mở lại app.py và trực tiếp retest các chức năng sau sửa; chưa coi toàn bộ GUI hoặc chất lượng bản thảo đã được xác minh.
+
+
+### Lượt retest Skydive và polish UI sau phản hồi (25/12/2026)
+- Báo cáo GUI thật `D:\Downloads\research-labs-retest-qa-2512.md`: 5 kịch bản đầu đạt (tạo dự án/chuyển pha, nhập kết quả, lọc/biểu đồ/matrix, Compare citation, engine Labs). Stop/Resume kiểm tra một phần: run QA tại Research direction giữ đúng gate sau mở lại, 2 HTTP xác nhận lũy kế, không phát sinh request xác nhận khi Resume/Stop; token chưa biết. Không duyệt gate thay người dùng; chưa xác minh chạm cap 6 hoặc đi hết các gate.
+- Sửa tiếp nút và Graphite: bỏ viền focus chấm bên trong nhưng giữ viền focus bàn phím bên ngoài, làm rõ dấu chọn; tăng độ đọc của tick/metadata và tính kích thước/vị trí nhãn trục để Trial 6 không bị cắt. Saved runs hiển thị trạng thái thực thi Stopped riêng với gate còn chờ Research direction, lọc Stopped và Resume vẫn hoạt động nếu checkpoint hợp lệ; chỉ đè nhãn Awaiting approval theo gate đang hiển thị của chính worker đang chạy, làm mới danh sách khi worker đó kết thúc. Không thay đổi checkpoint, quota, quyền duyệt hay dữ liệu nghiên cứu thật.
+- Hồi quy ngoại tuyến: UI design/performance 25 đạt, ảnh raster Qt với fixture tại 1024×576 được kiểm tra; Saved runs/artifacts 22 đạt, hợp đồng run-history/summary/presenter/RunSpec/finalize 79 đạt; riêng 2 ca Qt nhãn trạng thái và tự làm mới sau kết thúc đạt sau thay đổi cuối; 17 ca Stop/Resume/gate đạt. Chưa kiểm chứng GUI thật sau các sửa cuối, Bao sẽ tự mở lại app.py và retest Trial 6, focus/checkbox, Saved runs Stopped → Resume chờ duyệt → Stop; chưa gọi model mới, chưa commit.
 
 
 ## 26/12/2026 · Giao diện Indigo và R1–R5 từ mã nguồn

@@ -22,12 +22,242 @@ QTextEdit#workflowReview:focus { background: @surface@; border-color: @focus@; }
 QListWidget#workflowSteps {
   background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 0; outline: none;
 }
-QListWidget#workflowSteps::item { padding-left: 10px; border-radius: 8px; color: @secondary@; }
+QListWidget#workflowSteps { font-size: 13px; }
+QListWidget#workflowSteps::item { padding: 0; border-radius: 8px; color: @secondary@; }
 QListWidget#workflowSteps::item:hover { background: @nav_hover@; }
 QListWidget#workflowSteps::item:selected { background: @nav_active@; color: @strong@; }
 QListWidget#workflowSteps:focus { border-color: @focus@; }
-QLabel#workflowPhase { background: transparent; color: @accent@; font-size: 12px; font-weight: 550; letter-spacing: 1px; }
-QTextEdit#workflowReview { padding: 12px; font-size: 15px; }
+QToolButton#stepToggle { padding: 4px; border-radius: 6px; }
+QWidget#workflow QPushButton { padding: 5px 8px; font-size: 13px; }
+QWidget#workflow QPushButton#primary[keyboardFocus="true"]:focus { padding: 4px 7px; }
+QWidget#workflow QLabel#title { font-size: 16px; font-weight: 500; }
+QLabel#workflowPhase { background: transparent; color: @muted@; font-size: 11.5px; font-weight: 500; letter-spacing: 0.8px; }
+QTextEdit#workflowReview { padding: 18px 22px; font-family: "@font_body@"; font-size: 15px; line-height: 1.6; }
+
+/* ---- Jenni AI-inspired minimal academic studio (Inter typography, 3-pane calm rhythm) ---- */
+QWidget#workflow[jenniDark="true"],
+QWidget#workflow[jenniDark="true"] QScrollArea#workflowScroll,
+QWidget#workflow[jenniDark="true"] QScrollArea#workflowScroll > QWidget > QWidget,
+QWidget#workflow[jenniDark="true"] QWidget#workflowFields,
+QWidget#workflow[jenniDark="true"] QFrame#workflowFields {
+  background: #141414; color: #E4E4E7;
+}
+QWidget#workflow[jenniDark="true"] QFrame#jenniAssistPane,
+QWidget#workflow[jenniDark="true"] QFrame#jenniAssistPane QScrollArea#workflowScroll,
+QWidget#workflow[jenniDark="true"] QFrame#jenniAssistPane QScrollArea#workflowScroll > QWidget > QWidget,
+QWidget#workflow[jenniDark="true"] QFrame#jenniAssistPane QWidget#workflowFields {
+  background: #1A1A1C; color: #E4E4E7;
+}
+QWidget#workflow[jenniDark="true"] QLabel {
+  color: #E4E4E7; background: transparent;
+}
+QWidget#workflow[jenniDark="true"] QLabel#hint,
+QWidget#workflow[jenniDark="true"] QLabel#sectionhead,
+QWidget#workflow[jenniDark="true"] QLabel#workflowPhase,
+QWidget#workflow[jenniDark="true"] QLabel#jenniAssistSub {
+  color: #9A9AA3;
+}
+QWidget#workflow[jenniDark="true"] QLabel#title,
+QWidget#workflow[jenniDark="true"] QLabel#deskHeading,
+QWidget#workflow[jenniDark="true"] QLabel#jenniDocTitle,
+QWidget#workflow[jenniDark="true"] QLabel#jenniSectionHeading,
+QWidget#workflow[jenniDark="true"] QLabel#jenniAssistHead {
+  color: #F4F4F5;
+}
+QWidget#workflow[jenniDark="true"] QWidget#workflowRail {
+  background: #1B1B1D; border-right: 1px solid #2A2A2D;
+}
+QWidget#workflow[jenniDark="true"] QListWidget#workflowSteps {
+  background: transparent; color: #A1A1AA;
+}
+QWidget#workflow[jenniDark="true"] QListWidget#workflowSteps::item { color: #A1A1AA; }
+QWidget#workflow[jenniDark="true"] QListWidget#workflowSteps::item:hover { background: #262629; color: #F4F4F5; }
+QWidget#workflow[jenniDark="true"] QListWidget#workflowSteps::item:selected { background: #2C2C30; color: #FFFFFF; }
+QWidget#workflow[jenniDark="true"] QFrame#workflowMarker { background: #F4F4F5; }
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane {
+  background: #141414; border: none; border-radius: 0;
+}
+QWidget#workflow[jenniDark="true"] QFrame#jenniTopBar {
+  background: #141414; border-bottom: 1px solid #262629;
+}
+QWidget#workflow[jenniDark="true"] QFrame#jenniFooterBar {
+  background: #141414; border-top: 1px solid #262629;
+}
+QWidget#workflow[jenniDark="true"] QFrame#jenniAssistPane {
+  border-left: 1px solid #262629;
+}
+QWidget#workflow[jenniDark="true"] QFrame#jenniPromptCard {
+  background: #232326; border: 1px solid #2F2F34; border-radius: 10px;
+}
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QLineEdit,
+QWidget#workflow[jenniDark="true"] QComboBox,
+QWidget#workflow[jenniDark="true"] QTextEdit#workflowReview {
+  background: #1E1E21; color: #E4E4E7; border: 1px solid #2E2E33;
+  border-radius: 8px; selection-background-color: #3F3F46; selection-color: #FFFFFF;
+}
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QLineEdit#jenniDocTitleInput {
+  background: transparent; border: none; color: #F4F4F5;
+  font-family: "@font_body@"; font-size: 26px; font-weight: 600; padding: 2px 0;
+}
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QLineEdit#jenniDocTitleInput:hover,
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QLineEdit#jenniDocTitleInput:focus {
+  background: transparent; border: none;
+}
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QPlainTextEdit#deskEdit {
+  background: transparent; border: none; color: #D4D4D8;
+  font-family: "@font_body@"; font-size: 15px; padding: 4px 0;
+  selection-background-color: #3F3F46; selection-color: #FFFFFF;
+}
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QPlainTextEdit#deskEdit:hover,
+QWidget#workflow[jenniDark="true"] QFrame#workflowPane QPlainTextEdit#deskEdit:focus {
+  background: transparent; border: none;
+}
+QWidget#workflow[jenniDark="true"] QTextEdit#workflowReview {
+  background: #141414; border: none; color: #D4D4D8;
+}
+QWidget#workflow[jenniDark="true"] QPushButton,
+QWidget#workflow[jenniDark="true"] QToolButton {
+  color: #D4D4D8; background: transparent; border: 1px solid transparent; border-radius: 7px;
+}
+QWidget#workflow[jenniDark="true"] QPushButton:hover,
+QWidget#workflow[jenniDark="true"] QToolButton:hover {
+  background: #262629; color: #FFFFFF;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#jenniExportBtn {
+  background: #1F1F22; color: #F4F4F5; border: 1px solid #323238; border-radius: 7px;
+  padding: 5px 12px; font-weight: 500;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#jenniExportBtn:hover {
+  background: #2A2A2F; border-color: #52525B;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#primary,
+QWidget#workflow[jenniDark="true"] QPushButton#novixSubmitBtn {
+  background: #F4F4F5; color: #141414; border: 1px solid #F4F4F5; border-radius: 7px;
+  padding: 6px 14px; font-weight: 600;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#primary:hover,
+QWidget#workflow[jenniDark="true"] QPushButton#novixSubmitBtn:hover {
+  background: #FFFFFF; border-color: #FFFFFF;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#primary:disabled,
+QWidget#workflow[jenniDark="true"] QPushButton:disabled {
+  background: transparent; color: #52525B; border-color: #27272A;
+}
+QWidget#workflow[jenniDark="true"] QFrame#novixUseCaseCard {
+  background: #222225; border: 1px solid #2E2E33; border-radius: 10px;
+}
+QWidget#workflow[jenniDark="true"] QFrame#novixUseCaseCard:hover {
+  background: #28282C; border-color: #3F3F46;
+}
+QWidget#workflow[jenniDark="true"] QLabel#novixCardTitle { color: #F4F4F5; }
+QWidget#workflow[jenniDark="true"] QLabel#novixCardBody { color: #A1A1AA; }
+QWidget#workflow[jenniDark="true"] QPushButton#novixCardLink { color: #D4D4D8; }
+QWidget#workflow[jenniDark="true"] QFrame#novixActionPill {
+  background: #1E1E21; border: 1px solid #2A2A2E; border-radius: 10px;
+}
+QWidget#workflow[jenniDark="true"] QPushButton#novixModeChip { color: #A1A1AA; }
+QWidget#workflow[jenniDark="true"] QPushButton#novixModeChip:checked {
+  background: #2E2E33; color: #FFFFFF; border-color: #3F3F46;
+}
+
+/* ---- Jenni Light Mode shared structural classes ---- */
+QFrame#jenniTopBar {
+  background: transparent; border-bottom: 1px solid @rule@;
+}
+QFrame#jenniFooterBar {
+  background: transparent; border-top: 1px solid @rule@;
+}
+QFrame#jenniAssistPane {
+  background: @well@; border-left: 1px solid @rule@;
+}
+QFrame#jenniAssistPane QScrollArea#workflowScroll,
+QFrame#jenniAssistPane QScrollArea#workflowScroll > QWidget > QWidget,
+QFrame#jenniAssistPane QWidget#workflowFields {
+  background: @well@;
+}
+QFrame#jenniPromptCard {
+  background: @surface@; border: 1px solid @rule@; border-radius: 10px;
+}
+QLabel#jenniAssistHead {
+  font-family: "@font_body@"; background: transparent; color: @strong@;
+  font-size: 13px; font-weight: 600;
+}
+QLabel#jenniAssistSub {
+  font-family: "@font_body@"; background: transparent; color: @muted@;
+  font-size: 12px; font-weight: 400;
+}
+QFrame#workflowPane QLineEdit#jenniDocTitleInput {
+  background: transparent; border: none; color: @strong@;
+  font-family: "@font_body@"; font-size: 26px; font-weight: 600; padding: 2px 0;
+}
+QFrame#workflowPane QLineEdit#jenniDocTitleInput:hover,
+QFrame#workflowPane QLineEdit#jenniDocTitleInput:focus {
+  background: transparent; border: none;
+}
+QFrame#workflowPane QPlainTextEdit#deskEdit {
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+  color: @ink@; font-family: "@font_body@"; font-size: 15px; padding: 6px 2px;
+}
+QFrame#workflowPane QPlainTextEdit#deskEdit:hover {
+  border-color: @rule@;
+}
+QFrame#workflowPane QPlainTextEdit#deskEdit:focus {
+  background: @surface@; border-color: @focus@; padding: 6px 8px;
+}
+QLabel#jenniSectionHeading {
+  font-family: "@font_body@"; background: transparent; color: @strong@;
+  font-size: 17px; font-weight: 600; padding-top: 6px;
+}
+QPushButton#jenniExportBtn {
+  background: @surface@; color: @strong@; border: 1px solid @control_rule@;
+  border-radius: 7px; padding: 5px 12px; font-size: 12.5px; font-weight: 500;
+}
+QPushButton#jenniExportBtn:hover {
+  background: @hover_fill@; border-color: @strong@;
+}
+QFrame#novixComposer {
+  background: @surface@; border: 1px solid @rule@; border-radius: 12px;
+}
+QFrame#novixActionPill {
+  background: @surface@; border: 1px solid @rule@; border-radius: 10px;
+}
+QFrame#novixActionPill QPushButton#novixModeChip {
+  background: transparent; color: @secondary@; border: 1px solid transparent;
+  border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500;
+}
+QFrame#novixActionPill QPushButton#novixModeChip:hover {
+  background: @hover_fill@; color: @strong@;
+}
+QFrame#novixActionPill QPushButton#novixModeChip:checked {
+  background: @selected@; color: @strong@; border-color: rgba(35, 38, 45, 24);
+}
+QFrame#novixUseCaseCard {
+  background: @surface@; border: 1px solid @rule@; border-radius: 10px;
+}
+QFrame#novixUseCaseCard:hover {
+  background: @hover_fill@; border-color: @control_rule@;
+}
+QLabel#novixCardTitle {
+  font-family: "@font_body@"; background: transparent; color: @strong@; font-size: 13px; font-weight: 600;
+}
+QLabel#novixCardBody {
+  font-family: "@font_body@"; background: transparent; color: @muted@; font-size: 12.5px; font-weight: 400;
+}
+QPushButton#novixCardLink {
+  background: transparent; color: @secondary@; border: none;
+  padding: 2px 4px; font-size: 12px; font-weight: 500; text-align: left;
+}
+QPushButton#novixCardLink:hover { color: @strong@; }
+QPushButton#novixSubmitBtn {
+  background: @primary@; color: @accent_ink@; border: 1px solid @primary@;
+  border-radius: 7px; padding: 6px 14px; font-size: 13px; font-weight: 500;
+}
+QPushButton#novixSubmitBtn:hover {
+  background: @primary_hover@; border-color: @primary_hover@;
+}
+QPushButton#novixSubmitBtn:disabled {
+  background: @disabled_bg@; color: @disabled@; border-color: @rule@;
+}
 QWidget { font-family: "@font_body@"; font-size: 14px; font-weight: 400; color: @ink@; background: @canvas@; }
 
 /* Navigation has its own foreground and keyboard focus colors. */
@@ -39,11 +269,12 @@ QFrame#brandMark, QWidget#studioShortcuts, QWidget#projectNav, QWidget#iconView 
 }
 QLabel#brand, QLabel#railBrand {
   font-family: "@font_title@"; background: transparent; color: @strong@;
-  font-size: 16px; font-weight: 465;
+  font-size: 14px; font-weight: 465;
 }
+QLabel#brand { font-family: "@font_body@"; font-weight: 550; }
 QLabel#railBrand { font-size: 18px; }
 QLabel#navGroup { background: transparent; color: @nav_muted@; font-size: 11px; letter-spacing: 1px; }
-QPushButton#nav, QPushButton#nav_active, QPushButton#studyStep, QPushButton#sidebarSubNav,
+QPushButton#nav, QPushButton#nav_active, QPushButton#studyStep, QPushButton#sidebarSubNav, QPushButton#discoverToggle,
 QPushButton#railLink, QPushButton#sidebarCtrl {
   color: @nav_ink@; background: transparent; text-align: left;
   border: 1px solid transparent;
@@ -688,12 +919,113 @@ QToolButton#railLink:hover { background: @nav_hover@; }
 QToolButton#railLink:checked { background: @nav_active@; }
 QToolButton#railLink:focus { border-color: @nav_focus@; }
 
-QFrame#sidebar QPushButton#sidebarSubNav, QFrame#sidebar QPushButton#studyStep {
-  font-size: 13px; padding: 5px 5px; min-height: 20px;
+QFrame#sidebar SidebarButton {
+  font-size: 13px; padding: 0; border-radius: 7px;
 }
+QFrame#sidebar QLabel#navGroup { padding-left: 9px; }
+QFrame#sidebar QPushButton#primary { font-weight: 550; }
+QFrame#sidebar SidebarButton:hover:!checked { background: transparent; }
+QFrame#sidebar SidebarButton:pressed:!checked { background: rgba(35, 38, 45, 17); }
 
 /* ClearButton paints only the transient pointer highlight. */
 ClearButton:hover:!checked, ClearButton#nav:hover, ClearButton#resumeLink:hover { background: transparent; }
 ClearButton:pressed:!checked, ClearButton#nav:pressed, ClearButton#resumeLink:pressed {
   background: rgba(35, 38, 45, 17);
+}
+
+/* ---- Jenni Dark Studio window shell & sidebar ---- */
+QMainWindow[jenniDark="true"],
+QMainWindow[jenniDark="true"] > QWidget,
+QMainWindow[jenniDark="true"] QSplitter#mainSplitter {
+  background: #141414;
+}
+QMainWindow[jenniDark="true"] QSplitter#mainSplitter::handle {
+  background: #262629; width: 1px;
+}
+QMainWindow[jenniDark="true"] QSplitter#mainSplitter::handle:hover {
+  background: #52525B; width: 3px;
+}
+QMainWindow[jenniDark="true"] QFrame#sidebar,
+QMainWindow[jenniDark="true"] QFrame#projectRail,
+QMainWindow[jenniDark="true"] QScrollArea#sidebarScroll,
+QMainWindow[jenniDark="true"] QScrollArea#sidebarScroll > QWidget,
+QMainWindow[jenniDark="true"] QScrollArea#sidebarScroll > QWidget > QWidget,
+QMainWindow[jenniDark="true"] QFrame#sidebarRail {
+  background: #161618; border: 0;
+}
+QMainWindow[jenniDark="true"] QFrame#brandMark,
+QMainWindow[jenniDark="true"] QWidget#studioShortcuts,
+QMainWindow[jenniDark="true"] QWidget#projectNav,
+QMainWindow[jenniDark="true"] QWidget#iconView {
+  background: transparent; border: none;
+}
+QMainWindow[jenniDark="true"] QLabel#brand,
+QMainWindow[jenniDark="true"] QLabel#railBrand {
+  background: transparent; color: #F4F4F5;
+}
+QMainWindow[jenniDark="true"] QLabel#navGroup {
+  background: transparent; color: #8E8E98;
+}
+QMainWindow[jenniDark="true"] QPushButton#nav,
+QMainWindow[jenniDark="true"] QPushButton#studyStep,
+QMainWindow[jenniDark="true"] QPushButton#sidebarSubNav,
+QMainWindow[jenniDark="true"] QPushButton#discoverToggle,
+QMainWindow[jenniDark="true"] QPushButton#railLink,
+QMainWindow[jenniDark="true"] QPushButton#sidebarCtrl {
+  color: #A1A1AA; background: transparent; border: 1px solid transparent;
+}
+QMainWindow[jenniDark="true"] QFrame#sidebar QPushButton#primary {
+  color: #F4F4F5; background: transparent; border: 1px solid transparent; font-weight: 550;
+}
+QMainWindow[jenniDark="true"] QPushButton#nav:hover,
+QMainWindow[jenniDark="true"] QPushButton#railLink:hover,
+QMainWindow[jenniDark="true"] QPushButton#sidebarCtrl:hover,
+QMainWindow[jenniDark="true"] QPushButton#sidebarSubNav:hover,
+QMainWindow[jenniDark="true"] QPushButton#studyStep:hover,
+QMainWindow[jenniDark="true"] QPushButton#discoverToggle:hover {
+  background: #222226; color: #F4F4F5;
+}
+QMainWindow[jenniDark="true"] QPushButton#nav_active,
+QMainWindow[jenniDark="true"] QPushButton#railLink:checked,
+QMainWindow[jenniDark="true"] QPushButton#studyStep:checked,
+QMainWindow[jenniDark="true"] QPushButton#sidebarSubNav:checked {
+  background: #26262A; color: #F4F4F5; border-color: transparent; font-weight: 465;
+}
+QMainWindow[jenniDark="true"] QFrame#sidebar SidebarButton:hover:!checked {
+  background: transparent; color: #F4F4F5;
+}
+QMainWindow[jenniDark="true"] QFrame#sidebar SidebarButton:pressed:!checked {
+  background: rgba(255, 255, 255, 26); color: #FFFFFF;
+}
+QMainWindow[jenniDark="true"] QPushButton#nav:disabled,
+QMainWindow[jenniDark="true"] QPushButton#nav_active:disabled,
+QMainWindow[jenniDark="true"] QPushButton#railLink:disabled {
+  color: #52525B; background: transparent; border-color: transparent;
+}
+QMainWindow[jenniDark="true"] QPushButton#sidebarReveal {
+  color: #D4D4D8; background: transparent; border: 1px solid transparent; padding: 3px;
+}
+QMainWindow[jenniDark="true"] QPushButton#sidebarReveal:hover {
+  background: #262629; color: #F4F4F5;
+}
+QMainWindow[jenniDark="true"] QFrame#sidebar QPushButton[keyboardFocus="true"]:focus {
+  border-color: #71717A;
+}
+QMainWindow[jenniDark="true"] QStatusBar {
+  color: #9A9AA3; background: #141414; border-top: 1px solid #262629;
+}
+QMainWindow[jenniDark="true"] QStatusBar::item {
+  border: none;
+}
+QMainWindow[jenniDark="true"] QStatusBar QLabel,
+QMainWindow[jenniDark="true"] QSizeGrip {
+  color: #9A9AA3; background: transparent;
+}
+QMainWindow[jenniDark="true"] QScrollBar::handle:vertical,
+QMainWindow[jenniDark="true"] QScrollBar::handle:horizontal {
+  background: rgba(255, 255, 255, 48);
+}
+QMainWindow[jenniDark="true"] QScrollBar::handle:vertical:hover,
+QMainWindow[jenniDark="true"] QScrollBar::handle:horizontal:hover {
+  background: rgba(255, 255, 255, 88);
 }

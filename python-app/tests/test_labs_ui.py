@@ -2426,7 +2426,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertTrue(win.study_home.isVisible())
             self.assertFalse(win._project_nav.isVisible())
             self.assertFalse(win.labs_results_panel.isVisible())
-            self.assertEqual(win.sidebar_scroll.width(), 220)
+            self.assertEqual(win.sidebar_scroll.width(), 192)
             # Home may fit without scrolling when discovery is collapsed. Verify
             # both the compact list and the genuinely overflowing expanded list.
             viewport = win.sidebar_scroll.viewport()
@@ -2730,11 +2730,13 @@ class LabsUiTests(unittest.TestCase):
         win = self.window()
         sidebar = win._build_sidebar()
         self.assertEqual(set(win.nav), {key for key, _label in ui_main.NAV_ITEMS})
-        self.assertEqual(sidebar.width(), 220)
+        self.assertEqual(sidebar.width(), 192)
+        self.assertEqual(win.btn_discover.text(), "Discover")
+        self.assertTrue(win.btn_discover.isCheckable())
         self.assertEqual(
             {label.text() for label in sidebar.findChildren(QLabel)
              if label.objectName() == "navGroup"},
-            {"CURRENT PROJECT", "Discover"},
+            {"CURRENT PROJECT"},
         )
 
     def test_codex_style_sidebar_compact_hide_reveal_and_studio_shortcuts(self):
@@ -2750,7 +2752,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertEqual(win._sidebar_mode, "expanded")
             self.assertTrue(win.sidebar_scroll.isVisible())
             self.assertFalse(win.sidebar_reveal_rail.isVisible())
-            self.assertEqual(win.sidebar_scroll.width(), 220)
+            self.assertEqual(win.sidebar_scroll.width(), 192)
 
             brand = win._sidebar_brand_lbl
             self.assertGreaterEqual(brand.width(), brand.fontMetrics().horizontalAdvance(brand.text()))
@@ -2759,9 +2761,14 @@ class LabsUiTests(unittest.TestCase):
             win.btn_sidebar_compact.click()
             APP.processEvents()
             self.assertEqual(win._sidebar_mode, "compact")
-            self.assertEqual(win.sidebar_scroll.width(), 64)
+            self.assertEqual(win.sidebar_scroll.width(), 56)
             self.assertEqual(win.nav["crew"].text(), "")
-            self.assertFalse(win._sidebar_quick_box.isVisible())
+            self.assertTrue(win._sidebar_quick_box.isVisible())
+            for name in ("projects", "runs", "files"):
+                shortcut = win._sidebar_quick_buttons[name]
+                self.assertTrue(shortcut.isVisible())
+                self.assertEqual(shortcut.text(), "")
+                self.assertTrue(shortcut.accessibleName() and shortcut.toolTip())
 
             # Expand back
             win.btn_sidebar_compact.click()
