@@ -200,6 +200,7 @@ class ResearchStudioPanel(PilotUi, QWidget):
     """Desktop tools for manuscript review, revision and planning."""
 
     rerunRequested = Signal(object)
+    pilotContextChanged = Signal()
 
     def __init__(self, *, recipient_fn=None, render_pdf=None, parent=None):
         super().__init__(parent)
@@ -298,6 +299,8 @@ class ResearchStudioPanel(PilotUi, QWidget):
         self._invalidate_rerun()
         self.r_change_kind.setCurrentIndex(0)
         self._update_change_impact()
+        self.pilot_project = None
+        self.a_mode.setCurrentIndex(0)
         self.a_sources.clear()
         self.a_goal.setText("Synthesize approved sources into a Related Work draft")
         self.a_reviewer.setText("researcher")

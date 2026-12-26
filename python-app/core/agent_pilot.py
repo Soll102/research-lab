@@ -11,7 +11,7 @@ from . import bounded_agent as agent, manuscript_reviewer as reviewer, pilot_evi
 from . import budget, research_sharing as sharing, sharing_store, storage, studio_requests as requests
 from .content_safety import check_content
 from .model_gateway import GatewayCancelled
-from .research_project import json_bytes, read_bytes, read_record, sha, unlinked
+from .research_project import json_bytes, load_project, read_bytes, read_record, sha, unlinked
 from .run_budget import BudgetExhausted, RunBudget
 from .run_spec import initialize_workspace_identity, workspace_identity
 
@@ -63,9 +63,22 @@ def source_hashes(base, paths):
     return hashes
 
 
+def project_target(base, plan):
+    """A project pilot can only propose changes to the matching local manuscript."""
+    from .research_workspace import project_draft_path
+    ref = plan.get("project")
+    if not ref:
+        return None
+    project = load_project(base, ref["path"])
+    if not project or sha(project) != ref["sha256"]:
+        raise ValueError("Project changed. Return to Research plan and prepare a new pilot.")
+    return project_draft_path(ref["path"], project["project_id"])
+
+
 def _load_for_plan(base, plan):
     if workspace_identity(base) != plan["workspace_id"]:
         raise PermissionError("Open the plan in its original workspace.")
+    project_target(base, plan)
     paths = source_paths(plan)
     documents = reviewer.load_sources(base, paths)
     if {f"{s.source_id}:{s.path}": s.sha256 for s in documents} != plan["source_hashes"]:
@@ -75,7 +88,7 @@ def _load_for_plan(base, plan):
     return documents
 
 
-def create(base, goal, paths, limits, *, use_model=False):
+def create(base, goal, paths, limits, *, use_model=False, project=None):
     base = Path(base).resolve()
     paths = tuple(paths)
     scope, model = "", ""
@@ -84,7 +97,7 @@ def create(base, goal, paths, limits, *, use_model=False):
     hashes = source_hashes(base, paths)
     plan = agent.build_pilot_plan(goal, hashes, limits=limits,
                                   workspace_id=initialize_workspace_identity(base),
-                                  recipient="openrouter" if scope else "", model=model)
+                                  recipient="openrouter" if scope else "", model=model, project=project)
     documents = _load_for_plan(base, plan)
     evidence.extract(plan["goal"], documents)
     return _open(base, plan)
@@ -106,6 +119,7 @@ def _open(base, plan):
         try:
             if plan["workspace_id"] != workspace_identity(base):
                 return {}
+            project_target(base, plan)
             return source_hashes(base, paths)
         except (OSError, ValueError):
             return {}
@@ -239,6 +253,10 @@ class _PilotSteps:
             raise _PilotStop("time_limit_reached")
         if workspace_identity(self.base) != self.plan["workspace_id"]:
             raise _PilotStop("workspace_changed")
+        try:
+            project_target(self.base, self.plan)
+        except (OSError, ValueError):
+            raise _PilotStop("project_changed") from None
         try:
             if source_hashes(self.base, self.paths) != self.plan["source_hashes"]:
                 raise _PilotStop("source_changed")
@@ -421,6 +439,8 @@ def propose_section(base, runner, store, target, existing=()):
     """Send a proposal to Writing. Only a human Accept can create the next version."""
     relative, paths, text = review_files(base, runner)
     state = runner.state
+    if project_target(base, state["plan"]) not in (None, target):
+        raise ValueError("Open the original project's draft before proposing changes.")
     if relative == target or target.startswith(SOURCE_ROOT + "/") or target in paths:
         raise ValueError("Choose a separate manuscript in Writing.")
     if state["step_outputs"]["draft_related_work"]["remaining_checks"]:
@@ -465,11 +485,13 @@ def propose_section(base, runner, store, target, existing=()):
                                  reason="Review the proposed Related Work section and source numbering.")
 
 
-def check_proposal(base, proposal):
+def check_proposal(base, proposal, target):
     """Revalidate a saved proposal even when Writing was reopened without the pilot UI."""
     plan_id = proposal.origin.removeprefix("pilot:")
     runner = reopen(base, plan_id)
     review_files(base, runner)
+    if project_target(base, runner.state["plan"]) not in (None, target):
+        raise ValueError("This proposal belongs to a different project.")
     bindings = [item.split(":", 1) for item in proposal.allowed_source_ids]
     paths = [path for _, path in bindings]
     current = reviewer.load_sources(base, paths)

@@ -910,6 +910,10 @@ class StudyDesk(QScrollArea):
             link = button(text, cb, symbol)
             link.setObjectName("projectLink")
             sources.addWidget(link)
+        self.synthesize = button("Draft related work", self.open_project_pilot, "pencil")
+        self.synthesize.setObjectName("projectLink")
+        self.synthesize.setToolTip("Compare selected references locally or with AI. Review a separate draft before merging.")
+        sources.addWidget(self.synthesize)
         notes = card(side, "Notes")
         self._field(notes, "notes", "Included in the first local draft", "Record the citation, page and claim.", 92)
         side.addStretch()
@@ -1064,15 +1068,53 @@ class StudyDesk(QScrollArea):
         self.footer.hide()
         self.win.labs_studio_panel.tabs.tabBar().hide()
         self.win.labs_studio_panel.lbl_ws.hide()
+        self.win.labs_studio_panel.prepare_project_draft = self.prepare_project_draft
+        self.win.labs_studio_panel.pilotContextChanged.connect(self.win._sync_studio_shortcuts)
 
     def project_changed(self, *_):
         if self.search_dialog is not None:
             self.search_dialog.reject()
         self.flush()
+        studio = self.win.labs_studio_panel
+        if studio.pilot_project and not self._matches_pilot(studio):
+            studio.reset_pilot()
         # A hidden page must not expose another project's notes after a workspace switch.
         if self.win.labs_tools.currentWidget() is self:
             self.win._show_labs_tool(self.win.labs_setup_scroll)
         self.win._sync_studio_shortcuts()
+
+    def _matches_pilot(self, studio):
+        return bool(self.linked and studio.base == self.panel.base and
+                    studio.pilot_project == {"path": self.panel.relative, "sha256": P.sha(self.panel.project)})
+
+    def open_project_pilot(self):
+        if not self.flush():
+            return
+        try:
+            self._bind()
+            studio = self.win.labs_studio_panel
+            studio.set_workspace(self.book.base)
+            studio.start_project_pilot({"path": self.panel.relative, "sha256": P.sha(self.panel.project)},
+                                       self.panel.project)
+            self.win._open_labs_studio_tab(3)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._error(exc)
+
+    def prepare_project_draft(self, target):
+        """Only create or open the destination after the explicit proposal action."""
+        studio = self.win.labs_studio_panel
+        if not self._matches_pilot(studio):
+            raise ValueError("Reopen this pilot's project before proposing changes.")
+        if not self.flush():
+            raise ValueError("Save the project notes before opening Writing.")
+        self._bind()
+        if self.book.outline != target:
+            raise ValueError("The destination draft belongs to another project.")
+        if studio.w_proposed_text.toPlainText() or studio.w_reason.text().strip() or studio._active_proposal:
+            raise ValueError("Finish the open edit in Writing before proposing a section.")
+        self._manuscript(4)
+        if studio.w_ms_path.text() != target or not studio._draft_store:
+            raise ValueError("Could not open the project draft. Check Writing.")
 
     def sync_navigation(self):
         win = self.win
@@ -1112,6 +1154,8 @@ class StudyDesk(QScrollArea):
             index = page.tabs.currentIndex()
             stage = {0: 5, 1: 4}.get(index)
             title = ("Review & Export", "Writing", "Selective rerun", "Agent pilot")[index]
+            if index == 3 and self._matches_pilot(page):
+                stage, title = 1, "Related work"
         elif page is win.labs_utility_stack and win.labs_utility_stack.currentWidget() is win.labs_utility_pages["experiments"][0]:
             stage = 2
             title = "Experiment tools"
@@ -1155,6 +1199,11 @@ class StudyDesk(QScrollArea):
             hint = "Literature review skips experiments. Writing opens your local draft."
         if page is win.labs_studio_panel:
             hint = "Export the checked draft or save findings separately." if stage == 5 else "Save your edit before checking the latest version."
+            if stage == 1:
+                hint = "Review the evidence before proposing a section in Writing."
+                self.previous.setVisible(False)
+                self.next_stage = 1
+                self.forward.setText("Return to Research plan")
         if page is win.labs_setup_scroll:
             hint = "Starting an AI run requires a separate confirmation."
         # Provide step guidance on demand without repeating the active page.

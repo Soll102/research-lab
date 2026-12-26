@@ -374,7 +374,7 @@ class DraftVersionStore:
         pilot_sources = None
         if proposal.origin.startswith("pilot:"):
             from .agent_pilot import check_proposal
-            pilot_sources = check_proposal(self._base, proposal)
+            pilot_sources = check_proposal(self._base, proposal, self._relative)
         diff = self.compare_proposal(proposal)
         if diff["measurements_locked"]:
             raise ScopeViolationError("Approved measurements are locked. Revisit data approval before changing them.")

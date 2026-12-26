@@ -360,6 +360,35 @@ def test_saved_evidence_survives_edits_undo_and_stale_reopen(tmp_path, selected)
     app.processEvents()
 
 
+def test_project_change_after_preview_blocks_dispatch_and_cannot_target_unrelated_draft(tmp_path, selected):
+    from core.study_ui import create_project
+    from core.research_project import load_project
+    from core.writing_assistant import DraftVersionStore
+    path = create_project(tmp_path, "study", "Compare calibration results.", 1)
+    project = load_project(tmp_path, path)
+    ref = {"path": path, "sha256": sha(project)}
+
+    def build(use_model):
+        runner = pilot.create(tmp_path, project["question"], PATHS, bounded_agent.AgentLimits(),
+                              project=ref, use_model=use_model)
+        runner.approve_plan(reviewer="researcher")
+        return runner
+
+    local = build(False)
+    _execute(tmp_path, local)
+    store = DraftVersionStore.for_manuscript(tmp_path, "main.md", "# Main draft")
+    store.initialize("# Main draft")
+    with pytest.raises(ValueError, match="original project"):
+        pilot.propose_section(tmp_path, local, store, "main.md")
+    runner = build(True)
+    approval = pilot.preview(tmp_path, runner)
+    project["question"] = "An unrelated question."
+    (tmp_path / path).write_text(json.dumps(project))
+    with pytest.raises(ValueError, match="Project changed"):
+        RunCoordinator().run_pilot(tmp_path, runner, approval, approved_fingerprint=approval.fingerprint)
+    assert not selected["posts"] and not store.pending_proposals
+
+
 def test_pilot_qt_pause_persists_and_requires_fresh_send_confirmation(tmp_path, selected, monkeypatch):
     from core import agent_pilot_ui as ui
     from test_studio_requests import _finish_task

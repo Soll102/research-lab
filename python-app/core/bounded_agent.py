@@ -34,7 +34,7 @@ import time
 from uuid import uuid4
 
 from . import workspace as WS
-from .research_project import json_bytes, read_bytes, read_record, sha, unlinked
+from .research_project import json_bytes, read_bytes, read_record, relative_path, sha, unlinked
 from .run_budget import RunBudget
 
 AGENT_STATE_FILE = ".labs-bounded-agent.json"
@@ -112,6 +112,7 @@ def build_pilot_plan(
     workspace_id: str = "",
     recipient: str = "",
     model: str = "",
+    project: dict | None = None,
 ) -> dict:
     """Create a reviewable pilot plan for synthesizing approved sources into Related Work."""
     if mode not in ALLOWED_MODES:
@@ -182,6 +183,13 @@ def build_pilot_plan(
         "approved": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
+    # Standalone and earlier pilots have no project. Keep their approved plan hash unchanged.
+    if project is not None:
+        if (not isinstance(project, dict) or set(project) != {"path", "sha256"}
+                or not re.fullmatch(r"[0-9a-f]{64}", project["sha256"])):
+            raise ValueError("Invalid pilot project.")
+        relative_path(project["path"])
+        plan["project"] = dict(project)
     plan["plan_sha256"] = sha({k: v for k, v in plan.items() if k not in ("approved", "plan_sha256")})
     return plan
 
@@ -194,6 +202,7 @@ def validate_plan(plan: dict):
     expected = build_pilot_plan(
         plan["goal"], plan["source_hashes"], limits=AgentLimits(**plan["limits"]), mode=plan["mode"],
         workspace_id=plan.get("workspace_id", ""), recipient=plan.get("recipient", ""), model=plan.get("model", ""),
+        project=plan.get("project"),
     )
     for key in ("plan_id", "created_at", "approved"):
         expected[key] = plan[key]

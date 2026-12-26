@@ -25,6 +25,7 @@ REASONS = {
     "user_paused": "Paused after the last completed step.",
     "interrupted": "Interrupted. Resume from the last completed step.",
     "source_changed": "A source changed. Prepare a new plan.",
+    "project_changed": "Project changed. Return to Research plan to refresh the inputs.",
     "draft_changed": "Draft changed. Review the edited copy separately.",
     "consent_revoked": "Sharing is no longer valid. Review permissions in Materials.",
     "permission_scope_changed": "The account or sharing settings changed. Recheck permissions.",
@@ -64,6 +65,8 @@ def _plan_text(state):
     plan = state["plan"]
     caps = plan["limits"]
     rows = [f'<h3>{escape(plan["goal"])}</h3>']
+    if plan.get("project"):
+        rows.append(f'<p>Project &nbsp; · &nbsp; {escape(plan["project"]["path"])}</p>')
     if plan["recipient"]:
         rows.extend([
             f'<p>OpenRouter &nbsp; · &nbsp; {escape(plan["model"])}</p>',
@@ -157,6 +160,8 @@ class PilotUi:
         self._pilot_pause = Event()
         self._pilot_running = False
         self._pilot_view = None
+        self.pilot_project = None
+        self.prepare_project_draft = None
         self.tasks.progress.connect(self._observe_agent)
         top = QHBoxLayout()
         self.a_mode = QComboBox()
@@ -242,7 +247,7 @@ class PilotUi:
         layout.addWidget(self.a_pages, 1)
 
         action = QHBoxLayout()
-        self.btn_a_stop = _button("Reset", self._clear_plan)
+        self.btn_a_stop = _button("Reset", self.reset_pilot)
         self.btn_a_stop.setToolTip("Close the plan. Saved work remains available.")
         self.btn_a_pause = _button("Pause", self._pause_agent)
         self.btn_a_cancel = _button("Stop", self.tasks.cancel)
@@ -271,6 +276,31 @@ class PilotUi:
         self.a_mode.currentIndexChanged.connect(self._clear_plan)
         return page
 
+    def reset_pilot(self):
+        if self.tasks.worker is not None:
+            return
+        self.pilot_project = None
+        self.a_sources.clear()
+        self.a_goal.setText("Synthesize approved sources into a Related Work draft")
+        self.a_mode.setCurrentIndex(0)
+        self._clear_plan()
+        self.pilotContextChanged.emit()
+
+    def start_project_pilot(self, ref, project):
+        """Pre-fill only references. Never infer consent from a project's attachments."""
+        from .research_studio_ui import _format_paths
+        if self.tasks.worker is not None or self.external_busy:
+            raise RuntimeError("Wait for the current task to finish.")
+        if self.pilot_project == ref and self._agent_plan:
+            return
+        self.pilot_project = ref
+        self.a_mode.setCurrentIndex(0)
+        self.a_goal.setText(project["question"])
+        self.a_sources.setText(_format_paths(list(dict.fromkeys(
+            m["path"] for m in project["materials"] if m["role"] == "reference"))))
+        self._clear_plan()
+        self.pilotContextChanged.emit()
+
     def _clear_plan(self):
         self._agent_runner = self._agent_plan = self._pilot_view = None
         self._pilot_running = False
@@ -282,7 +312,11 @@ class PilotUi:
         self.a_pages.setTabVisible(1, False)
         self.a_pages.setTabVisible(2, False)
         self.a_usage.clear()
-        self.a_status.setText("No plan created.")
+        if self.pilot_project:
+            self.a_status.setText(f'{self.pilot_project["path"]}   ·   Check the question and source order. '
+                                  'Preview creates a separate plan. Your draft stays unchanged.')
+        else:
+            self.a_status.setText("No plan created.")
         self._sync_agent_buttons()
 
     def _sync_agent_buttons(self):
@@ -299,8 +333,8 @@ class PilotUi:
             widget.setEnabled(idle and not approved)
         self.btn_a_saved.setEnabled(idle)
         self.btn_find_papers.setEnabled(idle)
-        self.btn_a_stop.setVisible(bool(status and not running))
-        self.btn_a_stop.setEnabled(bool(idle and status))
+        self.btn_a_stop.setVisible(bool((status or self.pilot_project) and not running))
+        self.btn_a_stop.setEnabled(bool(idle and (status or self.pilot_project)))
         self.btn_a_pause.setVisible(running)
         self.btn_a_cancel.setVisible(running)
         self.btn_a_run.setText(("Resume" if status == "paused" else "Run")
@@ -348,9 +382,11 @@ class PilotUi:
             if approval:
                 self.a_reviewer.setText(approval["reviewer"])
             self._agent_runner = runner
+            self.pilot_project = plan.get("project")
             self._show_agent(state)
+            self.pilotContextChanged.emit()
         except ERRORS as exc:
-            self._clear_plan()
+            self.reset_pilot()
             self.a_status.setText(f"Cannot reopen · {exc}")
 
     def _build_agent_plan(self):
@@ -366,7 +402,8 @@ class PilotUi:
             limits = agent.AgentLimits(max_requests=self.a_max_req.value(), max_tokens=self.a_max_tok.value(),
                                        max_seconds=self.a_max_sec.value(), max_revision_rounds=self.a_rounds.value())
             self._agent_runner = pilot.create(
-                self._base, self.a_goal.text().strip(), _paths(self.a_sources.text()), limits, use_model=use_model)
+                self._base, self.a_goal.text().strip(), _paths(self.a_sources.text()), limits,
+                use_model=use_model, project=self.pilot_project)
             self._show_agent(self._agent_runner.state)
         except ERRORS as exc:
             self.a_status.setText(f"Cannot prepare the plan · {exc}")
@@ -544,6 +581,12 @@ class PilotUi:
 
     def _propose_agent(self):
         try:
+            if self.pilot_project:
+                target = pilot.project_target(self._base, self._agent_plan)
+                pilot.review_files(self._base, self._agent_runner)
+                if not self.prepare_project_draft:
+                    raise ValueError("Open the original project in Research plan first.")
+                self.prepare_project_draft(target)
             if not self._draft_store or not self._draft_store.current_version:
                 raise ValueError("Open the destination manuscript in Writing first.")
             self._check_origin()
@@ -570,4 +613,5 @@ class PilotUi:
             if self.btn_w_accept.isEnabled():
                 self.w_status.setText(f"Proposed for {target} · {current['version_id']}. Review citations before accepting.")
         except ERRORS as exc:
+            self.tabs.setCurrentIndex(3)
             self.a_status.setText(f"Cannot propose · {exc}")

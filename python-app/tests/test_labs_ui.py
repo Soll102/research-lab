@@ -617,6 +617,74 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(desk.resume.text(), "Continue writing")
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_project_sources_to_related_work_review_and_checked_export(self):
+        from core.study_ui import create_project
+        from test_studio_requests import _finish_task
+        win = self.window()
+        desk = win.study
+        panel = desk.panel
+        base = panel.base
+        base.mkdir(parents=True, exist_ok=True)
+        question = "How does calibration affect latency?"
+        relative = create_project(base, "readings", question, 1)
+        record = json.loads((base / relative).read_text())
+        record["materials"] = [
+            {"id": "article", "role": "reference", "path": "article, one.txt"},
+            {"id": "private", "role": "idea", "path": "local.txt"},
+        ]
+        (base / relative).write_text(json.dumps(record))
+        (base / "article, one.txt").write_text("Latency declined after calibration in one trial.")
+        (base / "local.txt").write_text("Local project notes must stay separate.")
+        panel.load_project(relative)
+        desk.go(1)
+        desk.fields["method"].setPlainText("Compare the published findings.")
+        desk.synthesize.click()
+        studio = win.labs_studio_panel
+        self.assertEqual(studio.tabs.currentIndex(), 3)
+        self.assertEqual(desk.active_key, "research")
+        self.assertEqual(studio.a_goal.text(), question)
+        self.assertNotIn("local.txt", studio.a_sources.text())
+        self.assertFalse(studio.a_mode.currentData())
+        self.assertIsNone(studio._agent_runner)
+        studio.btn_a_plan.click()
+        studio.btn_a_approve.click()
+        studio.btn_a_run.click()
+        _finish_task(studio)
+        self.assertIn("Ready for review", studio.a_status.text())
+        plan_id = studio._agent_plan["plan_id"]
+        draft = base / desk.book.outline
+        self.assertFalse(draft.exists())
+        other = create_project(base, "other", question, 1)
+        panel.load_project(other)
+        self.assertIsNone(studio._agent_plan)
+        studio._open_pilot(plan_id)
+        studio.btn_a_propose.click()
+        self.assertIn("Reopen", studio.a_status.text())
+        self.assertFalse(draft.exists())
+        panel.load_project(relative)
+        desk.go(1)
+        desk.synthesize.click()
+        studio._open_pilot(plan_id)
+        studio.btn_a_propose.click()
+        self.assertEqual(studio.tabs.currentIndex(), 1, studio.a_status.text())
+        self.assertEqual(studio.w_ms_path.text(), desk.book.outline)
+        self.assertIn("Compare the published findings.", studio.w_reader.toPlainText())
+        self.assertTrue(studio.btn_w_accept.isEnabled(), studio.w_status.text())
+        self.assertEqual(len(studio._draft_store.versions), 1)
+        studio.btn_w_accept.click()
+        self.assertEqual(len(studio._draft_store.versions), 2, studio.w_status.text())
+        desk.forward.click()
+        self.assertEqual(studio.tabs.currentIndex(), 0)
+        self.assertEqual(studio._review_report["version_id"], "v2")
+        self.assertEqual([s["path"] for s in studio._review_report["sources"]], ["article, one.txt"])
+        for action in studio.btn_export_checked.menu().actions()[:2]:
+            action.trigger()
+        output = base / "exports" / (draft.stem + "-v2.md")
+        self.assertIn("Latency declined", output.read_text(encoding="utf8"))
+        self.assertNotIn("Latency declined", draft.read_text(encoding="utf8"))
+        self.assertTrue(output.with_suffix(".pdf").read_bytes().startswith(b"%PDF"))
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_study_approved_table_reaches_local_draft_and_pdf_notes_stay_local(self):
         from PySide6.QtWidgets import QDialog, QLineEdit
         from core import research_results as results
