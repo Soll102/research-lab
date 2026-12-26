@@ -1,6 +1,6 @@
 """R2-R5: Unified Qt Research Studio panel (Reviewer, Writing Assistant, Selective Rerun, Bounded Agent).
 
-Wires the pure-Python R2-R5 engines directly into Labs without adding external network calls:
+Local actions remain offline. Only explicitly approved requests can reach Studio model tools.
 - Tab 1 (R2): Review existing Markdown/text manuscript + local sources, Evidence Inspector,
   attributable human decisions (Confirm / Request revision / Dismiss with reason) and report export.
 - Tab 2 (R3): Versioned draft history, scoped revision proposals, scientific risk comparison,
@@ -46,6 +46,8 @@ from PySide6.QtWidgets import (
 from . import bounded_agent as AGENT
 from . import manuscript_reviewer as REVIEWER
 from . import review_checks as CHECKS
+from . import passage_assistance as ASSIST
+from .studio_tasks_ui import StudioTasks
 from . import selective_rerun as RERUN
 from . import writing_assistant as WRITER
 from . import workspace as WS
@@ -200,6 +202,8 @@ class ResearchStudioPanel(QWidget):
         self._base: Path | None = None
         self._recipient_fn = recipient_fn
         self._render_pdf = render_pdf
+        self.tasks = StudioTasks(self)
+        self.external_busy = False
 
         # R2 state
         self._review_report: dict | None = None
@@ -228,9 +232,27 @@ class ResearchStudioPanel(QWidget):
             scroll = QScrollArea()
             configure_labs_tool_scroll(scroll, build(), title)
             self.tabs.addTab(scroll, title)
-        self.tabs.setCornerWidget(self.lbl_ws)
+        corner = QWidget()
+        controls = QHBoxLayout(corner)
+        controls.setContentsMargins(0, 0, 0, 0)
+        self.btn_stop_task = QPushButton("Stop")
+        self.btn_stop_task.clicked.connect(self.tasks.cancel)
+        self.btn_stop_task.hide()
+        controls.addWidget(self.lbl_ws)
+        controls.addWidget(self.btn_stop_task)
+        self.tabs.setCornerWidget(corner)
+        self.tasks.busyChanged.connect(self._task_busy)
         root.addWidget(self.tabs, 1)
         self._clear_plan()
+
+    def _task_busy(self, running):
+        self.btn_stop_task.setVisible(running)
+        self.lbl_ws.setVisible(not running)
+        self._sync_review_actions()
+
+    def set_external_busy(self, busy):
+        self.external_busy = bool(busy)
+        self.setEnabled(not busy or self.tasks.worker is not None)
 
     @property
     def base(self) -> Path | None:
@@ -247,6 +269,7 @@ class ResearchStudioPanel(QWidget):
     def set_workspace(self, base: str | Path | None) -> None:
         new_base = Path(base).expanduser().resolve() if base else None
         if new_base != self._base:
+            self.tasks.invalidate()
             self._base = new_base
             self._reset_state()
         self.lbl_ws.setText(f"Workspace · {self._base.name[:22]}" if self._base else "No workspace")
@@ -371,8 +394,14 @@ class ResearchStudioPanel(QWidget):
         self.btn_export_review_md.clicked.connect(lambda: self._export_review("markdown"))
         self.btn_export_review_json = QPushButton("Findings .json")
         self.btn_export_review_json.clicked.connect(lambda: self._export_review("json"))
-        bar.addWidget(self.btn_export_review_md)
-        bar.addWidget(self.btn_export_review_json)
+        self.btn_export_review_md.hide()
+        self.btn_export_review_json.hide()
+        self.btn_export_findings = QPushButton("Export findings")
+        export_menu = QMenu(self.btn_export_findings)
+        export_menu.addAction("Markdown", self.btn_export_review_md.click)
+        export_menu.addAction("JSON", self.btn_export_review_json.click)
+        self.btn_export_findings.setMenu(export_menu)
+        bar.addWidget(self.btn_export_findings)
         v.addLayout(bar)
         self.rev_status = _hint()
         v.addWidget(self.rev_status)
@@ -391,6 +420,10 @@ class ResearchStudioPanel(QWidget):
         right, rv = _column(split)
         head = QHBoxLayout()
         head.addWidget(_heading("Evidence inspector"), 1)
+        self.btn_rev_ai = QPushButton("Review with AI")
+        self.btn_rev_ai.setToolTip("Preview a single passage and permitted excerpts before sending.")
+        self.btn_rev_ai.clicked.connect(self._review_with_ai)
+        head.addWidget(self.btn_rev_ai)
         self.btn_rev_edit = QPushButton("Edit passage")
         self.btn_rev_edit.clicked.connect(self._edit_finding)
         head.addWidget(self.btn_rev_edit)
@@ -437,6 +470,7 @@ class ResearchStudioPanel(QWidget):
         self._review_report = None
         self._review_ms_sha = ""
         self._decisions = []
+        self._assessments = []
         self.rev_findings.clear()
         self.rev_location.hide()
         self._review_detail = ""
@@ -450,6 +484,8 @@ class ResearchStudioPanel(QWidget):
     def _sync_review_actions(self):
         for button in (self.btn_rev_confirm, self.btn_rev_request, self.btn_rev_dismiss, self.btn_rev_edit):
             button.setEnabled(bool(self._review_report and self.rev_findings.currentItem()))
+        self.btn_rev_ai.setEnabled(bool(self._review_report and self.rev_findings.currentItem())
+                                   and self.tasks.worker is None)
         version = self._review_report["version_id"] if self._review_report else ""
         pdf = self.rev_ms_path.text().strip().lower().endswith(".pdf")
         self.rev_version.setVisible(not pdf)
@@ -458,7 +494,7 @@ class ResearchStudioPanel(QWidget):
         self.btn_export_checked.setVisible(not pdf)
         self.btn_export_checked.setText("Export draft" if pdf else f"Export draft {version}".strip())
         self.btn_export_checked.setEnabled(not pdf and bool(self._review_report))
-        for button in (self.btn_export_review_md, self.btn_export_review_json):
+        for button in (self.btn_export_review_md, self.btn_export_review_json, self.btn_export_findings):
             button.setEnabled(bool(self._review_report))
 
     def add_library_source(self, path, digest):
@@ -498,6 +534,7 @@ class ResearchStudioPanel(QWidget):
             path, text, version, sources = self._review_inputs()
             report = REVIEWER.check_locally(text, sources, manuscript_path=path, version_id=version)
             self._decisions = REVIEWER.load_human_decisions(self._base, review_id=report["review_id"])
+            self._assessments = ASSIST.load_assessments(self._base, report["review_id"])
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             self.rev_status.setText(f"Local check failed · {exc}")
             return
@@ -584,6 +621,13 @@ class ResearchStudioPanel(QWidget):
                 lines.append(f"{location}   ·   {q['quote']}")
         self.rev_location.setToolTip("Open the selected version at the exact passage or table cell.")
         self.rev_location.show()
+        for row in self._assessments:
+            if row["finding_id"] != f["finding_id"]:
+                continue
+            lines.extend(["", f"AI assessment   ·   {row['verdict']}   ·   {row['usage']['model']}"])
+            lines.extend(k.capitalize() + "   ·   " + row[k] for k in ASSIST.REVIEW_FIELDS)
+            if row.get("source_ids"):
+                lines.append("Evidence   ·   " + ", ".join(row["source_ids"]))
         for d in self._decisions:
             if d.get("finding_id") == f["finding_id"]:
                 lines.extend(["", f"{d['decision']} by {d['reviewer']}   ·   {d['decided_at'][:10]}", d.get("reason", "")])
@@ -630,6 +674,31 @@ class ResearchStudioPanel(QWidget):
         self.rev_inspector.setTextCursor(cursor)
         self.rev_inspector.centerCursor()
 
+    def _review_with_ai(self):
+        item = self.rev_findings.currentItem()
+        if not item or not self._review_current():
+            return
+        report = self._review_report
+        finding = item.data(Qt.UserRole)
+        try:
+            preview, omitted = ASSIST.prepare_review(self._base, report, finding,
+                                                      latest=self.rev_version.currentIndex() == 0)
+
+            def deliver(response):
+                if (not self._review_current() or report["review_id"] != self._review_report["review_id"]):
+                    raise ValueError("The draft or evidence changed. Assessment not applied.")
+                record = ASSIST.assessment(response, preview, report, finding)
+                self._assessments = ASSIST.save_assessment(self._base, record)
+                self._show_finding_detail(self.rev_findings.currentItem(), None)
+                usage = f"{response.actual_tokens:,} tokens" if response.actual_tokens is not None else "tokens unknown"
+                self.rev_status.setText(f"AI assessment saved   ·   1 request   ·   {usage}   ·   Awaiting human review")
+
+            self.tasks.request(preview, omitted, deliver, self.rev_status, disable=(
+                self.rev_findings, self.rev_ms_path, self.rev_sources_path, self.rev_version,
+                self.rev_filter, self.btn_check_locally))
+        except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+            self.rev_status.setText(f"Cannot prepare review · {exc}")
+
     def _record_review_decision(self, decision):
         item = self.rev_findings.currentItem()
         if item is None or not self._review_current():
@@ -664,7 +733,8 @@ class ResearchStudioPanel(QWidget):
             return
         try:
             decisions = REVIEWER.load_human_decisions(self._base, review_id=self._review_report["review_id"])
-            content = REVIEWER.export_review_report(self._review_report, decisions, fmt=fmt)
+            assessments = ASSIST.load_assessments(self._base, self._review_report["review_id"])
+            content = REVIEWER.export_review_report(self._review_report, decisions, fmt=fmt, assessments=assessments)
             name = "review_report.md" if fmt == "markdown" else "review_report.json"
             out = _save_copy(self._base, name, content.encode())
             self.rev_status.setText(f"Saved {out} in this workspace.")

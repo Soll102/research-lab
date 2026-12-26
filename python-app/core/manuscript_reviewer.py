@@ -600,16 +600,19 @@ def export_review_report(
     human_decisions: list[dict] | tuple[dict, ...] = (),
     *,
     fmt: str = "markdown",
+    assessments=(),
 ) -> str:
     """Export a review report keeping automated findings and human decisions separate."""
     ms_sha = review_report.get("manuscript_sha256", "")
     matching_decisions = [d for d in human_decisions if d.get("manuscript_sha256") == ms_sha
                           and d.get("review_id", "") == review_report.get("review_id", "")]
+    matching_ai = [a for a in assessments if a.get("review_id") == review_report.get("review_id")]
     if fmt == "json":
         return json.dumps(
             {
                 "schema": REVIEW_SCHEMA,
                 "automated_review": review_report,
+                "ai_assessments": matching_ai,
                 "human_decisions": matching_decisions,
             },
             ensure_ascii=False,
@@ -659,6 +662,11 @@ def export_review_report(
                          f"· SHA-256 {q['source_sha256']} — {q['quote']}")
         if f.get("suggestion"):
             lines.append(f"- Suggestion: {f['suggestion']}")
+        for assessment in matching_ai:
+            if assessment["finding_id"] == fid:
+                lines.append(f"- AI assessment · {assessment['usage']['model']} · {assessment['verdict']}")
+                for key in ("argument", "method", "evidence", "reproducibility", "suggestion"):
+                    lines.append(f"  - {key.capitalize()} · {assessment[key]}")
         decs = by_finding.get(fid, [])
         if decs:
             lines.append("- Human decisions:")

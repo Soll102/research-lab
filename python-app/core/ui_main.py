@@ -2889,6 +2889,7 @@ class MainWindow(QMainWindow):
             parent=self.labs_tools,
         )
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
+        self.labs_studio_panel.tasks.busyChanged.connect(self._set_workspace_busy)
         self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
         self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
         self.labs_studio_panel.w_ms_path.textChanged.connect(self._sync_studio_shortcuts)
@@ -3954,6 +3955,14 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self._cancel_run_catalog()
+        studio = getattr(self, "labs_studio_panel", None)
+        if studio and studio.tasks.worker is not None:
+            studio.tasks.cancel()
+            if studio.tasks.worker.isRunning():
+                studio.tasks.worker.finished.connect(self.close)
+                event.ignore()
+                self.statusBar().showMessage("Stopping Research Studio and saving receipts…")
+                return
         search = getattr(getattr(self, "study", None), "search_dialog", None)
         if search is not None:
             search.reject()
@@ -4549,10 +4558,13 @@ class MainWindow(QMainWindow):
     def _workspace_busy(self):
         return any(worker is not None and worker.isRunning() for worker in
                    (getattr(self, "_crew_worker", None), getattr(self, "_polish_worker", None),
+                     getattr(getattr(getattr(self, "labs_studio_panel", None), "tasks", None), "worker", None),
                      getattr(getattr(self,'_authoring',None),'worker',None),getattr(getattr(self,'_orchestra',None),'worker',None),getattr(getattr(self,'_quality',None),'worker',None),
                      getattr(getattr(self,'pipeline_benchmark_panel',None),'worker',None)))
 
     def _set_workspace_busy(self, busy):
+        if hasattr(self, "labs_studio_panel"):
+            self.labs_studio_panel.set_external_busy(busy)
         self.labs_setup.set_busy(busy)
         self.labs_setup.plan.setEnabled(not busy)
         self.btn_new_experiment.setEnabled(not busy)
