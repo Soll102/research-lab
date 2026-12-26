@@ -1,5 +1,11 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Clear · thu gọn trên 76ad37b
+
+- Ba ca Qt ngoại tuyến đạt 3/3 gồm mở cửa sổ, chuyển trang khi ẩn hoặc đổi nhanh và điều hướng bằng bàn phím khi giảm chuyển động. Kiểm tra 4 ảnh ở 3 kích thước, không chạy workflow mới.
+- Đã bỏ khoảng trống khi không có thông báo, cho vùng nhập co theo chiều cao và giữ nút chạy bên ngoài vùng cuộn. Ở 1024 × 576 toàn bộ biểu mẫu đã vừa cửa sổ. Đã giảm thêm 1 px mỗi bước để tránh cuộn danh sách ở kích thước này.
+- Tiếp theo kiểm tra lại kích thước nhỏ và hồi quy giao diện, workflow, điều hướng. Chưa dựng gói hay đánh giá bản thảo.
+
 ## Workflow v1.0 · Clear · lượt tích hợp đầu trên 20c4976
 
 - Kiểm thử Qt ngoại tuyến trên bản đang sửa đạt 62/66. Bốn ca cửa sổ chính và lần mở xem trước đầu dừng do Qt gọi sự kiện ẩn trước khi tạo bộ chuyển động. Đã đảo thứ tự khởi tạo.

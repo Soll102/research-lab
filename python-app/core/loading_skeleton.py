@@ -45,6 +45,9 @@ class PageTransition(QWidget):
 
     def hideEvent(self, event):
         self._fade.stop()
+        # An ancestor may be hidden mid-transition. Never restore a frozen overlay.
+        if not self.isHidden():
+            self.hide()
         super().hideEvent(event)
 
     def paintEvent(self, event):

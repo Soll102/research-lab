@@ -232,19 +232,19 @@ QCheckBox::indicator:checked:disabled {
 /* ---- Scroll / misc ---- */
 QScrollArea { border: 0; background: transparent; }
 QScrollBar:vertical, QScrollBar:horizontal {
-  background: @well@; border: 1px solid @rule@; border-radius: 7px;
+  background: transparent; border: none;
 }
-QScrollBar:vertical { width: 15px; margin: 2px 2px 2px 1px; }
-QScrollBar:horizontal { height: 15px; margin: 1px 2px 2px 2px; }
+QScrollBar:vertical { width: 13px; margin: 3px; }
+QScrollBar:horizontal { height: 13px; margin: 3px; }
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
-  background: @control_rule@; border: 2px solid @well@; border-radius: 6px;
+  background: rgba(70, 75, 94, 100); border: none; border-radius: 3px;
 }
-QScrollBar::handle:vertical { min-height: 42px; min-width: 11px; }
-QScrollBar::handle:horizontal { min-width: 42px; min-height: 11px; }
+QScrollBar::handle:vertical { min-height: 36px; }
+QScrollBar::handle:horizontal { min-width: 36px; }
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @hover_rule@; }
 QScrollBar::handle:vertical:pressed, QScrollBar::handle:horizontal:pressed { background: @hover_rule@; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
-QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: @well@; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
 /* Luồng chat giữ chỗ thanh cuộn cả khi chưa cần cuộn (để bề rộng nội dung không đổi
    lúc AI streaming) → giấu tay nắm khi không có gì để cuộn. */
 QScrollBar[quiet="yes"]::handle:vertical { background: transparent; }

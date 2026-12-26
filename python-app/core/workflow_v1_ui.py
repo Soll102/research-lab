@@ -247,6 +247,8 @@ class WorkflowV1Widget(QWidget):
         self._title_edit.setMaxLength(150)
         self._idea_edit = QPlainTextEdit()
         self._idea_edit.setObjectName("deskEdit")
+        self._idea_edit.setMinimumHeight(80)
+        self._idea_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self._idea_edit.setPlaceholderText("What do you want to investigate? Describe the question, population and outcome.")
         self._domain = QLineEdit()
         self._domain.setPlaceholderText("Optional field or discipline")
@@ -256,7 +258,7 @@ class WorkflowV1Widget(QWidget):
                              ("Domain", self._domain), ("Constraints", self._constraints)):
             widget.setAccessibleName(text)
             form.addWidget(_label(text, "sectionhead"))
-            form.addWidget(widget)
+            form.addWidget(widget, 1 if widget is self._idea_edit else 0)
         self._save_idea_btn = _button("Save idea", self._on_save_idea)
         row = QHBoxLayout()
         row.addWidget(self._save_idea_btn)
@@ -273,6 +275,8 @@ class WorkflowV1Widget(QWidget):
         self._output_view = QTextEdit()
         self._output_view.setDocument(_LocalDocument(self._output_view))
         self._output_view.setReadOnly(True)
+        self._output_view.setMinimumHeight(120)
+        self._output_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self._output_view.setObjectName("workflowReview")
         pane.addWidget(self._output_view, 1)
         self._csv_frame = QFrame()
@@ -311,6 +315,7 @@ class WorkflowV1Widget(QWidget):
         root.addWidget(split, 1)
         self._status_lbl = _label("")
         self._status_lbl.setWordWrap(True)
+        self._status_lbl.hide()
         root.addWidget(self._status_lbl)
         footer = QHBoxLayout()
         self._budget_lbl = _label("", "sectionhead")
@@ -326,6 +331,10 @@ class WorkflowV1Widget(QWidget):
         root.addLayout(footer)
         self._step_list.currentRowChanged.connect(self._select)
         self._step_list.currentRowChanged.connect(lambda _: scroll.verticalScrollBar().setValue(0))
+
+    def _set_status(self, message):
+        self._status_lbl.setText(message)
+        self._status_lbl.setVisible(bool(message))
 
     def state(self):
         return self._state
@@ -349,7 +358,7 @@ class WorkflowV1Widget(QWidget):
         self._idea_edit.setPlainText(fields[1])
         for widget, text in zip((self._domain, self._constraints, self._gate_note), fields[2:]):
             widget.setText(text)
-        self._status_lbl.setText("")
+        self._set_status("")
         self._refresh_ui()
         self.stateChanged.emit(state)
 
@@ -406,7 +415,7 @@ class WorkflowV1Widget(QWidget):
             try:
                 self.load_state(self._store.load_state(target))
             except (ValueError, sqlite3.Error, AttributeError):
-                self._status_lbl.setText("Could not open this study. Check the saved record.")
+                self._set_status("Could not open this study. Check the saved record.")
         dialog.deleteLater()
 
     def _delete(self):
@@ -419,7 +428,7 @@ class WorkflowV1Widget(QWidget):
             self._drafts.pop(self._state.run_id, None)
             self.load_state(self._blank())
         except sqlite3.Error:
-            self._status_lbl.setText("Could not delete the study. Check profile permissions.")
+            self._set_status("Could not delete the study. Check profile permissions.")
 
     def _refresh_ui(self):
         s = self._state
@@ -442,7 +451,7 @@ class WorkflowV1Widget(QWidget):
             item = self._step_list.item(idx)
             item.setText(f"{badge}    {_LABELS[idx]}")
             item.setToolTip(f"{STEP_METADATA[step].title_en} · {_STATUS[rec.status]}")
-            item.setSizeHint(QSize(0, 32))
+            item.setSizeHint(QSize(0, 31))
         self._progress.setText(f"Progress    {complete} / 13 steps")
         self._delete_btn.setEnabled(bool(s.steps[StepId.S01_IDEA].payload))
         self._step_list.setCurrentRow(STEP_ORDER.index(s.current_step))
@@ -607,8 +616,8 @@ class WorkflowV1Widget(QWidget):
             self.load_state(updated)
             return True
         except (ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
-            self._status_lbl.setText(str(exc) if isinstance(exc, (ValueError, RouterError))
-                                     else "Cannot save this change. Check the file and profile permissions.")
+            self._set_status(str(exc) if isinstance(exc, (ValueError, RouterError))
+                             else "Cannot save this change. Check the file and profile permissions.")
             return False
 
     def _on_save_idea(self):
@@ -617,7 +626,7 @@ class WorkflowV1Widget(QWidget):
         data = dict(idea=text, domain=self._domain.text().strip(), constraints=self._constraints.text().strip())
         old = self._state.steps[StepId.S01_IDEA].payload
         if not text:
-            self._status_lbl.setText("Enter a research question first.")
+            self._set_status("Enter a research question first.")
             return False
         if old and all(old.get(k) == v for k, v in data.items()) and self._state.title == title:
             self._refresh_ui()
@@ -695,7 +704,7 @@ class WorkflowV1Widget(QWidget):
         try:
             dialog = ImportDialog(*read_table(path), self)
         except (OSError, ValueError, csv.Error, RecursionError) as exc:
-            self._status_lbl.setText(str(exc) if isinstance(exc, ValueError) else "Cannot read this table.")
+            self._set_status(str(exc) if isinstance(exc, ValueError) else "Cannot read this table.")
             return
         if dialog.exec() and (self._state.current_step == StepId.S08_EXECUTION or self._confirm_edit()):
             self._change(lambda engine: engine.submit_results(self._state, **dialog.selection()))
@@ -750,14 +759,14 @@ class WorkflowV1Widget(QWidget):
                     return
             engine = self._engine(state, config, search)
         except (ValueError, RuntimeError, OSError) as exc:
-            self._status_lbl.setText(str(exc) if isinstance(exc, (ValueError, RouterError))
-                                     else "Check your profile and credentials in Settings.")
+            self._set_status(str(exc) if isinstance(exc, (ValueError, RouterError))
+                             else "Check your profile and credentials in Settings.")
             return
         self._worker = _WorkflowWorker(engine, state, self)
         self._worker.progress.connect(self._progress_step)
         self._worker.finished.connect(self._finished)
         self._set_busy(True)
-        self._status_lbl.setText("Starting…")
+        self._set_status("Starting…")
         self._worker.start()
 
     def _set_busy(self, busy):
@@ -771,12 +780,12 @@ class WorkflowV1Widget(QWidget):
         if self.busy and not self._stop_event.is_set():
             self._step_list.setCurrentRow(STEP_ORDER.index(step))
             self._output_view.setPlainText(message)
-            self._status_lbl.setText(f"Step {STEP_METADATA[step].number:02}   ·   {message}")
+            self._set_status(f"Step {STEP_METADATA[step].number:02}   ·   {message}")
 
     def _on_stop(self):
         self._stop_event.set()
         self._stop_btn.setEnabled(False)
-        self._status_lbl.setText("Stopping and saving progress…")
+        self._set_status("Stopping and saving progress…")
 
     def _finished(self):
         worker, self._worker = self._worker, None
@@ -784,9 +793,9 @@ class WorkflowV1Widget(QWidget):
         self._set_busy(False)
         self.load_state(worker.state)
         if self._stop_event.is_set():
-            self._status_lbl.setText("Stopped. Review the last checkpoint before continuing.")
+            self._set_status("Stopped. Review the last checkpoint before continuing.")
         elif worker.error:
-            self._status_lbl.setText(worker.error)
+            self._set_status(worker.error)
 
     def can_close(self, close):
         if not self.busy:

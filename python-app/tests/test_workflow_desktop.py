@@ -150,6 +150,72 @@ def test_main_navigation_and_workspace_isolation(qt, monkeypatch, tmp_path):
     win.deleteLater()
 
 
+def test_transition_never_blocks_input_or_survives_hiding(qt, monkeypatch):
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtWidgets import QStackedWidget, QPushButton
+    from core import loading_skeleton
+
+    stack = QStackedWidget()
+    stack.addWidget(QPushButton("A"))
+    stack.addWidget(QPushButton("B"))
+    overlay = loading_skeleton.PageTransition(stack)
+    stack.show()
+    qt.processEvents()
+    assert not overlay.isVisible()
+    monkeypatch.setattr(loading_skeleton, "use_animation", lambda _: True)
+    stack.setCurrentIndex(1)
+    assert overlay.isVisible() and overlay.testAttribute(Qt.WA_TransparentForMouseEvents)
+    assert stack.childAt(stack.rect().center()) == stack.currentWidget()
+    stack.setCurrentIndex(0)
+    overlay._fade.setCurrentTime(overlay._fade.duration())
+    assert not overlay.isVisible()
+    stack.setCurrentIndex(1)
+    stack.hide()
+    stack.show()
+    assert not overlay.isVisible() and overlay._fade.state() == QAbstractAnimation.Stopped
+    monkeypatch.setattr(loading_skeleton, "use_animation", lambda _: False)
+    stack.setCurrentIndex(0)
+    assert not overlay.isVisible()
+
+
+def test_compact_step_navigation_and_reduced_motion(qt, tmp_path, monkeypatch):
+    from PySide6.QtCore import QAbstractAnimation, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QScrollArea
+    from core import workflow_v1_ui as ui
+
+    panel = ui.WorkflowV1Widget(store=WorkflowStore(tmp_path / "db"), run_root=tmp_path)
+    panel.resize(800, 320)
+    panel.show()
+    qt.processEvents()
+    scroll = panel.findChild(QScrollArea, "workflowScroll")
+    assert scroll.verticalScrollBar().maximum() > 0
+    assert not scroll.horizontalScrollBar().maximum()
+    scroll.ensureWidgetVisible(panel._save_idea_btn)
+    assert scroll.verticalScrollBar().value() > 0
+    assert panel._run_btn.isVisible() and panel._status_lbl.isHidden()
+    panel._run_btn.click()
+    assert panel._status_lbl.isVisible()
+    steps = panel._step_list
+    with monkeypatch.context() as enabled:
+        enabled.setattr(ui, "use_animation", lambda _: True)
+        QTest.keyClick(steps, Qt.Key_Down)
+        assert scroll.verticalScrollBar().value() == 0
+        assert steps._slide.state() == QAbstractAnimation.Running
+        QTest.keyClick(steps, Qt.Key_Down)
+        steps._slide.setCurrentTime(steps._slide.duration())
+        assert steps.visualItemRect(steps.currentItem()).contains(steps._marker.geometry())
+    monkeypatch.setenv("AI_LABS_REDUCE_MOTION", "1")
+    QTest.keyClick(steps, Qt.Key_End)
+    qt.processEvents()
+    assert steps.currentRow() == 12 and steps._slide.state() == QAbstractAnimation.Stopped
+    assert steps.visualItemRect(steps.currentItem()).contains(steps._marker.geometry())
+    steps.scrollToTop()
+    assert not steps._marker.isVisible()
+    steps.scrollToBottom()
+    assert steps._marker.isVisible()
+
+
 def test_qt_reopen_edit_approve_and_invalidate(qt, tmp_path):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QDialogButtonBox, QPlainTextEdit
