@@ -748,3 +748,4 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R104 · `6fa0792` | Đổi tệp và bản lưu, thiếu hồ sơ gốc, sai định danh, DOI trùng và bản thảo dự án | 7 thất bại, 4 đạt · mã 1 · 3.0 giây | Xác minh độc lập hồ sơ gốc, từng tệp và phiên bản bản thảo. |
 | R105 · `6fa0792` | Liên kết theo hồ sơ gốc, chỉ mục thay đổi, kiểm tra nội dung, DOI và lịch sử | 18 đạt · mã 0 · 4.9 giây | Mở và ghi chú trên đúng phiên bản trong Qt, kiểm tra quyền khi đổi nơi lưu. |
 | R106 · `6fa0792` | Chọn bản lưu cũ, ghi chú theo phiên bản, đổi tệp trong hộp thoại, chuyển dự án và mở lại | 18 đạt · mã 0 · 8.6 giây | Kiểm tra trạng thái duyệt riêng với trạng thái chạy, nguồn PDF và DOI. |
+| D12 · `c19981f` | Trạng thái chạy và duyệt bằng tiếng Anh, ẩn nhắc model chat trong Labs, thanh điều hướng | 44 đạt, 3 kiểm tra con đạt · mã 0 · 7.4 giây | Đối chiếu các trang và chú giải nguồn sau khi thêm DOI và PDF. |

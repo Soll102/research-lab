@@ -1424,6 +1424,8 @@ class MainWindow(QMainWindow):
         if key != "crew" and hasattr(self, "_cancel_artifact_loads"):
             self._cancel_artifact_loads()
         self.stack.setCurrentWidget(self.pages[key])
+        if hasattr(self, "lbl_model"):
+            self.lbl_model.setVisible(key == "ai")
         # Hidden discovery pages must not impose their height on the Labs workspace.
         self.stack.setSizePolicy(QSizePolicy.Preferred,
                                  QSizePolicy.Ignored if key == "crew" else QSizePolicy.Preferred)

@@ -136,16 +136,13 @@ class ResearchQualityPanel(QScrollArea):
         self.record=record;quality=record.get('quality',{})
         execution = record.get('execution_status', 'unknown')
         manuscript = quality.get('manuscript', 'unknown')
-        execution_label = {'complete': 'Đã chạy xong', 'interrupted': 'Đã bị ngắt', 'stopped': 'Đã dừng',
-                           'failed': 'Chạy thất bại', 'error': 'Chạy lỗi', 'unknown': 'Chưa biết'}.get(execution, execution)
-        draft_label = {'needs_review': 'Bản thảo cần duyệt', 'reviewed_draft': 'Bản thảo đã rà soát nội bộ',
-                       'stale': 'Bản thảo đã thay đổi'}.get(manuscript, manuscript)
-        states = [f'Execution: {execution}', f'Manuscript: {manuscript}']
-        states.extend(f'{key.title()}: {quality.get(key, "unknown")}'
-                      for key in ('materials', 'measurements', 'venue', 'human'))
-        self.states.setText(f'{execution_label} · {draft_label}\n' + ' · '.join(states))
+        draft = {'needs_review': 'Needs review', 'reviewed_draft': 'Internally reviewed',
+                 'stale': 'Changed (stale)'}.get(manuscript, str(manuscript).replace('_', ' '))
+        states = [f'{key.title()}: {str(quality.get(key, "unknown")).replace("_", " ")}'
+                  for key in ('materials', 'measurements', 'venue', 'human')]
+        self.states.setText(f'Execution: {str(execution).replace("_", " ")} · Draft: {draft}\n' + ' · '.join(states))
         coverage=record.get('coverage',{});judgment=coverage.get('independent_quality')
-        self.judge_label.setText('Not independently assessed' if judgment is None else 'Model assessment (estimate): '+str(judgment.get('total','unknown'))+' / 100; blinded human review remains separate')
+        self.judge_label.setText('Not independently assessed' if judgment is None else 'Model assessment (estimate): '+str(judgment.get('total','unknown'))+' / 100 · Human review is separate')
         def known(v):return 'unknown' if v is None else str(v)
         usage=record.get('usage',{})
         confirmed = usage.get('confirmed_http_attempts', usage.get('requests'))

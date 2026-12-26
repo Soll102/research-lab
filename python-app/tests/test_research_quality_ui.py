@@ -85,7 +85,7 @@ def test_unjudged_never_zero_quality_and_critical_states(qapp):
     p=ResearchQualityPanel();p.set_run({'engine':'labs','quality':{'manuscript':'needs_review'},'coverage':{'independent_quality':None},'findings':[]})
     assert p.judge_label.text()=='Not independently assessed'
     for state in ('stale','interrupted','permission_denied','unavailable'):
-        p.set_run({'quality':{'manuscript':state},'findings':[]});assert state in p.states.text()
+        p.set_run({'quality':{'manuscript':state},'findings':[]});assert state.replace('_', ' ') in p.states.text()
     assert 'Artificial Analysis' not in p.judge_label.text()
 
 def test_keyboard_findings_stop_and_widths(qapp):
@@ -192,7 +192,7 @@ def test_panel_displays_confirmed_http_and_only_complete_tokens(qapp, tmp_path, 
     (tmp_path / 'run.json').write_text(json.dumps(run))
     panel = ResearchQualityPanel()
     panel.set_run(read_quality(tmp_path))
-    assert ('Execution: unknown' if case == 'legacy' else 'Đã chạy xong · Bản thảo cần duyệt') in panel.states.text()
+    assert ('Execution: unknown' if case == 'legacy' else 'Execution: complete · Draft: Needs review') in panel.states.text()
     assert f'Confirmed HTTP attempts: {http} ·' in panel.coverage.text()
     assert f'Reserved requests: {reserved} ·' in panel.coverage.text()
     assert f'Actual production tokens: {tokens} ·' in panel.coverage.text()
