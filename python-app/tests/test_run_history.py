@@ -125,6 +125,7 @@ def test_long_search_reads_exact_question_without_steps_or_copying_text_to_heade
     assert b"tail-match" not in header_file.read_bytes()
     assert header_file.stat().st_size <= 16384
     original = Path.open
+    reads = []
 
     def track(path, *args, **kwargs):
         stream = original(path, *args, **kwargs)
@@ -133,6 +134,7 @@ def test_long_search_reads_exact_question_without_steps_or_copying_text_to_heade
 
             def bounded(n=-1):
                 assert 0 < n <= end - stream.tell()
+                reads.append(n)
                 return read(n)
 
             stream.read = bounded
@@ -142,6 +144,7 @@ def test_long_search_reads_exact_question_without_steps_or_copying_text_to_heade
     header = read_run_header(folder)
     assert header["question_truncated"] and header["question"].endswith("…")
     assert header["search_question"] == question
+    assert len(reads) == 2 and sum(reads) == end
 
 
 def test_changed_question_tail_with_same_size_and_time_does_not_match_header(tmp_path, save):

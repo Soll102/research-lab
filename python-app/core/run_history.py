@@ -118,8 +118,6 @@ def _read_search_question(source, header):
     length = header.get("question_bytes")
     if type(length) is not int or not 2 <= length <= QUESTION_BYTES_LIMIT:
         return None
-    if source.read(len(_QUESTION_FIELD)) != _QUESTION_FIELD:
-        return None
     data = source.read(length)
     if len(data) != length or sha(data) != header.get("question_sha256"):
         return None
@@ -153,14 +151,22 @@ def _current_header(marker, marker_info) -> dict | None:
         if (marker_info.st_size != header.get("manifest_bytes")
                 or marker_info.st_mtime_ns != header.get("manifest_mtime_ns")):
             return None
-        identity = serialize_manifest({k: header[k] for k in IDENTITY_FIELDS})
-        prefix = (identity.removesuffix("\n}") + ",").encode("utf-8")
+        # Only the flat, string-valued identity fields are needed here. Using
+        # separators avoids constructing an indented encoder for every row.
+        identity = json.dumps({k: header[k] for k in IDENTITY_FIELDS},
+                              ensure_ascii=False, separators=(",\n  ", ": "))
+        prefix = ("{\n  " + identity[1:-1] + ",").encode("utf-8")
         if len(prefix) > 1024:
             return None
+        need_question = header.get("question_truncated") and "question_bytes" in header
+        if need_question:
+            # Verify the field name together with the identity before reading
+            # the question. Never prefetch the rest of the manifest.
+            prefix += _QUESTION_FIELD
         with marker.open("rb", buffering=0) as source:
             if source.read(len(prefix)) != prefix:
                 return None
-            if header.get("question_truncated") and "question_bytes" in header:
+            if need_question:
                 question = _read_search_question(source, header)
                 if question is None:
                     return None
