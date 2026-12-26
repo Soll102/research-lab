@@ -889,6 +889,54 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(draft.read_bytes(), original)
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_statistics_use_visible_approved_conditions_and_recheck_data_on_return(self):
+        from research_fixtures import observation
+        win = self.window()
+        self.load_results(win)
+        desk = win.study
+        panel = desk.panel
+        path = panel.base / "data/trials.jsonl"
+        rows = []
+        for i, value in enumerate(("1", "3", None, "20", "999")):
+            row = observation(id=f"trial-{i}", run_id=f"run-{i}", value=value)
+            row.pop("binding")
+            if value is None:
+                row.update(trial_status="failed", reason="timeout")
+            if i == 3:
+                row["conditions"]["batch_size"] = 2
+            rows.append(json.dumps(row))
+        path.write_text("\n".join(rows) + "\n", encoding="utf8")
+        panel.validate_inputs()
+        panel.reviewer.setText("Reader")
+        for i in range(panel.observations.topLevelItemCount()):
+            item = panel.observations.topLevelItem(i)
+            if item.data(0, Qt.UserRole) != "trial-4":
+                item.setCheckState(0, Qt.Checked)
+        panel.approve_selected()
+        desk.go(3)
+        grid = desk.statistics
+        self.assertFalse(grid.isHidden(), desk.stats_hint.text())
+        self.assertEqual(grid.topLevelItemCount(), 2)
+        self.assertEqual(desk.matrix.topLevelItemCount(), 2)
+        first = grid.topLevelItem(0)
+        self.assertEqual([first.text(i) for i in range(2, 8)], ["2", "1", "0", "1", "2", "3"])
+        self.assertEqual(grid.topLevelItem(1).text(6), "20")
+        desk.obs_scope.setCurrentIndex(2)
+        self.assertEqual(grid.topLevelItemCount(), 1)
+        self.assertEqual(grid.topLevelItem(0).text(6), "—")
+        desk.obs_scope.setCurrentIndex(4)
+        self.assertTrue(grid.isHidden())
+        desk.obs_scope.setCurrentIndex(0)
+        desk.obs_query.setText("trial-1")
+        self.assertEqual(grid.topLevelItem(0).text(6), "3")
+        desk.go(1)
+        path.write_bytes(path.read_bytes().replace(b"999", b"888"))
+        desk.go(3)
+        self.assertTrue(grid.isHidden())
+        self.assertEqual(grid.topLevelItemCount(), 0)
+        self.assertTrue(desk.transfer_table.isHidden())
+        self.assertIn("Validate", desk.stats_hint.text())
+
     def test_study_analysis_groups_units_and_keeps_failed_trials(self):
         from core.study_ui import create_project
         win = self.window()

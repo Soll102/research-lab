@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget, QStyledItemDelegate, QStyle,
 )
 
-from . import research_project as P, research_results as R, research_workspace as RW, workspace as WS
+from . import research_project as P, research_results as R, research_workspace as RW, study_statistics, workspace as WS
 from .ui_design import FONT_BODY, SLATE, configure_labs_tool_scroll
 from .ui_icons import icon
 
@@ -227,6 +227,19 @@ def grouped_trials(rows):
         key = tuple(row.get(k) for k in ("experiment_id", "dataset", "split", "metric", "unit", "aggregation"))
         groups.setdefault(key, []).append(row)
     return groups
+
+
+def trial_context(row):
+    conditions = [f"{key.replace('_', ' ')} {value}" for key, value in row.get("conditions", {}).items()
+                  if value is not None]
+    if row["aggregation"] == "count_ratio":
+        conditions.append(f"denominator {row.get('denominator')}")
+    fixed = row.get("binding", {}).get("location", {}).get("fixed_regression")
+    if isinstance(fixed, dict):
+        conditions.append(f"{fixed.get('feature')} → {fixed.get('target')} · seed {fixed.get('seed')}")
+    if not (row.get("unit") or "").strip():
+        conditions.append(row["id"])
+    return " · ".join(conditions) or "No conditions reported"
 
 
 class FilterBox(QComboBox):
@@ -749,6 +762,8 @@ class StudyDesk(QScrollArea):
         self.stage = -1
         self.runs = []
         self.fields = {}
+        self.approved = set()
+        self.approval_warning = ""
         self.dirty = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -1033,6 +1048,16 @@ class StudyDesk(QScrollArea):
         self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.detail.setMinimumHeight(40)
         data.addWidget(self.detail)
+        self.stats_hint = label("", "hint")
+        data.addWidget(self.stats_hint)
+        self.statistics = data_grid("Approved observations in the current view",
+                                    ["Method", "Conditions", "Success", "Failed", "Excluded", "Min", "Median", "Max"])
+        self.statistics.setSortingEnabled(False)
+        self.statistics.header().setMinimumSectionSize(72)
+        self.statistics.header().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.statistics.header().resizeSection(1, 160)
+        self.statistics.setMinimumHeight(0)
+        data.addWidget(self.statistics)
         notes = card(box, "Interpretation")
         self.transfer_table = button("Add approved table to notes", self._add_table, "plus")
         notes.addWidget(self.transfer_table)
@@ -1531,13 +1556,20 @@ class StudyDesk(QScrollArea):
                 self._error(exc)
 
     def _approved(self):
+        from . import material_review
+        self.approval_warning = ""
         if self.panel.registry and self.panel.inventory:
             try:
                 approval = P.load_approval(self.panel.base, self.panel.relative, self.panel.project, self.panel.inventory)
+                if approval is None:
+                    return set()
+                review = material_review.load_review(self.panel.base, self.panel.relative, self.panel.project)
+                if not review or review[1:] != (self.panel.inventory, self.panel.registry):
+                    raise ValueError("Validation changed.")
                 R.verify_approval(self.panel.registry, approval, self.panel.inventory["sha256"])
                 return set(approval["selected_ids"])
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                self.approval_warning = "Approval could not be verified. Validate the materials and review the observations again."
         return set()
 
     def _observations(self):
@@ -1660,6 +1692,7 @@ class StudyDesk(QScrollArea):
                        for i in range(self.table.topLevelItemCount())
                        if not self.table.topLevelItem(i).isHidden()}
         rows = [row for row in (self.groups.currentData() or []) if row["id"] in visible_ids]
+        self._summarize_visible(rows)
         if matrix:
             self._fill_matrix(rows)
         self.table.setFixedHeight(42 + min(7, max(3, count)) * 38)
@@ -1671,15 +1704,53 @@ class StudyDesk(QScrollArea):
         else:
             self.detail.setText("No matches. Clear the search or select All trials.")
 
+    def _summarize_visible(self, rows):
+        grid = self.statistics
+        grid.clear()
+        grid.hide()
+        self.stats_hint.setVisible(bool(rows) or bool(self.approval_warning))
+        if self.approval_warning:
+            self.stats_hint.setText(self.approval_warning)
+            return
+        selected = self.approved.intersection(row["id"] for row in rows)
+        if not selected:
+            self.stats_hint.setText("No approved observations in this view. Review observations to include them in the summary.")
+            return
+        try:
+            groups = study_statistics.summarize(rows, selected)
+        except ValueError as exc:
+            self.stats_hint.setText(f"Summary unavailable · {exc}")
+            return
+        unit = rows[0].get("unit") or "unit missing"
+        self.stats_hint.setText(f"Approved in this view · {len(selected)} of {len(rows)} observations · {unit}. "
+                                "Min, median and max use successful observations with matching reported conditions.")
+        lookup = {row["id"]: row for row in rows}
+        for group in groups:
+            ids = group["observation_ids"]
+            context = trial_context(lookup[ids[0]])
+            values = [group["method"], context, str(group["count"]), str(group["failed"]), str(group["excluded"]),
+                      group["minimum"] or "—", group["median"] or "—", group["maximum"] or "—"]
+            item = QTreeWidgetItem(values)
+            for column, value in enumerate(values):
+                item.setToolTip(column, value)
+            item.setToolTip(1, context + "\n" + ", ".join(ids))
+            grid.addTopLevelItem(item)
+        grid.setFixedHeight(46 + min(len(groups), 4) * 38)
+        grid.show()
+
     def _fill_matrix(self, rows):
-        from statistics import median
         self.matrix.clear()
         if not rows:
             return
         methods = {}
         values = []
-        for row in rows:
-            methods.setdefault(row["method"], []).append(row)
+        for index, row in enumerate(rows):
+            try:
+                key = study_statistics.comparison_key(row)
+            except ValueError:
+                # An invalid observation remains inspectable on its own.
+                key = index
+            methods.setdefault(key, []).append(row)
             if row["trial_status"] == "succeeded":
                 values.append(Decimal(row["value"]))
         lo, hi = min(values, default=0), max(values, default=0)
@@ -1696,8 +1767,9 @@ class StudyDesk(QScrollArea):
         self.matrix.header().setDefaultSectionSize(92)
         self.matrix.header().setSectionResizeMode(0, QHeaderView.Interactive)
         self.matrix.header().resizeSection(0, 175)
-        for method, trials in methods.items():
-            item = QTreeWidgetItem([method])
+        for trials in methods.values():
+            item = QTreeWidgetItem([trials[0]["method"]])
+            item.setToolTip(0, trials[0]["method"] + "\n" + trial_context(trials[0]))
             numbers = []
             for col, row in enumerate(trials, 1):
                 item.setData(col, Qt.UserRole, row)
@@ -1713,7 +1785,7 @@ class StudyDesk(QScrollArea):
                 item.setText(col, str(row["value"]))
                 item.setBackground(col, QColor(colors[level]))
                 item.setForeground(col, QColor("#FFFFFF" if level >= 4 else SLATE["strong"]))
-            item.setText(width+1, str(median(numbers)) if numbers else "—")
+            item.setText(width+1, study_statistics.exact_median(numbers) or "—")
             item.setTextAlignment(width+1, Qt.AlignCenter)
             self.matrix.addTopLevelItem(item)
         self.matrix.setFixedHeight(64 + 40 * min(7, len(methods)))
@@ -1726,7 +1798,7 @@ class StudyDesk(QScrollArea):
             if row:
                 self._show_measurement(row)
             else:
-                self.detail.setText(item.text(0) + " · Median uses successful visible trials only.")
+                self.detail.setText(item.toolTip(0) + "\nMedian uses successful visible trials, including unapproved ones.")
 
     def _detail(self, item):
         if item:
