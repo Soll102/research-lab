@@ -24,7 +24,7 @@ import re
 from uuid import uuid4
 
 from . import workspace as WS
-from . import draft_science, review_checks
+from . import draft_science, project_results, review_checks
 from .research_project import json_bytes, read_record, sha, unlinked
 
 HISTORY_FILE = ".labs-draft-versions.json"
@@ -273,6 +273,8 @@ class DraftVersionStore:
             "needs_recheck_spans": [],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        if digest := project_results.verify_draft(self._base, self._relative, text):
+            rec["results_table_sha256"] = digest
         self._state["versions"].append(rec)
         self._state["current_version_id"] = rec["version_id"]
         self._save()
@@ -342,6 +344,12 @@ class DraftVersionStore:
         diff["formulas_changed"] = _FORMULA_RE.findall(before) != _FORMULA_RE.findall(after)
         diff["citations_changed"] = _CITE_RE.findall(before) != _CITE_RE.findall(after)
         diff["measurements_locked"] = draft_science.measurements_changed(self._base, self._relative, before, after)
+        if proposal.origin == project_results.ORIGIN:
+            diff["approved_transfer"] = project_results.verified_transfer(
+                self._base, self._relative, self.get_version(proposal.base_version_id), proposal)
+        elif digest := self.get_version(proposal.base_version_id).get("results_table_sha256"):
+            if project_results.table_digest(after) != digest:
+                diff["measurements_locked"] = True
         diff["units_changed"] = [(m[1], m[2]) for m in _NUM_UNIT_RE.finditer(before)] != [
             (m[1], m[2]) for m in _NUM_UNIT_RE.finditer(after)]
         return diff
@@ -376,9 +384,10 @@ class DraftVersionStore:
             from .agent_pilot import check_proposal
             pilot_sources = check_proposal(self._base, proposal, self._relative)
         diff = self.compare_proposal(proposal)
-        if diff["measurements_locked"]:
+        transfer = diff.get("approved_transfer")
+        if not transfer and diff["measurements_locked"]:
             raise ScopeViolationError("Approved measurements are locked. Revisit data approval before changing them.")
-        if lock_tables and diff["tables_changed"]:
+        if not transfer and lock_tables and diff["tables_changed"]:
             raise ScopeViolationError(
                 "Approved tables are locked during prose revision. Return to data approval to edit table values."
             )
@@ -405,11 +414,12 @@ class DraftVersionStore:
             "diff_summary": {k: v for k, v in diff.items() if k != "unified_diff"},
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        _inherit_evidence(rec, cur)
+        if transfer:
+            rec["results_table_sha256"] = transfer
         if pilot_sources:
             rec["evidence_paths"] = pilot_sources
             rec["evidence_hashes"] = [item.split(":", 1)[0] for item in proposal.allowed_source_ids]
-        else:
-            _inherit_evidence(rec, cur)
         self._state["versions"].append(rec)
         self._state["current_version_id"] = next_id
         pending.update(status="accepted", result_version_id=next_id)
@@ -465,3 +475,5 @@ def _inherit_evidence(version, original):
     for key in ("evidence_paths", "evidence_hashes"):
         if key in original:
             version[key] = list(original[key])
+    if "results_table_sha256" in original:
+        version["results_table_sha256"] = original["results_table_sha256"]

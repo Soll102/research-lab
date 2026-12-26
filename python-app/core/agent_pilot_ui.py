@@ -600,16 +600,7 @@ class PilotUi:
                 if review_inputs and review_inputs[0] == current["content"]:
                     existing = review_inputs[1]
             proposal = pilot.propose_section(self._base, self._agent_runner, self._draft_store, target, existing)
-            self.tabs.setCurrentIndex(1)
-            self.w_versions.setCurrentRow(0)
-            self.w_mode.setCurrentIndex(1)
-            self._reset_target()
-            self.w_target_text.setText(proposal.original_excerpt)
-            self.w_target_text.hide()
-            self._span = proposal.start, proposal.end
-            self.w_proposed_text.setPlainText(proposal.proposed_excerpt)
-            self.w_reason.setText(proposal.reason)
-            self._show_proposal(proposal, self._draft_store.compare_proposal(proposal))
+            self.compare_transfer(proposal)
             if self.btn_w_accept.isEnabled():
                 self.w_status.setText(f"Proposed for {target} · {current['version_id']}. Review citations before accepting.")
         except ERRORS as exc:

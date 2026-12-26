@@ -718,6 +718,68 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(table, win.labs_studio_panel.w_reader.toPlainText())
         self.assertFalse(FakeCrewWorker.instances)
 
+    def test_approved_results_can_update_an_existing_draft_only_through_verified_comparison(self):
+        from core import project_results
+        win = self.window()
+        desk, studio = win.study, win.labs_studio_panel
+        self.load_results(win, approve=True)
+        panel = desk.panel
+        desk.go(1)
+        desk.fields["method"].setPlainText("Compare repeated measurements.")
+        desk.go(4)
+        draft = panel.base / desk.book.outline
+        original = draft.read_bytes()
+        desk.go(3)
+        self.assertFalse(desk.propose_table.isHidden())
+        desk.propose_table.click()
+        self.assertEqual(studio.tabs.currentIndex(), 1)
+        self.assertTrue(studio.btn_w_accept.isEnabled(), studio.w_status.text())
+        self.assertIn("0.125", studio.w_proposed_text.toPlainText())
+        self.assertEqual(draft.read_bytes(), original)
+        store = studio._draft_store
+        # A hand-crafted transfer cannot use the exemption for approved data.
+        patch = studio._active_proposal
+        forged = store.create_proposal(start=patch.start, end=patch.end, reason="Changed",
+            proposed_excerpt=patch.proposed_excerpt.replace("0.125", "0.999"),
+            origin=project_results.ORIGIN, allowed_source_ids=patch.allowed_source_ids)
+        with self.assertRaises(ValueError):
+            store.accept_proposal(forged)
+        store.reject_proposal(forged)
+        studio.btn_w_accept.click()
+        self.assertEqual(len(store.versions), 2, studio.w_status.text())
+        self.assertFalse(store.current_version["reviewed_draft"])
+        self.assertIn("Compare repeated measurements.", store.current_version["content"])
+        desk.go(5)
+        self.assertEqual(studio._review_report["version_id"], "v2", studio.rev_status.text())
+        path = panel.base / "data/trials.jsonl"
+        path.write_text(path.read_text().replace("0.125", "0.155"))
+        studio.btn_export_checked.menu().actions()[0].trigger()
+        self.assertIsNone(studio._review_report)
+        self.assertFalse((panel.base / "exports" / (draft.stem + "-v2.md")).exists())
+        panel.validate_inputs()
+        panel.reviewer.setText("Reader")
+        panel.observations.topLevelItem(0).setCheckState(0, Qt.Checked)
+        panel.approve_selected()
+        desk.go(3)
+        desk.propose_table.click()
+        self.assertTrue(studio.btn_w_accept.isEnabled(), studio.w_status.text())
+        self.assertIn("0.155", studio.w_proposed_text.toPlainText())
+        changed = path.read_bytes()
+        path.write_bytes(changed.replace(b"0.155", b"0.250"))
+        studio.btn_w_accept.click()
+        self.assertIn("blocked", studio.w_status.text())
+        self.assertEqual(len(store.versions), 2)
+        path.write_bytes(changed)
+        studio.btn_w_load.click()
+        studio.btn_w_pending.click()
+        studio.btn_w_accept.click()
+        new = studio._draft_store.current_version
+        self.assertEqual(new["version_id"], "v3", studio.w_status.text())
+        self.assertEqual(new["content"].count("0.155"), 1)
+        self.assertNotIn("0.125", new["content"])
+        self.assertEqual(draft.read_bytes(), original)
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_study_analysis_groups_units_and_keeps_failed_trials(self):
         from core.study_ui import create_project
         win = self.window()

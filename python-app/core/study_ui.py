@@ -1018,6 +1018,9 @@ class StudyDesk(QScrollArea):
         notes = card(box, "Interpretation")
         self.transfer_table = button("Add approved table to notes", self._add_table, "plus")
         notes.addWidget(self.transfer_table)
+        self.propose_table = button("Compare approved table in Writing", self._propose_table, "pencil")
+        self.propose_table.setToolTip("Add or refresh the verified results table in a new version of the current draft.")
+        notes.addWidget(self.propose_table)
         self.write_from_results = button("Configure AI writing from results", self._writing_phase, "pencil")
         notes.addWidget(self.write_from_results)
         self.write_from_results.hide()
@@ -1511,7 +1514,8 @@ class StudyDesk(QScrollArea):
         registry = self.panel.registry or {}
         rows = registry.get("observations", [])
         self.approved = self._approved()
-        self.transfer_table.setVisible(bool(self.approved))
+        self.transfer_table.setVisible(bool(self.approved) and not self.has_outline)
+        self.propose_table.setVisible(bool(self.approved) and self.has_outline)
         self.groups.blockSignals(True)
         self.groups.clear()
         for key, group in grouped_trials(rows).items():
@@ -1540,6 +1544,31 @@ class StudyDesk(QScrollArea):
             self.summary.setText(f"Validated snapshot  ·  {len(rows)} observations  ·  {failed} failed or excluded"
                                  f"  ·  {len(self.approved)} approved  ·  {len(registry.get('issues', []))} findings")
         self._populate_trials()
+
+    def _propose_table(self):
+        from . import project_results
+        studio = self.win.labs_studio_panel
+        if not self.flush():
+            return
+        try:
+            self._bind()
+            if self.win._workspace_busy():
+                raise ValueError("Finish the current task before opening Writing.")
+            if studio.w_proposed_text.toPlainText() or studio.w_reason.text().strip() or studio._active_proposal:
+                raise ValueError("Finish the open edit in Writing first.")
+            if not P.unlinked(self.book.base, self.book.outline).is_file():
+                raise ValueError("Reopen Analysis to refresh the draft location.")
+            self._manuscript(4)
+            if not studio._draft_store or studio.w_ms_path.text() != self.book.outline:
+                raise ValueError("Open the matching project draft in Writing.")
+            studio._check_origin()
+            studio.compare_transfer(project_results.propose(studio._draft_store, self.panel.relative))
+            studio.w_status.setText("Verified against the current approval. Accept to save a new version, then recheck.")
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            if self.win.labs_tools.currentWidget() is studio:
+                studio.w_status.setText(f"Cannot transfer results · {exc}")
+            else:
+                self._error(exc)
 
     def _add_table(self):
         try:
@@ -1713,9 +1742,12 @@ class StudyDesk(QScrollArea):
                                ("Evaluation criteria", "metrics"), ("Discussion", "interpretation")):
                 parts.append("## " + title + "\n\n" + (self.fields[key].toPlainText().strip() or "…"))
             parts.append("## Conclusion\n\n…")
+            from . import project_results
+            initial = "\n\n".join(parts) + "\n"
+            project_results.verify_draft(base, relative, initial)
             with WS.metadata_update(base):
                 if not path.exists():
-                    WS.atomic_write(path, ("\n\n".join(parts) + "\n").encode("utf8"), base=base)
+                    WS.atomic_write(path, initial.encode("utf8"), base=base)
             self.has_outline = True
             self.flush("Created local outline from planning notes")
         text, _, _ = load_manuscript_and_sources(base, relative)

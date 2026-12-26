@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 from . import bounded_agent as AGENT
 from .agent_pilot_ui import PilotUi
 from . import manuscript_reviewer as REVIEWER
+from . import project_results
 from . import review_checks as CHECKS
 from . import passage_assistance as ASSIST
 from .studio_tasks_ui import StudioTasks
@@ -536,7 +537,9 @@ class ResearchStudioPanel(PilotUi, QWidget):
             return path, text, "pdf-" + digest, sources
         store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
         current = store.current_version if self.rev_version.currentIndex() == 0 else None
-        return path, current["content"] if current else text, current["version_id"] if current else "v1", sources
+        content = current["content"] if current else text
+        project_results.verify_draft(self._base, path, content)
+        return path, content, current["version_id"] if current else "v1", sources
 
     def _run_local_review(self):
         self._clear_review()
@@ -1023,7 +1026,9 @@ class ResearchStudioPanel(PilotUi, QWidget):
                  "tables_changed", "formulas_changed", "claim_strength_increased") if diff.get(key)]
         if diff.get("claim_strength_changed") and not diff.get("claim_strength_increased"):
             flags.append("claim_strength_changed")
-        if diff.get("measurements_locked"):
+        if diff.get("approved_transfer"):
+            flags.append("verified_approved_table")
+        elif diff.get("measurements_locked"):
             flags.append("approved_data_locked")
         summary = " · ".join(key.replace("_", " ").capitalize() for key in flags)
         lines = [summary or "No risk flags detected"]
@@ -1178,13 +1183,26 @@ class ResearchStudioPanel(PilotUi, QWidget):
             return
         self._show_proposal(prop, diff)
 
+    def compare_transfer(self, proposal):
+        """Open a saved, scoped proposal without copying it into the original file."""
+        self.tabs.setCurrentIndex(1)
+        self.w_versions.setCurrentRow(0)
+        self.w_mode.setCurrentIndex(1)
+        self._reset_target()
+        self.w_target_text.setText(proposal.original_excerpt)
+        self.w_target_text.hide()
+        self._span = proposal.start, proposal.end
+        self.w_proposed_text.setPlainText(proposal.proposed_excerpt)
+        self.w_reason.setText(proposal.reason)
+        self._show_proposal(proposal, self._draft_store.compare_proposal(proposal))
+
     def _show_proposal(self, prop, diff):
         self._active_proposal = prop
         self._show_diff(diff)
         self.btn_w_pending.hide()
         self.btn_w_accept.show()
         self.btn_w_reject.show()
-        locked = diff.get("measurements_locked") or diff["tables_changed"]
+        locked = not diff.get("approved_transfer") and (diff.get("measurements_locked") or diff["tables_changed"])
         self.btn_w_accept.setEnabled(not locked)
         self.btn_w_reject.setEnabled(True)
         self.w_status.setText("Approved measurements and tables are locked. Return to data approval." if locked
