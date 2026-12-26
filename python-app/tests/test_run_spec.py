@@ -185,6 +185,33 @@ def test_concurrent_initialization_keeps_one_complete_identity(tmp_path):
     assert not workspace.list_files(base=tmp_path)
 
 
+@pytest.mark.parametrize("denials", [1, 20])
+def test_identity_read_during_exclusive_publish_never_replaces_marker(tmp_path, monkeypatch, denials):
+    marker = tmp_path / RS.IDENTITY_FILE
+    original = RS.new_workspace_identity()
+    marker.write_bytes(RS.identity_bytes(original))
+    attempts = []
+    real = Path.open
+
+    def locked(path, mode="r", *args, **kwargs):
+        if path == marker and mode == "rb":
+            attempts.append(path)
+            if len(attempts) <= denials:
+                raise PermissionError(13, "Sharing violation")
+        return real(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "open", locked)
+        if denials == 1:
+            assert RS.initialize_workspace_identity(tmp_path) == original
+        else:
+            with pytest.raises(PermissionError):
+                RS.initialize_workspace_identity(tmp_path)
+        assert 1 < len(attempts) <= 5
+    assert marker.read_bytes() == RS.identity_bytes(original)
+    assert list(tmp_path.iterdir()) == [marker]
+
+
 @pytest.mark.parametrize("raw", [b"", b"{}", b'{"schema":2}', b" " * 514])
 def test_corrupt_identity_is_never_regenerated(tmp_path, raw):
     marker = tmp_path / RS.IDENTITY_FILE

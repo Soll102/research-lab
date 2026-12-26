@@ -11,6 +11,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -60,13 +61,21 @@ def identity_bytes(identity: str) -> bytes:
 def workspace_identity(base: Path | str) -> str:
     """Read a workspace marker without initializing or repairing the directory."""
     path = Path(base).expanduser().resolve() / IDENTITY_FILE
-    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
-        raise RunSpecError("Linked workspace identity file.")
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(513)
-    except FileNotFoundError:
-        return ""
+    # Windows may briefly deny readers access between publishing the name
+    # and releasing the rename handle. Denial never means an absent identity.
+    for attempt in range(5):
+        if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+            raise RunSpecError("Linked workspace identity file.")
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(513)
+            break
+        except FileNotFoundError:
+            return ""
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.004 * (2 ** attempt))
     try:
         record = json.loads(raw)
         if (len(raw) > 512 or not isinstance(record, dict) or type(record.get("schema")) is not int

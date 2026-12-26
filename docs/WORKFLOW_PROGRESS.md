@@ -742,3 +742,6 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | D10 · `658d38f` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 11.4 giây | 39 ảnh Qt. Đã đối chiếu màn hình viết và biểu đồ từ đầu vào đã xác thực, còn rút gọn lệnh sửa. |
 | D11 · `658d38f` | Cô lập phần RunSpec có thay đổi và lưu định danh đồng thời | 25 đạt · mã 0 · 4.1 giây | Xác nhận nguyên nhân lỗi trong nhóm D07, thử lại trên cùng bộ. |
 | D07 · `658d38f` | Lặp lại 10 tệp D01 sau khi nhả cửa sổ Saved runs trước lượt đổi stylesheet | 1 thất bại, 242 đạt, 1 bỏ qua, 50 kiểm tra con đạt · mã 1 · 267.6 giây | Lỗi đọc mã workspace khi khởi tạo đồng thời trên Windows, không lặp ở D11 chạy riêng. Máy không cho tạo symlink. Thêm ca lỗi chia sẻ tệp có kiểm soát. |
+| R101 · `41bb483` | D07 tái hiện lỗi tranh chấp tệp nhận diện bằng mô phỏng từ chối tạm thời và lâu dài | 2 thất bại · mã 1 · 1.8 giây | Thử lại có giới hạn, không ghi đè nếu không đọc được. |
+| R102 · `41bb483` | Thử lại đọc nhận diện, liên kết A/B, tệp trùng, khôi phục, ghi chú và quyền | 47 đạt · mã 0 · 17.2 giây | Chạy lặp tranh chấp và kiểm tra chuyển dự án từ giao diện. |
+| R103 · `41bb483` | Khởi tạo 50 thư mục, mỗi thư mục 32 lượt gọi từ 16 luồng, kiểm tra đúng một định danh và không có tệp thừa | 50 đạt · mã 0 · 3.4 giây | Đối chiếu chỉ mục với nguồn lưu trữ và lịch sử phiên bản. |
