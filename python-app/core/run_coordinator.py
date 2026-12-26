@@ -54,6 +54,7 @@ class PreparedRun:
     project_file: str | None
     research_mode: str | None
     args: dict
+    retry_plan: object | None = None
 
 
 def validate_run_spec(
@@ -242,6 +243,7 @@ class RunCoordinator:
         retention: str = "",
         expected_workspace_id: str = "",
         review_only: bool = False,
+        retry_plan=None,
     ) -> PreparedRun:
         if run_spec is not None:
             if not resume_from and autonomous_web != (run_spec.search_mode == "web"):
@@ -263,6 +265,15 @@ class RunCoordinator:
                 project_file=project_file,
                 retention=retention,
             )
+        if retry_plan is not None:
+            from .selective_rerun import RetryPlan
+            if (not isinstance(retry_plan, RetryPlan) or not resume_from or review_only or allow_run
+                    or Path(resume_from).absolute() != retry_plan.run_dir or self._resume_factory is not None
+                    or (workspace_base and Path(workspace_base).resolve() != retry_plan.base)
+                    or (expected_workspace_id and expected_workspace_id != retry_plan.workspace_id)):
+                raise ValueError("The selected rerun differs from the confirmed request.")
+            preserve_resume_settings = True
+            expected_workspace_id = retry_plan.workspace_id
         if review_only and not resume_from:
             raise ValueError("Local review requires a saved run.")
 
@@ -313,6 +324,7 @@ class RunCoordinator:
             project_file=project_file,
             research_mode=research_mode,
             args=args,
+            retry_plan=retry_plan,
         )
         self._prepared = prepared
         self._emit("prepared", "prepare", status="ready")
@@ -491,7 +503,20 @@ class RunCoordinator:
                         power_step_timeout=original.get("power_step_timeout", 180),
                         semi_autonomous=bool(saved.get("semi_autonomous", False)),
                     )
-                if self._resume_factory is not None:
+                if run_cfg.retry_plan is not None:
+                    from . import crew_state, workspace
+                    if not run_cfg.args["api_key"]:
+                        raise PermissionError("Configure OpenRouter before starting the rerun.")
+                    with workspace.metadata_update(run_cfg.retry_plan.base):
+                        if restore_options["should_stop"]():
+                            raise InterruptedError("Rerun cancelled before any work.")
+                        crew = crew_state.retry_from(
+                            run_cfg.resume_from, run_cfg.retry_plan.node, run_cfg.args["api_key"],
+                            retry_plan=run_cfg.retry_plan,
+                            log=self._on_crew_step, expected_workspace_id=run_cfg.expected_workspace_id,
+                            **restore_options,
+                        )
+                elif self._resume_factory is not None:
                     crew = self._resume_factory(
                         run_cfg.resume_from,
                         run_cfg.args["api_key"],
@@ -535,7 +560,8 @@ class RunCoordinator:
             pinned = getattr(run_cfg.run_spec, "payload_sha256", "") if run_cfg.run_spec is not None else ""
             if pinned:
                 crew.expected_payload_sha256 = pinned
-            result = crew.run()
+            result = (crew.run(max_revise=0) if run_cfg.retry_plan is not None
+                      and run_cfg.retry_plan.node == "reviewer" else crew.run())
             if not isinstance(result, dict):
                 raise ValueError("Crew returned no result")
         except Exception as exc:  # noqa: BLE001

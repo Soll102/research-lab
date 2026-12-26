@@ -25,10 +25,11 @@ from .run_budget import restore_limits
 
 SUPPORTED_RERUN_NODES = ("writer", "reviewer")
 CHANGE_KINDS = (
+    "review_only",
+    "rewrite",
     "prose_edit",
     "measurement_change",
     "source_change",
-    "review_only",
     "recipient_or_consent_change",
     "unknown",
 )
@@ -58,6 +59,11 @@ class ChangeImpact:
 
 def analyze_change_impact(change_kind: str) -> ChangeImpact:
     """Map a user change to what can be retained vs. what must be rechecked (R4 impact table)."""
+    if change_kind == "rewrite":
+        return ChangeImpact(
+            change_kind, ("sources", "measurements", "analysis"),
+            ("manuscript", "review_findings", "review_decisions"), "writer", False, False,
+        )
     if change_kind == "prose_edit":
         return ChangeImpact(
             change_kind=change_kind,
@@ -147,6 +153,18 @@ def _check_permissions_for_rerun(
     return missing
 
 
+def _usage_breakdown(prod: dict) -> dict:
+    records = prod.get("receipts")
+    if not isinstance(records, list):
+        return {}
+    return {
+        "pending_requests": sum(not r["settled"] for r in records),
+        "unknown_usage": sum(r["settled"] and not r["usage_complete"] for r in records),
+        "known_tokens": sum(r["actual_tokens"] for r in records if r["usage_complete"]),
+        "held_tokens": sum(r["reserved_tokens"] for r in records if not r["usage_complete"]),
+    }
+
+
 def _preview_budget(base: Path, record: dict) -> dict:
     """Use the same validated receipts as resume. Keep unknown legacy usage unknown."""
     path = "context/usage_checkpoint.json"
@@ -161,7 +179,7 @@ def _preview_budget(base: Path, record: dict) -> dict:
         prod = budget.snapshot()
         confirmed = sum(r["settled"] for r in prod["receipts"])
         slots = prod["requests"]
-        if "max_run_seconds" not in record:
+        if not record.get("max_run_seconds"):
             seconds = None
     else:
         confirmed = prod.get("confirmed_http_attempts")
@@ -182,6 +200,7 @@ def _preview_budget(base: Path, record: dict) -> dict:
         "reserved_requests": slots, "remaining_requests": remaining,
         "actual_tokens": prod.get("actual_tokens"), "remaining_tokens": prod.get("remaining_tokens"),
         "remaining_seconds": seconds, "usage_complete": prod.get("usage_complete") is True,
+        **_usage_breakdown(prod),
     }
 
 
@@ -230,7 +249,7 @@ def preview_selective_rerun(
         options.get("task_kind", "research"),
         allow_code=bool(options.get("run_experiments", False)),
         research_mode=(original.get("research_project") or {}).get("mode"),
-        autonomous=bool(options.get("autonomous_web", False)),
+        autonomous=bool(original.get("autonomous_web", False)),
     )
     layers = G._layers(nodes)
     names = {node.name for node in nodes}
@@ -252,6 +271,8 @@ def preview_selective_rerun(
             if any(dep in affected for dep in node.deps):
                 affected.add(node.name)
     retained = completed - affected
+    if names - completed - affected:
+        blockers.append("Other steps are incomplete. Resume them first to avoid expanding this rerun.")
 
     receipts = (original.get("context") or {}).get("node_receipts") or {}
     for layer in layers:
@@ -290,6 +311,8 @@ def preview_selective_rerun(
             blockers.append("Request budget unknown. Verify the saved usage before rerunning.")
         elif not budget_info["remaining_requests"]:
             blockers.append("Run request limit reached (0 requests remaining).")
+        if budget_info.get("pending_requests"):
+            blockers.append("An earlier request has no response receipt. Resolve it before repeating a step.")
         if budget_info["remaining_tokens"] == 0:
             blockers.append("Run token limit reached.")
         if budget_info["remaining_seconds"] == 0:
@@ -307,3 +330,240 @@ def preview_selective_rerun(
         "missing_permissions": missing_perms,
         "budget": budget_info,
     }
+
+
+@dataclass(frozen=True)
+class RetryPlan:
+    """Pin the checkpoint, existing receipts and live permission scope without any key."""
+
+    base: Path
+    run_dir: Path
+    workspace_id: str
+    node: str
+    recipient: str
+    kept: tuple[str, ...]
+    repeat: tuple[str, ...]
+    materials: tuple[str, ...]
+    models: tuple[str, ...]
+    report_sha256: str
+    scope_sha256: str
+    fingerprint: str
+    used: int
+    remaining: int
+    tokens_remaining: int
+    known_tokens: int
+    unknown_usage: int
+    held_tokens: int
+    seconds: float | None
+    original_requests: int | None
+
+    def receipt(self):
+        # Only aggregate counters and digests follow the run through later resumes.
+        return {"schema": 1, "node": self.node, "scope_sha256": self.scope_sha256,
+                "report_sha256": self.report_sha256, "fingerprint": self.fingerprint,
+                "before": self.used, "original_requests": self.original_requests,
+                "known_tokens_before": self.known_tokens, "unknown_before": self.unknown_usage}
+
+
+def _admitted_models(roles, node):
+    from . import budget as B, model_catalog, model_policy
+
+    override = model_catalog.available_role_plan(roles)
+    choices = {}
+    allowed = {}
+    for role in sorted(set(override) | set(B.ROLE_MODELS)):
+        enabled = []
+        for mid in override.get(role) or B.ROLE_MODELS.get(role, []):
+            if mid not in allowed:
+                try:
+                    model_policy.require_free_model(mid)
+                except ValueError:
+                    allowed[mid] = False
+                else:
+                    allowed[mid] = True
+            if allowed[mid]:
+                enabled.append(mid)
+        choices[role] = enabled
+    primary = ("reviewer",) if node == "reviewer" else ("writer", "reviewer")
+    if any(not choices.get(role) for role in primary):
+        raise PermissionError("No verified free model for this step. Wait or enable one in Settings.")
+    return choices
+
+
+def _verify_file(base, item, key):
+    from .research_project import read_bytes, sha
+
+    path = unlinked(base, item[key])
+    if (not path.is_file() or path.stat().st_size != item["bytes"]
+            or sha(read_bytes(path)) != item["sha256"]):
+        raise ValueError(f"Source changed · {item['path']}. Review dependent claims and start a new run.")
+
+
+def _live_scope(base, run, record, node, typed):
+    """Validate every source, including the workspace originals behind frozen copies."""
+    from . import model_policy, storage
+    from .research_project import sha
+    from .run_spec import workspace_identity
+
+    if workspace_identity(base) != record["workspace_id"] or Path(record["workspace_root"]).resolve() != base:
+        raise PermissionError("Open this run in its original workspace.")
+    saved = record["provider"]
+    scope = storage.openrouter_quota_scope()
+    if not scope or (saved["kind"], saved["profile_id"], saved["recipient"]) != (
+            "openrouter", "openrouter", "openrouter"):
+        raise PermissionError("Select the original OpenRouter recipient and confirm the sharing scope.")
+    model_policy.require_endpoint(saved["endpoint"])
+    choices = _admitted_models(record["options"]["role_models"], node)
+    store, stamp = SHARING_STORE.read_store(base)
+    live = SHARING.branch_permissions(store, record.get("excluded_grant_ids", []))
+    materials = []
+    identities = []
+    for item in record["state"]["local_inputs"]:
+        _verify_file(base, item, "path")
+        _verify_file(run, item, "snapshot")
+        SHARING.require_grant(live, item["sha256"], "provider", "openrouter")
+        identities.append((item["path"], item["sha256"]))
+        materials.append(f"{item['path']} · {item['sha256'][:10]}")
+    if typed is not None:
+        SHARING.require_derivation_grant(live, "openrouter")
+        identities.extend([sha(typed["project"]), sha(typed["approval"]), typed["registry"]["sha256"]])
+        for item in typed["inventory"]["materials"]:
+            _verify_file(base, item, "path")
+            _verify_file(run, item, "snapshot")
+            identities.append((item["path"], item["sha256"]))
+            try:
+                SHARING.require_grant(live, item["sha256"], "provider", "openrouter")
+            except PermissionError:
+                continue  # Local originals are not included in the provider projection.
+            if item["role"] != "figure":
+                materials.append(f"{item['path']} · {item['sha256'][:10]}")
+        materials.append("Approved observations and permitted derived context")
+    if record["options"].get("chat_context"):
+        materials.append("Saved conversation context")
+    if record["options"].get("seed_papers") or record["state"].get("papers"):
+        materials.append("Saved references and excerpts")
+    models = tuple(sorted({mid for pool in choices.values() for mid in pool}))
+    return (sha([record["workspace_id"], run.name, node, scope, choices, stamp, identities,
+                 record.get("excluded_grant_ids", [])]), tuple(materials), models)
+
+
+def _verify_draft(run, text, expected=None):
+    from .research_project import sha
+
+    raw = text.encode("utf-8")
+    path = unlinked(run, "08_report.md")
+    if not raw.strip() or not path.is_file() or path.stat().st_size != len(raw) or path.read_bytes() != raw:
+        raise ValueError("The draft changed. Review the edited version in Writing before continuing.")
+    digest = sha(raw)
+    if expected and digest != expected:
+        raise ValueError("This review was confirmed for another draft.")
+    return digest
+
+
+def prepare_retry(run_dir, node, *, workspace_base) -> RetryPlan:
+    """Approve only a reproducible saved workflow. Never load the API key here."""
+    from . import research_project as P
+
+    base = Path(workspace_base).resolve()
+    run = Path(run_dir).absolute()
+    if run != unlinked(base, f"runs/{run.name}") or not run.is_dir():
+        raise PermissionError("This run is outside the workspace.")
+    unlinked(run, "context/checkpoint.json")
+    record = CS.read_json(run, "context/checkpoint.json")
+    if record.get("schema") != CS.SCHEMA or record.get("workflow_version") != PROTOCOL.WORKFLOW_VERSION:
+        raise ValueError("Only a checkpoint from the current workflow can be restarted.")
+    if (not record.get("workspace_id") or not record.get("workspace_root")
+            or Path(record["workspace_root"]).resolve() != base
+            or any(k not in (record.get("options") or {}) for k in CS.OPTIONS)
+            or any(k not in (record.get("state") or {}) for k in CS.STATE)):
+        raise ValueError("Missing workspace or input metadata. Keep this run read-only.")
+    if (record["progress"].get("pending_gates") or record.get("status") == "awaiting_approval"
+            or record["progress"].get("revision_pending")):
+        raise ValueError("Resolve the current decision or unfinished revision in Saved runs first.")
+    preview = preview_selective_rerun(run, node, workspace_base=base, recipient="openrouter")
+    if not preview["can_rerun"]:
+        raise ValueError(" ".join(preview["blockers"]))
+    if set(preview["rerun_nodes"]) - set(SUPPORTED_RERUN_NODES):
+        raise ValueError("This graph would repeat other steps. Review the complete workflow first.")
+    info = preview["budget"]
+    if (info.get("pending_requests") != 0 or info["remaining_tokens"] is None
+            or info["confirmed_http_attempts"] is None):
+        raise ValueError("A complete request ledger is required to prevent resetting the run budget.")
+    usage_path = "context/usage_checkpoint.json"
+    usage = CS.read_json(run, usage_path) if unlinked(run, usage_path).is_file() else None
+    typed = P.validate_project_resume(run, record)
+    if typed is not None:
+        binding = record["research_project"]
+        if (binding.get("state_sha256") != PROTOCOL.digest(record["state"])
+                or binding.get("context_sha256") != PROTOCOL.digest(record["context"])):
+            raise ValueError("Saved project data changed. Start a new attempt.")
+    scope, materials, models = _live_scope(base, run, record, node, typed)
+    report = record["state"]["report"]
+    digest = _verify_draft(run, report) if (
+        node == "reviewer" or report or unlinked(run, "08_report.md").exists()) else ""
+    before = info["confirmed_http_attempts"]
+    progress = record["progress"]
+    previous = progress.get("selective_retry") or {}
+    original = previous.get("original_requests") if progress.get("retry_from") else (
+        before if progress.get("phase") == "complete" else None)
+    if original is not None and (type(original) is not int or not 0 <= original <= before):
+        raise ValueError("The original attempt's receipt count is invalid.")
+    signature = P.sha([record, usage, scope, digest, node, preview["budget"]])
+    return RetryPlan(base, run, record["workspace_id"], node, "openrouter",
+                     tuple(preview["retained_nodes"]), tuple(preview["rerun_nodes"]),
+                     materials, models, digest, scope, signature, before,
+                     info["remaining_requests"], info["remaining_tokens"], info["known_tokens"],
+                     info["unknown_usage"], info["held_tokens"], info["remaining_seconds"], original)
+
+
+def verify_retry(plan: RetryPlan) -> None:
+    from . import workspace_branch
+    if not isinstance(plan, RetryPlan):
+        raise ValueError("Preview this rerun before confirming.")
+    workspace_branch.writable_checkpoint(plan.run_dir)
+    if prepare_retry(plan.run_dir, plan.node, workspace_base=plan.base) != plan:
+        raise PermissionError("The selected run, cost, or permission changed. Preview again.")
+
+
+def bind_retry_guard(crew, record, typed):
+    """Fail closed even when this retry is later reopened by ordinary Resume."""
+    from . import workspace as WS
+    receipt = record.get("progress", {}).get("selective_retry")
+    if receipt is None or getattr(crew, "review_only", False):
+        return
+    node = record["progress"]["retry_from"]
+    if (node not in SUPPORTED_RERUN_NODES or receipt["node"] != node or receipt.get("schema") != 1
+            or crew.production_budget is None or crew.production_budget.snapshot()["requests"] < receipt["before"]):
+        raise PermissionError("This rerun no longer has its approved scope and budget.")
+    crew.allow_run = False
+
+    def validate():
+        base = Path(crew.workspace_base).resolve()
+        run = Path(crew.dir).resolve()
+        if WS.active_base().resolve() != base or run != unlinked(base, f"runs/{run.name}"):
+            raise PermissionError("Workspace changed. Resume in the original workspace.")
+        scope, _, _ = _live_scope(base, run, record, node, typed)
+        if scope != receipt["scope_sha256"]:
+            raise PermissionError("Sharing, model access or source versions changed. Review again.")
+        if node == "reviewer":
+            _verify_draft(run, crew.report, receipt["report_sha256"])
+
+    validate()
+    crew.retry_guard = validate
+
+
+def retry_usage(crew):
+    """Compare confirmed HTTP requests against the first completed attempt only."""
+    approval = getattr(crew, "_progress", {}).get("selective_retry")
+    if not approval:
+        return None
+    ledger = crew.production_budget.snapshot()
+    used = sum(r["settled"] for r in ledger["receipts"])
+    diff = _usage_breakdown(ledger)
+    extra = used - approval["before"]
+    original = approval["original_requests"]
+    return {"node": approval["node"], "total_http": used, "attempt_http": extra,
+            "original_http": original, "difference": extra - original if original is not None else None,
+            "reserved_requests": ledger["requests"], "remaining_tokens": ledger["remaining_tokens"],
+            "attempt_known_tokens": diff["known_tokens"] - approval["known_tokens_before"],
+            "attempt_unknown_usage": diff["unknown_usage"] - approval["unknown_before"], **diff}

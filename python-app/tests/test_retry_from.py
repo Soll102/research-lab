@@ -393,3 +393,135 @@ def test_reviewer_retry_may_not_restart_the_writer_on_resume(tmp_path):
     with pytest.raises(Exception, match="review scope changed"):
         G.run_graph(reopened)
     assert (old.dir / "08_report.md").read_text(encoding="utf-8") == old.report
+
+
+@pytest.fixture
+def eligible_attempt(tmp_path, monkeypatch):
+    from core import research_sharing, sharing_store
+    from core.run_budget import RunBudget
+    monkeypatch.setattr(WS, "active_base", lambda: tmp_path)
+    old, nodes = reviewed_attempt(tmp_path)
+    old.max_requests = 16
+    old.production_budget = RunBudget(max_tokens=85_000, max_requests=16)
+    for index in range(7):
+        old.production_budget.reserve(f"initial-{index}", 100, 60)
+        old.production_budget.settle(f"initial-{index}", None if not index else {
+            "usage_complete": True, "prompt": 40, "total": 30})
+    CS.checkpoint(old, CS.read_json(old.dir, "context/checkpoint.json")["context"])
+    CS.save_usage(old)
+    sharing_store.update_store(tmp_path, lambda store: research_sharing.grant(
+        store, {"id": "fixture", "kind": "material", "sha256": old.local_inputs[0]["sha256"]},
+        "provider", "openrouter", reviewer="tester", granted_at="2026-12-26T00:00:00Z"))
+    return old, nodes
+
+
+def _retry_coordinator(old, plan, **kwargs):
+    from core.run_coordinator import RunCoordinator
+    def synthetic_gate(payload):
+        assert coordinator.approve(True, gate_id=payload["gate_id"], subject_sha256=payload["subject_sha256"])
+
+    coordinator = RunCoordinator(on_gate=synthetic_gate, gate_timeout_s=3)
+    coordinator.prepare(old.question, "offline", workspace_base=old.workspace_base, resume_from=old.dir,
+                        max_requests=999, max_tokens=500_000, retry_plan=plan, **kwargs)
+    return coordinator
+
+
+@pytest.mark.parametrize("node", ["reviewer", "writer"])
+def test_coordinator_replays_only_confirmed_nodes_and_preserves_budget(eligible_attempt, tmp_path, monkeypatch, node):
+    from core.selective_rerun import prepare_retry
+    old, nodes = eligible_attempt
+    before = old.report
+    monkeypatch.setattr(storage, "get_openrouter_api_key", lambda: pytest.fail("Preview read secret"))
+    plan = prepare_retry(old.dir, node, workspace_base=tmp_path)
+    assert plan.used == 7 and plan.remaining == 9 and plan.seconds is None
+    assert (plan.held_tokens, plan.known_tokens, plan.unknown_usage) == (160, 420, 1)
+    assert not (old.dir / "context/retries").exists()
+    monkeypatch.setattr(storage, "get_openrouter_api_key", lambda: "offline")
+    seen = []
+
+    def run_node(name):
+        def run(crew, ctx):
+            assert not crew.allow_run
+            assert crew.production_budget.max_requests == 16
+            assert crew.max_requests == 16
+            assert name in plan.repeat
+            seen.append(name)
+            crew.retry_guard()
+            crew.production_budget.reserve(name, 150, 100)
+            crew.production_budget.settle(name, {"usage_complete": True, "prompt": 65, "total": 32})
+            CS.save_usage(crew)
+            if name == "writer":
+                crew.report = "# Fresh version"
+                crew._write("08_report.md", crew.report)
+                return {"report": crew.report}
+            return {"verdict": "Accept", "review": {"total": 90, "must_fix": []}}
+        return run
+
+    monkeypatch.setattr(G, "nodes_for_kind", lambda *a, **k: [
+        G.Node(n.name, n.stage, n.title, n.deps, run_node(n.name)) for n in nodes])
+    result = _retry_coordinator(old, plan).resume()
+    assert result["execution_status"] == "complete", result.get("error")
+    assert seen == (["reviewer"] if node == "reviewer" else ["writer", "reviewer"])
+    assert result["production_usage"]["requests"] == 7 + len(seen)
+    usage = result["selective_usage"]
+    assert usage["original_http"] == 7 and usage["difference"] == len(seen) - 7
+    assert usage["attempt_known_tokens"] == 97 * len(seen)
+    assert usage["attempt_unknown_usage"] == 0 and usage["unknown_usage"] == 1
+    assert (old.dir / "08_report.md").read_text(encoding="utf-8") == (
+        before if node == "reviewer" else "# Fresh version")
+    assert (old.dir / "context/usage_checkpoint.json").is_file()
+    assert (old.dir / "04_experiment.py").read_text(encoding="utf-8") == "old code"
+    assert _retry_coordinator(old, plan).resume()["execution_status"] == "error"
+    assert len(list((old.dir / "context/retries").iterdir())) == 1
+    new = prepare_retry(old.dir, "reviewer", workspace_base=tmp_path)
+    assert new.original_requests == 7 and new.remaining == 9 - len(seen)
+
+
+@pytest.mark.parametrize("change", ["workspace", "grant", "report", "settings", "source",
+                                    "ledger", "checkpoint", "stopped"])
+def test_retry_detects_changed_consent_before_archiving(eligible_attempt, tmp_path, monkeypatch, change):
+    from core import selective_rerun as R, sharing_store
+    old, _ = eligible_attempt
+    plan = R.prepare_retry(old.dir, "reviewer", workspace_base=tmp_path)
+    coordinator = _retry_coordinator(old, plan)
+    if change == "workspace":
+        monkeypatch.setattr(WS, "active_base", lambda: tmp_path / "other")
+    elif change == "grant":
+        sharing_store.update_store(tmp_path, lambda s: {**s, "grants": []})
+    elif change == "report":
+        old._write("08_report.md", "Edited in another window")
+    elif change == "settings":
+        monkeypatch.setattr(storage, "openrouter_quota_scope", lambda: "another-account")
+    elif change == "source":
+        WS.write_text("data/input.csv", "id,vote\n1,changed\n", base=tmp_path)
+    elif change == "ledger":
+        old.production_budget.reserve("outstanding", 10, 10)
+        CS.save_usage(old)
+    elif change == "checkpoint":
+        saved = CS.read_json(old.dir, "context/checkpoint.json")
+        saved["options"]["article_words"] += 1
+        old._write("context/checkpoint.json", json.dumps(saved))
+    else:
+        coordinator.stop()
+    result = coordinator.resume()
+    assert result is None or result["execution_status"] in {"error", "stopped"}
+    assert not (old.dir / "context/retries").exists()
+    assert (old.dir / "peer_review.json").is_file()
+
+
+def test_retry_enforces_source_and_grant_after_wait_and_restart(eligible_attempt, tmp_path, monkeypatch):
+    from core import selective_rerun as R, sharing_store
+    old, _ = eligible_attempt
+    plan = R.prepare_retry(old.dir, "reviewer", workspace_base=tmp_path)
+    crew = CS.retry_from(old.dir, "reviewer", "offline", retry_plan=plan, max_requests=16)
+    resumed = CS.resume(old.dir, "offline", allow_run=True, max_requests=16)
+    assert not resumed.allow_run
+    monkeypatch.setattr(B.BUDGET, "wait_slot", lambda *a, **kw:
+                        sharing_store.update_store(tmp_path, lambda s: {**s, "grants": []}))
+    with pytest.raises(PermissionError):
+        resumed._reserve_request(plan.models[0], "review", "reviewer")
+    assert resumed.calls == old.calls
+    with pytest.raises(PermissionError):
+        crew.retry_guard()
+    with pytest.raises(PermissionError):
+        CS.resume(old.dir, "offline", max_requests=16)

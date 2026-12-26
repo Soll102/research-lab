@@ -1553,6 +1553,11 @@ class Crew:
         self._check_stop()
         if deadline is not None and time.monotonic() >= deadline:
             raise CrewError("Model step time limit reached before sending the request.")
+        if getattr(self, "retry_guard", None):
+            # Model pacing or daily quota can wait for minutes. Permissions
+            # checked at the beginning of that wait are no longer sufficient.
+            self.retry_guard()
+            self._check_stop()
         with self._lock:
             self.calls += 1
             self.models_used[model] = self.models_used.get(model, 0) + 1
@@ -1790,6 +1795,8 @@ class Crew:
 
             def reserve_request(request_id=None):
                 nonlocal call_id
+                if getattr(self, "retry_guard", None):
+                    self.retry_guard()
                 guard=getattr(self,'before_provider_dispatch',None)
                 if callable(guard):guard()
                 if self.project_file:
@@ -3187,6 +3194,9 @@ class Crew:
         }
         if self.production_budget is not None:
             summary["production_usage"] = self.production_budget.snapshot()
+            if getattr(self, "_progress", {}).get("selective_retry"):
+                from .selective_rerun import retry_usage
+                summary["selective_usage"] = retry_usage(self)
 
         from .crew_protocol import digest
         from .run_finalize import finalize_run

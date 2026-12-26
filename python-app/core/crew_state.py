@@ -313,6 +313,9 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     crew.research_protocol = (record.get("context") or {}).get("research_protocol")
     crew._resume_checkpoint = record
     crew._progress = record.get("progress") or {}
+    if crew._progress.get("selective_retry") and not review_only:
+        from .selective_rerun import bind_retry_guard
+        bind_retry_guard(crew, record, typed)
     crew._log("resume", "Resumed saved research state", ok=True,
               note="Completed nodes and writing parts reused; execution requires current permission.")
     if retired_models:
@@ -321,7 +324,7 @@ def resume(run_dir: str | Path, api_key: str, *, allow_run: bool = False,
     return crew
 
 
-def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwargs):
+def retry_from(run_dir: str | Path, node_name: str, api_key: str, *, retry_plan=None, **resume_kwargs):
     """Explicitly retry design or execution, preserving discovery and prior evidence.
 
     Only incomplete current-workflow runs with valid per-node receipts are
@@ -334,6 +337,12 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
     if node_name not in {"design", "experiment", "writer", "reviewer"}:
         raise ValueError("Retry supports design, experiment, writer or reviewer")
     base = Path(run_dir).resolve()
+    if retry_plan is not None:
+        from .selective_rerun import verify_retry
+        if base != retry_plan.run_dir or node_name != retry_plan.node:
+            raise ValueError("Wrong attempt for this rerun confirmation.")
+        verify_retry(retry_plan)
+        resume_kwargs["allow_run"] = False
     original = read_json(base, "context/checkpoint.json")
     options = original.get("options") or {}
     nodes = G.nodes_for_kind(options.get("task_kind", "research"),
@@ -385,6 +394,13 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
     crew = resume(base, api_key, allow_completed=node_name in {"writer", "reviewer"}, **resume_kwargs)
     if not enabled(crew):
         raise ValueError("Retry requires a checkpointed long run")
+    if retry_plan is not None:
+        from .selective_rerun import bind_retry_guard
+        from .research_project import validate_project_resume
+        verify_retry(retry_plan)
+        crew._check_stop()
+        guard_record = {**original, "progress": {"retry_from": node_name, "selective_retry": retry_plan.receipt()}}
+        bind_retry_guard(crew, guard_record, validate_project_resume(base, original))
     report_bytes = None
     if node_name == "reviewer":
         if (base / "08_report.md").is_symlink():
@@ -461,6 +477,9 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
             if hashlib.sha256(path.read_bytes()).hexdigest() != next(
                     item["sha256"] for item in archived if item["path"] == relative):
                 raise ValueError(f"Artifact changed while preparing retry: {relative}")
+        if retry_plan is not None:
+            verify_retry(retry_plan)
+            crew._check_stop()
         for _, path in files:
             path.unlink()
         if report_bytes is not None and WS._jail("08_report.md", base=base).read_bytes() != report_bytes:
@@ -498,6 +517,8 @@ def retry_from(run_dir: str | Path, node_name: str, api_key: str, **resume_kwarg
                      "prior_revision_rounds":int(progress.get("prior_revision_rounds",0))+int(progress.get("revise_rounds",0)),
                      "base_report_sha256":PROTOCOL.digest(crew.report),
                      "prior_review_archive":archive_rel}
+        if retry_plan is not None:
+            cycle["selective_retry"] = retry_plan.receipt()
         checkpoint(crew, context, completed_layer=completed_layer, phase="layers", pending_gates=[],
                    completed_nodes=sorted(retained), graph_signature=signature, retry_from=node_name,
                    retry_archive=archive_rel, revise_rounds=0, revision_pending="", **cycle)
