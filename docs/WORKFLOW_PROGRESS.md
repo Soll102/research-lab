@@ -734,5 +734,11 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | D02 · `2f0fa0e` | Bổ sung yêu cầu màu, font thật và danh sách phụ thuộc | 3 thất bại · mã 1 · 2.6 giây | Đồng bộ phông chữ, bảng màu và danh sách tệp bắt buộc. |
 | D03 · `2f0fa0e` | Vòng đầu bảng màu, font biến thiên và danh sách tệp bắt buộc | 3 đạt · mã 0 · 2.8 giây | Kiểm tra trọng lượng thực tế của chữ và độ tương phản trên Qt. |
 | D04 · `501a30f` | Kiểm tra màu, đồ thị, cỡ chữ, focus, điều hướng dự án và F1 | 2 thất bại, 23 đạt · mã 1 · 10.2 giây | Xem lỗi trên Qt và chỉnh bố cục cửa sổ hẹp. |
-| D06 · `501a30f` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 10.6 giây | Đối chiếu ảnh từng trang, các nút ưu tiên và khả năng đọc khi thu nhỏ. |
+| D06 · `501a30f` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 10.6 giây | 39 ảnh Qt. Phát hiện nội dung Markdown thô và tên cột khó hiểu. Cần chế độ đọc và nhãn ô đo. |
 | D05 · `501a30f` | Đo lại tương phản, bàn phím, phông chữ, nhận diện dự án và kiểm kê tài nguyên | 142 đạt · mã 0 · 61.9 giây | Kiểm tra ảnh nhiều cỡ, xử lý trường hợp cắt chữ. |
+| D08 · `658d38f` | Chọn câu lặp sau Unicode trên bản đọc và nhãn ô đo | 2 thất bại, 2 đạt · mã 1 · 3.1 giây | Ánh xạ vị trí chính xác, không hiện cấu trúc nội bộ. |
+| D01 · `2f0fa0e` | Mã nền có sẵn tại máy, Materials, chuyển pha, CSV, lịch sử, trợ lý viết và Qt | Dừng thủ công khi bộ Qt tiến triển quá chậm sau 592,3 giây, chưa có tổng cuối | Nhả các cửa sổ đã đóng ở Saved runs, thử lại tại D07. |
+| D09 · `658d38f` | Bản đọc, Unicode, tọa độ CSV, sửa và mở lại lịch sử | 10 đạt · mã 0 · 6.6 giây | Kiểm tra chuyển phiên bản, xem lại màn hình Qt. |
+| D10 · `658d38f` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 11.4 giây | 39 ảnh Qt. Đã đối chiếu màn hình viết và biểu đồ từ đầu vào đã xác thực, còn rút gọn lệnh sửa. |
+| D11 · `658d38f` | Cô lập phần RunSpec có thay đổi và lưu định danh đồng thời | 25 đạt · mã 0 · 4.1 giây | Xác nhận nguyên nhân lỗi trong nhóm D07, thử lại trên cùng bộ. |
+| D07 · `658d38f` | Lặp lại 10 tệp D01 sau khi nhả cửa sổ Saved runs trước lượt đổi stylesheet | 1 thất bại, 242 đạt, 1 bỏ qua, 50 kiểm tra con đạt · mã 1 · 267.6 giây | Lỗi đọc mã workspace khi khởi tạo đồng thời trên Windows, không lặp ở D11 chạy riêng. Máy không cho tạo symlink. Thêm ca lỗi chia sẻ tệp có kiểm soát. |
