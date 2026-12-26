@@ -3815,7 +3815,7 @@ class LabsUiTests(unittest.TestCase):
         from core.run_budget import RunBudget
         win = self.window()
         base = workspace.ensure_layout()
-        run = base / "runs" / "survey-saved"
+        run = base / "runs" / "run-survey-saved"
         old = Crew("A saved literature survey", "offline", workspace_base=base, out_dir=run,
                    task_kind="survey", long_run=True, autonomous_web=True, run_experiments=False,
                    max_requests=10, production_budget=RunBudget(50_000, 10))
@@ -3828,11 +3828,14 @@ class LabsUiTests(unittest.TestCase):
                          graph_signature=protocol.digest([(n.name, n.deps) for n in nodes]),
                          completed_nodes=sorted(receipts), phase="complete")
         panel = win.labs_studio_panel
-        panel.set_workspace(base)
-        win._open_labs_studio_tab(2)
+        win._open_labs_destination("runs")
+        self.assertEqual(win.cbo_labs_runs.currentData(), str(run))
         with patch.object(storage, "get_api_key", side_effect=AssertionError("Preview opened key")), \
              patch.object(win, "_approve_rerun", return_value=False) as approve:
-            panel.btn_r_preview.click()
+            win.btn_labs_rerun.click()
+            self.assertEqual(panel.tabs.currentIndex(), 2)
+            self.assertEqual(panel.r_run_combo.currentData(), str(run))
+            approve.assert_not_called()
             self.assertTrue(panel.btn_r_start.isEnabled(), panel.r_preview_out.toPlainText())
             self.assertIn("10 requests left", panel.r_preview_out.toPlainText())
             self.assertIn("OpenRouter", panel.r_preview_out.toPlainText())

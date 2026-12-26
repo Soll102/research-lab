@@ -2807,6 +2807,10 @@ class MainWindow(QMainWindow):
         self.btn_labs_resume.setObjectName("primary")
         self.btn_labs_resume.clicked.connect(self._resume_labs_run)
         run_actions.addWidget(self.btn_labs_resume)
+        self.btn_labs_rerun = QPushButton("Preview rerun")
+        self.btn_labs_rerun.setToolTip("Check the steps, permissions and remaining budget. Nothing is sent.")
+        self.btn_labs_rerun.clicked.connect(self._preview_selected_rerun)
+        run_actions.addWidget(self.btn_labs_rerun)
         self.btn_labs_restore = QPushButton("Restore as new run")
         self.btn_labs_restore.setObjectName("labsRestoreRun")
         self.btn_labs_restore.clicked.connect(self._restore_labs_run)
@@ -4385,6 +4389,21 @@ class MainWindow(QMainWindow):
     def _labs_checkpoint_resumable(cls, run_dir):
         return not cls._labs_resume_blocker(run_dir, cls._labs_resume_metadata(run_dir))
 
+    def _preview_selected_rerun(self):
+        selected = self.cbo_labs_runs.currentData()
+        if not selected or self._workspace_busy():
+            return
+        self._open_labs_studio_tab(2)
+        studio = self.labs_studio_panel
+        index = studio.r_run_combo.findData(selected)
+        studio.r_run_combo.setCurrentIndex(index)
+        studio.r_change_kind.setCurrentIndex(studio.r_change_kind.findData("review_only"))
+        if index < 0:
+            studio._invalidate_rerun()
+            studio.r_status.setText("Checkpoint unavailable. Refresh Saved runs or open the original workspace.")
+            return
+        studio._run_rerun_preview()
+
     def _labs_run_selected(self, _index=-1, *, busy=None):
         from .run_presentation import status_label, pending_gate_label
         self._ensure_labs_runs_state()
@@ -4401,6 +4420,9 @@ class MainWindow(QMainWindow):
                                      "Reassess draft" if (record or {}).get("status") == "needs_review"
                                      else "Resume")
         self.btn_labs_resume.setEnabled(resumable and not busy)
+        self.btn_labs_rerun.setEnabled(bool(record and not busy and self.workspace_panel.base
+                                          and not self._labs_legacy_experiment(record)
+                                          and Path(run_dir).parent == self.workspace_panel.base / "runs"))
         self.btn_labs_restore.setEnabled(bool(run_dir) and not busy)
         self.btn_labs_resume.setToolTip(
             blocker or ("Record a local decision without model requests." if local_review else

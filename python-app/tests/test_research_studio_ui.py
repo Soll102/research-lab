@@ -101,6 +101,8 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     assert panel.w_versions.count() == 3
 
     # --- R4: Preview selective rerun on run-demo ---
+    assert panel.r_run_combo.count() == 0  # Other tools do not scan the history.
+    panel.tabs.setCurrentIndex(2)
     assert panel.r_run_combo.count() == 1
     assert panel.r_change_kind.currentData() == "review_only"
     panel.btn_r_preview.click()
@@ -110,6 +112,7 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     assert "writer" in preview_text
 
     # --- R5: Build & approve bounded agent pilot plan ---
+    panel.tabs.setCurrentIndex(3)
     panel.a_sources.setText("source1.csv")
     panel.a_reviewer.setText("dr-lin")
     panel.btn_a_plan.click()

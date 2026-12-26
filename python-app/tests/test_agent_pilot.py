@@ -279,6 +279,10 @@ def test_pilot_qt_approval_cancel_reopen_evidence_and_propose(tmp_path, selected
     panel.btn_a_reviewer.click()
     assert panel.tabs.currentIndex() == 0
     assert len(panel._review_report["sources"]) == 2
+    assert not panel.btn_return_pilot.isHidden()
+    panel.btn_return_pilot.click()
+    assert panel.tabs.currentIndex() == 3
+    assert panel._agent_plan["plan_id"] == plan_id
     panel.w_ms_path.setText("main.md")
     panel.btn_w_load.click()
     panel.tabs.setCurrentIndex(3)
@@ -293,6 +297,7 @@ def test_pilot_qt_approval_cancel_reopen_evidence_and_propose(tmp_path, selected
     assert not new["reviewed_draft"]
     assert new["evidence_paths"] == list(PATHS)
     panel.btn_w_recheck.click()
+    assert panel.btn_return_pilot.isHidden()
     assert panel._review_report["version_id"] == new["version_id"]
     assert len(panel._review_report["sources"]) == 2
     assert (tmp_path / "main.md").read_text() == "# Main draft"

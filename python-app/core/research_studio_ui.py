@@ -238,6 +238,7 @@ class ResearchStudioPanel(PilotUi, QWidget):
             configure_labs_tool_scroll(scroll, build(), title)
             self.tabs.addTab(scroll, title)
         self.tabs.addTab(self._build_agent_tab(), "Agent pilot")
+        self.tabs.currentChanged.connect(self._studio_tab_changed)
         corner = QWidget()
         controls = QHBoxLayout(corner)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -279,6 +280,20 @@ class ResearchStudioPanel(PilotUi, QWidget):
                 return ""
         return "openrouter"
 
+    def _studio_tab_changed(self, index):
+        if index == 2:
+            self._refresh_rerun_runs()
+        else:
+            self._invalidate_rerun()
+        self._sync_pilot_return()
+
+    def _sync_pilot_return(self):
+        state = self._pilot_view or {}
+        path = self.rev_ms_path.text().strip()
+        self.btn_return_pilot.setVisible(bool(
+            state.get("status") == "awaiting_review" and path ==
+            f"agent_pilot/{state['plan']['plan_id']}/{state['draft_rel_path']}"))
+
     def set_workspace(self, base: str | Path | None) -> None:
         new_base = Path(base).expanduser().resolve() if base else None
         if new_base != self._base:
@@ -286,10 +301,13 @@ class ResearchStudioPanel(PilotUi, QWidget):
             self._base = new_base
             self._reset_state()
         self.lbl_ws.setText(f"Workspace · {self._base.name[:22]}" if self._base else "No workspace")
-        self._refresh_rerun_runs()
+        if self.tabs.currentIndex() == 2:
+            self._refresh_rerun_runs()
 
     def _reset_state(self) -> None:
         self._library_hashes.clear()
+        self.r_run_combo.clear()
+        self.btn_r_preview.setEnabled(False)
         self._clear_review()
         self._clear_writing()
         self.rev_ms_path.setText("draft.md")
@@ -397,6 +415,11 @@ class ResearchStudioPanel(PilotUi, QWidget):
                 self.rev_filter.addItem(status.replace("_", " "), status)
         self.rev_filter.currentTextChanged.connect(self._render_review_findings)
         bar.addWidget(self.rev_filter)
+        self.btn_return_pilot = QPushButton("Back to pilot")
+        self.btn_return_pilot.hide()
+        self.btn_return_pilot.clicked.connect(lambda: self.tabs.setCurrentIndex(3))
+        self.rev_ms_path.textChanged.connect(self._sync_pilot_return)
+        bar.addWidget(self.btn_return_pilot)
         bar.addStretch(1)
         self.btn_export_checked = QPushButton("Export draft")
         menu = QMenu(self.btn_export_checked)
