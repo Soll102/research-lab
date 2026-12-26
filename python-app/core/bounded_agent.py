@@ -533,6 +533,8 @@ class BoundedAgentRunner:
                 if outcome == "network_error":
                     return self._halt("network_unavailable", "paused")
                 if outcome in {"paused", "stopped"}:
+                    if res.get("counts_as_retry") and not self._use_retry(sid):
+                        return self._halt("retry_limit_reached")
                     return self._halt(str(res.get("reason") or "step_failed"), outcome)
                 return self._halt("step_failed")
         return self._halt("completed_for_review", "awaiting_review")

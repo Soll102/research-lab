@@ -591,6 +591,40 @@ class RunCoordinator:
         )
         return result
 
+    def run_pilot(self, base, runner, preview, *, approved_fingerprint,
+                  should_stop=lambda: False, should_pause=lambda: False, on_observe=None):
+        """Coordinate a single, explicitly approved bounded session, including Resume."""
+        from . import agent_pilot
+        with self._start_lock:
+            if self._started_run or self._prepared is not None:
+                raise RuntimeError("A coordinator runs only one confirmed attempt.")
+            self._started_run = True
+        started = self._clock()
+        self._run_id = preview.plan_id
+        self._current_step = "prepare"
+        self._emit("started", self._current_step, status="running")
+
+        def observe(state):
+            self._current_step = state.get("current_step") or "review"
+            self._emit("step", self._current_step, status=state["status"])
+            if on_observe:
+                on_observe(state)
+
+        try:
+            result = agent_pilot.execute(
+                base, runner, preview, approved_fingerprint=approved_fingerprint,
+                should_stop=lambda: self._stop_flag.get("stop", False) or should_stop(),
+                should_pause=should_pause, observe=observe,
+            )
+        except Exception as exc:
+            self._emit("failed", self._current_step, error_code=type(exc).__name__, status="error")
+            raise
+        finally:
+            self._processing_seconds = max(0.0, self._clock() - started)
+        self._emit("finalized", self._current_step, status=result["status"],
+                   error_code="" if result["status"] == "awaiting_review" else result["stop_reason"])
+        return result
+
     def start(self, prepared: PreparedRun | None = None) -> dict | None:
         """Start a prepared run attempt (single-attempt guarded)."""
         return self._start_or_resume(prepared)

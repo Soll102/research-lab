@@ -197,6 +197,11 @@ def load_review_documents(base: str | Path, manuscript_rel: str, source_rels=())
         text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     else:
         raise ValueError("Choose a Markdown, plain text or text-layer PDF manuscript.")
+    return text, file_digest, load_sources(root, source_rels)
+
+
+def load_sources(root: Path, source_rels) -> tuple[ReviewSource, ...]:
+    """Bind local evidence to file hashes, citation order and PDF page offsets."""
     if len(source_rels) > 32:
         raise ValueError("Choose up to 32 local evidence files per review.")
     sources: list[ReviewSource] = []
@@ -221,7 +226,7 @@ def load_review_documents(base: str | Path, manuscript_rel: str, source_rels=())
                 path=rel,
             )
         )
-    return text, file_digest, tuple(sources)
+    return tuple(sources)
 
 
 def _finding_record(finding: ReviewFinding, text: str, pdf: bool) -> dict:
