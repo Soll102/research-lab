@@ -22,12 +22,12 @@ from pathlib import Path
 from PySide6.QtCore import (
     QEasingCurve, QEvent, QPoint, QSize, Qt, QTimer, QUrl, QVariantAnimation, Signal, Slot,
 )
-from PySide6.QtGui import QDesktopServices, QTextOption
+from PySide6.QtGui import QDesktopServices, QIcon, QTextOption
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QDialog, QFormLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QStatusBar,
-    QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QStyle, QStyleOptionToolButton, QStylePainter, QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import budget, chat, config, credentials, md, storage, services
@@ -897,6 +897,32 @@ def _read_bounded_artifact(path_str: str, limit: int, cancel_event) -> dict:
     return {"text": text, "size": read_bytes}
 
 
+class ProjectRailButton(QToolButton):
+    """Center the icon and caption as one unit regardless of row height."""
+
+    def paintEvent(self, event):
+        if self.toolButtonStyle() != Qt.ToolButtonTextUnderIcon:
+            return super().paintEvent(event)
+
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.icon = QIcon()
+        option.text = ""
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.CC_ToolButton, option)
+
+        size = self.iconSize()
+        gap = 3
+        line = self.fontMetrics().height()
+        top = (self.height() - size.height() - gap - line) // 2
+        self.icon().paint(painter, (self.width() - size.width()) // 2, top,
+                          size.width(), size.height())
+        painter.setPen(self.palette().buttonText().color())
+        painter.drawText(0, top + size.height() + gap, self.width(), line,
+                         Qt.AlignCenter, self.accessibleName())
+        painter.end()
+
+
 class MainWindow(QMainWindow):
     benchmark_tools = None
     _offline_check = False
@@ -1107,12 +1133,11 @@ class MainWindow(QMainWindow):
         self._rail_links = []
         self._full_workspace = False
         layout = QVBoxLayout(rail)
-        from PySide6.QtWidgets import QToolButton
         layout.setContentsMargins(0, 4, 0, 4)
         layout.setSpacing(0)
 
         def add(title, symbol, callback):
-            control = QToolButton()
+            control = ProjectRailButton()
             control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             control.setText(title.replace("&", "&&"))
             control.setObjectName("railLink")

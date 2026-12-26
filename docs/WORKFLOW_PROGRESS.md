@@ -728,6 +728,7 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | ui41c · `0cf43e1` + thanh xanh | Chụp lại Qt ngoại tuyến thành công, xem nhật ký và ma trận với dữ liệu tổng hợp | Đã xác nhận thanh điều hướng, mốc thời gian, ghi chú và ma trận. Chưa chạy toàn bộ kiểm thử, gọi mô hình hay đóng gói. Tiếp theo đánh giá với dự án thực tế. |
 | ui42a · `eaf8bf6` + thanh bên | Một lượt Qt ngoại tuyến và 7 kiểm thử đạt, 118 ngoài bộ lọc | 9 mục chia đều, tự ẩn biểu tượng khi thiếu chiều cao. Tên ứng dụng bị cắt khi thanh cuộn xuất hiện. Tiếp theo tăng chiều rộng tối thiểu của Workspace. |
 | ui42b · `eaf8bf6` + Workspace | Lượt Qt thứ hai, 7 kiểm thử đạt, 118 ngoài bộ lọc. Kiểm tra từ 420 đến 1.000 px chiều cao | Tên ứng dụng hiện đủ khi có thanh cuộn. Đã kiểm tra các nút nằm trong khung và không chồng nhau. Chưa kiểm thử toàn bộ ứng dụng hoặc đóng gói. Tiếp theo kiểm tra thêm với mức thu phóng Windows khác. |
+| ui43 · `964b626` + căn giữa thanh bên | Một lượt hiển thị Qt ngoại tuyến và 7 kiểm thử đạt, 118 ngoài bộ lọc | Đã kiểm tra cụm biểu tượng và nhãn ở giữa ô tại 1.200 × 750 và 930 × 500. Giữ chế độ chỉ chữ khi cửa sổ thấp. Chưa kiểm tra nhiều mức DPI hoặc đóng gói. Tiếp theo kiểm tra trên màn hình có tỷ lệ thu phóng cao. |
 
 
 ## 26/12/2026 · Giao diện Indigo và R1–R5 từ mã nguồn
