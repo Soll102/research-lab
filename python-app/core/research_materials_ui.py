@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import research_project as P, research_results as R, research_sharing as S, crew_research as CR, sharing_store as SS, workspace as WS
+from . import research_import as RI, research_project as P, research_results as R, research_sharing as S, crew_research as CR, sharing_store as SS, workspace as WS, material_review as MR
 
 
 class ResearchMaterialsPanel(QWidget):
@@ -26,6 +26,7 @@ class ResearchMaterialsPanel(QWidget):
         self.base=Path(base) if base else None
         self.relative=''; self.project=None; self.inventory=None; self.registry=None; self.preview=None
         self.confirm_send_preview=None
+        self.review_restore_reason=''
         self.project_state={'sharing':S.empty_store(),'sharing_stamp':(0,None),'approval':None}
         root=QVBoxLayout(self)
         root.setContentsMargins(16,14,16,14); root.setSpacing(10)
@@ -90,7 +91,7 @@ class ResearchMaterialsPanel(QWidget):
 
         materials_layout=add_step('Materials')
         materials_card=add_card(materials_layout,'Project materials',
-            'Paths stay inside the workspace. Select a row to edit its optional CSV mapping.')
+            'Paths stay inside the workspace. CSV measurements require a column mapping (auto-detected on import or via Auto-detect CSV columns).')
         self.materials=QTableWidget(0,5)
         self.materials.setObjectName('researchMaterialsTable')
         self.materials.setHorizontalHeaderLabels(['ID','Role','Relative path','Format','CSV mapping JSON'])
@@ -112,13 +113,20 @@ class ResearchMaterialsPanel(QWidget):
         self.materials.setColumnWidth(0,108); self.materials.setColumnWidth(1,128); self.materials.setColumnWidth(3,88)
         self.materials.setColumnHidden(4,True)
         materials_card.addWidget(self.materials,1)
-        mapping_label=self.mapping_label=QLabel('CSV mapping · selected row'); mapping_label.setObjectName('researchFieldLabel')
+        mapping_label=self.mapping_label=QLabel('CSV mapping · selected row (required for CSV measurements)'); mapping_label.setObjectName('researchFieldLabel')
         materials_card.addWidget(mapping_label)
+        mapping_row = QHBoxLayout(); mapping_row.setSpacing(8)
         self.mapping_editor=QLineEdit(); self.mapping_editor.setObjectName('researchMapping')
-        self.mapping_editor.setPlaceholderText('{"column": "value"} · optional')
-        self.mapping_editor.setToolTip('Optional JSON mapping for the selected row. Supported mapping values are column or literal.')
+        self.mapping_editor.setPlaceholderText('Auto-detected on CSV import · e.g. {"value": {"column": "value"}}')
+        self.mapping_editor.setToolTip('JSON mapping from observation fields to {"column": "<csv_header>"} or {"literal": "<value>"}. Click Auto-detect to infer from CSV headers.')
         self.mapping_editor.setEnabled(False); self.mapping_editor.setMinimumHeight(38)
-        self.mapping_editor.textEdited.connect(self._store_mapping_editor); materials_card.addWidget(self.mapping_editor)
+        self.mapping_editor.textEdited.connect(self._store_mapping_editor)
+        self.autodetect_mapping_btn = QPushButton('Auto-detect CSV columns')
+        self.autodetect_mapping_btn.setMinimumHeight(38)
+        self.autodetect_mapping_btn.clicked.connect(lambda: self._action(self.autodetect_csv_mapping))
+        mapping_row.addWidget(self.mapping_editor, 1)
+        mapping_row.addWidget(self.autodetect_mapping_btn)
+        materials_card.addLayout(mapping_row)
         self.materials.currentCellChanged.connect(self._load_mapping_editor)
         self.materials.cellChanged.connect(self._mapping_visibility)
         self._mapping_visibility()
@@ -180,7 +188,14 @@ class ResearchMaterialsPanel(QWidget):
         try: recipient = providers.current_config().recipient
         except ValueError: recipient = ''
         self.recipient=QLineEdit(recipient); self.recipient.setPlaceholderText('Exact recipient'); self.recipient.setMinimumHeight(38)
+        self.sharing_reviewer = QLineEdit()
+        self.sharing_reviewer.setPlaceholderText('Human reviewer name (required to grant sharing)')
+        self.sharing_reviewer.setAccessibleName('Sharing reviewer name')
+        self.sharing_reviewer.setMinimumHeight(38)
+        self.reviewer.textChanged.connect(lambda t: self.sharing_reviewer.setText(t) if self.sharing_reviewer.text() != t else None)
+        self.sharing_reviewer.textChanged.connect(lambda t: self.reviewer.setText(t) if self.reviewer.text() != t else None)
         sharing_form.addRow('Grant scope',self.scope); sharing_form.addRow('Recipient',self.recipient)
+        sharing_form.addRow('Reviewer', self.sharing_reviewer)
         artifacts_card.addLayout(sharing_form)
         self.derivations=QCheckBox('Allow derived context from authorized ancestors')
         self.derivations.setToolTip('Also permit future generated context from authorized ancestors in this run.')
@@ -256,13 +271,39 @@ class ResearchMaterialsPanel(QWidget):
                     WS.atomic_write(path, data, base=base)
                 elif P.read_bytes(path) != data:
                     raise ValueError("A different local copy exists. Choose another name.")
+        mapping_text = ""
+        if fmt == "csv" and role == "measurements":
+            try:
+                inferred = RI.infer_csv_mapping(data, dataset=source.stem)
+                mapping_text = json.dumps(inferred, sort_keys=True)
+            except ValueError:
+                mapping_text = ""
         row = self.materials.rowCount()
         self.materials.insertRow(row)
-        for col, value in enumerate((f"input-{digest[:10]}", role, relative, fmt, "")):
+        for col, value in enumerate((f"input-{digest[:10]}", role, relative, fmt, mapping_text)):
             self.materials.setItem(row, col, QTableWidgetItem(value))
         self.materials.setCurrentCell(row, 0)
-        self._mapping_visibility()
-        self._set_feedback("Review this row, save materials, then validate the inputs locally.")
+        self._load_mapping_editor(row)
+        if mapping_text:
+            self._set_feedback("CSV columns auto-detected. Save materials, then validate the inputs locally.", "success")
+        else:
+            self._set_feedback("Review this row, save materials, then validate the inputs locally.")
+
+    def autodetect_csv_mapping(self):
+        row = self.materials.currentRow()
+        if row < 0:
+            raise ValueError("Select a CSV material row first.")
+        path_item = self.materials.item(row, 2)
+        rel = path_item.text().strip() if path_item else ""
+        if not rel or not rel.lower().endswith(".csv"):
+            raise ValueError("Auto-detect applies to CSV material rows.")
+        target = P.unlinked(self._base(), rel)
+        data = P.read_bytes(target)
+        inferred = RI.infer_csv_mapping(data, dataset=Path(rel).stem)
+        encoded = json.dumps(inferred, sort_keys=True)
+        self._store_mapping_editor(encoded)
+        self._load_mapping_editor(row)
+        self._set_feedback("CSV columns auto-detected. Save materials, then validate the inputs locally.", "success")
 
     def _add_material(self):
         row=self.materials.rowCount(); self.materials.insertRow(row)
@@ -282,6 +323,9 @@ class ResearchMaterialsPanel(QWidget):
         visible = bool(path and path.text().strip().lower().endswith(".csv"))
         self.mapping_label.setVisible(visible)
         self.mapping_editor.setVisible(visible)
+        if hasattr(self, "autodetect_mapping_btn"):
+            self.autodetect_mapping_btn.setVisible(visible)
+            self.autodetect_mapping_btn.setEnabled(visible and row >= 0)
         if hasattr(self, "remove_btn"):
             self.remove_btn.setEnabled(row >= 0)
 
@@ -307,6 +351,7 @@ class ResearchMaterialsPanel(QWidget):
 
     def _reset_review(self):
         self.inventory = self.registry = self.preview = None
+        self.review_restore_reason = ''
         self.observations.clear()
         self.artifacts.clear()
         self.reviewer.clear()
@@ -350,12 +395,25 @@ class ResearchMaterialsPanel(QWidget):
         else:self._load_mapping_editor(-1)
         self.project_state = state
         self._show_grants()
+        try:
+            restored = MR.load_review(self.base, relative, p)
+            if restored is not None:
+                self.preview, self.inventory, self.registry = restored
+                self._render_review()
+                feedback = 'Restored verified local validation. Approval and sharing remain separate.'
+            else:
+                self.review_restore_reason = 'No verified saved validation. Validate / freeze inputs to inspect observations.'
+                feedback = self.review_restore_reason
+        except (ValueError, OSError, KeyError, TypeError):
+            self._reset_review()
+            self.review_restore_reason = 'Saved validation could not be verified. Validate / freeze inputs again before use.'
+            feedback = self.review_restore_reason
         with QSignalBlocker(self.use_project):
             self.use_project.setChecked(True)
         self.projectChanged.emit({'project_file':relative,'mode':p['mode'],'question':p['question'],
                                   'venue_profile':p.get('venue_profile','generic')})
         self.steps.setCurrentIndex(1)
-        self._set_feedback(f'Loaded {relative}. Review the materials before validation.','success')
+        self._set_feedback(f'Loaded {relative}. {feedback}', 'success' if self.registry is not None else 'info')
 
     def _editor_project(self):
         materials=[]
@@ -365,7 +423,7 @@ class ResearchMaterialsPanel(QWidget):
             if cells[3]:entry['format']=cells[3]
             if cells[4]:entry['mapping']=json.loads(cells[4])
             materials.append(entry)
-        p={k:v for k,v in (self.project or {}).items() if k in ('cutoff','venue_profile')}
+        p={k:v for k,v in (self.project or {}).items() if k in ('cutoff','venue_profile','study_intent')}
         p.update(schema=1,project_id=self.project_id.text(),question=self.question.text(),mode=self.mode.currentData(),materials=materials)
         return P.validate_project(p)
 
@@ -373,29 +431,56 @@ class ResearchMaterialsPanel(QWidget):
         p=self._editor_project(); path=P.unlinked(self._base(),self.project_path.text())
         # Existing approvals/grants remain in history; hashes make them stale.
         WS.atomic_write(path,P.canonical(p)); self.load_project(self.project_path.text())
-        self.findings.setPlainText('Project saved. Validate inputs and record fresh approval/consent after any hash change.')
-        self._set_feedback('Project saved. Revalidate inputs and refresh approval or consent after changes.','success')
+        if self.registry is None:
+            self.findings.setPlainText('Project saved. Validate inputs and record fresh approval/consent after any hash change.')
+            self._set_feedback('Project saved. Revalidate inputs and refresh approval or consent after changes.','success')
+        else:
+            self._set_feedback('Project saved. Existing local validation still matches the unchanged inputs.','success')
 
     def validate_inputs(self)->dict:
         p=self._editor_project()
         saved=P.load_project(self._base(),self.project_path.text())
         if p!=saved:raise ValueError('Save the explicit project/mode/mapping changes before validation')
         self.project=p; self.relative=self.project_path.text()
-        self.preview=self.base/'runs'/('material-review-'+uuid4().hex)
-        self.inventory,self.registry=CR.prepare_bundle(p,self.base,self.preview)
+        preview=self.base/'runs'/('material-review-'+uuid4().hex)
+        try:
+            inventory, registry = CR.prepare_bundle(p,self.base,preview)
+        except (ValueError, OSError, KeyError, TypeError):
+            self._reset_review()
+            self.review_restore_reason = 'Validation did not complete. Review the materials and validate again.'
+            raise
+        self.preview, self.inventory, self.registry = preview, inventory, registry
+        self.review_restore_reason = ''
+        self._render_review()
+        self.steps.setCurrentIndex(2)
+        feedback = 'Validation finished. Review the findings and select observations for approval.'
+        try:
+            MR.save_review(self.base, self.relative, p, preview, inventory, registry)
+        except (ValueError, OSError, KeyError, TypeError):
+            # Current explicit validation is usable; do not silently claim it
+            # will restore on restart if saving its content binding failed.
+            feedback += ' Could not save the validation receipt. Validate again after reopening.'
+            self._set_feedback(feedback,'info')
+        else:
+            self._set_feedback(feedback,'success')
+        return {'project':p,'inventory':self.inventory,'registry':self.registry}
+
+    def _render_review(self):
         self.observations.clear()
         for row in self.registry['observations']:
             item=QTreeWidgetItem([row['id'],str(row['value'])+' '+str(row.get('unit')),row['trial_status']])
             item.setData(0,Qt.UserRole,row['id']); item.setCheckState(0,Qt.Unchecked); self.observations.addTopLevelItem(item)
         findings = self.registry["issues"]
-        self.findings.setPlainText("\n".join(
-            f"{row.get('severity', 'info').capitalize()}  ·  {row.get('observation_id') or row.get('material_id') or 'Project'}"
-            f"  ·  {row.get('message') or row.get('code', '').replace('_', ' ')}"
-            for row in findings) or "No findings. Inspect the observations below before approval.")
+        def _finding_line(row):
+            code = row.get("code", "")
+            msg = row.get("message") or code.replace("_", " ")
+            if code == "missing_conditions":
+                msg = "missing conditions (optional metadata like hardware/seed not in CSV; observations can still be approved)"
+            return (f"{row.get('severity', 'info').capitalize()}  ·  {row.get('observation_id') or row.get('material_id') or 'Project'}"
+                    f"  ·  {msg}")
+        self.findings.setPlainText("\n".join(_finding_line(row) for row in findings)
+                                   or "No findings. Inspect the observations below before approval.")
         self._show_artifacts()
-        self.steps.setCurrentIndex(2)
-        self._set_feedback('Validation finished. Review the findings and select observations for approval.','success')
-        return {'project':p,'inventory':self.inventory,'registry':self.registry}
 
     def _persist(self,name,value):
         WS.atomic_write(P.unlinked(self._base(),name+'.json'),P.canonical(value))
@@ -451,6 +536,9 @@ class ResearchMaterialsPanel(QWidget):
         selected=[item.data(0,Qt.UserRole) for item in items]
         scope=self.scope.currentText(); recipient=self.recipient.text()
         reviewer=self.reviewer.text(); derivations=self.derivations.isChecked()
+        if not reviewer.strip():
+            self.sharing_reviewer.setFocus()
+            raise ValueError("A named human reviewer is required. Enter your name in the Reviewer field above, then click Grant selected.")
         if self.confirm_send_preview is not None:
             from . import send_preview as SP
             stamp=SS.store_stamp(self._base())
@@ -504,7 +592,10 @@ class ResearchMaterialsPanel(QWidget):
         if (self.registry is None or self.preview is None
                 or not P.unlinked(self.preview, 'research/inventory.json').is_file()):
             raise ValueError('Validate research materials before starting')
-        inventory,registry=CR.prepare_bundle(self.project,self.base,self.preview)
+        try:
+            inventory,registry=CR.restore_bundle(self.project,self.base,self.preview)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise ValueError('Validate changed research materials before starting') from exc
         if self.inventory != inventory or self.registry != registry:
             raise ValueError('Validate changed research materials before starting')
         approval=CR._optional(self.base,'research_approval.json')

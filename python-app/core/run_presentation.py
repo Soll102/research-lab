@@ -58,14 +58,35 @@ def status_label(record: dict) -> str:
         return "Status unavailable"
     execution, status = record.get("execution_status"), record.get("status")
     gates = record.get("pending_gates") or []
-    if execution == "awaiting_approval" or status == "awaiting_approval" or gates:
+    # A resumable checkpoint can retain a gate even when its execution has
+    # stopped or failed. Do not mistake a saved gate for an active wait.
+    effective = execution if execution not in (None, "", "unknown") else status
+    if effective == "awaiting_approval":
         return "Awaiting approval"
-    effective = execution or status
     if effective == "complete" or effective in ("ok", "needs_review"):
         return "Complete · reviewed" if status == "ok" and not gates else "Complete · needs review"
     if not effective:
         return "Status unknown"
     return _EXECUTION_LABELS.get(str(effective), str(effective).replace("_", " ").capitalize())
+
+
+_GATE_TITLES = {
+    "research_plan": "Research direction",
+    "literature": "Literature screening",
+    "plan": "Plan & synthesis",
+    "quality": "Final draft review",
+}
+
+
+def pending_gate_label(record: dict) -> str:
+    """Describe the next saved review gate separately from execution status."""
+    if not isinstance(record, dict) or record.get("problem"):
+        return ""
+    gates = record.get("pending_gates")
+    if not isinstance(gates, (list, tuple)) or not gates:
+        return ""
+    title = _GATE_TITLES.get(gates[0]) if isinstance(gates[0], str) else None
+    return f"{title} gate pending" if title else "Review gate pending"
 
 
 def _review_notes(record: dict) -> list[str]:

@@ -213,6 +213,113 @@ class RunsAndArtifactsTests(unittest.TestCase):
         self.assertEqual(win.cbo_labs_runs.currentData(), str(paths["run-0002-failed"]))
         self.assertEqual(win.lbl_labs_runs_page.text(), "Page 1 of 1 · 1 matching run")
 
+    def test_terminal_run_banner_is_hidden_on_home_and_unrelated_project_but_not_live(self):
+        from research_fixtures import project_fixture
+        win = self.window()
+        base = workspace.ensure_layout()
+        project_fixture(base)
+        run = self.make_run("run-stopped-context", status="stopped", execution_status="stopped")
+        win._crew_run_dir = str(run)
+        win._show_labs_result(0)
+        win._set_crew_run_status("warning", "Research task stopped.")
+        win.save_notice.show_result(str(run), {"save_failed": True, "save_error": "Fixture save error"})
+        win._update_labs_navigation()
+        self.assertTrue(win.lbl_crew_run_status.isVisible())
+        self.assertTrue(win.save_notice.isVisible())
+        notice = "User pressed Stop at an approval gate · 2 confirmed HTTP · tokens unknown"
+        win._crew_completion_notice_text = notice
+        win.statusBar().showMessage(notice)
+        win._show_home()
+        self.assertTrue(win.lbl_crew_run_status.isHidden())
+        self.assertTrue(win.save_notice.isVisible())
+        self.assertIn("Run run-stopped-context:", win.save_notice.message.text())
+        self.assertNotEqual(win.statusBar().currentMessage(), notice)
+        row = next(win.study_home.projects.topLevelItem(i)
+                   for i in range(win.study_home.projects.topLevelItemCount())
+                   if win.study_home.projects.topLevelItem(i).text(0) == "example")
+        win.study_home.projects.setCurrentItem(row)
+        win.study_home.open_selected.click()
+        self.assertTrue(win.study.linked)
+        self.assertTrue(win.lbl_crew_run_status.isHidden())
+        win.study.go(3)
+        self.assertTrue(win.lbl_crew_run_status.isHidden())
+        win.statusBar().showMessage("Independent project feedback")
+        win._show_home()
+        self.assertEqual(win.statusBar().currentMessage(), "Independent project feedback")
+        win._show_labs_result(0)
+        self.assertTrue(win.lbl_crew_run_status.isVisible())
+        self.assertIn("Research task stopped", win.lbl_crew_run_status.text())
+        self.assertTrue(win.save_notice.isVisible())
+        win._show_home()
+        win.btn_crew_stop.show()
+        win._set_crew_run_status("running", "Agents are working on the research task.")
+        self.assertTrue(win.lbl_crew_run_status.isVisible())
+        win._set_crew_run_status("error", "Active task failure")
+        self.assertTrue(win.lbl_crew_run_status.isVisible())
+        win.btn_crew_stop.hide()
+        win._set_crew_run_status("idle", "Ready")
+
+    def test_saved_stopped_gate_and_exact_live_resume_are_distinct(self):
+        from core import crew_protocol, run_presentation, run_spec
+        win = self.window()
+        base = workspace.ensure_layout()
+        run = self.make_run("run-stop-gate", status="stopped", execution_status="stopped",
+                            pending_gates=["research_plan"])
+        other = self.make_run("run-other-stop", status="stopped", execution_status="stopped",
+                              pending_gates=["literature"])
+        checkpoint = {"schema": 1, "workflow_version": crew_protocol.WORKFLOW_VERSION,
+                      "workspace_id": run_spec.initialize_workspace_identity(base),
+                      "workspace_root": str(base), "status": "awaiting_approval",
+                      "gates_required": True, "options": {"task_kind": "survey"},
+                      "progress": {"phase": "layers", "pending_gates": ["research_plan"]},
+                      "production_budget": {"requests": 2, "max_requests": 6}}
+        (run / "context").mkdir()
+        marker = run / "context" / "resume.json"
+        marker.write_text(json.dumps(checkpoint), encoding="utf-8")
+        original_manifest = (run / "run.json").read_bytes()
+        original_checkpoint = marker.read_bytes()
+        self.open_runs_tab(win)
+        idx = win.cbo_labs_runs_status.findData("Stopped")
+        self.assertGreaterEqual(idx, 0)
+        win.cbo_labs_runs_status.setCurrentIndex(idx)
+        self.assertEqual(win.cbo_labs_runs.count(), 2)
+        win.cbo_labs_runs.setCurrentIndex(win.cbo_labs_runs.findData(str(run)))
+        self.assertTrue(win.cbo_labs_runs.currentText().startswith("Stopped · Research direction gate pending"))
+        self.assertIn("Stopped · Research direction gate pending", win.lbl_labs_run.text())
+        self.assertTrue(win.btn_labs_resume.isEnabled(), win.lbl_labs_run.text())
+        self.assertEqual(run_presentation.status_label({
+            "execution_status": "failed", "status": "awaiting_approval",
+            "pending_gates": ["research_plan"]}), "Failed")
+        self.assertEqual(run_presentation.status_label({
+            "execution_status": "awaiting_approval", "pending_gates": ["research_plan"]}), "Awaiting approval")
+
+        # The worker is simulated; this test exercises Qt Saved runs refresh and
+        # no model, gate decisions or on-disk state transitions take place.
+        win._crew_worker = SimpleNamespace(isRunning=lambda: True)
+        win._crew_stop_flag = {"stop": False}
+        win._crew_run_dir = str(run)
+        win._labs_pending_gate = "research_plan"
+        win.gate_panel.show()
+        try:
+            win._refresh_labs_runs(select_run=str(run))
+            self.assertTrue(win.cbo_labs_runs.currentText().startswith(
+                "Awaiting approval · Research direction gate pending"))
+            self.assertIn("Awaiting approval · Research direction gate pending", win.lbl_labs_run.text())
+            self.assertFalse(win.btn_labs_resume.isEnabled())
+            other_row = next(row for row in win._labs_runs_all if row["path"] == str(other))
+            self.assertEqual(other_row["status"], "Stopped")
+            self.assertIn("Literature screening gate pending", other_row["label"])
+        finally:
+            win._crew_stop_flag["stop"] = True
+            win.gate_panel.hide()
+            with patch.object(win, "sender", return_value=win._crew_worker):
+                win._release_labs_worker()
+        self.assertIsNone(win._crew_worker)
+        self.assertTrue(win.cbo_labs_runs.currentText().startswith("Stopped · Research direction gate pending"))
+        self.assertTrue(win.btn_labs_resume.isEnabled(), win.lbl_labs_run.text())
+        self.assertEqual((run / "run.json").read_bytes(), original_manifest)
+        self.assertEqual(marker.read_bytes(), original_checkpoint)
+
     def test_search_includes_question_tail_and_keeps_the_run_label_compact(self):
         from core import run_finalize
         question = "Long question " * 40 + "Tín hiệu\n  cuối 🧪"

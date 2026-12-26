@@ -252,3 +252,24 @@ def test_pilot_approval_is_bound_to_source_contents_and_limits(tmp_path):
     panel.btn_a_stop.click()
     assert not panel.btn_a_approve.isEnabled()
     panel.close()
+
+
+def test_writing_compare_citation_only_edit_does_not_flag_number_changes(tmp_path):
+    _app()
+    original = "Observed latency was 14.2 ms across 6 trials."
+    amended = "Observed latency was 14.2 ms across 6 trials [1]."
+    (tmp_path / "draft.md").write_text(original, encoding="utf-8")
+    panel = ResearchStudioPanel()
+    panel.set_workspace(tmp_path)
+    panel.w_ms_path.setText("draft.md")
+    panel.btn_w_load.click()
+    panel.w_target_text.setText(original)
+    panel.w_proposed_text.setPlainText(amended)
+    panel.btn_w_compare.click()
+    shown = panel.w_diff.toPlainText()
+    assert "Citations changed" in shown
+    assert "Numbers changed" not in shown and "Units changed" not in shown
+    assert "[1]" in shown
+    panel.w_proposed_text.setPlainText(amended.replace("14.2", "24.2"))
+    panel.btn_w_compare.click()
+    assert "Numbers changed" in panel.w_diff.toPlainText()

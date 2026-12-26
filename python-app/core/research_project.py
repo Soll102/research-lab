@@ -78,7 +78,7 @@ def json_bytes(data: bytes):
 
 
 def validate_project(data: dict) -> dict:
-    allowed = {'schema', 'project_id', 'question', 'mode', 'materials', 'venue_profile', 'cutoff'}
+    allowed = {'schema', 'project_id', 'question', 'mode', 'materials', 'venue_profile', 'cutoff', 'study_intent'}
     if not isinstance(data, dict) or set(data) - allowed or type(data.get('schema')) is not int or data['schema'] != 1:
         raise ValueError('Invalid research project schema or unknown fields')
     identifier(data.get('project_id'), 'Project ID')
@@ -86,6 +86,8 @@ def validate_project(data: dict) -> dict:
         raise ValueError('Project question is required and bounded')
     if data.get('mode') not in MODES:
         raise ValueError('Unknown research mode')
+    if 'study_intent' in data and (data['study_intent'] != 'empirical' or data['mode'] not in MODES[:2]):
+        raise ValueError('Empirical study intent requires a research or write-from-results phase')
     for key in ('venue_profile', 'cutoff'):
         if key in data and data[key] is not None and (not isinstance(data[key], str) or len(data[key]) > 128):
             raise ValueError('Invalid ' + key)
@@ -121,7 +123,7 @@ def load_project(base: Path, relative: str = 'research_project.json') -> dict | 
     return validate_project(json_bytes(read_bytes(path)))
 
 
-def freeze_materials(project: dict, base: Path, run: Path) -> dict:
+def _snapshot_plan(project: dict, base: Path, run: Path):
     project = validate_project(project)
     prepared, inventory = [], []
     # Validate all source bytes and paths before creating anything in the run.
@@ -139,15 +141,30 @@ def freeze_materials(project: dict, base: Path, run: Path) -> dict:
         prepared.append((snapshot, data))
     result = {'schema': 1, 'project_sha256': material_project_sha(project), 'materials': inventory}
     result['sha256'] = sha(result)
+    return project, result, prepared
+
+
+def _verify_snapshot_plan(project, result, prepared, run):
+    if json_bytes(read_bytes(unlinked(run, 'research/inventory.json'))) != result:
+        raise ValueError('Frozen inventory already exists with different inputs; start a new attempt')
+    for rel, data in prepared:
+        if read_bytes(unlinked(run, rel)) != data:
+            raise ValueError('Frozen input bytes changed')
+    if json_bytes(read_bytes(unlinked(run, 'research/project.json'))) != project:
+        raise ValueError('Frozen project changed')
+    return result
+
+
+def verify_frozen_materials(project: dict, base: Path, run: Path) -> dict:
+    """Read-only verification; even a missing snapshot is never recreated."""
+    return _verify_snapshot_plan(*_snapshot_plan(project, base, run), run)
+
+
+def freeze_materials(project: dict, base: Path, run: Path) -> dict:
+    project, result, prepared = _snapshot_plan(project, base, run)
     target = unlinked(run, 'research')
     if target.exists():
-        if json_bytes(read_bytes(unlinked(run, 'research/inventory.json'))) != result:
-            raise ValueError('Frozen inventory already exists with different inputs; start a new attempt')
-        for rel, data in prepared:
-            if read_bytes(unlinked(run, rel)) != data: raise ValueError('Frozen input bytes changed')
-        if json_bytes(read_bytes(unlinked(run, 'research/project.json'))) != project:
-            raise ValueError('Frozen project changed')
-        return result
+        return _verify_snapshot_plan(project, result, prepared, run)
     run = Path(run)
     run.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix='.research-', dir=run))

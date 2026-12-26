@@ -130,21 +130,24 @@ def configure_typography(app):
     app.setFont(font)
     return font.family()
 
-_LIGHT = {
-    # Neutral paper and subtle blue-gray chrome. Accent is for action or state.
-    "canvas": "#F5F7F9", "surface": "#FFFFFF", "raised": "#E4EBF0",
-    "rule": "#CDD6DD", "ink": "#253440", "strong": "#17242E",
-    "muted": "#4B5B68", "disabled": "#515F6B", "accent": "#2E627E",
-    "accent_hover": "#244D66", "accent_ink": "#FFFFFF", "error": "#983B3B",
-    "success": "#206644", "working": "#2E627E", "warning": "#80531D",
-    "sidebar": "#EBF0F3", "well": "#EDF1F4", "selected": "#DDE9F1",
-    "hover_fill": "#ECF2F6", "disabled_bg": "#E4EAF0", "control_rule": "#7C8B98",
-    "hover_rule": "#607687", "focus": "#245E80", "primary_focus": "#B9DBEC",
-    "secondary": "#364A59", "primary": "#23485E", "primary_hover": "#1B3B50",
-    "primary_pressed": "#142D3E", "chart_input": "#708698", "chart_output": "#385570",
+_GRAPHITE = {
+    # Matte Graphite Studio (Design 03): low-glare obsidian/graphite surfaces,
+    # muted brushed brass accent, desaturated status inks, and green-on-black charts.
+    "canvas": "#111214", "surface": "#16181B", "raised": "#25292F",
+    "rule": "#282B32", "ink": "#E6E8EC", "strong": "#F1F3F6",
+    "muted": "#929AA7", "disabled": "#838A96", "accent": "#BFA274",
+    "accent_hover": "#D1B68B", "accent_ink": "#14120E", "error": "#C78A89",
+    "success": "#5E9677", "working": "#BFA274", "warning": "#9E825E",
+    "sidebar": "#16181B", "well": "#0B0C0E", "selected": "#1D2024",
+    "hover_fill": "#1D2024", "disabled_bg": "#131417", "control_rule": "#697381",
+    "hover_rule": "#86909F", "focus": "#BFA274", "primary_focus": "#433720",
+    "secondary": "#A2A8B4", "primary": "#BFA274", "primary_hover": "#D1B68B",
+    "primary_pressed": "#A88C5F", "chart_input": "#555C69", "chart_output": "#3EB46E",
+    "chart_bg": "#0B0C0E", "chart_grid": "#1A1D22", "chart_line": "#3EB46E",
+    "chart_baseline": "#555C69",
 }
 # Labs widgets can be built before Qt loads the application stylesheet.
-SLATE = dict(_LIGHT)
+SLATE = dict(_GRAPHITE)
 
 # Canonical QSS literals are mapped once to semantic roles.
 # A single substitution avoids replacing a light value a second time when it
@@ -161,16 +164,17 @@ _QSS_COLOR_ROLES = {
 }
 
 
-def set_theme(dark: bool = False) -> None:
+def set_theme(dark: bool = True) -> None:
     SLATE.clear()
-    SLATE.update(_LIGHT)
+    SLATE.update(_GRAPHITE)
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     if app is not None:
         palette = app.palette()
         for role, token in ((QPalette.Window, "canvas"), (QPalette.WindowText, "ink"),
-                            (QPalette.Base, "surface"), (QPalette.Text, "ink"),
+                            (QPalette.Base, "surface"), (QPalette.AlternateBase, "selected"),
+                            (QPalette.Text, "ink"),
                             (QPalette.Button, "surface"), (QPalette.ButtonText, "ink"),
                             (QPalette.Highlight, "raised"), (QPalette.HighlightedText, "strong"),
                             (QPalette.Link, "ink"), (QPalette.LinkVisited, "muted"),
@@ -196,9 +200,8 @@ def _compile_stylesheet(text: str) -> str:
 
 
 def theme_stylesheet(dark: bool | None = None) -> str:
-    # The approved interface is light only. Older stored preferences and callers
-    # passing True cannot restore the retired dark appearance.
-    set_theme(False)
+    # Matte Graphite Studio (Design 03) is the active desktop appearance.
+    set_theme(True)
     qss = (Path(__file__).with_name("theme.qss")).read_text(encoding="utf-8")
     return _compile_stylesheet(qss)
 

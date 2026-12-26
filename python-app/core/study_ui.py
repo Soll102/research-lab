@@ -6,13 +6,13 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer, QSize
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QListWidget, QPlainTextEdit, QProgressBar,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QPlainTextEdit,
     QPushButton, QRadioButton, QScrollArea, QSizePolicy, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget, QStyledItemDelegate, QStyle,
 )
 
 from . import research_project as P, research_results as R, research_workspace as RW, workspace as WS
@@ -20,9 +20,9 @@ from .ui_design import SLATE, configure_labs_tool_scroll
 from .ui_icons import icon
 
 STAGES = ("Idea", "Research plan", "Experiment", "Analysis", "Writing", "Review & Export")
-FIELDS = ("hypothesis", "method", "metrics", "notes", "interpretation")
+FIELDS = ("hypothesis", "method", "metrics", "notes", "interpretation", "experiment_notes")
 ROUTES = (
-    ("Test an idea", "Plan a study, run an experiment and interpret the results.", 1),
+    ("Test an idea", "Plan a study, run an experiment and interpret the results.", 0),
     ("Review literature", "Collect sources and go straight from research to writing.", 0),
     ("Use existing results", "Add measurements and inspect the observations.", 1),
     ("Review a manuscript", "Open a local draft in Reviewer without a model.", None),
@@ -71,8 +71,13 @@ def create_project(base, project_id, question, route):
     mode = ROUTES[route][2]
     if mode is None:
         raise ValueError("Choose a study type.")
-    project = P.validate_project(dict(schema=1, project_id=project_id.strip(),
-        question=question.strip(), mode=P.MODES[mode], materials=[]))
+    record = dict(schema=1, project_id=project_id.strip(),
+        question=question.strip(), mode=P.MODES[mode], materials=[])
+    # The empirical desk stays empirical while its AI job moves from source
+    # discovery and planning to writing from validated, approved measurements.
+    if route == 0:
+        record["study_intent"] = "empirical"
+    project = P.validate_project(record)
     relative = f"research/{project['project_id']}.json"
     with WS.metadata_update(base):
         path = P.unlinked(base, relative)
@@ -159,7 +164,7 @@ class NewStudy(QDialog):
             self.error.show()
             return
         self.accept()
-        self.win.study.go(3 if route == 2 else 1)
+        self.win.study.go(3 if route == 2 else (-1 if route == 0 else 1))
 
 
 class Notebook:
@@ -226,6 +231,168 @@ class FilterBox(QComboBox):
             painter.setPen(QPen(QColor(SLATE["accent"]), 1.5))
             painter.drawLine(x - 4, y - 2, x, y + 2)
             painter.drawLine(x, y + 2, x + 4, y - 2)
+
+
+class TrialDelegate(QStyledItemDelegate):
+    """Draw the data color even when the application stylesheet owns the row."""
+    def paint(self, painter, option, index):
+        background = index.data(Qt.BackgroundRole)
+        if not background:
+            return super().paint(painter, option, index)
+        painter.save()
+        rect = option.rect.adjusted(2, 2, -2, -2)
+        painter.fillRect(rect, background)
+        painter.setPen(index.data(Qt.ForegroundRole).color())
+        value = index.data(Qt.DisplayRole)
+        painter.drawText(rect, Qt.AlignCenter, option.fontMetrics.elidedText(value, Qt.ElideRight, rect.width()))
+        if option.state & QStyle.State_Selected:
+            painter.setPen(QPen(QColor(SLATE["accent"]), 2))
+            painter.drawRect(rect.adjusted(-1, -1, 0, 0))
+        painter.restore()
+
+
+class GreenLineGraph(QWidget):
+    """Terminal-grade green line on black observation chart (non-neon, matte)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._points: list[tuple[str, float]] = []
+        self._unit = ""
+        self._title = "Observation trajectory"
+        self.setMinimumHeight(188)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAccessibleName("Observation green line chart")
+
+    def set_series(self, points: list[tuple[str, float]], *, title: str = "", unit: str = ""):
+        self._points = list(points)
+        if title:
+            self._title = title
+        self._unit = unit
+        self.update()
+
+    @staticmethod
+    def _axis_font():
+        font = QFont("IBM Plex Mono")
+        font.setPixelSize(13)
+        return font
+
+    def _axis_layout(self, y_ticks):
+        """Measure labels before reserving plot margins; return only readable ticks."""
+        metrics = QFontMetrics(self._axis_font())
+        width, height = self.width(), self.height()
+        tick_h = metrics.height()
+        label_width = min(max(metrics.horizontalAdvance(label) + 6
+                              for label, _ in self._points),
+                          max(20, min(150, width // 4)))
+        y_width = min(max(metrics.horizontalAdvance(text) for text in y_ticks) + 6,
+                      max(25, width // 4))
+        left = max(y_width + 14, (label_width + 1) // 2 + 8)
+        top = 2 * tick_h + 18
+        right = max(left + 1, width - (label_width + 1) // 2 - 8)
+        bottom = max(top + 1, height - tick_h - 14)
+        count = len(self._points)
+        slots = min(count, max(2, (right - left) // (label_width + 6) + 1))
+        indices = [round(i * (count - 1) / (slots - 1)) for i in range(slots)] if slots > 1 else [0]
+        ticks = {}
+        for i in indices:
+            x = left + ((right - left) * i / (count - 1) if count > 1 else (right - left) / 2)
+            box = QRect(round(x - label_width / 2), bottom + 7, label_width, tick_h)
+            ticks[i] = (box, metrics.elidedText(self._points[i][0], Qt.ElideMiddle, label_width))
+        return left, top, right, bottom, ticks
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        rect = self.rect()
+        bg = QColor(SLATE.get("chart_bg", "#0B0C0E"))
+        grid_c = QColor(SLATE.get("chart_grid", "#1A1D22"))
+        border_c = QColor(SLATE["rule"])
+        line_c = QColor(SLATE.get("chart_line", "#3EB46E"))
+        base_c = QColor(SLATE.get("chart_baseline", "#555C69"))
+        muted_c = QColor(SLATE["muted"])
+        ink_c = QColor(SLATE["ink"])
+
+        painter.fillRect(rect, bg)
+        painter.setPen(QPen(border_c, 1))
+        painter.drawRect(rect.adjusted(0, 0, -1, -1))
+
+        painter.setFont(self._axis_font())
+        metrics = painter.fontMetrics()
+        line_height = metrics.height()
+        painter.setPen(QColor(SLATE["secondary"]))
+        title = metrics.elidedText(self._title, Qt.ElideRight, max(1, rect.width() - 24))
+        painter.drawText(12, 6, max(1, rect.width() - 24), line_height,
+                         Qt.AlignLeft | Qt.AlignVCenter, title)
+
+        if not self._points:
+            painter.drawText(rect, Qt.AlignCenter, "No matching numeric observations.")
+            return
+
+        vals = [v for _, v in self._points]
+        lo, hi = min(vals), max(vals)
+        pad = (hi - lo) * 0.14 if hi != lo else (abs(hi) * 0.1 or 1.0)
+        ymin, ymax = lo - pad, hi + pad
+        span = max(ymax - ymin, 1e-9)
+
+        y_ticks = [f"{ymax - step / 3.0 * span:.3g}" for step in range(4)]
+        left, top, right, bottom, ticks = self._axis_layout(y_ticks)
+        plot_w = max(right - left, 1)
+        plot_h = max(bottom - top, 1)
+
+        # Latest value readout top-right
+        latest = vals[-1]
+        unit_suffix = f" {self._unit}" if self._unit else ""
+        painter.setPen(line_c)
+        latest_text = f"Latest: {latest:.3g}{unit_suffix}  ({len(vals)} pts)"
+        painter.drawText(12, line_height + 8, max(1, rect.width() - 24), line_height,
+                         Qt.AlignRight | Qt.AlignVCenter,
+                         metrics.elidedText(latest_text, Qt.ElideRight, max(1, rect.width() - 24)))
+
+        # Horizontal grid lines & Y-axis ticks
+        for step in range(4):
+            frac = step / 3.0
+            y = top + frac * plot_h
+            painter.setPen(QPen(grid_c if step < 3 else border_c, 1))
+            painter.drawLine(QPointF(left, y), QPointF(right, y))
+            painter.setPen(QColor(SLATE["secondary"]))
+            painter.drawText(6, int(y - line_height / 2), left - 12, line_height,
+                             Qt.AlignRight | Qt.AlignVCenter, y_ticks[step])
+
+        # Mean dashed baseline
+        mean_v = sum(vals) / len(vals)
+        mean_y = bottom - ((mean_v - ymin) / span) * plot_h
+        dash_pen = QPen(base_c, 1, Qt.DashLine)
+        painter.setPen(dash_pen)
+        painter.drawLine(QPointF(left, mean_y), QPointF(right, mean_y))
+
+        # Compute polyline points
+        count = len(self._points)
+        coords: list[QPointF] = []
+        for idx, (_, val) in enumerate(self._points):
+            x = left + (plot_w * idx / max(count - 1, 1)) if count > 1 else left + plot_w * 0.5
+            y = bottom - ((val - ymin) / span) * plot_h
+            coords.append(QPointF(x, y))
+
+        # Subtle flat green fill beneath line (no neon gradient)
+        if len(coords) >= 2:
+            poly = QPolygonF([QPointF(coords[0].x(), bottom), *coords, QPointF(coords[-1].x(), bottom)])
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(line_c.red(), line_c.green(), line_c.blue(), 22)))
+            painter.drawPolygon(poly)
+
+            painter.setPen(QPen(line_c, 2))
+            painter.drawPolyline(QPolygonF(coords))
+
+        # Nodes and X labels
+        for idx, pt in enumerate(coords):
+            is_last = idx == count - 1
+            painter.setBrush(QBrush(line_c if is_last else bg))
+            painter.setPen(QPen(line_c, 1.8))
+            painter.drawEllipse(pt, 4.0 if is_last else 3.0, 4.0 if is_last else 3.0)
+            if idx in ticks:
+                painter.setPen(ink_c if is_last else QColor(SLATE["secondary"]))
+                box, label = ticks[idx]
+                painter.drawText(box, Qt.AlignCenter, label)
 
 
 class DataRow(QTreeWidgetItem):
@@ -368,16 +535,28 @@ class StudyHome(QScrollArea):
         header.setSectionResizeMode(0, QHeaderView.Interactive)
         header.resizeSection(0, 168)
         self.projects.sortByColumn(4, Qt.DescendingOrder)
+        self.projects.setSelectionMode(QAbstractItemView.SingleSelection)
         self.projects.itemActivated.connect(lambda *_: self._open_selected())
         self.projects.currentItemChanged.connect(self._selection)
+        self.projects.itemSelectionChanged.connect(self._selection)
+        header.sortIndicatorChanged.connect(self._selection)
         projects.addWidget(self.projects)
         self.info = label("", "hint")
         projects.addWidget(self.info)
         bottom = QHBoxLayout()
+        selected = QVBoxLayout()
+        selected.setSpacing(4)
+        self.selection_title = label("Select a project to open.", "menuName")
+        self.selection_title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.selection_title.setAccessibleName("Selected project")
+        selected.addWidget(self.selection_title)
         self.selection = label("", "hint")
         self.selection.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        bottom.addWidget(self.selection, 1)
+        self.selection.setAccessibleName("Selected project details")
+        selected.addWidget(self.selection)
+        bottom.addLayout(selected, 1)
         self.open_selected = button("Open project", self._open_selected, "folder-open", True)
+        self.open_selected.setEnabled(False)
         bottom.addWidget(self.open_selected)
         projects.addLayout(bottom)
         layout.addWidget(self.project_panel)
@@ -396,27 +575,64 @@ class StudyHome(QScrollArea):
         else:
             self.win.study.new(route, chosen=True)
 
-    def _selection(self, item):
+    def _selected_project(self):
+        item = self.projects.currentItem()
+        if item is None or item.isHidden() or not item.isSelected() or not item.data(0, Qt.UserRole):
+            return None
+        return item
+
+    def _selection(self, *_):
+        item = self._selected_project()
         self.open_selected.setEnabled(item is not None)
-        question = " ".join(item.text(1).split()) if item else ""
-        self.selection.setText(question if len(question) <= 108 else question[:107] + "…")
-        self.selection.setToolTip(question)
+        if item is None:
+            self.selection_title.setText("Select a project to open.")
+            self.selection_title.setToolTip("")
+            self.selection.setText("Choose a row in the list above.")
+            self.selection.setToolTip("")
+            self.open_selected.setAccessibleName("Open project")
+            self.open_selected.setToolTip("Select a project first.")
+            return
+        title = f"Selected: {item.text(0)}"
+        question = " ".join(item.text(1).split())
+        metadata = f"{item.text(2)} | {item.text(3)} files | Updated {item.text(4)}"
+        summary = question if len(question) <= 180 else question[:179] + "\u2026"
+        self.selection_title.setText(title)
+        self.selection_title.setToolTip(title)
+        self.selection.setText(f"{metadata}\n{summary}")
+        self.selection.setToolTip(f"{title}\n{metadata}\n{question}")
+        self.open_selected.setAccessibleName(f"Open project: {item.text(0)}")
+        self.open_selected.setToolTip(f"Open {item.text(0)}")
+        self.projects.scrollToItem(item, QAbstractItemView.EnsureVisible)
 
     def _open_selected(self):
-        item = self.projects.currentItem()
-        if item and not item.isHidden():
+        item = self._selected_project()
+        if item is not None:
             self.open_project(item.data(0, Qt.UserRole))
 
     def _filter(self):
         needle, mode = self.query.text().strip().casefold(), self.kind.currentData()
-        count = filter_grid(self.projects, lambda item:
-            (not mode or item.data(2, Qt.UserRole) == mode)
-            and needle in (item.text(0) + " " + item.text(1)).casefold())
+        # A new filter is a new choice. Do not silently make the first result
+        # current or keep a selection from a different visible result set.
+        previous_block = self.projects.blockSignals(True)
+        count = 0
+        try:
+            self.projects.clearSelection()
+            self.projects.setCurrentItem(None)
+            for index in range(self.projects.topLevelItemCount()):
+                item = self.projects.topLevelItem(index)
+                visible = ((not mode or item.data(2, Qt.UserRole) == mode)
+                           and needle in (item.text(0) + " " + item.text(1)).casefold())
+                item.setHidden(not visible)
+                count += int(visible)
+        finally:
+            self.projects.blockSignals(previous_block)
+        self._selection()
         total = self.projects.topLevelItemCount()
         self.count.setText(f"Projects  ·  {count}" if count == total else f"Projects  ·  {count}/{total}")
         self.projects.setVisible(bool(count))
-        self.projects.setFixedHeight(38 + min(5, max(1, count)) * 33)
+        self.projects.setFixedHeight(42 + min(5, max(1, count)) * 38)
         self.open_selected.setVisible(bool(count))
+        self.selection_title.setVisible(bool(count))
         self.selection.setVisible(bool(count))
         self.kind.setVisible(bool(total))
         self.query.setVisible(bool(total))
@@ -429,8 +645,7 @@ class StudyHome(QScrollArea):
         self.info.setVisible(bool(message))
 
     def refresh(self):
-        prev = self.projects.currentItem()
-        key = prev.data(0, Qt.UserRole) if prev else None
+        previous_block = self.projects.blockSignals(True)
         self.projects.clear()
         self.warning = ""
         base = self.win.workspace_panel.base
@@ -449,20 +664,20 @@ class StudyHome(QScrollArea):
                         self.warning = "A project file is unavailable. Open Library to refresh the list."
                         continue
                     materials = len(record.materials)
+                    study_type = P.MODES[1] if record.study_intent == "empirical" else record.mode
                     item = DataRow([record.project_id, record.question,
-                        self.kind.itemText(self.kind.findData(record.mode)), str(materials),
+                        self.kind.itemText(self.kind.findData(study_type)), str(materials),
                         datetime.fromtimestamp(modified).strftime("%d %b %Y")], {3: materials, 4: modified})
                     item.setData(0, Qt.UserRole, record.relative_path)
-                    item.setData(2, Qt.UserRole, record.mode)
+                    item.setData(2, Qt.UserRole, study_type)
                     item.setIcon(0, icon("folder-open", "accent"))
                     item.setTextAlignment(3, Qt.AlignCenter)
                     self.projects.addTopLevelItem(item)
-                    if key == record.relative_path:
-                        self.projects.setCurrentItem(item)
         except (OSError, ValueError, RuntimeError) as exc:
             self.warning = str(exc)
         finally:
             self.projects.setSortingEnabled(True)
+            self.projects.blockSignals(previous_block)
         has_records = bool(self.projects.topLevelItemCount())
         self.content.removeWidget(self.project_panel)
         self.content.insertWidget(0 if has_records else 1, self.project_panel)
@@ -533,8 +748,7 @@ class StudyDesk(QScrollArea):
         brief = card(box, "Study brief")
         self.brief = label("")
         brief.addWidget(self.brief)
-        actions(brief, button("Edit project details", lambda: self.materials(0), "pencil"),
-                button("Project overview", lambda: self.go(-1), "folder-open"))
+        actions(brief, button("Edit project details", lambda: self.materials(0), "pencil"))
         discovery = card(box, "Literature search")
         discovery.addWidget(label("Find papers for this question. Review the search terms and indexes first, "
                                   "then choose which results to keep.", "hint"))
@@ -543,8 +757,7 @@ class StudyDesk(QScrollArea):
         work = card(box, "AI-assisted research")
         work.addWidget(label("You can work locally through the steps on the left. To run the AI workflow, "
                              "review your materials, permissions and limits first.", "hint"))
-        actions(work, button("Configure AI run", lambda: self.win._show_labs_tool(self.win.labs_setup_scroll), "play"),
-                button("Review sharing", lambda: self.materials(3), "settings-2"))
+        actions(work, button("Configure AI run", lambda: self.win._show_labs_tool(self.win.labs_setup_scroll), "play"))
 
     def open_paper_search(self):
         from .idea_search_ui import PaperSearchDialog
@@ -602,8 +815,8 @@ class StudyDesk(QScrollArea):
         self.recommendation = label("")
         route.addWidget(self.recommendation)
         self.resume = button("Continue", self._continue, "play", True)
-        actions(route, self.resume, button("Find papers", self.open_paper_search, "search"), button("Research plan", lambda: self.go(1), "pencil"),
-                button("Project library", self.library, "folder-open"))
+        actions(route, self.resume, button("Find papers", self.open_paper_search, "search"),
+                button("Configure AI run", lambda: self.win._show_labs_tool(self.win.labs_setup_scroll), "settings-2"))
         lower = QHBoxLayout()
         lower.setSpacing(12)
         journal = card(lower, "Recent activity")
@@ -618,8 +831,7 @@ class StudyDesk(QScrollArea):
         self.budget = label("", "hint")
         usage.addWidget(self.budget)
         usage.addStretch()
-        actions(usage, button("Run history", self.open_runs, "refresh-cw"),
-                button("Limits", self._limits, "settings-2"))
+        actions(usage, button("Run history", self.open_runs, "refresh-cw"))
         box.addLayout(lower)
 
     def _limits(self):
@@ -676,7 +888,10 @@ class StudyDesk(QScrollArea):
                 button("Saved runs", self.open_runs, "refresh-cw"))
         tools.addWidget(label("Choose a script or a fixed batch in Experiment tools. Review the inputs before running. "
                               "Attach the resulting measurements in Materials to analyse them.", "hint"))
-        history = card(box, "Linked study runs")
+        journal = QHBoxLayout()
+        journal.setSpacing(24)
+        box.addLayout(journal)
+        history = card(journal, "Experiment journal")
         filters = QHBoxLayout()
         self.run_query = search_field("Search by run or review status")
         self.run_query.textChanged.connect(self._filter_history)
@@ -688,27 +903,42 @@ class StudyDesk(QScrollArea):
         filters.addWidget(self.run_scope)
         history.addLayout(filters)
         self.history = data_grid("Compare linked runs", ["Run", "Execution", "Review", "Requests", "Tokens"])
-        self.history.setFixedHeight(170)
+        self.history.setFixedHeight(245)
+        self.history.setColumnHidden(3, True)
+        self.history.setColumnHidden(4, True)
+        self.history.setColumnCount(6)
+        self.history.headerItem().setText(5, "Recorded")
+        self.history.header().moveSection(5, 1)
+        self.history.header().setSectionResizeMode(0, QHeaderView.Interactive)
+        self.history.header().resizeSection(0, 178)
         self.run_info = label("", "hint")
         self.history.currentItemChanged.connect(self._run_detail)
         self.history.itemActivated.connect(lambda *_: self._open_run())
         history.addWidget(self.history)
-        history.addWidget(self.run_info)
+        inspect = card(journal, "Run details")
+        inspect.parentWidget().setObjectName("journalDetail")
+        journal.setStretch(0, 2)
+        journal.setStretch(1, 1)
+        inspect.addWidget(self.run_info)
+        self._field(inspect, "experiment_notes", "Experiment notes", "Record changes or problems across runs.", 75)
+        inspect.addStretch()
         self.open_run = button("Open selected run", self._open_run)
-        actions(history, self.open_run, button("Refresh", lambda: self.go(2), "refresh-cw"))
+        inspect.addWidget(self.open_run)
+        actions(history, button("Refresh", lambda: self.go(2), "refresh-cw"))
 
 
     def _analysis(self, box):
         data = card(box, "Observations")
         self.summary = label("", "hint")
         data.addWidget(self.summary)
-        actions(data, button("Add or validate data", lambda: self.materials(1), "plus"),
+        self.add_or_validate_data = button("Add or validate data", lambda: self.materials(1), "plus")
+        actions(data, self.add_or_validate_data,
                 button("Review observations", lambda: self.materials(2), "check"),
                 button("Sharing", lambda: self.materials(3), "settings-2"))
         self.groups = FilterBox()
         self.groups.setAccessibleName("Metric, unit and observation group")
         self.groups.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.groups.currentIndexChanged.connect(self._plot)
+        self.groups.currentIndexChanged.connect(self._populate_trials)
         self.filters = QWidget()
         self.filters.setObjectName("gridTools")
         filters = QHBoxLayout(self.filters)
@@ -723,16 +953,33 @@ class StudyDesk(QScrollArea):
         self.obs_scope.currentIndexChanged.connect(self._filter_trials)
         filters.addWidget(self.obs_scope)
         data.addWidget(self.filters)
-        self.table = data_grid("Measurements and relative magnitude", ["Method / run", "Value", "Magnitude", "Trial", "Approval"])
+        self.matrix_mode = button("Show trial list", self._filter_trials)
+        self.matrix_mode.setCheckable(True)
+        filters.addWidget(self.matrix_mode)
+        self.trend_graph = GreenLineGraph()
+        data.addWidget(self.trend_graph)
+        self.matrix = data_grid("Trial matrix", ["Method"])
+        self.matrix.setObjectName("trialMatrix")
+        self.matrix.setItemDelegate(TrialDelegate(self.matrix))
+        self.matrix.header().setDefaultAlignment(Qt.AlignCenter)
+        self.matrix.setSortingEnabled(False)
+        self.matrix.setSelectionBehavior(QAbstractItemView.SelectItems)
+        self.matrix.itemSelectionChanged.connect(self._matrix_detail)
+        data.addWidget(self.matrix)
+        self.table = data_grid("Measurements", ["Method", "Value", "Run", "Trial ID", "Status", "Approval"])
         self.table.currentItemChanged.connect(self._detail)
         self.table.setFixedHeight(139)
         data.addWidget(self.table)
-        self.detail = label("", "hint")
+        self.detail = label("", "observationDetail")
         self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.detail.setMinimumHeight(40)
         data.addWidget(self.detail)
         notes = card(box, "Interpretation")
         self.transfer_table = button("Add approved table to notes", self._add_table, "plus")
         notes.addWidget(self.transfer_table)
+        self.write_from_results = button("Configure AI writing from results", self._writing_phase, "pencil")
+        notes.addWidget(self.write_from_results)
+        self.write_from_results.hide()
         self._field(notes, "interpretation", "Findings and limitations",
                     "What do these observations show? Record failures, uncertainty and confounders.", 86)
 
@@ -743,7 +990,15 @@ class StudyDesk(QScrollArea):
 
     @property
     def literature(self):
-        return self.linked and self.panel.project["mode"] == P.MODES[0]
+        return (self.linked and self.panel.project["mode"] == P.MODES[0]
+                and self.panel.project.get("study_intent") != "empirical")
+
+    def _writing_phase(self):
+        presenter = self.win.labs_presenter
+        if self.panel.project["mode"] == P.MODES[1]:
+            self.win._show_labs_tool(self.win.labs_setup_scroll)
+        else:
+            presenter.request_empirical_phase(P.MODES[1])
 
     def new(self, route=0, *, copy_question=False, chosen=False):
         if self.win._workspace_busy():
@@ -833,6 +1088,7 @@ class StudyDesk(QScrollArea):
             self.active_key = ("idea", "research", "experiment", "analysis", "writer", "reviewer")[stage] if stage >= 0 else "overview"
             title = f"{project[:24]}    /    {title}"
         win.project_jump.setVisible(self.linked and getattr(win, "_sidebar_mode", "expanded") != "expanded")
+        win._sync_project_rail(stage)
         win.study_path.setText(title)
         win.study_path.setToolTip(title)
         visible = self.linked and stage is not None and in_tools
@@ -990,8 +1246,8 @@ class StudyDesk(QScrollArea):
             self.question.setToolTip(self.panel.project["question"])
             for key, page in self.pages.items():
                 page.setVisible(key == stage)
-            self.save_button.setVisible(stage in (1, 3))
-            self.save_state.setVisible(stage in (1, 3))
+            self.save_button.setVisible(stage in (1, 2, 3))
+            self.save_state.setVisible(stage in (1, 2, 3))
             if stage in (-1, 2):
                 self._read_runs()
             if stage == 1:
@@ -1007,6 +1263,7 @@ class StudyDesk(QScrollArea):
                 self._run_data()
             elif stage == 3:
                 self._observations()
+                self.write_from_results.setVisible(self.panel.project.get("study_intent") == "empirical")
             win._show_labs_tool(self)
             self.verticalScrollBar().setValue(0)
             if stage >= 0 and self.book.state.get("stage") != stage:
@@ -1032,7 +1289,11 @@ class StudyDesk(QScrollArea):
         for metric, value in zip(self.metrics, values):
             metric.setText(str(value))
         self.events.clear()
-        self.events.addItems(self.book.state["events"] or ["No saved notes yet. Start with the research plan."])
+        imported_results = (self.panel.project["mode"] == P.MODES[1]
+                            and self.panel.project.get("study_intent") != "empirical")
+        default_event = ("No saved notes yet. Start with the existing results." if imported_results else
+                         "No saved notes yet. Start with the research plan.")
+        self.events.addItems(self.book.state["events"] or [default_event])
         run = next((r for r in self.runs if r["project_matches_current"]), None)
         self.run_state.setText("No run for the current inputs")
         self.budget.setText("Check request and length limits before starting an AI run.")
@@ -1051,6 +1312,12 @@ class StudyDesk(QScrollArea):
                       lambda: self.win._labs_open_run_path(str(P.unlinked(self.book.base, run["rel_dir"]))))
         elif P.unlinked(self.book.base, self.book.outline).is_file():
             action = ("Continue writing", "Your local manuscript is ready to reopen. Check edits before export.", lambda: self.go(4))
+        elif imported_results and not self.panel.project["materials"]:
+            action = ("Add results", "Add measurements, methods or experiment logs. Validate the inputs before writing.",
+                      lambda: self.materials(1))
+        elif imported_results and not self.panel.registry:
+            action = ("Validate results", "Review the attached materials and validate inputs before writing.",
+                      lambda: self.materials(1))
         elif not self.fields["method"].toPlainText().strip():
             action = ("Plan research", "Describe the method and what would count as evidence.", lambda: self.go(1))
         elif not self.literature and not self.panel.registry:
@@ -1079,6 +1346,10 @@ class StudyDesk(QScrollArea):
                 "—" if requests is None else str(requests),
                 "—" if token is None else f"{token:,}" + ("" if run["usage_complete"] else "*")],
                 {3: requests if requests is not None else -1, 4: token if token is not None else -1})
+            stamp = str(run.get("ts") or "").replace("T", " ")
+            item.setText(5, stamp[:16] or "—")
+            item.setToolTip(5, stamp)
+            item.setIcon(0, icon("check" if run["execution_status"] == "complete" else "refresh-cw", "accent"))
             item.setData(0, Qt.UserRole, run["rel_dir"])
             item.setData(1, Qt.UserRole, run)
             self.history.addTopLevelItem(item)
@@ -1093,7 +1364,9 @@ class StudyDesk(QScrollArea):
             usage = "Recorded usage" if run["usage_complete"] else "Partial usage"
             if run["actual_tokens"] is not None and not run["usage_complete"]:
                 usage = "* Partial usage"
-            self.run_info.setText(f"{run['run_id']}   ·   {state}   ·   {usage}")
+            self.run_info.setText(
+                f"{run['run_id']}\n{item.text(5)}\n\n{item.text(1)} · {item.text(2)}\n{state}\n\n"
+                f"{usage}\n{item.text(3)} requests · {item.text(4)} tokens")
 
     def _filter_history(self):
         needle = self.run_query.text().strip().casefold()
@@ -1152,12 +1425,23 @@ class StudyDesk(QScrollArea):
         self.filters.setVisible(bool(rows))
         self.detail.setVisible(bool(rows))
         if not rows:
-            self.summary.setText("No observations yet. Add a measurement file and validate it in Materials.")
+            has_measurements = any(material["role"] == "measurements"
+                                   for material in self.panel.project["materials"])
+            if self.panel.registry is not None:
+                self.add_or_validate_data.setText("Review materials")
+                self.summary.setText("Validated inputs contain no observations. Check the file and mapping in Materials.")
+            elif has_measurements:
+                self.add_or_validate_data.setText("Validate saved materials")
+                self.summary.setText("Saved measurement files are attached. Validate saved materials in Materials to inspect observations.")
+            else:
+                self.add_or_validate_data.setText("Add measurements")
+                self.summary.setText("No measurement files attached. Add a measurement file and validate it in Materials.")
         else:
+            self.add_or_validate_data.setText("Add or validate data")
             failed = sum(r["trial_status"] != "succeeded" for r in rows)
             self.summary.setText(f"Validated snapshot  ·  {len(rows)} observations  ·  {failed} failed or excluded"
                                  f"  ·  {len(self.approved)} approved  ·  {len(registry.get('issues', []))} findings")
-        self._plot()
+        self._populate_trials()
 
     def _add_table(self):
         from .crew_research import _optional
@@ -1176,32 +1460,21 @@ class StudyDesk(QScrollArea):
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self._error(exc)
 
-    def _plot(self):
+    def _populate_trials(self):
         self.table.clear()
         self.table.setSortingEnabled(False)
         rows = self.groups.currentData() or []
         if rows:
             self.groups.setToolTip(self.groups.currentText())
             self.table.headerItem().setText(1, "Value" + (f" ({rows[0]['unit']})" if rows[0].get("unit") else ""))
-        magnitudes = [abs(Decimal(r["value"])) for r in rows if r["trial_status"] == "succeeded"]
-        peak = max(magnitudes, default=0)
         for row in rows:
             val = row.get("value")
             numeric = Decimal(val) if val is not None else Decimal("-Infinity")
-            magnitude = abs(numeric) if row["trial_status"] == "succeeded" else Decimal("-Infinity")
-            item = DataRow([row["method"] + " / " + row["run_id"], str(val if val is not None else "—"),
-                            "", row["trial_status"].capitalize(), "Approved" if row["id"] in self.approved else "Not approved"],
-                           {1: numeric, 2: magnitude})
+            item = DataRow([row["method"], str(val if val is not None else "—"), row["run_id"],
+                            row["id"], row["trial_status"].capitalize(), "Approved" if row["id"] in self.approved else "Not approved"],
+                           {1: numeric})
             item.setData(0, Qt.UserRole, row)
             self.table.addTopLevelItem(item)
-            if row["trial_status"] == "succeeded":
-                bar = QProgressBar()
-                bar.setObjectName("magnitude")
-                bar.setTextVisible(False)
-                bar.setRange(0, 1000)
-                bar.setValue(int(abs(Decimal(val)) / peak * 1000) if peak else 0)
-                bar.setToolTip("Absolute value relative to the largest magnitude in this group")
-                self.table.setItemWidget(item, 2, bar)
         self.table.setSortingEnabled(True)
         self._filter_trials()
 
@@ -1217,20 +1490,108 @@ class StudyDesk(QScrollArea):
                     and needle in " ".join((row["id"], row["method"], row["run_id"])).casefold())
 
         count = filter_grid(self.table, match)
-        self.table.setVisible(bool(count))
-        self.table.setFixedHeight(38 + min(7, max(3, count)) * 33)
+        matrix = not self.matrix_mode.isChecked()
+        self.matrix_mode.setText("Show trial list" if matrix else "Show matrix")
+        self.table.setVisible(bool(count) and not matrix)
+        self.matrix.setVisible(bool(count) and matrix)
+        # The chart follows the same filtered set in either presentation.
+        # Keep source-group order so sorting the list cannot redefine "Latest".
+        visible_ids = {self.table.topLevelItem(i).data(0, Qt.UserRole)["id"]
+                       for i in range(self.table.topLevelItemCount())
+                       if not self.table.topLevelItem(i).isHidden()}
+        rows = [row for row in (self.groups.currentData() or []) if row["id"] in visible_ids]
+        self._update_trial_graph(rows)
+        if matrix:
+            self._fill_matrix(rows)
+        self.table.setFixedHeight(42 + min(7, max(3, count)) * 38)
         if count:
-            self._detail(self.table.currentItem())
+            if matrix:
+                self._matrix_detail()
+            else:
+                self._detail(self.table.currentItem())
         else:
             self.detail.setText("No matches. Clear the search or select All trials.")
 
+    def _update_trial_graph(self, rows):
+        points = [(f"Trial {row['id']}", float(Decimal(row["value"])))
+                  for row in rows if row["trial_status"] == "succeeded"]
+        metric_label = self.groups.currentText() or "Observations"
+        unit = (rows[0].get("unit") or "") if rows else ""
+        self.trend_graph.set_series(points, title=metric_label, unit=unit)
+        self.trend_graph.setToolTip(
+            "Successful trials in source order. The horizontal labels use actual trial IDs."
+        )
+
+    def _fill_matrix(self, rows):
+        from statistics import median
+        self.matrix.clear()
+        if not rows:
+            return
+        methods = {}
+        values = []
+        for row in rows:
+            methods.setdefault(row["method"], []).append(row)
+            if row["trial_status"] == "succeeded":
+                values.append(Decimal(row["value"]))
+        lo, hi = min(values, default=0), max(values, default=0)
+        # Matte graphite-green desaturated heat tiers for dark surface legibility
+        colors = ("#151A17", "#19241E", "#1E2F26", "#233B2E", "#294838", "#305742")
+        width = max(map(len, methods.values()))
+        self.matrix.setColumnCount(width + 2)
+        self.matrix.setHeaderLabels(["Method"] + [f"Slot {i+1}" for i in range(width)] + ["Median"])
+        for column in range(1, width + 1):
+            self.matrix.headerItem().setToolTip(
+                column, "Position among visible trials for this method, not the trial ID."
+            )
+        self.matrix.header().setMinimumSectionSize(85)
+        self.matrix.header().setSectionResizeMode(0, QHeaderView.Interactive)
+        self.matrix.header().resizeSection(0, 175)
+        for method, trials in methods.items():
+            item = QTreeWidgetItem([method])
+            numbers = []
+            for col, row in enumerate(trials, 1):
+                item.setData(col, Qt.UserRole, row)
+                item.setTextAlignment(col, Qt.AlignCenter)
+                value = row["value"] if row["value"] is not None else row["trial_status"]
+                item.setToolTip(col, f"Run {row['run_id']} / Trial {row['id']} / {value}")
+                if row["trial_status"] != "succeeded":
+                    item.setText(col, row["trial_status"].capitalize())
+                    continue
+                number = Decimal(row["value"])
+                numbers.append(number)
+                level = int(5 * (number-lo) / (hi-lo)) if lo != hi else 1
+                item.setText(col, str(row["value"]))
+                item.setBackground(col, QColor(colors[level]))
+                item.setForeground(col, QColor("#E6E8EC" if level >= 3 else "#A8B5AD"))
+            item.setText(width+1, str(median(numbers)) if numbers else "—")
+            item.setTextAlignment(width+1, Qt.AlignCenter)
+            self.matrix.addTopLevelItem(item)
+        self.matrix.setFixedHeight(56 + 40 * min(7, len(methods)))
+        self.matrix.setCurrentItem(self.matrix.topLevelItem(0), 1)
+
+    def _matrix_detail(self):
+        item = self.matrix.currentItem()
+        if item:
+            row = item.data(self.matrix.currentColumn(), Qt.UserRole)
+            if row:
+                self._show_measurement(row)
+            else:
+                self.detail.setText(item.text(0) + " · Median uses successful visible trials only.")
+
     def _detail(self, item):
         if item:
-            row = item.data(0, Qt.UserRole)
-            source = row["binding"]
-            location = " / ".join(f"{k.replace('_', ' ')} {v}" for k, v in source["location"].items())
-            self.detail.setText(f"{row['id']}  ·  {source['material_id']}  ·  {location[:160]}  ·  "
-                                + (row.get("reason") or "Bar length shows absolute magnitude, not significance."))
+            self._show_measurement(item.data(0, Qt.UserRole))
+
+    def _show_measurement(self, row):
+        source = row["binding"]
+        location = " / ".join(f"{k.replace('_', ' ')} {v}" for k, v in source["location"].items())
+        approval = "Approved" if row["id"] in self.approved else "Not approved"
+        val_txt = f"{row['value']} {row.get('unit') or ''}".strip() if row.get("value") is not None else row.get("trial_status", "")
+        legend = row.get("reason") or "Scale: brighter green indicates a higher value."
+        self.detail.setText(
+            f"{row['method']}  ·  {val_txt}  ·  Run {row['run_id']}  ·  Trial {row['id']}  ·  {approval}\n"
+            f"Source: {source['material_id']} ({location[:140]})  ·  {legend}"
+        )
 
     def materials(self, index):
         self.flush()

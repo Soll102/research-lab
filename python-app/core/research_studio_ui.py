@@ -77,7 +77,15 @@ def _save_copy(base, relative, data, *, reuse=False):
 class _DiffColors(QSyntaxHighlighter):
     def highlightBlock(self, text):
         if text.startswith(("+ ", "− ")):
-            self.setFormat(0, len(text), QColor(SLATE["success" if text.startswith("+") else "error"]))
+            from PySide6.QtGui import QTextCharFormat
+            fmt = QTextCharFormat()
+            if text.startswith("+"):
+                fmt.setForeground(QColor("#C3D4CA"))
+                fmt.setBackground(QColor(74, 134, 99, 38))
+            else:
+                fmt.setForeground(QColor("#C7B3B3"))
+                fmt.setBackground(QColor(154, 98, 98, 36))
+            self.setFormat(0, len(text), fmt)
 
 
 def _reader(name):

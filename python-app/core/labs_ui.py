@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import storage, workspace as WS
 from .content_safety import check_content, web_link
+from .ui_design import SLATE
 from .ui_icons import icon
 
 
@@ -290,7 +291,7 @@ DEFAULTS = dict(long_run=True, deep_report=True, article_quality=True,
 def run_options(workflow: str, words: int, requests: int) -> dict:
     if workflow not in WORKFLOWS:
         raise ValueError("Choose one of the two Labs workflows.")
-    if words not in (3000, 6000, 12000) or type(requests) is not int or not 20 <= requests <= 400:
+    if words not in (3000, 6000, 12000) or type(requests) is not int or not 1 <= requests <= 400:
         raise ValueError("The word target or model request limit is invalid.")
     return {**DEFAULTS, "task_kind": "survey" if workflow == WORKFLOWS[0] else "paper",
             "autonomous_web": workflow == WORKFLOWS[0],
@@ -376,7 +377,9 @@ class SaveNotice(QFrame):
             if not missing:
                 return
             notice = "Result saved. Could not update " + ", ".join(missing) + "."
-        self.message.setText(notice)
+        # An actionable save/repair warning can remain visible on other pages,
+        # but must always identify the run rather than the selected project.
+        self.message.setText(f"Run {Path(folder).name}: {notice}")
         self.repair.setVisible(self._target is not None)
         self.repair.setEnabled(True)
         self.show()
@@ -389,18 +392,18 @@ class SaveNotice(QFrame):
             return
         folder, run_id, commit_id = target
         self.repair.setEnabled(False)
-        self.message.setText("Checking this saved report…")
+        self.message.setText(f"Run {Path(folder).name}: Checking this saved report…")
 
         def success(_result):
             if self._target is target:
                 self._target = None
                 self.repair.hide()
-                self.message.setText("Recent history updated. No model requests were sent.")
+                self.message.setText(f"Run {Path(folder).name}: Recent history updated. No model requests were sent.")
 
         def failed(reason):
             if self._target is target:
                 self.repair.setEnabled(True)
-                self.message.setText(f"Could not update recent history. {reason[:200]}")
+                self.message.setText(f"Run {Path(folder).name}: Could not update recent history. {reason[:200]}")
 
         self._run_task(repair_index, success, folder, expected_run_id=run_id,
                        expected_commit_id=commit_id, modal=False, on_error=failed)
@@ -509,9 +512,13 @@ class LabsSetup(QFrame):
         options.addWidget(self.retention)
         options.addStretch(1)
         self.plan = QPushButton("Save idea && plan")
-        self.plan.setObjectName("primary")
         self.plan.setMinimumHeight(34)
         options.addWidget(self.plan)
+        self.start_run = QPushButton("Start research")
+        self.start_run.setObjectName("primary")
+        self.start_run.setIcon(icon("play", "accent_ink"))
+        self.start_run.setMinimumHeight(34)
+        options.addWidget(self.start_run)
         layout.addLayout(options)
         self.attachment_note = QLabel()
         self.attachment_note.setTextFormat(Qt.PlainText)
@@ -531,9 +538,9 @@ class LabsSetup(QFrame):
         saved_words = self.words.findData(storage.get_setting("labs_words_v1", 3000))
         self.words.setCurrentIndex(max(0, saved_words))
         self.requests = QSpinBox()
-        self.requests.setRange(20, 400)
+        self.requests.setRange(1, 400)
         saved_requests = storage.get_setting("labs_requests_v1", 80)
-        self.requests.setValue(saved_requests if type(saved_requests) is int and 20 <= saved_requests <= 400 else 80)
+        self.requests.setValue(saved_requests if type(saved_requests) is int and 1 <= saved_requests <= 400 else 80)
         form.addRow("Target length", self.words)
         form.addRow("Maximum model requests", self.requests)
         self.limits.setVisible(False)
@@ -542,6 +549,10 @@ class LabsSetup(QFrame):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("studyLimits")
         layout.addWidget(self.summary)
+        resume_box = self._resume_box = QWidget()
+        resume_col = QVBoxLayout(resume_box)
+        resume_col.setContentsMargins(0, 2, 0, 0)
+        resume_col.setSpacing(6)
         resume = QHBoxLayout()
         resume.setSpacing(10)
         self.projects = QPushButton("Projects && library")
@@ -555,9 +566,10 @@ class LabsSetup(QFrame):
             resume.addWidget(button, 1)
         resume_title = QLabel("Continue your work")
         resume_title.setObjectName("sectionhead")
-        layout.addSpacing(2)
-        layout.addWidget(resume_title)
-        layout.addLayout(resume)
+        resume_col.addWidget(resume_title)
+        resume_col.addLayout(resume)
+        resume_box.hide()
+        layout.addWidget(resume_box)
         self.error = QLabel()
         self.error.setTextFormat(Qt.PlainText)
         self.error.setObjectName("labsSetupError")
@@ -702,7 +714,13 @@ class AgentIndicator(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        color = {"running": "#B48A20", "succeeded": "#2E704F", "error": "#A34444"}.get(self.state, "#657487")
+        color = {
+            "running": SLATE["accent"],
+            "succeeded": SLATE["success"],
+            "error": SLATE["error"],
+            "waiting": SLATE["warning"],
+            "paused": SLATE["warning"],
+        }.get(self.state, SLATE["muted"])
         painter.setPen(QPen(QColor(color), 2, Qt.SolidLine, Qt.RoundCap))
         if self.state == "running":
             painter.drawArc(QRectF(4, 4, 20, 20), int(-self.angle * 16), 250 * 16)
@@ -723,12 +741,35 @@ class AgentIndicator(QWidget):
                 painter.drawLine(14, 14, 18, 16)
 
 
+def _agent_row_colors(state: str) -> tuple[QColor, QColor]:
+    dark = QColor(SLATE["canvas"]).lightness() < 128
+    if dark:
+        fills = {
+            "running": (SLATE["selected"], SLATE["accent"]),
+            "succeeded": ("#17251E", SLATE["success"]),
+            "error": ("#261A1A", SLATE["error"]),
+            "waiting": (SLATE["surface"], SLATE["warning"]),
+            "paused": (SLATE["surface"], SLATE["warning"]),
+        }
+        fill_hex, border_hex = fills.get(state, (SLATE["surface"], SLATE["rule"]))
+    else:
+        fills = {
+            "running": (SLATE["selected"], SLATE["accent"]),
+            "succeeded": ("#E6F3EC", SLATE["success"]),
+            "error": ("#F6ECEC", SLATE["error"]),
+            "waiting": (SLATE["surface"], SLATE["warning"]),
+            "paused": (SLATE["surface"], SLATE["warning"]),
+        }
+        fill_hex, border_hex = fills.get(state, (SLATE["surface"], SLATE["rule"]))
+    return QColor(fill_hex), QColor(border_hex)
+
+
 class AgentRow(QWidget):
     def __init__(self, title, parent=None):
         super().__init__(parent)
         self.setObjectName("labsAgentRow")
         self.state = "idle"
-        self._fill = QColor("#FFFFFF")
+        self._fill, self._border = _agent_row_colors("idle")
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(180)
         self.animation.setEasingCurve(QEasingCurve.OutCubic)
@@ -761,7 +802,7 @@ class AgentRow(QWidget):
                   "error": "Failed", "waiting": "Awaiting your review", "paused": "Stopped"}
         self.description.setText(labels[state] + (f" · {detail}" if detail else ""))
         self.setAccessibleName(self.title.text() + ": " + self.description.text())
-        target = QColor({"succeeded": "#CAF1D8", "error": "#F6ECEC"}.get(state, "#FFFFFF"))
+        target, self._border = _agent_row_colors(state)
         self.animation.stop()
         if self.isVisible() and not reduced_motion():
             self.animation.setStartValue(self._fill)
@@ -773,9 +814,9 @@ class AgentRow(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
+        painter.setPen(QPen(self._border, 1))
         painter.setBrush(self._fill)
-        painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
 
 class AgentProgress(QWidget):

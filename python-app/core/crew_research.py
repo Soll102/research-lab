@@ -38,8 +38,7 @@ IMPORTED_MANUSCRIPT_POLICY = (
 )
 
 
-def prepare_bundle(project, base, run):
-    inventory = P.freeze_materials(project,base,run)
+def _registry_from_inventory(inventory, run):
     rows, issues = [], []
     for material in inventory['materials']:
         result = I.import_observations(material,P.unlinked(run,material['snapshot']))
@@ -47,7 +46,18 @@ def prepare_bundle(project, base, run):
     registry = R.validate_registry(rows)
     registry['issues'].extend(issues)
     registry['sha256'] = P.sha({k:v for k,v in registry.items() if k != 'sha256'})
-    return inventory, registry
+    return registry
+
+
+def prepare_bundle(project, base, run):
+    inventory = P.freeze_materials(project,base,run)
+    return inventory, _registry_from_inventory(inventory, run)
+
+
+def restore_bundle(project, base, run):
+    """Validate and derive observations from an already-frozen local bundle."""
+    inventory = P.verify_frozen_materials(project, base, run)
+    return inventory, _registry_from_inventory(inventory, run)
 
 
 def _optional(base, name, default=None):

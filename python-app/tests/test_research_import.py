@@ -54,3 +54,29 @@ def test_changed_bytes_cannot_be_imported(tmp_path):
     p = tmp_path / 'x.json'; p.write_text('{}', encoding='utf8'); m=material(p,'json')
     p.write_text('[]',encoding='utf8')
     with pytest.raises(ValueError, match='integrity'): import_observations(m,p)
+
+
+def test_infer_csv_mapping_validates_six_row_trials_csv(tmp_path):
+    from core.research_import import import_observations, infer_csv_mapping
+    from core.research_results import validate_registry
+
+    csv_text = (
+        "method,trial,metric,value,unit,trial_status\n"
+        "baseline_freeform,1,kappa,0.842,score,succeeded\n"
+        "canonical_order,2,kappa,0.855,score,succeeded\n"
+        "long_context_4k,3,kappa,0.849,score,succeeded\n"
+        "json_rubric_v2,4,kappa,0.871,score,succeeded\n"
+        "math_ablation,5,kappa,0.859,score,succeeded\n"
+        "pinned_anchor,6,kappa,0.879,score,succeeded\n"
+    )
+    p = tmp_path / "trials_test.csv"
+    p.write_text(csv_text, encoding="utf8")
+    mapping = infer_csv_mapping(p.read_bytes(), dataset=p.stem)
+    m = material(p, "csv")
+    imported = import_observations(m, p, mapping)
+    assert not imported["issues"]
+    assert len(imported["observations"]) == 6
+    reg = validate_registry(imported["observations"])
+    assert len(reg["observations"]) == 6
+    assert not [i for i in reg["issues"] if i["severity"] == "error"]
+    assert [row["value"] for row in reg["observations"]] == ["0.842", "0.855", "0.849", "0.871", "0.859", "0.879"]

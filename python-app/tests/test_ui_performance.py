@@ -105,7 +105,7 @@ def test_resolved_theme_has_readable_neutral_text_and_matching_editor(dark):
         return (b + .05) / (a + .05)
 
     ordinary = [(text, background) for text in ("ink", "strong", "muted", "error")
-                for background in ("canvas", "surface", "well", "selected")]
+                for background in ("canvas", "surface", "well", "selected", "raised")]
     states = [(text, background)
               for text, backgrounds in (
                   ("accent_ink", ("primary", "primary_hover", "primary_pressed", "accent")),
@@ -113,12 +113,15 @@ def test_resolved_theme_has_readable_neutral_text_and_matching_editor(dark):
                   ("disabled", ("disabled_bg",)),
                   ("secondary", ("sidebar",)),
                   ("success", ("surface", "selected")),
+                  ("warning", ("surface", "selected")),
               )
               for background in backgrounds]
     for text, background in ordinary + states:
         assert contrast(text, background) >= 4.5, (dark, text, background)
     for edge, background in (("control_rule", "surface"), ("control_rule", "canvas"),
-                             ("focus", "surface"), ("primary_focus", "primary")):
+                             ("control_rule", "raised"), ("hover_rule", "hover_fill"),
+                             ("focus", "surface"), ("primary_focus", "primary"),
+                             ("primary_focus", "primary_pressed")):
         assert contrast(edge, background) >= 3, (dark, edge, background)
     APP.setStyleSheet(style)
     label = QLabel("Nghiên cứu · Citation verification")
@@ -138,7 +141,7 @@ def test_neutral_chart_series_remain_distinguishable_in_both_themes():
     theme_stylesheet(True)
 
 
-def test_primary_icon_ink_stays_light_with_retired_dark_preference():
+def test_primary_icon_uses_graphite_primary_text_ink_for_both_preference_values():
     from core.ui_icons import VectorIconEngine
     from PySide6.QtGui import QIcon
     engine = VectorIconEngine("download", "accent_ink")
@@ -149,8 +152,14 @@ def test_primary_icon_ink_stays_light_with_retired_dark_preference():
     opaque = [(x, y) for y in range(20) for x in range(20)
               if dark.pixelColor(x, y).alpha() > 200]
     assert opaque
-    assert all(dark.pixelColor(x, y).lightness() > 220 for x, y in opaque)
-    assert all(light.pixelColor(x, y).lightness() > 220 for x, y in opaque)
+    # The primary fill is brushed brass now; like its label, the icon needs
+    # dark ink (contrast against all primary states is checked above).
+    expected = QColor(SLATE["accent_ink"])
+    for image in (dark, light):
+        for x, y in opaque:
+            actual = image.pixelColor(x, y)
+            # Allow unpremultiplication rounding on antialiased edge pixels.
+            assert max(abs(a - b) for a, b in zip(actual.getRgb()[:3], expected.getRgb()[:3])) <= 2
     theme_stylesheet(True)
 
 
@@ -208,3 +217,96 @@ def test_usage_text_uses_shared_readable_theme_ink():
         assert block and f"color: {SLATE['ink']};" in block.group(1)
     theme_stylesheet(True)
     hud.deleteLater()
+
+
+def test_buttons_keep_keyboard_focus_edge_without_inner_dots():
+    from PySide6.QtWidgets import QWidget, QVBoxLayout, QPushButton, QToolButton, QLineEdit
+
+    APP.setStyleSheet(theme_stylesheet(True))
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    compare = QPushButton("Compare")
+    primary = QPushButton("Start research")
+    primary.setObjectName("primary")
+    toolbar = QToolButton()
+    toolbar.setText("Tools")
+    toolbar.setFocusPolicy(Qt.StrongFocus)
+    other = QLineEdit()
+    for widget in (compare, primary, toolbar, other):
+        widget.setMinimumSize(140, 42)
+        layout.addWidget(widget)
+    host.resize(1024, 576)
+    host.show()
+    host.activateWindow()
+    APP.processEvents()
+    try:
+        for button, focus_color in ((compare, "focus"), (primary, "primary_focus"), (toolbar, "focus")):
+            other.setFocus(Qt.TabFocusReason)
+            APP.processEvents()
+            before = button.grab().toImage()
+            button.setFocus(Qt.TabFocusReason)
+            APP.processEvents()
+            assert button.hasFocus()
+            assert button.focusPolicy() != Qt.NoFocus
+            after = button.grab().toImage()
+            assert not before.isNull() and before.size() == after.size()
+            # A focused control still has a visibly different outer edge.
+            assert after.pixelColor(1 if button is primary else 0, after.height() // 2) == QColor(SLATE[focus_color])
+            assert before.pixelColor(0, before.height() // 2) != after.pixelColor(0, after.height() // 2)
+            # Ignore the rounded corners but inspect both inner edges, where
+            # the native dotted focus frame used to be drawn. For the primary
+            # focus state, the inverse padding keeps the label position stable.
+            width, height = after.width(), after.height()
+            samples = [(x, y) for y in range(3, height - 3) for x in range(9, width - 9)
+                       if y < 10 or y >= height - 10]
+            samples += [(x, y) for x in range(3, width - 3) for y in range(9, height - 9)
+                        if x < 10 or x >= width - 10]
+            assert samples
+            assert all(before.pixel(x, y) == after.pixel(x, y) for x, y in samples), focus_color
+    finally:
+        host.close()
+        host.deleteLater()
+
+
+def test_observation_chart_fits_end_ticks_on_1024x576_widget_render():
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QWidget, QHBoxLayout
+    from core.study_ui import GreenLineGraph
+
+    APP.setStyleSheet(theme_stylesheet(True))
+    host = QWidget()
+    layout = QHBoxLayout(host)
+    sidebar = QWidget()
+    sidebar.setFixedWidth(275)
+    graph = GreenLineGraph()
+    layout.addWidget(sidebar)
+    layout.addWidget(graph, 1)
+    host.resize(1024, 576)
+    graph.set_series([(f"Trial {i+1}", n) for i, n in enumerate(
+        [.842, .855, .849, .871, .859, .879])], title="Cohen kappa (score) - dataset / split", unit="score")
+    host.show()
+    APP.processEvents()
+    try:
+        assert host.width() == 1024 and host.height() == 576
+        assert graph.width() < 760
+        image = graph.grab().toImage()
+        assert not image.isNull()
+        fm = QFontMetrics(graph._axis_font())
+        assert graph._axis_font().pixelSize() >= 13
+        y_ticks = ["0.884", "0.868", "0.853", "0.837"]
+        left, top, right, bottom, ticks = graph._axis_layout(y_ticks)
+        assert len(ticks) == 6
+        assert ticks[0][1] == "Trial 1"
+        assert ticks[5][1] == "Trial 6"
+        for box, text in ticks.values():
+            assert graph.rect().contains(box)
+            assert fm.horizontalAdvance(text) <= box.width()
+            # Real Qt rendering must place readable pixels in every tick box.
+            assert any(image.pixelColor(x, y).lightness() > 110
+                       for x in range(box.left(), box.right() + 1)
+                       for y in range(box.top(), box.bottom() + 1))
+        assert left > 0 and right < image.width()
+        assert top >= 2 * fm.height() and bottom < image.height()
+    finally:
+        host.close()
+        host.deleteLater()

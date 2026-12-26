@@ -51,6 +51,7 @@ class ProjectRecord:
     materials: tuple[dict, ...]
     venue_profile: str = ""
     cutoff: str = ""
+    study_intent: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -62,6 +63,7 @@ class ProjectRecord:
             "materials_count": len(self.materials),
             "venue_profile": self.venue_profile,
             "cutoff": self.cutoff,
+            **({"study_intent": self.study_intent} if self.study_intent else {}),
         }
 
 
@@ -231,6 +233,7 @@ def discover_projects(workspace_base: str | Path) -> ProjectDiscovery:
                     materials=tuple(data["materials"]),
                     venue_profile=str(data.get("venue_profile") or ""),
                     cutoff=str(data.get("cutoff") or ""),
+                    study_intent=str(data.get("study_intent") or ""),
                 )
             )
         except Exception as exc:  # noqa: BLE001

@@ -14,6 +14,7 @@ Invariants enforced:
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import difflib
@@ -89,15 +90,55 @@ def _extract_table_lines(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip().startswith("|") and line.strip().endswith("|")]
 
 
+_CODE_SPAN_RE = re.compile(r"\x60{3}[\s\S]*?\x60{3}|~~~[\s\S]*?~~~|\x60[^\x60\n]+\x60")
+_BRACKET_UNIT_RE = re.compile(
+    r"\s*(?:ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib|kg|g|m|cm|mm|hz|khz|mhz|ghz)(?!\w)",
+    re.IGNORECASE,
+)
+_BRACKET_VALUE_CONTEXT = re.compile(
+    r"\b(?:arrays?|vectors?|ranges?|intervals?|values?|indices|indexes|matrix|matrices|lists?|"
+    r"tensors?|coordinates?|samples?)\s*$", re.IGNORECASE
+)
+
+
+def _without_prose_citations(text: str) -> str:
+    """Mask clear prose citation spans; retain ambiguous bracketed quantities."""
+    # Citation flags still examine original text. Formulas, code, tables,
+    # explicit array/interval contexts, and measured units remain numeric.
+    protected = [m.span() for pattern in (_FORMULA_RE, _CODE_SPAN_RE)
+                 for m in pattern.finditer(text)]
+    result = list(text)
+    previous_citation_end = -1
+    for match in _CITE_RE.finditer(text):
+        start, end = match.span()
+        if any(start < right and end > left for left, right in protected):
+            continue
+        line_start = text.rfind("\n", 0, start) + 1
+        prefix = text[line_start:start].rstrip()
+        if (not prefix or prefix.lstrip().startswith("|")
+                or prefix[-1] in "=([{,:"
+                or _BRACKET_VALUE_CONTEXT.search(prefix)
+                or _BRACKET_UNIT_RE.match(text[end:])
+                or (start != previous_citation_end and not text[start-1].isspace()
+                    and text[start-1] not in ".!?;)")):
+            continue
+        result[start:end] = " " * (end - start)
+        previous_citation_end = end
+    return "".join(result)
+
+
 def compare_excerpts(before: str, after: str) -> dict:
     """Compare original vs. proposed text and highlight scientific risk changes."""
     before_n = _normalize(before)
     after_n = _normalize(after)
 
-    before_nums = sorted(set(_BARE_NUM_RE.findall(before_n)))
-    after_nums = sorted(set(_BARE_NUM_RE.findall(after_n)))
-    before_units = sorted({(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(before_n)})
-    after_units = sorted({(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(after_n)})
+    before_numeric = _without_prose_citations(before_n)
+    after_numeric = _without_prose_citations(after_n)
+    # Ordered occurrences catch changed repeats and swapped quantities.
+    before_nums = _BARE_NUM_RE.findall(before_numeric)
+    after_nums = _BARE_NUM_RE.findall(after_numeric)
+    before_units = [(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(before_numeric)]
+    after_units = [(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(after_numeric)]
     before_cites = sorted(set(_CITE_RE.findall(before_n)))
     after_cites = sorted(set(_CITE_RE.findall(after_n)))
     before_tables = _extract_table_lines(before_n)
@@ -119,8 +160,8 @@ def compare_excerpts(before: str, after: str) -> dict:
     return {
         "changed": before_n != after_n,
         "numbers_changed": before_nums != after_nums,
-        "numbers_added": sorted(set(after_nums) - set(before_nums)),
-        "numbers_removed": sorted(set(before_nums) - set(after_nums)),
+        "numbers_added": sorted((Counter(after_nums) - Counter(before_nums)).elements()),
+        "numbers_removed": sorted((Counter(before_nums) - Counter(after_nums)).elements()),
         "units_changed": before_units != after_units,
         "citations_changed": before_cites != after_cites,
         "citations_added": sorted(set(after_cites) - set(before_cites)),

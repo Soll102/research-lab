@@ -7,9 +7,93 @@ from decimal import Decimal
 import io
 import json
 from pathlib import Path
+import re
 
-from .research_project import read_bytes, sha
+from .research_project import identifier, read_bytes, sha
 from .research_results import FIELDS, issue
+
+
+def _slug(value: str, fallback: str) -> str:
+    cleaned = re.sub(r'[^a-z0-9]+', '-', (value or '').lower()).strip('-')[:64].strip('-')
+    return cleaned or fallback
+
+
+def infer_csv_mapping(data: bytes, *, dataset: str = 'imported') -> dict:
+    """Infer an explicit column/literal mapping from a CSV header and sample rows."""
+    text = data.decode('utf-8-sig', errors='strict')
+    reader = csv.DictReader(io.StringIO(text, newline=''), strict=True)
+    names = [n for n in (reader.fieldnames or ()) if isinstance(n, str) and n]
+    if not names or len(set(names)) != len(names):
+        raise ValueError('CSV requires unique non-empty column headers')
+    sample_rows = []
+    for row in reader:
+        if None in row or any(v is None for v in row.values()):
+            raise ValueError('CSV row width mismatch')
+        sample_rows.append(row)
+        if len(sample_rows) >= 1000:
+            break
+
+    by_lower = {name.strip().lower(): name for name in names}
+    mapping: dict = {}
+    for field in FIELDS - {'binding'}:
+        if field in by_lower:
+            mapping[field] = {'column': by_lower[field]}
+
+    def _valid_unique_ids(col_name: str) -> bool:
+        seen = set()
+        for r in sample_rows:
+            val = (r.get(col_name) or '').strip()
+            try:
+                identifier(val, 'id')
+            except ValueError:
+                return False
+            if val in seen:
+                return False
+            seen.add(val)
+        return bool(sample_rows)
+
+    def _valid_ids(col_name: str) -> bool:
+        for r in sample_rows:
+            val = (r.get(col_name) or '').strip()
+            try:
+                identifier(val, 'run_id')
+            except ValueError:
+                return False
+        return bool(sample_rows)
+
+    if 'id' not in mapping:
+        for alias in ('obs_id', 'observation_id', 'trial', 'trial_id', 'run_id', 'row_id', 'method'):
+            col = by_lower.get(alias)
+            if col and _valid_unique_ids(col):
+                mapping['id'] = {'column': col}
+                break
+    if 'run_id' not in mapping:
+        for alias in ('trial', 'trial_id', 'batch', 'run'):
+            col = by_lower.get(alias)
+            if col and _valid_ids(col):
+                mapping['run_id'] = {'column': col}
+                break
+    if 'trial_status' not in mapping and 'status' in by_lower:
+        mapping['trial_status'] = {'column': by_lower['status']}
+
+    dataset_name = (dataset or 'imported').strip() or 'imported'
+    exp_slug = _slug(dataset_name, 'exp-1')
+    defaults = {
+        'experiment_id': exp_slug,
+        'run_id': 'run-1',
+        'dataset': dataset_name,
+        'split': 'default',
+        'metric': 'value',
+        'direction': 'higher',
+        'aggregation': 'raw',
+        'trial_status': 'succeeded',
+    }
+    for field, literal in defaults.items():
+        if field not in mapping:
+            mapping[field] = {'literal': literal}
+
+    validate_mapping(mapping)
+    return mapping
 
 
 def validate_mapping(mapping):

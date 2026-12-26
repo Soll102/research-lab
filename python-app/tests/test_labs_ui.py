@@ -272,6 +272,116 @@ class LabsUiTests(unittest.TestCase):
             desk.open_run.click()
             open_run.assert_called_once_with(str(base / "runs" / "first"))
 
+    def test_home_requires_fresh_selection_and_names_same_question_projects(self):
+        from core.study_ui import create_project
+        from PySide6.QtTest import QTest
+
+        win = self.window()
+        base = win.workspace_panel.base
+        question = "Compare the stability of repeated observations."
+        create_project(base, "qa-alpha", question, 1)
+        create_project(base, "qa-beta", question, 2)
+        for i in range(6):
+            create_project(base, f"other-{i}", f"Other study {i}?", 1)
+        win._show_home()
+        home = win.study_home
+        home.projects.sortItems(0, Qt.AscendingOrder)
+        self.assertFalse(home.open_selected.isEnabled())
+        self.assertIsNone(home._selected_project())
+        self.assertIn("Select a project", home.selection_title.text())
+        # The first selection here is below the original viewport. Its name is
+        # explicit and the selected row is scrolled into view rather than hidden.
+        far = home.projects.topLevelItem(home.projects.topLevelItemCount() - 1)
+        home.projects.setCurrentItem(far)
+        APP.processEvents()
+        self.assertIs(home._selected_project(), far)
+        self.assertEqual(home.selection_title.text(), "Selected: qa-beta")
+        self.assertIn(question, home.selection.text())
+        self.assertIn("Empirical", home.selection.text())
+        self.assertIn("0 files", home.selection.text())
+        self.assertIn("Updated", home.selection.text())
+        self.assertTrue(home.projects.visualItemRect(far).intersects(home.projects.viewport().rect()))
+
+        # Returning from Advanced tools must not carry an actionable stale row.
+        win._open_labs_destination("setup")
+        win._show_home()
+        APP.processEvents()
+        self.assertIs(win.labs_tools.currentWidget(), home)
+        self.assertFalse(home.open_selected.isEnabled())
+        self.assertIsNone(home._selected_project())
+        with patch.object(home, "open_project") as open_project:
+            home._open_selected()
+            home.query.returnPressed.emit()
+            open_project.assert_not_called()
+
+        # Search results with identical titles/questions need a deliberate
+        # choice. Narrowing or changing type invalidates the old selection.
+        home.query.setText(question)
+        self.assertFalse(home.open_selected.isEnabled())
+        alpha = next(home.projects.topLevelItem(i)
+                     for i in range(home.projects.topLevelItemCount())
+                     if home.projects.topLevelItem(i).text(0) == "qa-alpha")
+        home.projects.setCurrentItem(alpha)
+        self.assertEqual(home.selection_title.text(), "Selected: qa-alpha")
+        self.assertIn("Literature", home.selection.text())
+        home.query.setText("qa-beta")
+        self.assertTrue(alpha.isHidden())
+        self.assertFalse(home.open_selected.isEnabled())
+        self.assertIsNone(home._selected_project())
+        home.query.returnPressed.emit()
+        self.assertIs(win.labs_tools.currentWidget(), home)
+        home.kind.setCurrentIndex(1)
+        self.assertFalse(home.open_selected.isVisible())
+        home.kind.setCurrentIndex(0)
+        self.assertTrue(home.open_selected.isVisible())
+        self.assertFalse(home.open_selected.isEnabled())
+        beta = next(home.projects.topLevelItem(i)
+                    for i in range(home.projects.topLevelItemCount())
+                    if home.projects.topLevelItem(i).text(0) == "qa-beta")
+        home.projects.setFocus(Qt.TabFocusReason)
+        home.projects.setCurrentItem(beta)
+        self.assertTrue(home.open_selected.isEnabled())
+        self.assertEqual(home.selection_title.text(), "Selected: qa-beta")
+        self.assertEqual(home.open_selected.accessibleName(), "Open project: qa-beta")
+        QTest.keyClick(home.projects, Qt.Key_Return)
+        APP.processEvents()
+        self.assertEqual(win.study.panel.project["project_id"], "qa-beta")
+        self.assertEqual(win.study.stage, -1)
+        self.assertFalse(FakeCrewWorker.instances)
+
+    def test_analysis_distinguishes_saved_files_from_missing_or_empty_registry(self):
+        from core.study_ui import create_project
+
+        win = self.window()
+        desk = win.study
+        panel = desk.panel
+        base = panel.base
+        rel = create_project(base, "saved-material-copy-qa", "Review a local measurement.", 2)
+        panel.load_project(rel)
+        desk.go(3)
+        self.assertIn("No measurement files attached", desk.summary.text())
+        self.assertEqual(desk.add_or_validate_data.text(), "Add measurements")
+
+        data_path = base / "saved-material-copy-qa.csv"
+        data_path.write_text("method,trial,metric,value,unit,trial_status\nbase,1,kappa,0.842,score,succeeded\n",
+                             encoding="utf8")
+        panel.import_file(data_path, "measurements")
+        panel.save_project()
+        desk.go(3)
+        self.assertIn("Saved measurement files are attached", desk.summary.text())
+        self.assertEqual(desk.add_or_validate_data.text(), "Validate saved materials")
+        desk.add_or_validate_data.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertEqual(panel.steps.currentIndex(), 1)
+
+        # This represents a valid registry with no numeric observations. Do
+        # not mutate the project's on-disk data just to exercise the copy.
+        panel.registry = {"observations": []}
+        desk.go(3)
+        self.assertIn("Validated inputs contain no observations", desk.summary.text())
+        self.assertEqual(desk.add_or_validate_data.text(), "Review materials")
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_home_project_and_steps_share_a_single_active_location(self):
         from core.study_ui import NewStudy
         with (patch.object(ui_main.MainWindow, "_start_background_work"),
@@ -290,7 +400,8 @@ class LabsUiTests(unittest.TestCase):
             dialog.question.setPlainText("How does sampling affect reported duration?")
             dialog.create.click()
             APP.processEvents()
-            self.assertTrue(win._project_nav.isVisible())
+            self.assertFalse(win._project_nav.isHidden())
+            self.assertTrue(win.project_rail.isVisible())
             self.assertFalse(win.nav["crew"].isChecked())
             self.assertFalse(win.btn_labs_setup.isVisible())
             self.assertFalse(win.btn_labs_progress.isVisible())
@@ -302,6 +413,13 @@ class LabsUiTests(unittest.TestCase):
                                   if control.isChecked()], [key])
                 self.assertFalse(win.nav["crew"].isChecked())
                 self.assertIn("sample-project", win.study_path.text())
+            self.assertTrue(win.project_rail.isVisible())
+            win.rail_buttons[2].click()
+            self.assertEqual(win.study.stage, 2)
+            win.study.fields["experiment_notes"].setPlainText("Changed the batch size.")
+            win.rail_buttons[3].click()
+            self.assertEqual(win.study.book.state["experiment_notes"], "Changed the batch size.")
+            self.assertTrue(win.rail_buttons[3].isChecked())
             win._set_sidebar_mode("compact")
             self.assertTrue(win.project_jump.isVisible())
             win.project_jump.menu().actions()[2].trigger()
@@ -326,6 +444,8 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(home.open_selected.isVisible())
             home.kind.setCurrentIndex(0)
             self.assertTrue(home.open_selected.isVisible())
+            self.assertFalse(home.open_selected.isEnabled())
+            home.projects.setCurrentItem(home.projects.topLevelItem(0))
             home.open_selected.click()
             self.assertTrue(win._sidebar_quick_buttons["overview"].isChecked())
             self.assertFalse(FakeCrewWorker.instances)
@@ -432,10 +552,11 @@ class LabsUiTests(unittest.TestCase):
         win = self.window()
         desk = win.study
         panel = desk.panel
-        dialog = NewStudy(win, "Compare repeated trials and report the limitations.")
+        dialog = NewStudy(win, "Compare repeated trials and report the limitations.", route=2)
         dialog.name.setText("study-one")
         dialog.create.click()
         self.assertIs(win.labs_tools.currentWidget(), desk)
+        desk.go(1)
         self.assertEqual(desk.stage, 1)
         desk.fields["method"].setPlainText("Repeat each trial twice.")
         desk.forward.click()
@@ -527,8 +648,16 @@ class LabsUiTests(unittest.TestCase):
         panel.validate_inputs()
         desk.go(3)
         self.assertEqual(desk.groups.count(), 2)
+        self.assertEqual(desk.matrix.topLevelItemCount(), 1)
+        first = desk.matrix.topLevelItem(0)
+        self.assertEqual(first.text(2), "Failed")
+        self.assertEqual(first.text(3), "10")
+        desk.matrix.setCurrentItem(first, 2)
+        self.assertIn("timeout", desk.detail.text())
+        desk.matrix_mode.click()
+        self.assertFalse(desk.table.isHidden())
         self.assertEqual(desk.table.topLevelItemCount(), 2)
-        self.assertEqual(desk.table.topLevelItem(0).text(4), "Not approved")
+        self.assertEqual(desk.table.topLevelItem(0).text(5), "Not approved")
         desk.table.setCurrentItem(desk.table.topLevelItem(1))
         self.assertIn("timeout", desk.detail.text())
         self.assertIsNone(desk.table.itemWidget(desk.table.currentItem(), 2))
@@ -864,7 +993,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(row.indicator.timer.isActive())
             win._on_crew_step(Step("agent", "Literature Agent", ok=True, node="literature", state="succeeded"))
             self.assertEqual(row.animation.state(), QAbstractAnimation.Stopped)
-            self.assertEqual(row._fill.name().upper(), "#CAF1D8")
+            self.assertEqual(row._fill.name().upper(), "#17251E")
             win._on_gate({"stage": "literature", "summary": "Review selected sources."})
             win._on_crew_done({"status": "stopped", "execution_status": "stopped"})
             self.assertEqual(row.state, "paused")
@@ -1252,7 +1381,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(design["SLATE"]["ink"], design["question_stylesheet"]())
         self.assertEqual(design["SLATE"], ui_design.SLATE)
 
-    def test_light_theme_is_the_white_formal_default(self):
+    def test_matte_graphite_theme_is_the_default(self):
         from PySide6.QtGui import QColor
 
         with patch.object(storage, "get_setting", side_effect=lambda key, default="": default):
@@ -1260,10 +1389,350 @@ class LabsUiTests(unittest.TestCase):
         palette = ui_design.SLATE
         self.assertIn(f"QMainWindow {{ background: {palette['canvas']}; }}", styles)
         self.assertIn(f"color: {palette['ink']}", styles)
-        self.assertGreaterEqual(QColor(palette["canvas"]).lightness(), 240)
-        self.assertGreaterEqual(QColor(palette["surface"]).lightness(), 250)
-        self.assertLess(QColor(palette["ink"]).lightness(), 90)
-        self.assertEqual(ui_design.theme_stylesheet(True), styles)
+        self.assertLessEqual(QColor(palette["canvas"]).lightness(), 35)
+        self.assertLessEqual(QColor(palette["surface"]).lightness(), 45)
+        self.assertGreaterEqual(QColor(palette["ink"]).lightness(), 200)
+        self.assertEqual(palette["chart_line"], "#3EB46E")
+        self.assertEqual(palette["chart_bg"], "#0B0C0E")
+        self.assertEqual(ui_design.theme_stylesheet(False), styles)
+
+    def test_green_line_graph_and_low_request_limit_saved(self):
+        from PySide6.QtGui import QPixmap
+        from core.labs_ui import run_options
+        from core.study_ui import GreenLineGraph
+
+        graph = GreenLineGraph()
+        graph.resize(480, 168)
+        graph.set_series([("B-01", 0.842), ("B-02", 0.855), ("B-03", 0.879)], title="Cohen kappa", unit="k")
+        pm = QPixmap(graph.size())
+        graph.render(pm)
+        self.assertFalse(pm.isNull())
+
+        win = self.window()
+        win.labs_setup.requests.setValue(6)
+        self.assertEqual(win.labs_setup.requests.value(), 6)
+        self.assertEqual(storage.get_setting("labs_requests_v1"), 6)
+        opts = run_options("literature_synthesis", 3000, 6)
+        self.assertEqual(opts["max_requests"], 6)
+
+    def test_empirical_study_starts_research_and_explicitly_switches_to_writing(self):
+        from core.study_ui import NewStudy
+        from core import research_project as RP
+
+        win = self.window()
+        win._show_home()
+        win.study_home.routes[0].click()
+        dialog = win.findChild(NewStudy)
+        question = "How does repeated sampling affect the variance of our measurements?"
+        dialog.name.setText("empirical-phase")
+        dialog.question.setPlainText(question)
+        dialog.create.click()
+        APP.processEvents()
+        panel = win.workspace_panel.research_panel
+        rel = panel.relative
+        self.assertEqual(panel.project["study_intent"], "empirical")
+        self.assertEqual(panel.project["mode"], "literature_synthesis")
+        self.assertEqual(win.study.stage, -1)
+        self.assertFalse(win.study.literature)
+        self.assertEqual(win.btn_crew_run.text(), "Start research")
+        self.assertEqual(win.study.resume.text(), "Plan research")
+        win.study.resume.click()
+        self.assertEqual(win.study.stage, 1)
+        self.assertEqual(win.study.next_stage, 2)
+        win.study.fields["method"].setPlainText("Compare two synthetic conditions.")
+        win.study.forward.click()
+        self.assertEqual(win.study.stage, 2)
+
+        # Reopen via Home; intent is persisted independently of the research job.
+        win._show_home()
+        row = next(win.study_home.projects.topLevelItem(i)
+                   for i in range(win.study_home.projects.topLevelItemCount())
+                   if win.study_home.projects.topLevelItem(i).text(0) == "empirical-phase")
+        self.assertEqual(row.text(2), "Empirical")
+        win.study_home.projects.setCurrentItem(row)
+        win.study_home.open_selected.click()
+        self.assertFalse(win.study.literature)
+        self.assertEqual(win.btn_crew_run.text(), "Start research")
+        win.study.go(0)
+        win._show_labs_tool(win.labs_setup_scroll)
+        self.assertEqual(win.labs_setup.workflow(), "literature_synthesis")
+        self.assertEqual(win.txt_question.toPlainText(), question)
+        win.labs_setup.start_run.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertIn("Can't start research:", panel.feedback.text())
+        panel.validate_inputs()
+        self.assertEqual(panel.registry["observations"], [])
+        with self.assertRaises(PermissionError):
+            panel.start_options()
+        # This synthetic fixture only grants its question, not results. The
+        # research phase can proceed after ordinary consent, with zero measurements.
+        panel.reviewer.setText("Offline QA fixture")
+        panel.artifacts.topLevelItem(0).setSelected(True)
+        panel.grant_selected()
+        self.assertEqual(panel.start_options()["research_mode"], "literature_synthesis")
+        self.assertFalse(FakeCrewWorker.instances)
+        win._show_labs_tool(win.labs_setup_scroll)
+
+        # Clicking the opposite job proposes a change without saving or unlinking.
+        win.labs_setup.radios["paper_from_existing_results"].click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertEqual(panel.steps.currentIndex(), 0)
+        self.assertEqual(panel.mode.currentData(), "paper_from_existing_results")
+        self.assertEqual(RP.load_project(panel.base, rel)["mode"], "literature_synthesis")
+        self.assertTrue(panel.use_project.isChecked())
+        self.assertIn("Save project", panel.feedback.text())
+        panel.save_btn.click()
+        APP.processEvents()
+        self.assertEqual(RP.load_project(panel.base, rel)["study_intent"], "empirical")
+        self.assertEqual(panel.project["mode"], "paper_from_existing_results")
+        self.assertTrue(win.study.linked)
+        win.study.go(1)
+        self.assertFalse(win.study.literature)
+        self.assertEqual(win.study.next_stage, 2)
+        self.assertEqual(win.study.fields["method"].toPlainText(), "Compare two synthetic conditions.")
+        self.assertEqual(win.btn_crew_run.text(), "Start writing")
+        self.assertEqual(win.txt_question.toPlainText(), question)
+        self.assertEqual(win.labs_setup.workflow(), "paper_from_existing_results")
+        # Actual CTA must keep the write-phase material/approval barrier.
+        win.btn_crew_run.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertIn("Validate research materials", panel.feedback.text())
+        self.assertFalse(FakeCrewWorker.instances)
+        panel.validate_inputs()
+        with self.assertRaises((ValueError, PermissionError)):
+            panel.start_options()
+
+        # Phase switching back is explicit, preserving empirical navigation.
+        win._show_labs_tool(win.labs_setup_scroll)
+        win.labs_setup.radios["literature_synthesis"].click()
+        self.assertEqual(panel.mode.currentData(), "literature_synthesis")
+        panel.save_btn.click()
+        win.study.go(3)
+        self.assertFalse(win.study.literature)
+        self.assertEqual(win.btn_crew_run.text(), "Start research")
+        self.assertEqual(win.txt_question.toPlainText(), question)
+        self.assertTrue(win.study.write_from_results.isVisibleTo(win.study))
+        win.study.write_from_results.click()
+        self.assertEqual(panel.mode.currentData(), "paper_from_existing_results")
+        self.assertEqual(panel.project["mode"], "literature_synthesis")
+        self.assertFalse(FakeCrewWorker.instances)
+
+    def test_test_an_idea_keeps_empirical_intent_request_limit_six_contrast_and_csv_autodetect(self):
+        from PySide6.QtGui import QColor, QPalette
+        from core import run_spec as RS
+        from core.labs_ui import AgentRow, _agent_row_colors
+        from core.study_ui import NewStudy
+
+        with self.assertRaisesRegex(RS.RunSpecError, "between 1 and 400"):
+            RS.RunLimits(words=3000, requests=0)
+
+        # (3) Run progress AgentRow card fill contrast on dark theme across all states
+        ink_l = QColor(ui_design.SLATE["ink"]).lightness()
+        for state in ("idle", "running", "succeeded", "error", "waiting", "paused"):
+            fill, _border = _agent_row_colors(state)
+            self.assertGreaterEqual(abs(ink_l - fill.lightness()), 140,
+                                    f"Low contrast on AgentRow state={state}")
+        row_widget = AgentRow("Direction")
+        row_widget.set_state("paused", "Stopped at Research direction")
+        self.assertLess(row_widget._fill.lightness(), 60)
+
+        # Alternate row palette color must stay dark on dark theme
+        alt = APP.palette().color(QPalette.AlternateBase)
+        self.assertLess(alt.lightness(), 60)
+
+        win = self.window()
+        win._show_home()
+        win.study_home.routes[0].click()
+        dialog = win.findChild(NewStudy)
+        question = "How does canonical prompt-order pinning affect inter-run variance?"
+        dialog.name.setText("lab-flow-01")
+        dialog.question.setPlainText(question)
+        dialog.create.click()
+        APP.processEvents()
+
+        # (1) Test an idea stays empirical (keeps Experiment stage), opens Overview
+        self.assertEqual(win.study.stage, -1)
+        self.assertFalse(win.study.literature)
+        win.study.go(1)
+        APP.processEvents()
+        self.assertNotIn("skips experiments", win.study.guidance.text())
+        self.assertEqual(win.study.next_stage, 2)
+
+        # Configure AI run keeps question when switching workflow; plan button opens Research plan
+        win._show_labs_tool(win.labs_setup_scroll)
+        APP.processEvents()
+        self.assertEqual(win.txt_question.toPlainText(), question)
+        win.labs_setup.radios["literature_synthesis"].click()
+        APP.processEvents()
+        self.assertEqual(win.txt_question.toPlainText(), question)
+        win.labs_setup.plan.click()
+        APP.processEvents()
+        self.assertIsNone(win.findChild(NewStudy))
+        self.assertEqual(win.study.stage, 1)
+
+        # (2) Contextual blocker message + Sharing reviewer field + unlinked Configure AI run navigation
+        win._show_labs_tool(win.labs_setup_scroll)
+        win.labs_setup.radios["literature_synthesis"].click()
+        win._labs_materials_blocker(ValueError("Validate research materials before starting"))
+        self.assertIn("Can't start research:", win.workspace_panel.research_panel.feedback.text())
+        panel0 = win.workspace_panel.research_panel
+        panel0.validate_inputs()
+        panel0.steps.setCurrentIndex(3)
+        panel0.artifacts.topLevelItem(0).setSelected(True)
+        with self.assertRaisesRegex(ValueError, "Reviewer field above"):
+            panel0.grant_selected()
+        panel0.use_project.setChecked(False)
+        APP.processEvents()
+        self.assertTrue(win.btn_labs_setup.isVisible())
+
+        # Standalone Research a topic with limit=6 starts cleanly & stopped view exposes Resume in Saved runs
+        win._show_labs_tool(win.labs_setup_scroll)
+        win.labs_setup.requests.setValue(6)
+        win.labs_setup.start_run.click()
+        APP.processEvents()
+        self.assertTrue(FakeCrewWorker.instances)
+        worker = FakeCrewWorker.instances[-1]
+        self.assertEqual(worker.options["max_requests"], 6)
+        self.assertEqual(worker.question, question)
+        win._crew_run_dir = str(win.workspace_panel.base / "runs" / "stopped-demo")
+        win._on_crew_stop()
+        worker.running = False
+        worker.done.emit({"status": "stopped", "execution_status": "stopped",
+                          "dir": win._crew_run_dir, "question": question})
+        worker.finished.emit()
+        APP.processEvents()
+        self.assertTrue(win.btn_labs_saved_runs.isVisible())
+
+        # (3/CSV) Six-row CSV auto-detects mapping, clarifies missing_conditions, approves, renders graph+matrix+legend
+        base = win.workspace_panel.base
+        csv_path = base / "trials_test.csv"
+        csv_path.write_text(
+            "method,trial,metric,value,unit,trial_status\n"
+            "baseline_freeform,1,kappa,0.842,score,succeeded\n"
+            "canonical_order,2,kappa,0.855,score,succeeded\n"
+            "long_context_4k,3,kappa,0.849,score,succeeded\n"
+            "json_rubric_v2,4,kappa,0.871,score,succeeded\n"
+            "math_ablation,5,kappa,0.859,score,succeeded\n"
+            "pinned_anchor,6,kappa,0.879,score,succeeded\n",
+            encoding="utf8",
+        )
+        win._show_home()
+        win.study_home.routes[2].click()
+        dialog2 = win.findChild(NewStudy)
+        dialog2.name.setText("lab-csv-01")
+        dialog2.question.setPlainText("Compare Cohen's kappa stability across six judge configs.")
+        dialog2.create.click()
+        APP.processEvents()
+
+        panel = win.workspace_panel.research_panel
+        panel.import_file(csv_path, "measurements")
+        self.assertTrue(panel.mapping_editor.text().strip())
+        panel.save_project()
+        panel.validate_inputs()
+        self.assertEqual(len(panel.registry["observations"]), 6)
+        self.assertIn("observations can still be approved", panel.findings.toPlainText())
+        for i in range(panel.observations.topLevelItemCount()):
+            panel.observations.topLevelItem(i).setCheckState(0, Qt.Checked)
+        panel.reviewer.setText("QA Reviewer")
+        panel.approve_selected()
+
+        win.study.go(3)
+        APP.processEvents()
+        self.assertEqual(len(win.study.trend_graph._points), 6)
+        self.assertEqual(win.study.matrix.topLevelItemCount(), 6)
+        self.assertIn("brighter green indicates a higher value", win.study.detail.text())
+        self.assertNotIn("Darker blue", win.study.detail.text())
+
+        # (4) Advanced tools icon & text alignment in More menu stylesheet
+        qss = ui_design.theme_stylesheet()
+        self.assertIn("QMenu#labsMenu::icon { padding-left: 34px; }", qss)
+        self.assertIn("QMenu#labsMenu::item { background: transparent; padding: 9px 32px 9px 33px; border-radius: 6px; }", qss)
+        self.assertIn("QTreeWidget#researchObservations::item:alternate", qss)
+
+    def test_imported_results_next_step_and_chart_filters_stay_in_sync(self):
+        from core.study_ui import NewStudy
+
+        win = self.window()
+        desk = win.study
+        win._show_home()
+        win.study_home.routes[2].click()
+        dialog = win.findChild(NewStudy)
+        dialog.name.setText("chart-filter-qa")
+        dialog.question.setPlainText("Compare Cohen's kappa stability across six configurations.")
+        dialog.create.click()
+        APP.processEvents()
+        panel = win.workspace_panel.research_panel
+
+        desk.go(-1)  # Existing-results creation opens Analysis; inspect Overview explicitly.
+        self.assertEqual(desk.stage, -1)
+        self.assertEqual(panel.project["mode"], "paper_from_existing_results")
+        self.assertNotEqual(panel.project.get("study_intent"), "empirical")
+        self.assertEqual(desk.resume.text(), "Add results")
+        self.assertIn("Validate the inputs", desk.recommendation.text())
+        desk.resume.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertEqual(panel.steps.currentIndex(), 1)
+        self.assertEqual(panel.import_role.currentData(), "measurements")
+        csv_path = panel.base / "chart-filter-test.csv"
+        csv_path.write_text(
+            "method,trial,metric,value,unit,trial_status\n"
+            "baseline_freeform,1,kappa,0.842,score,succeeded\n"
+            "canonical_order,2,kappa,0.855,score,succeeded\n"
+            "long_context_4k,3,kappa,0.849,score,succeeded\n"
+            "json_rubric_v2,4,kappa,0.871,score,succeeded\n"
+            "math_ablation,5,kappa,0.859,score,succeeded\n"
+            "pinned_anchor,6,kappa,0.879,score,succeeded\n",
+            encoding="utf8",
+        )
+        panel.import_file(csv_path, "measurements")
+        panel.save_project()
+        desk.go(-1)
+        self.assertEqual(desk.resume.text(), "Validate results")
+        desk.resume.click()
+        self.assertIs(win.labs_tools.currentWidget(), panel)
+        self.assertEqual(panel.steps.currentIndex(), 1)
+        panel.validate_inputs()
+        desk.go(3)
+        APP.processEvents()
+
+        self.assertFalse(desk.approved)
+        expected = [
+            ("Trial 1", .842), ("Trial 2", .855), ("Trial 3", .849),
+            ("Trial 4", .871), ("Trial 5", .859), ("Trial 6", .879),
+        ]
+        self.assertEqual(desk.trend_graph._points, expected)
+        self.assertEqual(desk.trend_graph._unit, "score")
+        self.assertEqual(desk.matrix.topLevelItemCount(), 6)
+
+        # Filter across both chart+matrix and chart+list to exactly one
+        # observation, then zero; dismiss the filter and recover all six.
+        for show_list in (False, True):
+            if desk.matrix_mode.isChecked() != show_list:
+                desk.matrix_mode.click()
+            desk.obs_query.setText("json_rubric_v2")
+            APP.processEvents()
+            self.assertEqual(desk.trend_graph._points, [("Trial 4", .871)])
+            self.assertIn("Trial 4", desk.detail.text())
+            if show_list:
+                selected = desk.table.currentItem()
+                self.assertEqual(selected.text(3), "4")
+                self.assertEqual(selected.text(4), "Succeeded")
+                self.assertEqual(desk.table.headerItem().text(3), "Trial ID")
+            else:
+                self.assertEqual(desk.matrix.topLevelItemCount(), 1)
+                self.assertEqual(desk.matrix.headerItem().text(1), "Slot 1")
+                self.assertIn("not the trial ID", desk.matrix.headerItem().toolTip(1))
+                self.assertIn("Trial 4", desk.matrix.topLevelItem(0).toolTip(1))
+            desk.obs_query.setText("no-such-trial")
+            APP.processEvents()
+            self.assertEqual(desk.trend_graph._points, [])
+            self.assertIn("No matches", desk.detail.text())
+            desk.obs_query.clear()
+            desk.obs_scope.setCurrentIndex(3)  # No approved observations.
+            self.assertEqual(desk.trend_graph._points, [])
+            desk.obs_scope.setCurrentIndex(0)
+            self.assertEqual(desk.trend_graph._points, expected)
+            self.assertFalse(FakeCrewWorker.instances)
 
     def test_private_labs_tab_bars_are_not_exposed(self):
         win = self.window()

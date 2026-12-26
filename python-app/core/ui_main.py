@@ -984,6 +984,8 @@ class MainWindow(QMainWindow):
         rail_v.addStretch(1)
         self.sidebar_reveal_rail.setVisible(False)
         layout.addWidget(self.sidebar_reveal_rail)
+        self.project_rail = self._build_project_rail()
+        layout.addWidget(self.project_rail)
 
         self._sidebar_mode = "expanded"
         self._sidebar_expanded_width = 220
@@ -1066,7 +1068,7 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         # DWM owns the title bar, so it needs a per-window opt-in. Re-applied on
         # every show because winId() changes when the window is re-created.
-        enable_dark_title_bar(self, False)
+        enable_dark_title_bar(self, True)
         super().showEvent(event)
 
     def resizeEvent(self, event):
@@ -1096,6 +1098,61 @@ class MainWindow(QMainWindow):
         scroll.resize(220, scroll.height())
         scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         return scroll
+
+    def _build_project_rail(self):
+        from PySide6.QtWidgets import QToolButton
+        from .study_ui import STAGES
+        rail = QFrame()
+        rail.setObjectName("projectRail")
+        rail.setFixedWidth(106)
+        self.rail_buttons = {}
+        self._full_workspace = False
+        layout = QVBoxLayout(rail)
+        layout.setContentsMargins(0, 10, 0, 10)
+        layout.setSpacing(2)
+
+        def add(title, symbol, callback):
+            control = QToolButton()
+            control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            control.setIcon(icon(symbol, SLATE["secondary"]))
+            control.setIconSize(QSize(18, 18))
+            control.setText(title.replace("&", "&&"))
+            control.setAccessibleName(title)
+            control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            control.setMaximumHeight(68)
+            control.setMinimumHeight(52)
+            control.clicked.connect(lambda _: callback())
+            layout.addWidget(control)
+            return control
+
+        add("Home", "flask-conical", self._show_home)
+        for stage, (name, symbol) in enumerate(zip(("Overview", *STAGES),
+                ("folder-open", "star", "book-open", "flask-conical", "chart-no-axes-combined",
+                 "pencil", "check")), -1):
+            btn = add(name, symbol, lambda i=stage: self.study.go(i))
+            btn.setCheckable(True)
+            self.rail_buttons[stage] = btn
+        layout.addStretch()
+        add("Workspace", "panel-left-close", self._toggle_workspace)
+        rail.hide()
+        return rail
+
+    def _toggle_workspace(self):
+        self._full_workspace = not self._full_workspace
+        self._sync_studio_shortcuts()
+
+    def _sync_project_rail(self, stage):
+        if not hasattr(self, "project_rail"):
+            return
+        project = stage is not None and getattr(self, "_active_page", None) == "crew" and self.study.linked
+        if not project:
+            self._full_workspace = False
+        show = project and not self._full_workspace and self._sidebar_mode == "expanded"
+        self.project_rail.setVisible(show)
+        self.sidebar_scroll.setVisible(not show and self._sidebar_mode != "hidden")
+        self.rail_switch.setVisible(project and self._full_workspace)
+        for index, btn in self.rail_buttons.items():
+            btn.setChecked(index == stage)
 
     def _build_sidebar(self) -> QFrame:
         side = QFrame()
@@ -1308,7 +1365,7 @@ class MainWindow(QMainWindow):
             return
 
         self.sidebar_reveal_rail.setVisible(False)
-        self.sidebar_scroll.setVisible(True)
+        self.sidebar_scroll.setVisible(self.project_rail.isHidden())
         compact = (mode == "compact")
 
         if hasattr(self, "_sidebar_brand_lbl"):
@@ -2459,6 +2516,10 @@ class MainWindow(QMainWindow):
         self.study_path.setObjectName("workspacePath")
         self.study_path.setTextFormat(Qt.PlainText)
         self.study_path.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.rail_switch = QPushButton("Project view")
+        self.rail_switch.clicked.connect(self._toggle_workspace)
+        self.rail_switch.hide()
+        head.addWidget(self.rail_switch)
         head.addWidget(self.study_path, 1)
         from .study_ui import STAGES
         self.project_jump = QPushButton("Project")
@@ -2475,11 +2536,14 @@ class MainWindow(QMainWindow):
         head.addWidget(self.project_jump)
         self.btn_labs_setup = QPushButton("Configure AI run")
         self.btn_labs_setup.clicked.connect(lambda: self._show_labs_tool(self.labs_setup_scroll))
+        self.btn_labs_saved_runs = QPushButton("Resume in Saved runs")
+        self.btn_labs_saved_runs.clicked.connect(lambda: self._open_labs_destination("runs"))
+        self.btn_labs_saved_runs.hide()
         self.btn_labs_progress = QPushButton("View progress")
         self.btn_labs_progress.clicked.connect(lambda: self._show_labs_result(0))
         self.btn_labs_review = QPushButton("Run report")
         self.btn_labs_review.clicked.connect(self._show_labs_review)
-        for action in (self.btn_labs_setup, self.btn_labs_progress, self.btn_labs_review):
+        for action in (self.btn_labs_setup, self.btn_labs_saved_runs, self.btn_labs_progress, self.btn_labs_review):
             action.setMinimumHeight(34)
             action.setObjectName("guideLink")
             head.addWidget(action)
@@ -2575,8 +2639,17 @@ class MainWindow(QMainWindow):
         setup = self.labs_setup = LabsSetup(self.txt_question)
         sv = setup.layout()
         setup.guide.clicked.connect(self._show_labs_guide)
-        setup.plan.clicked.connect(lambda: self.study.go(1) if self.study.linked else
-                                   self.study.new(2 if setup.choices.checkedId() == 1 else 0, copy_question=True))
+        def _open_setup_plan():
+            panel = self.workspace_panel.research_panel
+            if self.study.linked:
+                self.study.go(1)
+            elif panel.project and panel.base == self.workspace_panel.base:
+                panel.use_project.setChecked(True)
+                self.study.go(1)
+            else:
+                self.study.new(2 if setup.choices.checkedId() == 1 else 0, copy_question=True)
+
+        setup.plan.clicked.connect(_open_setup_plan)
         setup.choose_model.clicked.connect(self._show_model_pool_settings)
         setup.review_existing.clicked.connect(lambda: self._open_labs_studio_tab(0))
         setup.projects.clicked.connect(lambda: self._open_labs_destination("projects"))
@@ -2586,6 +2659,7 @@ class MainWindow(QMainWindow):
         setup.materialsRequested.connect(self._labs_open_materials)
         setup.removeRequested.connect(self._labs_remove_input)
         setup.retentionRequested.connect(self._labs_open_retention)
+        setup.start_run.clicked.connect(self._on_crew_start)
 
         # context notice from the chat page (hidden when there is none)
         ctx_row = QHBoxLayout()
@@ -3580,17 +3654,37 @@ class MainWindow(QMainWindow):
     def _update_labs_navigation(self):
         self._sync_studio_shortcuts()
         in_results = self.labs_work_area.currentWidget() is self.labs_results_panel
-        setup = not in_results and self.labs_tools.currentWidget() is self.labs_setup_scroll
+        current_tool = self.labs_tools.currentWidget()
+        setup = not in_results and current_tool is self.labs_setup_scroll
+        on_project_desk = not in_results and current_tool is self.study and self.study.linked
+        on_materials_unlinked = (not in_results and current_tool is self.workspace_panel.research_panel
+                                 and not self.study.linked)
         waiting = not self.gate_panel.isHidden()
         running = not self.btn_crew_stop.isHidden()
-        self.btn_labs_setup.setVisible(in_results and not running and not waiting)
+        stopped_or_resumable = (in_results and not running and not waiting and bool(self._crew_run_dir)
+                                and (self.lbl_crew_run_status.property("state") == "warning"
+                                     or any(r.state == "paused" for r in self.agent_progress.rows)))
+        self.btn_labs_setup.setVisible((in_results or on_materials_unlinked) and not running and not waiting)
+        if hasattr(self, "btn_labs_saved_runs"):
+            self.btn_labs_saved_runs.setVisible(stopped_or_resumable)
         self.btn_labs_progress.setVisible((running or in_results) and not waiting
                                           and not (in_results and self.crew_tabs.currentIndex() == 0))
         self.btn_labs_review.setVisible(waiting or (bool(self._crew_report) and in_results
                                                     and self.crew_tabs.currentIndex() != 1))
         self.btn_labs_review.setText("Review required" if waiting else "Run report")
-        self.btn_crew_run.setVisible(setup and self.btn_crew_stop.isHidden())
-        self.lbl_crew_run_status.setVisible(self.lbl_crew_run_status.property("state") != "idle")
+        self.btn_crew_run.setVisible((setup or on_project_desk) and self.btn_crew_stop.isHidden())
+        if hasattr(self, "labs_setup") and hasattr(self.labs_setup, "start_run"):
+            self.labs_setup.start_run.setText(self.btn_crew_run.text())
+            self.labs_setup.start_run.setEnabled(self.btn_crew_run.isEnabled() and not running)
+        # Finished/stopped results belong to the bound run, not Home or an
+        # unrelated project. Keep live progress and review gates visible.
+        state = self.lbl_crew_run_status.property("state")
+        run_context = in_results or running or waiting or state == "running"
+        self.lbl_crew_run_status.setVisible(run_context and state != "idle")
+        if not run_context:
+            notice = getattr(self, "_crew_completion_notice_text", "")
+            if notice and self.statusBar().currentMessage() == notice:
+                self.statusBar().clearMessage()
 
     def _clear_labs_step_details(self):
         self._clear_layout(self.crew_layout)
@@ -3674,24 +3768,31 @@ class MainWindow(QMainWindow):
         panel = self.workspace_panel.research_panel
         message = str(exc).rstrip(". ")
         lower = message.lower()
-        tip = "Check the saved project and try Start writing again."
+        is_writing = self.labs_setup.workflow() == "paper_from_existing_results"
+        action_verb = "writing" if is_writing else "research"
+        cta_label = "Start writing" if is_writing else "Start research"
+        tip = f"Check the saved project and try {cta_label} again."
         index = 0
         if not panel.relative:
-            tip = "Save a Write from results project, then add and validate its data."
+            tip = ("Save a Write from results project, then add and validate its data."
+                   if is_writing else "Save a project first, then add and validate its inputs.")
+        elif "reviewer" in lower:
+            index, tip = 3, "Enter your name in the Reviewer field on Sharing, then click Grant selected."
         elif "derived context" in lower:
             index, tip = 3, "Review the derived context option before granting access. You can keep analysis local."
         elif "share" in lower or "recipient" in lower or "consent" in lower:
-            index, tip = 3, "Choose the approved observations and authorize the intended recipient in Sharing."
+            index, tip = 3, "Select the artifacts to authorize, enter your Reviewer name, and click Grant selected."
         elif "approval" in lower or "observation" in lower:
             index, tip = 2, "Review and approve the observations for this exact input snapshot."
         elif "validat" in lower or "material" in lower or "inventory" in lower:
             if panel.relative:
-                index, tip = 1, "Check the files, then Validate / freeze inputs."
+                index, tip = 1, "Check the files, then click Validate / freeze inputs."
             else:
-                tip = "Save a Write from results project, then add and validate its data."
+                tip = ("Save a Write from results project, then add and validate its data."
+                       if is_writing else "Save a project first, then add and validate its inputs.")
         self._labs_open_materials()
         panel.steps.setCurrentIndex(index)
-        panel._set_feedback(f"Can't start writing: {message}. {tip}", "error")
+        panel._set_feedback(f"Can't start {action_verb}: {message}. {tip}", "error")
 
     def _labs_attach_files(self):
         from .labs_ui import attach_text_files
@@ -3906,12 +4007,30 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_crew_open_seq"):
             self._crew_open_seq = 0
 
-    @staticmethod
-    def _catalog_row(path, header):
-        from .run_presentation import status_label
+    def _run_display_header(self, path, header):
+        # A resumed worker can be waiting at its actual gate while the last
+        # completed attempt's run.json still says Stopped. Only overlay the
+        # exact active run with a visible, current gate; never rewrite receipts.
+        if not isinstance(header, dict) or not header or header.get("problem"):
+            return header
+        worker = getattr(self, "_crew_worker", None)
+        stage = getattr(self, "_labs_pending_gate", "")
+        if (worker is not None and worker.isRunning() and stage
+                and not getattr(self, "_crew_stop_flag", {}).get("stop")
+                and not self.gate_panel.isHidden() and self._crew_run_dir
+                and Path(path) == Path(self._crew_run_dir)):
+            return {**header, "status": "awaiting_approval",
+                    "execution_status": "awaiting_approval", "pending_gates": [stage]}
+        return header
+
+    def _catalog_row(self, path, header):
+        from .run_presentation import status_label, pending_gate_label
         question = " ".join(str(header.get("search_question") or header.get("question") or "").split())
-        status = status_label(header)
-        label = f"{status} · {question[:74]} | {path.name}" if question else f"{status} · {path.name}"
+        display = self._run_display_header(path, header)
+        status = status_label(display)
+        gate = pending_gate_label(display)
+        prefix = f"{status} · {gate}" if gate else status
+        label = f"{prefix} · {question[:74]} | {path.name}" if question else f"{prefix} · {path.name}"
         return {"path": str(path), "name": path.name, "header": header, "label": label,
                 "status": status, "question": question, "project_id": str(header.get("project_id") or "")}
 
@@ -4210,7 +4329,7 @@ class MainWindow(QMainWindow):
         return not cls._labs_resume_blocker(run_dir, cls._labs_resume_metadata(run_dir))
 
     def _labs_run_selected(self, _index=-1, *, busy=None):
-        from .run_presentation import status_label
+        from .run_presentation import status_label, pending_gate_label
         self._ensure_labs_runs_state()
         run_dir = self.cbo_labs_runs.currentData()
         busy = self._workspace_busy() if busy is None else busy
@@ -4231,7 +4350,11 @@ class MainWindow(QMainWindow):
                         "Continue the document workflow with the saved run limits. Model requests may be sent."))
         if run_dir:
             header = self._labs_run_headers.get(run_dir)
-            status = status_label(header) if isinstance(header, dict) else "Status unavailable"
+            display = self._run_display_header(run_dir, header)
+            status = status_label(display) if isinstance(display, dict) else "Status unavailable"
+            gate = pending_gate_label(display)
+            if gate:
+                status += f" · {gate}"
             note = (header or {}).get("problem") or blocker or "Checkpoint available."
             if record and record.get("branch_id"):
                 note += (" Restored branch. Check the project files in this workspace and review "
@@ -4639,7 +4762,9 @@ class MainWindow(QMainWindow):
                 project_options = self.labs_presenter.project_options(q)
             except (ValueError, OSError) as exc:
                 self.labs_setup.show_error(str(exc))
-                if self.labs_setup.workflow() == "paper_from_existing_results":
+                if self.labs_tools.currentWidget() is self.study:
+                    self._show_labs_tool(self.labs_setup_scroll)
+                if self.labs_setup.workflow() == "paper_from_existing_results" or self.study.linked:
                     self._labs_materials_blocker(exc)
                 return
         task_kind = options['task_kind']
@@ -4768,6 +4893,10 @@ class MainWindow(QMainWindow):
             self._workers.remove(worker)
         if self._crew_worker is worker:
             self._crew_worker = None
+            # If the user stopped a review from Saved runs, replace the live
+            # waiting overlay immediately with the finalized saved status.
+            if self.labs_tools.currentWidget() is self.labs_runs_page:
+                self._refresh_labs_runs(select_run=self.cbo_labs_runs.currentData())
         if self._polish_worker is worker:
             self._polish_worker = None
 
@@ -5372,6 +5501,7 @@ class MainWindow(QMainWindow):
         self.save_notice.show_result(self._crew_run_dir, summary)
         self.crew_timeline.setText(
             f"{self.crew_timeline.text()}<br><b>{html.escape(result.timeline)}</b>")
+        self._update_labs_navigation()
         self._read_crew_artifacts(self._crew_run_dir)
         self._load_labs_report_versions()
         self._render_crew_report()
@@ -5379,7 +5509,14 @@ class MainWindow(QMainWindow):
                 and self.crew_tabs.currentIndex() == 0 and self._crew_report.strip()
                 and (st == "ok" or (st == "needs_review" and execution == "complete"))):
             self._show_labs_result(1)
-        self.statusBar().showMessage(result.timeline, 10000)
+        # A completion arriving while the user is elsewhere is a short,
+        # explicitly attributed update rather than an unrelated project banner.
+        notice = result.timeline
+        if self.labs_work_area.currentWidget() is not self.labs_results_panel:
+            run_name = Path(self._crew_run_dir).name if self._crew_run_dir else "Research run"
+            notice = f"{run_name}: {notice}"
+        self._crew_completion_notice_text = notice
+        self.statusBar().showMessage(notice, 10000)
 
     def _load_labs_report_versions(self, preferred="original", *, revised=None):
         from . import workspace as WS

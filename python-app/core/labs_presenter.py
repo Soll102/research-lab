@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker
 
+from . import storage
 from .labs_ui import WORKFLOWS
 
 
@@ -60,7 +61,10 @@ class LabsPresenter:
         win = self.window
         project = self.materials.project if selection.project_file else None
         writing = selection.workflow == WORKFLOWS[1]
-        win.btn_crew_run.setText("Start writing" if writing else "Start research")
+        run_label = "Start writing" if writing else "Start research"
+        win.btn_crew_run.setText(run_label)
+        if hasattr(self.setup, "start_run"):
+            self.setup.start_run.setText(run_label)
         self.setup.show_error()
         self.setup.show_project(project["project_id"] if project else "")
         if selection in self._limits:
@@ -84,12 +88,53 @@ class LabsPresenter:
         self._display(_Selection(base, self.setup.workflow()))
 
     def _switch_workflow(self, workflow):
+        prev_question = self.setup.question.toPlainText().strip()
         self._remember()
         project = self.materials.project
+        if (self._linked and project and project.get("study_intent") == "empirical"
+                and self._selected.project_file == self.materials.relative
+                and self.materials.use_project.isChecked() and project["mode"] != workflow):
+            # A radio switch is a proposed phase change, not consent to rewrite
+            # the saved project (or to use previously approved inputs).
+            with QSignalBlocker(self.setup.choices):
+                self.setup.radios[project["mode"]].setChecked(True)
+            storage.set_setting("labs_workflow_v1", project["mode"])
+            self._display(_Selection(self.files.base, project["mode"], self.materials.relative))
+            self.request_empirical_phase(workflow)
+            return
         linked = bool(self._linked and project and project["mode"] == workflow)
         with QSignalBlocker(self.materials.use_project):
             self.materials.use_project.setChecked(linked)
-        self._display(_Selection(self.files.base, workflow, self.materials.relative if linked else ""))
+        target = _Selection(self.files.base, workflow, self.materials.relative if linked else "")
+        if not linked and prev_question:
+            existing = self._drafts.get(target)
+            if existing is None or not existing.question.strip():
+                self._drafts[target] = _Draft(
+                    prev_question,
+                    existing.files if existing else (),
+                    existing.chat if existing else "",
+                    existing.seeds if existing else (),
+                    existing.label if existing else "",
+                )
+        self._display(target)
+        # Signals notifying navigation can arrive before this presenter toggles
+        # the project checkbox, so refresh the CTA from the settled selection.
+        self.window._update_labs_navigation()
+
+    def request_empirical_phase(self, workflow):
+        """Open the editable phase; only an explicit Save changes the project."""
+        project = self.materials.project
+        if (not project or project.get("study_intent") != "empirical"
+                or workflow not in WORKFLOWS or self.window._workspace_busy()):
+            return
+        self.window._labs_open_materials()
+        self.materials.steps.setCurrentIndex(0)
+        self.materials.mode.setCurrentIndex(self.materials.mode.findData(workflow))
+        purpose = "write from measured results" if workflow == WORKFLOWS[1] else "research the topic"
+        self.materials._set_feedback(
+            f"To {purpose}, click Save project. Your study and question stay the same. "
+            "Validate the saved inputs again and review fresh approval and sharing before starting.",
+            "success")
 
     def _project_loaded(self, record):
         mode = record["mode"]

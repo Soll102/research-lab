@@ -23,7 +23,7 @@ WORKFLOW_TASK_KINDS = {
 TASK_KIND_WORKFLOWS = {value: key for key, value in WORKFLOW_TASK_KINDS.items()}
 APPROVAL_GATES = ("research_plan", "literature", "plan", "quality")
 WORD_TARGETS = (3000, 6000, 12000)
-MIN_REQUESTS, MAX_REQUESTS = 20, 400
+MIN_REQUESTS, MAX_REQUESTS = 1, 400
 RETENTION_POLICIES = ("minimal", "full_log")
 INPUT_SOURCES = ("workspace", "material")
 
@@ -162,7 +162,10 @@ class RunLimits:
         if type(self.words) is not int or self.words not in WORD_TARGETS:
             raise RunSpecError(f"Invalid word target: {self.words!r}")
         if type(self.requests) is not int or not MIN_REQUESTS <= self.requests <= MAX_REQUESTS:
-            raise RunSpecError(f"Invalid request limit: {self.requests!r}")
+            raise RunSpecError(
+                f"Invalid request limit: {self.requests!r}. "
+                f"Choose an integer between {MIN_REQUESTS} and {MAX_REQUESTS}."
+            )
         if type(self.max_tokens) is not int or self.max_tokens <= 0:
             raise RunSpecError("Invalid token limit")
         if type(self.max_run_seconds) is not int or self.max_run_seconds <= 0:

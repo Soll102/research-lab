@@ -103,7 +103,8 @@ def test_input_fingerprints_invalidate_a_preview_when_bytes_change(tmp_path):
 
 @pytest.mark.parametrize("override", [
     {"words": 9000},
-    {"requests": 12},
+    {"requests": 0},
+    {"requests": 401},
     {"workflow": "unknown"},
     {"seed_papers": "not-json"},
 ])

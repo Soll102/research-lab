@@ -183,3 +183,34 @@ def test_writing_assistant_has_no_qt_http_or_benchmark_imports():
                 assert alias.name.split(".")[0] not in forbidden
         elif isinstance(node, ast.ImportFrom) and node.module:
             assert node.module.split(".")[0] not in forbidden
+
+
+def test_compare_distinguishes_prose_citations_from_quantities():
+    before = "Across six trials, latency was 14.2 ms and accuracy was 91%."
+    after = "Across six trials, latency was 14.2 ms and accuracy was 91% [1, 2]."
+    diff = compare_excerpts(before, after)
+    assert diff["changed"] and diff["citations_changed"]
+    assert not diff["numbers_changed"] and not diff["units_changed"]
+    assert diff["numbers_added"] == [] and diff["numbers_removed"] == []
+    changed = compare_excerpts(after, after.replace("14.2", "18.5"))
+    assert changed["numbers_changed"] and changed["units_changed"]
+    assert changed["numbers_added"] == ["18.5"] and changed["numbers_removed"] == ["14.2"]
+    assert not changed["citations_changed"]
+    repeated = compare_excerpts("A was 2 ms, B was 2 ms, C was 3 ms.",
+                                "A was 2 ms, B was 3 ms, C was 3 ms.")
+    assert repeated["numbers_changed"] and repeated["numbers_added"] == ["3"]
+    assert repeated["numbers_removed"] == ["2"]
+
+
+def test_compare_keeps_bracketed_measurements_and_math_or_code_numeric():
+    for before, after in (
+        ("Measured [1] ms.", "Measured [2] ms."),
+        ("The vector [1, 2] is small.", "The vector [2, 2] is small."),
+        ("$x=[1,2]$", "$x=[1,3]$"),
+        ("| Value | [1] |", "| Value | [2] |"),
+        ("arr[1] is the value.", "arr[2] is the value."),
+        ("The interval [1, 2] is finite.", "The interval [1, 3] is finite."),
+    ):
+        assert compare_excerpts(before, after)["numbers_changed"], (before, after)
+    assert compare_excerpts("$x=[1,2]$", "$x=[1,3]$")["formulas_changed"]
+    assert compare_excerpts("| Value | [1] |", "| Value | [2] |")["tables_changed"]
