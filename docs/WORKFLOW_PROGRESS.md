@@ -723,6 +723,9 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | ui39 • `a681f5a` + bảng màu thống nhất | Đạt kiểm tra 5 mẫu × 6 bước ở 1.320 × 820, đổi mẫu bằng phím và chuột ở 960 × 650, xuất bản nháp minh họa. Không lỗi tải, tràn khung, đổ bóng hoặc chuyển màu | Đồng bộ nền trắng, xám và xanh dương cho cả năm mẫu. Đây là bản xem thử cục bộ, chưa áp dụng vào ứng dụng hay đánh giá bản thảo. Tiếp theo chọn bố cục. |
 | ui40a • `1c43b20` + loạt trắng xanh | Lượt đầu dừng khi chờ phần tử trên trang trống do trùng tên biến trình duyệt | Đổi tên hàm dựng thanh đầu trang rồi thử lại. |
 | ui40b • `1c43b20` + loạt trắng xanh sau sửa | 5 mẫu phân tích hiển thị vừa 1.320 × 820, thử chọn lô trên cả 5 mẫu đạt | Đã tạo bản xem thử riêng, giữ lại các mẫu cũ. Chưa thay ứng dụng, chưa chạy nghiên cứu hay đánh giá báo cáo. Tiếp theo chọn bố cục. |
+| ui41a · `bfc29c6` + giao diện dự án | Hai lượt Qt ngoại tuyến, 29 kiểm thử đạt, 1 thất bại, 10 kiểm tra con đạt | Lượt đầu phát hiện màu ô bị che, lượt sau đã hiển thị 25 phép đo. Kiểm tra điều hướng còn đòi thanh cũ. Tiếp theo đối chiếu trên nhánh mới. |
+| ui41b · `0cf43e1` + thanh xanh | 20 kiểm thử giao diện đạt, 125 ngoài bộ lọc. Lượt chụp đầu dừng do kịch bản gọi mục menu cũ | Đã thay bố cục dự án, bỏ biểu đồ trên hai màn hình và kiểm tra lọc. Tiếp theo chụp trực tiếp theo bước. |
+| ui41c · `0cf43e1` + thanh xanh | Chụp lại Qt ngoại tuyến thành công, xem nhật ký và ma trận với dữ liệu tổng hợp | Đã xác nhận thanh điều hướng, mốc thời gian, ghi chú và ma trận. Chưa chạy toàn bộ kiểm thử, gọi mô hình hay đóng gói. Tiếp theo đánh giá với dự án thực tế. |
 
 
 ## 26/12/2026 · Giao diện Indigo và R1–R5 từ mã nguồn

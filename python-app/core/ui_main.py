@@ -1107,30 +1107,28 @@ class MainWindow(QMainWindow):
         self.rail_buttons = {}
         self._full_workspace = False
         layout = QVBoxLayout(rail)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(4)
-        brand = QHBoxLayout()
-        brand.setContentsMargins(10, 4, 0, 12)
-        brand.addWidget(IconView("flask-conical"))
-        self.rail_title = QLabel(config.APP_DISPLAY_NAME)
-        self.rail_title.setObjectName("railBrand")
-        brand.addWidget(self.rail_title, 1)
-        layout.addLayout(brand)
+        from PySide6.QtWidgets import QToolButton
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(0)
 
         def add(title, symbol, callback):
-            control = QPushButton(title.replace("&", "&&"))
+            control = QToolButton()
+            control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            control.setText(title.replace("&", "&&"))
             control.setObjectName("railLink")
             control.setIcon(icon(symbol, "nav_ink"))
             control.setIconSize(QSize(18, 18))
             control.setAccessibleName(title)
             control.setToolTip(title)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            control.setMaximumHeight(42)
+            control.setMinimumHeight(42)
+            control.setMaximumHeight(78)
+            control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             control.clicked.connect(lambda _: callback())
             layout.addWidget(control)
             return control
 
-        add("Home", "leaderboard", self._show_home)
+        add("Home", "flask-conical", self._show_home)
         for stage, (name, symbol) in enumerate(zip(("Overview", *STAGES),
                 ("folder-open", "star", "book-open", "flask-conical", "chart-no-axes-combined",
                  "pencil", "check")), -1):
@@ -1143,17 +1141,7 @@ class MainWindow(QMainWindow):
         return rail
 
     def _fit_project_rail(self):
-        # Keep navigation accessible at low resolutions. Only hide the
-        # captions when the manuscript and inspector need the extra width.
-        compact = self.width() < 1100
-        width = 68 if compact else 218
-        if self.project_rail.width() == width:
-            return
-        self.project_rail.setFixedWidth(width)
-        self.rail_title.setVisible(not compact)
-        for control in self.project_rail.findChildren(QPushButton):
-            label = control.accessibleName().replace("&", "&&")
-            control.setText("" if compact else label)
+        self.project_rail.setFixedWidth(108)
 
     def _toggle_workspace(self):
         self._full_workspace = not self._full_workspace

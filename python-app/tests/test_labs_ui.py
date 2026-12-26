@@ -1381,7 +1381,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(design["SLATE"]["ink"], design["question_stylesheet"]())
         self.assertEqual(design["SLATE"], ui_design.SLATE)
 
-    def test_indigo_theme_is_the_default(self):
+    def test_blue_theme_is_the_default(self):
         from PySide6.QtGui import QColor
 
         with patch.object(storage, "get_setting", side_effect=lambda key, default="": default):
@@ -1392,7 +1392,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertGreaterEqual(QColor(palette["canvas"]).lightness(), 235)
         self.assertGreaterEqual(QColor(palette["surface"]).lightness(), 245)
         self.assertLessEqual(QColor(palette["ink"]).lightness(), 55)
-        self.assertEqual(palette["chart_line"], "#5944BD")
+        self.assertEqual(palette["chart_line"], "#006ABD")
         self.assertEqual(palette["chart_bg"], "#FFFFFF")
         self.assertEqual(ui_design.theme_stylesheet(False), styles)
 
@@ -1638,10 +1638,10 @@ class LabsUiTests(unittest.TestCase):
 
         win.study.go(3)
         APP.processEvents()
-        self.assertEqual(len(win.study.trend_graph._points), 6)
+        self.assertFalse(hasattr(win.study, "trend_graph"))
         self.assertEqual(win.study.matrix.topLevelItemCount(), 6)
-        self.assertIn("deeper indigo indicates a higher value", win.study.detail.text())
-        self.assertNotIn("Darker blue", win.study.detail.text())
+        self.assertIn("darker blue indicates a higher value", win.study.detail.text())
+        self.assertFalse(hasattr(win.study, "journal_chart"))
 
         # (4) Advanced tools icon & text alignment in More menu stylesheet
         qss = ui_design.theme_stylesheet()
@@ -1649,7 +1649,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn("QMenu#labsMenu::item { background: transparent; padding: 9px 32px 9px 33px; border-radius: 6px; }", qss)
         self.assertIn("QTreeWidget#researchObservations::item:alternate", qss)
 
-    def test_imported_results_next_step_and_chart_filters_stay_in_sync(self):
+    def test_imported_results_next_step_and_matrix_filters_stay_in_sync(self):
         from core.study_ui import NewStudy
 
         win = self.window()
@@ -1696,22 +1696,16 @@ class LabsUiTests(unittest.TestCase):
         APP.processEvents()
 
         self.assertFalse(desk.approved)
-        expected = [
-            ("Trial 1", .842), ("Trial 2", .855), ("Trial 3", .849),
-            ("Trial 4", .871), ("Trial 5", .859), ("Trial 6", .879),
-        ]
-        self.assertEqual(desk.trend_graph._points, expected)
-        self.assertEqual(desk.trend_graph._unit, "score")
         self.assertEqual(desk.matrix.topLevelItemCount(), 6)
 
-        # Filter across both chart+matrix and chart+list to exactly one
+        # Filter across both matrix and list to exactly one
         # observation, then zero; dismiss the filter and recover all six.
         for show_list in (False, True):
             if desk.matrix_mode.isChecked() != show_list:
                 desk.matrix_mode.click()
             desk.obs_query.setText("json_rubric_v2")
             APP.processEvents()
-            self.assertEqual(desk.trend_graph._points, [("Trial 4", .871)])
+            self.assertEqual(desk.table.currentItem().text(3), "4")
             self.assertIn("Trial 4", desk.detail.text())
             if show_list:
                 selected = desk.table.currentItem()
@@ -1725,13 +1719,13 @@ class LabsUiTests(unittest.TestCase):
                 self.assertIn("Trial 4", desk.matrix.topLevelItem(0).toolTip(1))
             desk.obs_query.setText("no-such-trial")
             APP.processEvents()
-            self.assertEqual(desk.trend_graph._points, [])
+            self.assertTrue(desk.table.isHidden() and desk.matrix.isHidden())
             self.assertIn("No matches", desk.detail.text())
             desk.obs_query.clear()
             desk.obs_scope.setCurrentIndex(3)  # No approved observations.
-            self.assertEqual(desk.trend_graph._points, [])
+            self.assertTrue(desk.table.isHidden() and desk.matrix.isHidden())
             desk.obs_scope.setCurrentIndex(0)
-            self.assertEqual(desk.trend_graph._points, expected)
+            self.assertEqual(desk.table.topLevelItemCount(), 6)
             self.assertFalse(FakeCrewWorker.instances)
 
     def test_private_labs_tab_bars_are_not_exposed(self):

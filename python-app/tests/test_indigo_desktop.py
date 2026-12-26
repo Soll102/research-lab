@@ -35,10 +35,10 @@ def test_indigo_roles_render_with_three_distinct_local_faces():
 
 def test_indigo_has_no_graphite_or_brass_fallback():
     sheet = design.theme_stylesheet()
-    assert design.SLATE["primary"] == "#614BCE"
-    assert design.SLATE["sidebar"] == "#202134"
+    assert design.SLATE["primary"] == "#006ABD"
+    assert design.SLATE["sidebar"] == "#005BA7"
     assert design.SLATE["surface"] == "#FFFFFF"
-    assert design.SLATE["canvas"] == "#F5F5F9"
+    assert design.SLATE["canvas"] == "#FFFFFF"
     assert not any(value in sheet.upper() for value in ("#BFA274", "#D1B68B", "#A88C5F"))
 
 

@@ -243,6 +243,30 @@ class FilterBox(QComboBox):
             painter.drawLine(x, y + 2, x + 4, y - 2)
 
 
+class JournalDelegate(QStyledItemDelegate):
+    """Display the timestamp directly beneath the run identifier."""
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(60)
+        return size
+
+    def paint(self, painter, option, index):
+        painter.save()
+        rect = option.rect
+        if option.state & QStyle.State_Selected:
+            painter.fillRect(rect, QColor(SLATE["selected"]))
+        x, y = rect.left() + 14, rect.center().y()
+        painter.setPen(QColor(SLATE["rule"]))
+        painter.drawLine(x, rect.top(), x, rect.bottom())
+        painter.setBrush(QColor(SLATE["accent"]))
+        painter.drawEllipse(x - 5, y - 5, 10, 10)
+        stamp = index.siblingAtColumn(5).data() or "—"
+        for text, offset, color in ((index.data(), -3, "strong"), (stamp, 16, "muted")):
+            painter.setPen(QColor(SLATE[color]))
+            painter.drawText(x + 15, y + offset, option.fontMetrics.elidedText(text, Qt.ElideRight, rect.width()-32))
+        painter.restore()
+
+
 class TrialDelegate(QStyledItemDelegate):
     """Draw the data color even when the application stylesheet owns the row."""
     def paint(self, painter, option, index):
@@ -903,13 +927,6 @@ class StudyDesk(QScrollArea):
         journal.setSpacing(24)
         box.addLayout(journal)
         history = card(journal, "Experiment journal")
-        self.journal_groups = FilterBox()
-        self.journal_groups.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.journal_groups.setAccessibleName("Experiment measurement series")
-        self.journal_groups.currentIndexChanged.connect(self._journal_series)
-        history.addWidget(self.journal_groups)
-        self.journal_chart = GreenLineGraph()
-        history.addWidget(self.journal_chart)
         self.journal_empty = label("Add measurements or a linked run to see results here.", "hint")
         history.addWidget(self.journal_empty)
         filters = QHBoxLayout()
@@ -923,12 +940,13 @@ class StudyDesk(QScrollArea):
         filters.addWidget(self.run_scope)
         history.addLayout(filters)
         self.history = data_grid("Compare linked runs", ["Run", "Execution", "Review", "Requests", "Tokens"])
-        self.history.setFixedHeight(206)
+        self.history.setFixedHeight(225)
         self.history.setColumnHidden(3, True)
         self.history.setColumnHidden(4, True)
         self.history.setColumnCount(6)
         self.history.headerItem().setText(5, "Recorded")
-        self.history.header().moveSection(5, 1)
+        self.history.setColumnHidden(5, True)
+        self.history.setItemDelegateForColumn(0, JournalDelegate(self.history))
         self.history.header().setSectionResizeMode(0, QHeaderView.Interactive)
         self.history.header().resizeSection(0, 178)
         self.run_info = label("", "hint")
@@ -977,8 +995,6 @@ class StudyDesk(QScrollArea):
         self.matrix_mode = button("Show trial list", self._filter_trials)
         self.matrix_mode.setCheckable(True)
         filters.addWidget(self.matrix_mode)
-        self.trend_graph = GreenLineGraph()
-        data.addWidget(self.trend_graph)
         self.matrix = data_grid("Trial matrix", ["Method"])
         self.matrix.setObjectName("trialMatrix")
         self.matrix.setItemDelegate(TrialDelegate(self.matrix))
@@ -1363,31 +1379,12 @@ class StudyDesk(QScrollArea):
     def _continue(self):
         self.next_action()
 
-    def _journal_series(self):
-        group = self.journal_groups.currentData() or []
-        self.journal_chart.setVisible(bool(group))
-        if not group:
-            self.journal_chart.set_series([])
-            return
-        rows = [r for r in group if r["trial_status"] == "succeeded"]
-        unit = group[0].get("unit") or ""
-        title = group[0]["metric"] + (f" ({unit})" if unit else "")
-        self.journal_chart.set_series(self._series(rows), title=title, unit=unit)
-        self.journal_chart.setToolTip("Validated inputs. Use Analysis to inspect individual observations and approval.")
-
     def _run_data(self):
         method = self.fields["method"].toPlainText().strip()
         self.protocol.setText((method[:78] + ("…" if len(method) > 78 else "")) or "Set your method in Research plan.")
         self.protocol.setToolTip(method)
-        self.journal_groups.blockSignals(True)
-        self.journal_groups.clear()
-        for key, rows in grouped_trials((self.panel.registry or {}).get("observations", [])).items():
-            experiment, dataset, split, metric, unit, aggregation = key
-            self.journal_groups.addItem(f"{metric} ({unit}) · {dataset} / {split} · {experiment} · {aggregation}", rows)
-        self.journal_groups.blockSignals(False)
-        self.journal_groups.setVisible(self.journal_groups.count() > 1)
-        self.journal_empty.setVisible(not self.journal_groups.count() and not self.runs)
-        self._journal_series()
+        self.journal_empty.setVisible(not self.runs)
+        self.journal_empty.setText("No linked runs yet. Open Analysis to inspect imported measurements.")
         self.history.clear()
         self.history.setSortingEnabled(False)
         for run in self.runs:
@@ -1545,13 +1542,11 @@ class StudyDesk(QScrollArea):
         self.matrix_mode.setText("Show trial list" if matrix else "Show matrix")
         self.table.setVisible(bool(count) and not matrix)
         self.matrix.setVisible(bool(count) and matrix)
-        # The chart follows the same filtered set in either presentation.
-        # Keep source-group order so sorting the list cannot redefine "Latest".
+        # Sorting the trial list must not reorder matrix columns.
         visible_ids = {self.table.topLevelItem(i).data(0, Qt.UserRole)["id"]
                        for i in range(self.table.topLevelItemCount())
                        if not self.table.topLevelItem(i).isHidden()}
         rows = [row for row in (self.groups.currentData() or []) if row["id"] in visible_ids]
-        self._update_trial_graph(rows)
         if matrix:
             self._fill_matrix(rows)
         self.table.setFixedHeight(42 + min(7, max(3, count)) * 38)
@@ -1562,20 +1557,6 @@ class StudyDesk(QScrollArea):
                 self._detail(self.table.currentItem())
         else:
             self.detail.setText("No matches. Clear the search or select All trials.")
-
-    @staticmethod
-    def _series(rows):
-        return [(f"Trial {row['id']}", float(Decimal(row["value"])))
-                for row in rows if row["trial_status"] == "succeeded"]
-
-    def _update_trial_graph(self, rows):
-        points = self._series(rows)
-        metric_label = self.groups.currentText().split("  ·  ")[0] or "Observations"
-        unit = (rows[0].get("unit") or "") if rows else ""
-        self.trend_graph.set_series(points, title=metric_label, unit=unit)
-        self.trend_graph.setToolTip(
-            "Successful trials in source order. The horizontal labels use actual trial IDs."
-        )
 
     def _fill_matrix(self, rows):
         from statistics import median
@@ -1590,7 +1571,7 @@ class StudyDesk(QScrollArea):
                 values.append(Decimal(row["value"]))
         lo, hi = min(values, default=0), max(values, default=0)
         # Every tier retains a dark, readable numeric label.
-        colors = ("#F6F5FC", "#EDE9FF", "#E0DAFD", "#D0C9F7", "#BEB4F2", "#ACA0EB")
+        colors = ("#E4F3FF", "#C4E4FF", "#8BC8F8", "#56AAE7", "#126EB6", "#00559C")
         width = max(map(len, methods.values()))
         self.matrix.setColumnCount(width + 2)
         self.matrix.setHeaderLabels(["Method"] + [f"Slot {i+1}" for i in range(width)] + ["Median"])
@@ -1618,7 +1599,7 @@ class StudyDesk(QScrollArea):
                 level = int(5 * (number-lo) / (hi-lo)) if lo != hi else 1
                 item.setText(col, str(row["value"]))
                 item.setBackground(col, QColor(colors[level]))
-                item.setForeground(col, QColor(SLATE["strong"]))
+                item.setForeground(col, QColor("#FFFFFF" if level >= 4 else SLATE["strong"]))
             item.setText(width+1, str(median(numbers)) if numbers else "—")
             item.setTextAlignment(width+1, Qt.AlignCenter)
             self.matrix.addTopLevelItem(item)
@@ -1643,7 +1624,7 @@ class StudyDesk(QScrollArea):
         location = measurement_location(source["location"])
         approval = "Approved" if row["id"] in self.approved else "Not approved"
         val_txt = f"{row['value']} {row.get('unit') or ''}".strip() if row.get("value") is not None else row.get("trial_status", "")
-        legend = row.get("reason") or "Scale: deeper indigo indicates a higher value."
+        legend = row.get("reason") or "Scale: darker blue indicates a higher value."
         self.detail.setText(
             f"{row['method']}  ·  {val_txt}  ·  Run {row['run_id']}  ·  Trial {row['id']}  ·  {approval}\n"
             f"Source: {source['material_id']} ({location[:140]})  ·  {legend}"

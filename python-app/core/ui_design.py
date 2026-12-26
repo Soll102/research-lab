@@ -133,19 +133,19 @@ def configure_typography(app):
 # Only navigation lives on a dark background. All semantic roles for content
 # (including graphs, tables and dialogs) use the light document surface.
 _INDIGO = {
-    "canvas": "#F5F5F9", "surface": "#FFFFFF", "raised": "#E6E5F2",
-    "rule": "#DCDDE8", "ink": "#222335", "strong": "#17182B",
-    "muted": "#55576F", "disabled": "#62657A", "accent": "#5944BD",
-    "accent_hover": "#49359F", "accent_ink": "#FFFFFF", "error": "#A72A43",
-    "success": "#11654F", "working": "#5944BD", "warning": "#974019",
-    "sidebar": "#202134", "nav_ink": "#E0E1ED", "nav_active": "#40396A",
-    "nav_hover": "#303249", "nav_focus": "#B5A8FF", "nav_muted": "#B7B8CD",
-    "well": "#F8F8FC", "selected": "#EDE9FF", "hover_fill": "#F3F1FC",
+    "canvas": "#FFFFFF", "surface": "#FFFFFF", "raised": "#E6E5F2",
+    "rule": "#DCDDE8", "ink": "#18344E", "strong": "#102D49",
+    "muted": "#55576F", "disabled": "#62657A", "accent": "#006ABD",
+    "accent_hover": "#004982", "accent_ink": "#FFFFFF", "error": "#A72A43",
+    "success": "#11654F", "working": "#006ABD", "warning": "#974019",
+    "sidebar": "#005BA7", "nav_ink": "#FFFFFF", "nav_active": "#004982",
+    "nav_hover": "#006ABD", "nav_focus": "#FFFFFF", "nav_muted": "#E0F3FF",
+    "well": "#F2F8FE", "selected": "#E4F3FF", "hover_fill": "#EBF5FF",
     "disabled_bg": "#EEEEF4", "control_rule": "#7A7D94", "hover_rule": "#746C9B",
-    "focus": "#614BCE", "primary_focus": "#F5F2FF", "secondary": "#474A62",
-    "primary": "#614BCE", "primary_hover": "#513DBD", "primary_pressed": "#403098",
+    "focus": "#006ABD", "primary_focus": "#F5F2FF", "secondary": "#474A62",
+    "primary": "#006ABD", "primary_hover": "#005BA7", "primary_pressed": "#004982",
     "chart_input": "#63718B", "chart_output": "#147969", "chart_bg": "#FFFFFF",
-    "chart_grid": "#E3E3ED", "chart_line": "#5944BD", "chart_baseline": "#878CA1",
+    "chart_grid": "#E3E3ED", "chart_line": "#006ABD", "chart_baseline": "#878CA1",
 }
 SLATE = dict(_INDIGO)
 

@@ -655,3 +655,9 @@ QTextBrowser#draftPreview {
 QTextBrowser#draftPreview:focus { border-color: @focus@; }
 QWidget#studio QLabel#sectionhead { font-size: 16px; }
 QWidget#studio QTabBar::tab:selected { color: @accent@; border-bottom-color: @primary@; }
+
+QToolButton#railLink { color: white; background: transparent; border: 1px solid transparent;
+  border-radius: 0; padding: 0; font-size: 12px; font-weight: 500; }
+QToolButton#railLink:hover { background: @nav_hover@; }
+QToolButton#railLink:checked { background: @nav_active@; }
+QToolButton#railLink:focus { border-color: @nav_focus@; }
