@@ -1,5 +1,9 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+## Workflow v1.0 · Dừng và chuyển nghiên cứu
+
+- **`c67efb4` + sửa giao diện và ràng buộc tiêu đề.** 11/11 ca desktop đạt trong 5,86 giây. Đã kiểm tra hình Qt 1280×760, hướng dẫn bước 02, tìm/mở/xóa, chặn dùng duyệt cũ sau đổi tên, dừng sau 1 lượt giả và tiếp tục đến 07 với lũy kế 5 lượt. Chưa kiểm tra toàn bộ nhóm liên quan trên cùng bản, chưa gọi thật hay duyệt bài. Tiếp theo kiểm tra hồi quy và danh mục phát hành.
+
 ## Workflow v1.0 · Mở lại và sửa trên Qt
 
 - **V1 · `c26fcce` + giao diện và bộ gửi desktop.** 8/8 ca đạt trong 20,12 giây. Đã mở cửa sổ chính không khóa, kiểm tra tách workspace và 2 tầng model qua dịch vụ giả, chạy đến bước 07, mở lại và từ chối, sửa 05 rồi chạy lại 06. Lũy kế 6 yêu cầu giả cho lượt có sửa, sửa 04 sau khi duyệt hủy biên nhận. Ảnh giao diện cho thấy bước 02 hướng dẫn chưa đúng và nút bị cắt ở chiều rộng nhỏ. Tiếp theo sửa hiển thị, kiểm tra dừng, đổi nghiên cứu và hồi quy. Chưa có đánh giá khoa học.

@@ -244,7 +244,7 @@ class ResearchFlowEngine:
             raise ValueError("Research idea cannot be empty.")
         check_content([state.title, clean, domain, constraints])
         state = start_step(state, StepId.S01_IDEA)
-        payload = {"idea": clean, "domain": domain.strip(), "constraints": constraints.strip()}
+        payload = {"idea": clean, "domain": domain.strip(), "constraints": constraints.strip(), "title": state.title}
         state = complete_step(state, StepId.S01_IDEA, payload=payload, summary=clean[:160])
         return self._persist(state, "step_completed", StepId.S01_IDEA, "Idea submitted")
 
@@ -265,8 +265,8 @@ class ResearchFlowEngine:
         data = validated.model_dump()
         if step == StepId.S03_LITERATURE:
             data = screened_payload(validated, record.payload["papers"], record.payload["queries_used"])
-            if data["included_titles"] != validated.included_titles:
-                raise ValueError("Only retrieved titles may be included, in their original order.")
+            if set(data["included_titles"]) != set(validated.included_titles):
+                raise ValueError("Only retrieved titles may be included.")
         if record.status == StepStatus.COMPLETED and data == record.payload:
             return state
         updated = complete_step(state, step, payload=data, summary="Edited locally")

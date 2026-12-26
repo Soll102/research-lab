@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import uuid
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize, QSignalBlocker
+from PySide6.QtCore import Qt, QThread, Signal, QSize
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
@@ -61,7 +61,7 @@ def _details(data):
     """Render untrusted fields as escaped text, never external HTML resources."""
     parts = []
     for key, value in data.items():
-        if not value or key == "papers":
+        if value in (None, "", [], {}) or key == "papers":
             continue
         if isinstance(value, list):
             value = "\n".join(f"•  {item}" for item in value)
@@ -243,6 +243,7 @@ class WorkflowV1Widget(QWidget):
         if settings:
             footer.addWidget(_button("Model settings", settings))
         self._run_btn = _button("Continue", self._on_run, True)
+        self._run_btn.setMinimumWidth(128)
         self._stop_btn = _button("Stop", self._on_stop)
         footer.addWidget(self._run_btn)
         footer.addWidget(self._stop_btn)
@@ -391,18 +392,18 @@ class WorkflowV1Widget(QWidget):
         self._edit_btn.setVisible(step in PLAN_STEPS[1:] and bool(rec.payload) and can_enter_step(s, step)[0])
         self._csv_frame.setVisible(step == StepId.S08_EXECUTION and can_enter_step(s, step)[0])
         self._gate_frame.setVisible(waiting)
-        self._run_btn.setEnabled(not s.is_finished())
+        self._run_btn.setEnabled(step != s.current_step or not s.is_finished())
         if step != s.current_step:
             self._run_btn.setText("Go to current step")
         elif step == StepId.S01_IDEA:
-            self._run_btn.setText("Review & start…".replace("&", "&&"))
+            self._run_btn.setText("Review and start…")
         elif step == StepId.S13_EXPORT:
             self._run_btn.setText("Exported" if s.is_finished() else "Export report")
         elif waiting or step == StepId.S08_EXECUTION:
             self._run_btn.setEnabled(False)
             self._run_btn.setText("Awaiting review" if waiting else "Awaiting data")
         else:
-            self._run_btn.setText("Review && continue…")
+            self._run_btn.setText("Continue…")
         if idea:
             return
         view = self._output_view
@@ -453,6 +454,15 @@ class WorkflowV1Widget(QWidget):
             if step == StepId.S05_HYPOTHESIS_METHOD and decision and decision.decision == "rejected":
                 note = f"<p><b>Changes requested</b><br>{escape(decision.reviewer_note)}</p>"
             view.setHtml(note + _details(rec.payload))
+        elif step == s.current_step and step in PLAN_STEPS:
+            remaining = 7 - meta.number
+            view.setHtml(f"<h3>Ready for {_LABELS[meta.number-1].lower()}</h3>"
+                         f"<p>Continue to run {remaining} step{'s' if remaining > 1 else ''} "
+                         "and pause for plan review at step 07.</p>"
+                         "<hr>" + _details(s.steps[STEP_ORDER[meta.number-2]].payload))
+        elif step == s.current_step:
+            view.setPlainText("Ready for local export." if step == StepId.S13_EXPORT else
+                              "Continue to run this step and pause for final review.")
         else:
             view.setPlainText(f"Complete step {meta.number-1:02} to unlock this step.")
 
@@ -494,7 +504,7 @@ class WorkflowV1Widget(QWidget):
         if not text:
             self._status_lbl.setText("Enter a research question first.")
             return False
-        if old == data and self._state.title == title:
+        if old and all(old.get(k) == v for k, v in data.items()) and self._state.title == title:
             self._refresh_ui()
             return True
         if old and not self._confirm_edit():
@@ -601,7 +611,7 @@ class WorkflowV1Widget(QWidget):
                 state.budget.max_requests = config.max_requests
                 state.budget.max_tokens = config.max_tokens
                 if step in PLAN_STEPS:
-                    scope = "Idea, domain, constraints, literature, analysis, design and any plan revision note."
+                    scope = "Study title, idea, domain, constraints, literature, analysis, design and any plan revision note."
                 else:
                     scope = "Title, idea, included papers, plan, statistics, draft and feedback."
                 if STEP_ORDER.index(step) <= 2 and search is None:
@@ -641,8 +651,8 @@ class WorkflowV1Widget(QWidget):
 
     def _progress_step(self, step, message):
         if self.busy and not self._stop_event.is_set():
-            with QSignalBlocker(self._step_list):
-                self._step_list.setCurrentRow(STEP_ORDER.index(step))
+            self._step_list.setCurrentRow(STEP_ORDER.index(step))
+            self._output_view.setPlainText(message)
             self._status_lbl.setText(f"Step {STEP_METADATA[step].number:02}   ·   {message}")
 
     def _on_stop(self):

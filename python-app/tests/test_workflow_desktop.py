@@ -237,3 +237,80 @@ def test_request_accounting_and_settings(qt, tmp_path, monkeypatch):
     assert "synthetic-test-credential" not in state.model_dump_json()
     assert not any("synthetic-test-credential" in e.detail for e in store.list_events(state.run_id))
     widget.close()
+
+
+def test_study_switch_search_and_delete(qt, tmp_path, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QListWidget, QLineEdit, QMessageBox
+    from core.workflow_v1_ui import WorkflowV1Widget
+
+    store = WorkflowStore(tmp_path / "db")
+    widget = WorkflowV1Widget(store=store, run_root=tmp_path)
+    widget.show()
+    for title in ("First", "Second"):
+        widget._title_edit.setText(title)
+        widget._idea_edit.setPlainText(title + " study")
+        widget._save_idea_btn.click()
+        if title == "First":
+            widget._new_btn.click()
+    assert store.count_runs() == 2
+    def select():
+        dialog = qt.activeModalWidget()
+        dialog.findChild(QLineEdit).setText("First")
+        results = dialog.findChild(QListWidget)
+        if results.count() == 1:
+            dialog.accept()
+        else:
+            dialog.reject()
+    QTimer.singleShot(0, select)
+    widget._open_btn.click()
+    assert widget.state().title == "First"
+    assert widget._idea_edit.toPlainText() == "First study"
+    assert widget._selected_step() == NOVELTY
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Yes)
+    widget._delete_btn.click()
+    assert store.count_runs() == 1
+    assert store.list_runs()[0].title == "Second"
+    assert not widget._idea_edit.toPlainText()
+    widget.close()
+
+
+def test_stop_and_reopen_preserves_completed_step(qt, tmp_path):
+    from threading import Event
+    from core.workflow_v1_ui import WorkflowV1Widget
+
+    store = WorkflowStore(tmp_path / "db")
+    entered, release = Event(), Event()
+    transport, calls = _make_full_mock_transport()
+
+    def delayed(*args, **kwargs):
+        entered.set()
+        release.wait(4)
+        return transport(*args, **kwargs)
+
+    widget = WorkflowV1Widget(store=store, run_root=tmp_path, transport=delayed, search_fn=papers)
+    widget._idea_edit.setPlainText("Sparse attention")
+    widget._run_btn.click()
+    assert entered.wait(3)
+    widget._stop_btn.click()
+    release.set()
+    finish(qt, widget)
+    state = store.load_state(widget.state().run_id)
+    assert state.steps[NOVELTY].status == StepStatus.COMPLETED
+    assert state.current_step == LITERATURE
+    assert len(calls) == state.budget.confirmed_http_attempts == 1
+    widget._run_btn.click()
+    finish(qt, widget)
+    assert widget.state().current_step == PLAN
+    assert widget.state().budget.confirmed_http_attempts == len(calls) == 5
+    widget.close()
+
+
+def test_title_change_invalidates_old_receipt(plan):
+    engine, state = plan
+    approved = engine.approve_gate(state, PLAN, approved=True)
+    approved.title = "New title"
+    assert not can_enter_step(approved, RESULTS)[0]
+    updated = engine.submit_idea(approved, idea_text="Sparse attention")
+    assert PLAN not in updated.approvals
+    assert updated.current_step == NOVELTY

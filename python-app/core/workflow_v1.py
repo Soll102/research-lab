@@ -279,6 +279,8 @@ def can_enter_step(state: WorkflowState, step_id: StepId) -> tuple[bool, str]:
             return False, f"Upstream step {prev.value} is {prev_rec.status.value}."
         if prev not in GATE_STEPS and prev_rec.content_sha256 != _record_digest(prev_rec):
             return False, f"Upstream step {prev.value} has changed. Review it again."
+        if prev == StepId.S01_IDEA and prev_rec.payload.get("title", state.title) != state.title:
+            return False, "Study title changed. Save the idea again."
 
     if idx > STEP_INDEX[StepId.S07_USER_APPROVAL]:
         receipt = state.approvals.get(StepId.S07_USER_APPROVAL)
