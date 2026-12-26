@@ -29,7 +29,7 @@ _GUIDE = (
         'Use the steps on the left or Next. Reopen a project from Home to see its overview.',
     )),
     ("plan", "Research plan", "Plan your research", (
-        'Define an objective, method and comparison criteria. Notes save locally by project.',
+        'Note novelty and feasibility in Idea. In Research plan describe the gap, hypothesis, study design and criteria.',
         'Use Find papers to review queries and search indexes. Check papers, choose Add to Materials, then Save materials. Use Add sources for local files.',
         'Choose Draft related work to compare sources, or Next to continue. Literature reviews skip the experiment steps.',
     )),
@@ -40,7 +40,7 @@ _GUIDE = (
     )),
     ("analysis", "Analysis", "Analyse results", (
         'Compare like metrics and units. Select a trial to inspect its source or failure reason.',
-        'Use Review observations to approve results. Sharing permissions are separate.',
+        'Use Review observations to approve results. The summary follows your filters and groups matching conditions. Sharing needs separate permission.',
         'Add the approved table to notes before opening Writing. If you already have a draft, choose Compare approved table in Writing to update it.',
     )),
     ("writer", "Writing", "Revise a draft", (
@@ -51,7 +51,7 @@ _GUIDE = (
     ("reviewer", "Reviewer", "Check a manuscript", (
         'Open a text draft or a PDF with selectable text. Confirm the version. PDFs are read-only.',
         'Add Evidence files in citation order. The first file corresponds to [1]. Missing sources limit verification.',
-        'Select Check locally and inspect the evidence for each finding. Export the checked draft or save findings separately. Neither action approves the paper.',
+        'Check locally and resolve findings. For a finished project, use Export draft → Approve local Markdown copy. Ordinary exports stay drafts.',
     )),
     ("runs", "Saved runs", "Resume your work", (
         'Filter Saved runs by project. Select a run and read its status before opening it.',

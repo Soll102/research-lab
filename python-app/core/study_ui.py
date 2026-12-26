@@ -1244,7 +1244,7 @@ class StudyDesk(QScrollArea):
         elif stage == 1 and self.literature:
             hint = "Literature review skips experiments. Writing opens your local draft."
         if page is win.labs_studio_panel:
-            hint = "Export the checked draft or save findings separately." if stage == 5 else "Save your edit before checking the latest version."
+            hint = "Export a draft or approve a local copy in Export draft." if stage == 5 else "Save your edit before checking the latest version."
             if stage == 1:
                 hint = "Review the evidence before proposing a section in Writing."
                 self.previous.setVisible(False)

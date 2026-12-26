@@ -21,6 +21,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCursor, QTextCharFormat, QTextFormat
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QMessageBox,
     QMenu,
@@ -46,7 +48,7 @@ from PySide6.QtWidgets import (
 from . import bounded_agent as AGENT
 from .agent_pilot_ui import PilotUi
 from . import manuscript_reviewer as REVIEWER
-from . import project_results
+from . import project_results, project_signoff
 from . import review_checks as CHECKS
 from . import passage_assistance as ASSIST
 from .studio_tasks_ui import StudioTasks
@@ -426,6 +428,7 @@ class ResearchStudioPanel(PilotUi, QWidget):
         menu.addAction("Draft Markdown", lambda: self._export_checked("md"))
         if self._render_pdf:
             menu.addAction("Draft PDF · English", lambda: self._export_checked("pdf"))
+        self.local_approval = menu.addAction("Approve local Markdown copy…", self._approve_local_copy)
         self.btn_export_checked.setMenu(menu)
         bar.addWidget(self.btn_export_checked)
         self.btn_export_review_md = QPushButton("Findings .md")
@@ -532,6 +535,8 @@ class ResearchStudioPanel(PilotUi, QWidget):
         self.btn_export_checked.setVisible(not pdf)
         self.btn_export_checked.setText("Export draft" if pdf else f"Export draft {version}".strip())
         self.btn_export_checked.setEnabled(not pdf and bool(self._review_report))
+        self.local_approval.setVisible(bool(self._review_report and self.rev_version.currentIndex() == 0
+                                            and self._review_report["manuscript_path"].startswith("notes/drafts/")))
         for button in (self.btn_export_review_md, self.btn_export_review_json, self.btn_export_findings):
             button.setEnabled(bool(self._review_report))
 
@@ -767,6 +772,56 @@ class ResearchStudioPanel(PilotUi, QWidget):
             self._save_draft(path, version, text, fmt, self.rev_status)
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, csv.Error) as exc:
             self.rev_status.setText(f"Export failed · {exc}")
+
+    def _ask_local_reviewer(self, text, binding):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Approve a local Markdown copy")
+        dialog.resize(700, 540)
+        layout = QVBoxLayout(dialog)
+        count = len(binding["evidence_sha256"])
+        evidence = f"{count} evidence files" if count else "No external evidence checked"
+        layout.addWidget(QLabel(f"{binding['project_id']} · {binding['version_id']} · {evidence}"))
+        reader = _reader("Full text of the local copy")
+        reader.setPlainText(text)
+        layout.addWidget(reader, 1)
+        explanation = QLabel("Your name and decision will be saved alongside this exact text. "
+                             "This records your review only. No sharing or submission is authorized.")
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        name = QLineEdit()
+        name.setAccessibleName("Name of the approving reviewer")
+        name.setPlaceholderText("Enter your name to approve this version")
+        name.setMaxLength(120)
+        layout.addWidget(name)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        approve = buttons.addButton("Approve and save locally", QDialogButtonBox.AcceptRole)
+        approve.setEnabled(False)
+        approve.setAutoDefault(False)
+        name.textChanged.connect(lambda value: approve.setEnabled(bool(value.strip())))
+        buttons.button(QDialogButtonBox.Cancel).setDefault(True)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        try:
+            return name.text().strip() if dialog.exec() == QDialog.Accepted else ""
+        finally:
+            dialog.deleteLater()
+
+    def _approve_local_copy(self):
+        base, report, decisions = self._base, self._review_report, list(self._decisions)
+        if not report or self.rev_version.currentIndex() != 0:
+            return
+        try:
+            text, binding = project_signoff.preview(base, report, decisions)
+            reviewer = self._ask_local_reviewer(text, binding)
+            if not reviewer:
+                return
+            if self._base != base or self._review_report is not report or self._decisions != decisions:
+                raise ValueError("The open review changed. Check the latest version again.")
+            folder = project_signoff.save(base, report, decisions, binding, reviewer)
+            self.rev_status.setText(f"Local approval saved · {folder}/report.md and approval.json")
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, csv.Error) as exc:
+            self.rev_status.setText(f"Approval blocked · {exc}")
 
     def _export_review(self, fmt):
         if not self._review_current():

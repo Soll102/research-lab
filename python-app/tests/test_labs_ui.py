@@ -786,6 +786,33 @@ class LabsUiTests(unittest.TestCase):
             version_exports.verify(base, path, version)
         self.assertFalse(list((base / "exports").glob("*-v1.*")))
 
+    def test_local_approval_requires_explicit_confirmation_for_current_project_text(self):
+        from core.study_ui import create_project
+        win = self.window()
+        desk, studio = win.study, win.labs_studio_panel
+        panel = desk.panel
+        project = create_project(panel.base, "local-review", "What did the sources cover?", 1)
+        panel.load_project(project)
+        desk.go(1)
+        draft = panel.base / desk.book.outline
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_bytes(b"# Report\n\nThis review describes the screening procedure.\n")
+        desk.go(5)
+        self.assertTrue(studio.local_approval.isVisible(), studio.rev_status.text())
+        with patch.object(studio, "_ask_local_reviewer", return_value="") as ask:
+            studio.local_approval.trigger()
+            ask.assert_called_once()
+        self.assertFalse(list((panel.base / "exports").glob("*/approval.json")))
+        with patch.object(studio, "_ask_local_reviewer", return_value="Reader"):
+            studio.local_approval.trigger()
+        copies = list((panel.base / "exports").glob("*/approval.json"))
+        self.assertEqual(len(copies), 1, studio.rev_status.text())
+        self.assertEqual((copies[0].parent / "report.md").read_bytes(), draft.read_bytes())
+        studio.rev_version.setCurrentIndex(1)
+        studio.btn_check_locally.click()
+        self.assertFalse(studio.local_approval.isVisible())
+        self.assertFalse(FakeCrewWorker.instances)
+
     def test_reapprove_before_first_draft_refreshes_only_the_generated_table(self):
         win = self.window()
         desk = win.study
