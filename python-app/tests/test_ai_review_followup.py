@@ -46,15 +46,22 @@ def test_clean_checkout_release_gate(tmp_path, capsys):
     assert "requirements-win.lock.txt" in capsys.readouterr().err
 
 
-def test_required_ci_and_packaging_gates_are_unconditional():
+def test_ci_always_checks_sources_and_only_packages_after_the_roadmap():
     workflow = (APP.parent / ".github/workflows/ai-labs-windows-build.yml").read_text(encoding="utf-8")
     script = (APP / "build_exe.ps1").read_text(encoding="utf-8")
-    assert "if:" not in workflow
     assert "continue-on-error" not in workflow
-    jobs = workflow.split("\njobs:\n", 1)[1]
-    offline, build = jobs.split("\n  windows-package:\n", 1)
+    triggers, jobs = workflow.split("\njobs:\n", 1)
+    assert "  push:\n" in triggers and "  pull_request:\n" in triggers
+    assert "  workflow_dispatch:\n    inputs:\n      roadmap_complete:\n" in triggers
+    assert "        type: boolean\n        default: false" in triggers
+    checks, package = jobs.split("\n  windows-exe:\n", 1)
+    offline, build = checks.split("\n  windows-package:\n", 1)
     assert offline.startswith("  windows-offline:\n")
-    assert "needs:" not in jobs
+    assert "needs:" not in checks and "if:" not in checks
+    assert "build_exe.ps1" not in checks and "smoke_packaged.py" not in checks
+    assert "    needs: [windows-offline, windows-package]\n" in package
+    assert "    if: github.event_name == 'workflow_dispatch' && inputs.roadmap_complete\n" in package
+    assert package.count("if:") == 1
     assert build.index("-I -B tools/check_release_inputs.py --root .") < build.index("pip install")
     assert "python -I -B tests/run_ai_review_followup_offline.py" in build
     assert "python -I -B tests/run_ai_build_inventory_offline.py -k inventory" in build
@@ -62,11 +69,11 @@ def test_required_ci_and_packaging_gates_are_unconditional():
     for mode in ("collect", "test", "validate-labs", "validate-research"):
         assert f"python -I -B -X utf8 tests/run_offline.py {mode}" in offline
     for mode in ("onedir", "onefile"):
-        assert f"tests/smoke_packaged.py {mode}" in build
-        assert f"manifest-{mode}.json" in build
-    assert "run: .\\build_exe.ps1\n" in build
+        assert f"tests/smoke_packaged.py {mode}" in package
+        assert f"manifest-{mode}.json" in package
+    assert "run: .\\build_exe.ps1\n" in package
     assert "run_arch_review_chat_offline.py tests/" not in workflow
-    assert "run: .\\build_exe.ps1 -FastStart" in workflow
+    assert "run: .\\build_exe.ps1 -FastStart" in package
     assert script.index("$releaseInputCheck --root") < script.index("-m venv")
     assert script.index("--capture-source") < script.index("-m PyInstaller")
     assert "--source-snapshot $sourceSnapshot" in script

@@ -1,6 +1,10 @@
 # Reproducible Windows build
 
-Run `build_exe.ps1` from PowerShell on Windows x64 with Python 3.11 or newer.
+Defer EXE builds until all R0–R5 roadmap work is complete. During development,
+run the app from source and use `python -I -B tests/smoke_packaged.py source`
+for the offline startup check. Add `--saved-runs` for the catalog check.
+
+For final packaging, run `build_exe.ps1` from PowerShell on Windows x64 with Python 3.11 or newer.
 Both packaging helpers require isolated interpreter startup before any non-builtin
 imports. Invoke the helpers with `-I -B`. For a manual input check use
 `python -I -B tools/check_release_inputs.py --root .`; manifest capture/writing
@@ -43,12 +47,15 @@ uncompressed length and SHA-256, and rejects duplicate normalized paths.
 
 ## Windows job map
 
-The workflow has two configured paths. `windows-offline` installs
+Pushes and pull requests run two independent checks. `windows-offline` installs
 `requirements-win-test.lock.txt` with hashes and runs all four offline modes.
-`windows-package` checks release inputs and synthetic helper/archive boundaries,
-builds `-FastStart` (onedir) and the default onefile package, runs each through
-`tests/smoke_packaged.py`, and saves both source/artifact manifests. This describes
-the configured job commands; it does not certify a CI run or release.
+`windows-package` checks release inputs and synthetic helper/archive boundaries.
+
+After completing R0–R5, manually dispatch the workflow with `roadmap_complete`
+checked. It defaults to false. Once both checks pass on the same commit,
+`windows-exe` builds `-FastStart` (onedir) and the default onefile package,
+runs each through `tests/smoke_packaged.py`, and saves both manifests.
+A skipped packaging job provides no release evidence.
 
 Each successful build writes `dist/reproducible/build-manifest.json` with the
 source revision and scoped Git status, exact source-content SHA-256, lock SHA-256,

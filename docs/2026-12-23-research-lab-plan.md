@@ -1,5 +1,7 @@
 # Research Lab — Kế hoạch sửa lỗi và phát triển bản desktop lâu dài
 
+> **Quyết định ngày 26/12/2026.** Chỉ dựng EXE sau khi hoàn tất toàn bộ lộ trình R0–R5. Trong các mốc phát triển, kiểm thử từ mã nguồn. Mọi bước dựng gói, đo trên EXE và nghiệm thu bản Windows trong kế hoạch này chuyển về đợt cuối.
+
 > Bản kế hoạch này giữ các tiêu chí nghiệm thu ban đầu. Xem [trạng thái theo từng phiên bản](WORKFLOW_PROGRESS.md) để biết việc đã xong và việc còn thiếu.
 >
 > [Lộ trình sản phẩm Labs ngày 25/12](2026-12-25-labs-product-roadmap.md) sắp xếp các việc kỹ thuật này theo sáu mốc sản phẩm, từ ổn định desktop tới agent tự chủ có giới hạn.
@@ -168,7 +170,8 @@ Giữ bộ đọc cũ trong giai đoạn chuyển tiếp; không tăng `schema` 
 
 - [ ] Kiểm thử trong môi trường chỉ cài lock. `pydantic` và `tqdm` xuất hiện ở upstream Orchestra nhưng chưa có trong lock kiểm thử. Xác nhận trên môi trường trắng rồi bổ sung phụ thuộc test và tạo lại lock có hash; không lấy gói có sẵn trên máy dev làm bằng chứng. Giữ [test thứ tự cổng CI](../python-app/tests/test_ai_review_followup.py#L49) nhưng kiểm trong từng job thay vì dựa vào vị trí `pip install` đầu tiên của cả YAML.
 - [ ] **Job A – ứng dụng:** cài theo lock kiểm thử, chạy thu thập, toàn bộ test offline và `validate` hai benchmark. Cô lập hồ sơ, chặn mạng trong bước chạy test, lưu tên test lỗi, số bỏ qua và lý do. Không phụ thuộc job B.
-- [ ] **Job B – Windows:** checkout mới → preflight trước cài đặt → kiểm tra PowerShell giả, inventory và boundary đang có → `-FastStart` → kiểm manifest và nội dung archive → `--selftest` → mở và đóng EXE theo luồng bình thường với hồ sơ trống. Khi chuẩn bị phát hành, kiểm tra riêng đúng dạng gói sẽ phân phối.
+- [ ] **Job B – Windows** kiểm tra đầu vào trước cài đặt, PowerShell giả, danh mục tệp và các giới hạn đóng gói trên checkout mới. Không tạo EXE trong job này.
+- [ ] **Đợt cuối sau R5** chạy thủ công với `roadmap_complete` được xác nhận. Khi cả hai job đạt trên cùng SHA, `windows-exe` dựng hai dạng gói, kiểm manifest và nội dung archive, chạy `--selftest`, mở và đóng EXE với hồ sơ trống. Kiểm tra riêng đúng dạng gói sẽ phân phối.
 - [ ] **Đạt:** cả hai job bắt buộc trên cùng SHA, lỗi B vẫn có kết quả A. Không dùng `continue-on-error` để phát hành; danh sách bỏ qua có lý do, chủ và môi trường chạy bù. Phép kiểm tra bắt buộc bị bỏ qua không được tính là đạt. Cập nhật hướng dẫn build sau khi có bằng chứng thực tế.
 
 <a id="correctness"></a>

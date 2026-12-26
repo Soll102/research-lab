@@ -38,18 +38,20 @@ Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt
 
 ## 3. Thứ tự triển khai
 
+**Quyết định ngày 26/12/2026.** Hoàn thành toàn bộ nội dung R0–R5 và kiểm thử từ mã nguồn trước khi dựng EXE. Trong thời gian phát triển, dùng `python-app/app.py` để chạy và trình diễn. Chuyển mọi kiểm tra bắt buộc trên EXE sang đợt nghiệm thu cuối. Ghi riêng những ca còn chờ bản đóng gói.
+
 Ước lượng ban đầu cho một kỹ sư toàn thời gian, có người am hiểu nghiên cứu tham gia gán nhãn và dùng thử. Mỗi sprint kéo dài hai tuần. Tổng khoảng **10–13 sprint, tương đương 20–26 tuần** đến bản thử nghiệm có agent giới hạn. Ước lượng chưa gồm thời gian chờ người đánh giá, cấp hạ tầng hoặc ký bản phát hành. Hiệu chỉnh sau hai sprint đầu.
 
 | Mốc | Thời lượng | Bản có thể trình diễn | Phụ thuộc chính |
 |---|---:|---|---|
-| R0 · Ổn định | 1–2 sprint | Dừng, đóng EXE, mở lại đúng bước và giữ đúng chi phí | M1–M3, AT-01–10 |
+| R0 · Ổn định | 1–2 sprint | Dừng, đóng ứng dụng, mở lại đúng bước và giữ đúng chi phí | M1–M3, AT-01–10 |
 | R1 · Workspace | 2 sprint | Chuyển giữa hai dự án, chọn nguồn, mở lại đúng bản và việc cần làm | R0, ARC-01, DATA-03 |
 | R2 · Reviewer | 2 sprint | Nhập bài, bấm một câu để xem bằng chứng, lưu quyết định | R1, EVID-01 |
 | R3 · Writing Assistant | 2 sprint | Sửa một đoạn, so sánh, chấp nhận hoặc hoàn tác, kiểm tra lại | R2, lịch sử phiên bản |
 | R4 · Chạy lại có chọn lọc | 1–2 sprint | Thay một nguồn, thấy phần bị ảnh hưởng và chỉ chạy lại phần cần thiết | R3, RUN-04, ARC-02 |
 | R5 · Autonomous Agent | 2–3 sprint | Giao một nhiệm vụ có giới hạn, dừng an toàn và xem toàn bộ quyết định | R4, kiểm tra quyền, ngân sách và phục hồi |
 
-**Điểm phát hành thử** sau R2 là Workspace + Reviewer. Sau R3, người dùng có thể hoàn thành vòng đọc → sửa → kiểm tra. Sau R5 mới thử cho agent tự thực hiện nhiều bước. Nếu thiếu nguồn lực, giữ R0–R3 và hoãn R5.
+**Mốc trình diễn từ mã nguồn** sau R2 gồm Workspace và Reviewer. Sau R3, người dùng có thể hoàn thành vòng đọc → sửa → kiểm tra. Sau R5, kiểm tra chuỗi tác vụ của agent trước khi chuyển sang đóng gói.
 
 ## 4. Công việc và cách nghiệm thu
 
@@ -57,7 +59,7 @@ Xem [nhật ký chung](WORKFLOW_PROGRESS.md) để đối chiếu từng lượt
 
 **Cập nhật 26/12/2026.** Chủ dự án đã hoàn tất đánh giá R0 và cho tiếp tục R1. Các điều kiện phát hành và kết quả kiểm tra từng bản được theo dõi riêng trong [nhật ký](WORKFLOW_PROGRESS.md).
 
-- [ ] Chạy từ EXE trên hồ sơ sạch với dữ liệu tổng hợp cho cả hai workflow. Thử API miễn phí riêng với trần request, token và thời gian. Ghi nhận khi nhà cung cấp không sẵn sàng.
+- [ ] Chạy từ mã nguồn trên hồ sơ sạch với dữ liệu tổng hợp cho cả hai workflow. Thử API miễn phí riêng với trần request, token và thời gian. Ghi nhận khi nhà cung cấp không sẵn sàng.
 - [ ] Đưa phần đọc danh sách tốn thời gian ra khỏi luồng giao diện. Hủy tác vụ cũ khi chuyển workspace. Xác minh lại hồ sơ khi Open và Resume.
 - [ ] Mô phỏng lỗi ghi chỉ mục, hết dung lượng, đóng đột ngột và quay lui. Dọn tệp tạm chỉ khi xác định được nguồn tạo và không còn tham chiếu.
 - [ ] Ghi lại hành vi Start, Stop, Approve, Resume và Finalize trước khi tách điều phối khỏi Qt.
@@ -173,7 +175,13 @@ Bắt đầu bằng một nhiệm vụ hẹp có thể kiểm chứng. Ví dụ,
 
 **Luôn cần người dùng quyết định** khi mở rộng phạm vi, gửi thêm dữ liệu riêng, đổi bên nhận, tăng ngân sách, chạy thí nghiệm cách ly hoặc duyệt bản cuối. Không tự chuyển sang dịch vụ tính phí, chạy mã trực tiếp trên máy hay tự công bố. Quyền chạy tự động không bỏ qua các cổng duyệt đang có.
 
-**Qua mốc khi** thử cả thành công, mất mạng, hết quota, thu hồi quyền, nguồn thay đổi, hết thời gian, dừng giữa bước và khởi động lại. Mỗi ca phải có đúng lý do dừng, không gửi ngoài phạm vi, không nhân đôi bước đã hoàn tất và giữ bản gốc. Chạy riêng ít nhất một nhiệm vụ với model miễn phí thật từ EXE trên dữ liệu tổng hợp. Nếu chưa có lượt thật hợp lệ, giữ trạng thái thử nghiệm.
+**Qua mốc khi** thử cả thành công, mất mạng, hết quota, thu hồi quyền, nguồn thay đổi, hết thời gian, dừng giữa bước và khởi động lại. Mỗi ca phải có đúng lý do dừng, không gửi ngoài phạm vi, không nhân đôi bước đã hoàn tất và giữ bản gốc.
+
+### Đợt cuối · Đóng gói và nghiệm thu Windows
+
+- [ ] Sau khi hoàn tất R0–R5, chạy thủ công [quy trình Windows](../python-app/BUILD_WINDOWS.md) với `roadmap_complete` được xác nhận. Kiểm tra manifest, khởi động và đóng ứng dụng trên từng dạng gói.
+- [ ] Chạy lại cả hai workflow và ma trận AT-01–10 trên EXE với hồ sơ sạch. Đo Saved runs, kiểm tra phục hồi và quay lui.
+- [ ] Chạy riêng ít nhất một nhiệm vụ với model miễn phí thật từ EXE trên dữ liệu tổng hợp trong ngân sách được duyệt. Nếu chưa có lượt thật hợp lệ, giữ trạng thái thử nghiệm.
 
 ## 5. Kiến trúc triển khai
 
@@ -239,7 +247,7 @@ Xem [bảng đối chiếu AT-01–10 trong nhật ký chung](WORKFLOW_PROGRESS.
 | 1 | Đối chiếu M1–M3 và AT-01–10 với bằng chứng hiện có | Bảng từng ca đạt, chưa đạt hoặc chưa thử, gắn phiên bản và lý do |
 | 2 | Tạo hai dự án mẫu có tên tệp trùng, một bài có câu lặp, một bài có số đúng nhưng sai đơn vị | Dữ liệu tổng hợp dùng lại cho Workspace, Reviewer và Writing |
 | 3 | Xử lý Saved runs khi máy bận, kiểm tra đổi workspace và phản hồi muộn | So sánh trước/sau trên 250 hồ sơ. Không hiển thị dữ liệu của dự án trước. |
-| 4 | Chạy từ EXE, dừng ở mốc duyệt, đóng, mở lại và tiếp tục cả hai workflow | Biên nhận lũy kế đúng, không gửi lại bước hợp lệ. Ghi riêng ca lỗi chỉ mục. |
+| 4 | Chạy từ mã nguồn, dừng ở mốc duyệt, đóng, mở lại và tiếp tục cả hai workflow | Biên nhận lũy kế đúng, không gửi lại bước hợp lệ. Ghi riêng ca lỗi chỉ mục. |
 | 5 | Đóng khung chức năng và dữ liệu của R1, bắt đầu gán nhãn EVID-01 | Sơ đồ màn hình dự án, quy tắc liên kết nguồn và 10 ca mẫu đầu tiên có đáp án |
 
 Nếu hết sprint mà R0 chưa đạt, mang các lỗi chặn sang sprint tiếp theo. Không nâng mức tự động chỉ vì đã qua ngày dự kiến.

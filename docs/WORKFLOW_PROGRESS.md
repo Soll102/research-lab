@@ -1,12 +1,16 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
-**Saved runs trên EXE thử đầu.** Bản `3e2c29d` + thay đổi tại máy dừng với mã 1 ở `--smoke-test --saved-runs`, chưa đo được 250 hồ sơ. Bộ đo trong app.py vẫn gọi mục runs của More đã bỏ. Đã chuyển sang nhấp nút Saved runs trên thanh bên, tiếp theo đo lại mã nguồn và dựng lại EXE. Không dùng bản thử đầu làm bản giao.
+## 26/12/2026 · Chỉ dựng EXE khi hoàn thành toàn bộ roadmap R0–R5
 
-**Gói thử `3e2c29d` + mã tại máy.** Đã xác minh SHA-256 EXE khớp manifest, 137.503.593 byte. Cả 144 tệp core khớp nội dung sau chuẩn hóa xuống dòng. Bốn module giao diện dự án, tìm bài, hộp tìm bài và xác thực tài liệu có trong kho PYZ. EXE chạy `--selftest` và `--smoke-test` đạt. Tiếp theo đo Saved runs với hồ sơ giả. Không gọi model hay duyệt bài.
+**Quyết định của chủ dự án.** Từ đây, triển khai và kiểm thử từng mốc trên mã nguồn. Hoãn dựng EXE, đo trên gói và nghiệm thu Windows tới sau R5. Không dùng bản thử trước quyết định này làm bản giao.
 
-### Lượt 35 · 26/12/2026 · Gói Windows thử
+### Lượt 35 · Kiểm tra Saved runs và chuyển lịch đóng gói
 
-- Đã dựng một EXE bằng PyInstaller 6.22.3 và môi trường khóa sẵn từ worktree riêng `3e2c29d` + mã giao diện và xử lý dữ liệu đã có tại máy. Preflight và kiểm tra gói tự động đạt. Đối chiếu sơ bộ có 43 tệp core khác mã băm giữa checkout và máy, cần kiểm tra khác biệt xuống dòng trước khi sử dụng. Chưa chạy thử gói, chưa ký hoặc phát hành.
+- Trước khi đổi lịch, đã dựng EXE thử từ worktree riêng `3e2c29d` + mã tại máy bằng PyInstaller 6.22.3. Preflight, manifest và kiểm tra gói đạt. SHA-256 khớp, 137.503.593 byte. Đã xác nhận 4 module liên quan trong PYZ. Kiểm tra ban đầu có 43 tệp khác mã băm, sau chuẩn hóa xuống dòng cả 144 tệp core đều khớp.
+- EXE thử đạt `--selftest` và `--smoke-test`. Phép thử Saved runs dừng với mã 1 do bộ đo dùng mục More đã bỏ. Đã chuyển sang nút thanh bên ở `de27665`.
+- **Mã nguồn `de27665` + mã tại máy** đạt 250/250 hồ sơ, 3/3 lượt đổi bản, mở bài 472,9 ms, 50 mẫu có trung vị 182,9 ms và p95 309,4 ms. Chưa xác minh bản sửa này trên EXE. Không dựng lại sau quyết định hoãn.
+- Kiểm tra CI ban đầu trên `de27665` có 1 ca thất bại do push và pull request vẫn kích hoạt đóng gói. Tiếp theo kiểm tra điều kiện chạy riêng của job EXE và hai job kiểm thử độc lập. Không gọi model, không đánh giá hoặc phê duyệt bản thảo.
+- Sau sửa trên nền `de27665`, 29 ca ngoại tuyến đạt trong 8,00 giây, 10 kiểm tra ranh giới và 2 kiểm tra HTTP giả đạt. Đã phân tích YAML xác nhận hai job kiểm tra độc lập, job dựng EXE chỉ chạy thủ công sau khi xác nhận hoàn tất R0–R5 và cả hai job trước đạt. Chưa chạy GitHub Actions trên máy chủ hoặc dựng lại EXE. Tiếp theo tiếp tục R1–R5 trên mã nguồn và giữ các phép thử EXE cho đợt cuối.
 
 ## 26/12/2026 · Sau đánh giá R0
 
