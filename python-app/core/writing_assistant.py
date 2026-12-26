@@ -24,16 +24,15 @@ import re
 from uuid import uuid4
 
 from . import workspace as WS
+from . import draft_science, review_checks
 from .research_project import json_bytes, read_record, sha, unlinked
 
 HISTORY_FILE = ".labs-draft-versions.json"
 HISTORY_SCHEMA = 1
 
-_NUM_UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|us|µs|microseconds?|ns|%|percent|mb|gb|gib|mib|kb|kib)(?!\w)",
-    re.IGNORECASE,
-)
-_BARE_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])\d+(?:\.\d+)?(?![A-Za-z0-9_])")
+_NUM_UNIT_RE = review_checks.MEASUREMENT
+_BARE_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])" + review_checks.NUMBER + r"(?![A-Za-z0-9_])")
+_HEDGE_RE = re.compile(r"\b(may|might|could|possibly|suggests?|appears?|likely|potentially)\b", re.I)
 _CITE_RE = re.compile(r"\[\d+(?:\s*[-–,]\s*\d+)*\]")
 _FORMULA_RE = re.compile(r"\$\$[^$]+\$\$|\$[^$\n]+\$")
 _STRONG_CLAIM_RE = re.compile(
@@ -87,7 +86,16 @@ def _normalize(text: str) -> str:
 
 
 def _extract_table_lines(text: str) -> list[str]:
-    return [line.strip() for line in text.splitlines() if line.strip().startswith("|") and line.strip().endswith("|")]
+    lines = text.splitlines()
+    selected = {i for i, line in enumerate(lines) if line.strip().startswith("|") and line.strip().endswith("|")}
+    for i, line in enumerate(lines):
+        if i and "|" in line and re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", line):
+            selected.add(i - 1)
+            j = i
+            while j < len(lines) and "|" in lines[j]:
+                selected.add(j)
+                j += 1
+    return [lines[i] for i in sorted(selected)]
 
 
 _CODE_SPAN_RE = re.compile(r"\x60{3}[\s\S]*?\x60{3}|~~~[\s\S]*?~~~|\x60[^\x60\n]+\x60")
@@ -139,12 +147,12 @@ def compare_excerpts(before: str, after: str) -> dict:
     after_nums = _BARE_NUM_RE.findall(after_numeric)
     before_units = [(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(before_numeric)]
     after_units = [(m.group(1), m.group(2).lower()) for m in _NUM_UNIT_RE.finditer(after_numeric)]
-    before_cites = sorted(set(_CITE_RE.findall(before_n)))
-    after_cites = sorted(set(_CITE_RE.findall(after_n)))
+    before_cites = _CITE_RE.findall(before_n)
+    after_cites = _CITE_RE.findall(after_n)
     before_tables = _extract_table_lines(before_n)
     after_tables = _extract_table_lines(after_n)
-    before_formulas = sorted(set(_FORMULA_RE.findall(before_n)))
-    after_formulas = sorted(set(_FORMULA_RE.findall(after_n)))
+    before_formulas = _FORMULA_RE.findall(before_n)
+    after_formulas = _FORMULA_RE.findall(after_n)
     before_strong = sorted({m.group(0).lower() for m in _STRONG_CLAIM_RE.finditer(before_n)})
     after_strong = sorted({m.group(0).lower() for m in _STRONG_CLAIM_RE.finditer(after_n)})
 
@@ -168,7 +176,8 @@ def compare_excerpts(before: str, after: str) -> dict:
         "citations_removed": sorted(set(before_cites) - set(after_cites)),
         "tables_changed": before_tables != after_tables,
         "formulas_changed": before_formulas != after_formulas,
-        "claim_strength_increased": bool(set(after_strong) - set(before_strong)),
+        "claim_strength_increased": bool(set(after_strong) - set(before_strong)) or len(_HEDGE_RE.findall(after_n)) < len(_HEDGE_RE.findall(before_n)),
+        "claim_strength_changed": before_strong != after_strong or _HEDGE_RE.findall(before_n) != _HEDGE_RE.findall(after_n),
         "strong_terms_added": sorted(set(after_strong) - set(before_strong)),
         "unified_diff": "\n".join(diff_lines),
     }
@@ -180,6 +189,7 @@ class DraftVersionStore:
     def __init__(self, base: str | Path, *, filename: str = HISTORY_FILE):
         self._base = Path(base).expanduser().resolve()
         self._filename = filename
+        self._relative = ""
         self._state = self._load()
 
     @classmethod
@@ -189,6 +199,7 @@ class DraftVersionStore:
         digest = sha(_normalize(content).encode("utf-8"))
         identity = sha([path, digest])
         store = cls(base, filename=f".labs-draft-{identity}.json")
+        store._relative = path
         if store.versions and store.versions[0]["sha256"] != digest:
             raise ValueError("Draft history does not match the imported manuscript.")
         return store
@@ -267,6 +278,25 @@ class DraftVersionStore:
         self._save()
         return rec
 
+    @property
+    def pending_proposals(self) -> tuple[RevisionProposal, ...]:
+        current = self.current_version
+        if not current:
+            return ()
+        proposals = []
+        for row in self._state["proposals"]:
+            if row.get("status") != "pending" or row.get("base_version_id") != current["version_id"]:
+                continue
+            if row.get("base_sha256") != current["sha256"]:
+                continue
+            fields = {key: row[key] for key in RevisionProposal.__dataclass_fields__}
+            fields["allowed_source_ids"] = tuple(fields["allowed_source_ids"])
+            proposal = RevisionProposal(**fields)
+            if (0 <= proposal.start <= proposal.end <= len(current["content"])
+                    and current["content"][proposal.start:proposal.end] == proposal.original_excerpt):
+                proposals.append(proposal)
+        return tuple(proposals)
+
     def create_proposal(
         self,
         *,
@@ -308,6 +338,12 @@ class DraftVersionStore:
         before = self.get_version(proposal.base_version_id)["content"]
         after = before[:proposal.start] + proposal.proposed_excerpt + before[proposal.end:]
         diff["tables_changed"] = _extract_table_lines(before) != _extract_table_lines(after)
+        # An operator, unit suffix or one digit may have been selected in isolation.
+        diff["formulas_changed"] = _FORMULA_RE.findall(before) != _FORMULA_RE.findall(after)
+        diff["citations_changed"] = _CITE_RE.findall(before) != _CITE_RE.findall(after)
+        diff["measurements_locked"] = draft_science.measurements_changed(self._base, self._relative, before, after)
+        diff["units_changed"] = [(m[1], m[2]) for m in _NUM_UNIT_RE.finditer(before)] != [
+            (m[1], m[2]) for m in _NUM_UNIT_RE.finditer(after)]
         return diff
 
     def _pending(self, proposal: RevisionProposal) -> dict:
@@ -336,6 +372,8 @@ class DraftVersionStore:
 
         pending = self._pending(proposal)
         diff = self.compare_proposal(proposal)
+        if diff["measurements_locked"]:
+            raise ScopeViolationError("Approved measurements are locked. Revisit data approval before changing them.")
         if lock_tables and diff["tables_changed"]:
             raise ScopeViolationError(
                 "Approved tables are locked during prose revision. Return to data approval to edit table values."

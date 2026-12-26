@@ -214,3 +214,57 @@ def test_compare_keeps_bracketed_measurements_and_math_or_code_numeric():
         assert compare_excerpts(before, after)["numbers_changed"], (before, after)
     assert compare_excerpts("$x=[1,2]$", "$x=[1,3]$")["formulas_changed"]
     assert compare_excerpts("| Value | [1] |", "| Value | [2] |")["tables_changed"]
+
+
+def test_ordered_citations_changed_sign_and_incomplete_table_lines_are_visible(tmp_path):
+    result = compare_excerpts("It may improve by -6% [1] [2].", "It improves by 6% [2] [1].")
+    assert result["numbers_changed"] and result["units_changed"] and result["citations_changed"]
+    assert result["claim_strength_increased"]
+    store = DraftVersionStore(tmp_path)
+    text = "Trial | Value\n---|---\nA | 4 ms\n"
+    store.initialize(text)
+    a = text.index("4")
+    with pytest.raises(ScopeViolationError):
+        store.edit_manually(start=a, end=a + 1, replacement="9")
+
+
+def test_project_prose_cannot_modify_a_slice_of_an_approved_measurement(tmp_path):
+    from research_fixtures import project_fixture
+    from core import crew_research, material_review, research_workspace, research_project, research_results
+    project_fixture(tmp_path)
+    rel = "research_project.json"
+    project = research_project.load_project(tmp_path, rel)
+    preview = tmp_path / "runs" / ("material-review-" + "1" * 32)
+    inventory, registry = crew_research.prepare_bundle(project, tmp_path, preview)
+    material_review.save_review(tmp_path, rel, project, preview, inventory, registry)
+    approval = research_results.approve_registry(registry, ["latency-1"], reviewer="editor",
+        approved_at="2026-12-26T00:00:00Z", inventory_sha256=inventory["sha256"])
+    path = research_project.approval_path(tmp_path, rel, project)
+    path.write_bytes(research_project.canonical(approval))
+    draft = research_workspace.project_draft_path(rel, project["project_id"])
+    text = "Latency was 0.125 s [observation:latency-1]. Other figures: 34."
+    (tmp_path / draft).parent.mkdir(parents=True)
+    (tmp_path / draft).write_bytes(text.encode())
+    store = DraftVersionStore.for_manuscript(tmp_path, draft, text)
+    store.initialize(text)
+    for token, replacement in [("125", "5"), ("s [observation", "ms [observation"), ("latency-1", "other")]:
+        i = text.index(token)
+        proposal = store.create_proposal(start=i, end=i + len(token), proposed_excerpt=replacement, reason="test")
+        assert store.compare_proposal(proposal)["measurements_locked"]
+        with pytest.raises(ScopeViolationError, match="measurement"):
+            store.accept_proposal(proposal)
+        store.reject_proposal(proposal)
+    restored = DraftVersionStore.for_manuscript(tmp_path, draft, text)
+    assert restored.edit_manually(start=0, end=7, replacement="The delay")["version_id"] == "v2"
+    assert (tmp_path / draft).read_bytes() == text.encode()
+
+
+def test_full_context_preserves_mathematical_scope_and_pending_proposals(tmp_path):
+    store = DraftVersionStore(tmp_path)
+    store.initialize("Area was $x+y$ [1].")
+    proposal = store.create_proposal(start=11, end=12, proposed_excerpt="-", reason="Correct operator")
+    assert store.compare_proposal(proposal)["formulas_changed"]
+    reopened = DraftVersionStore(tmp_path)
+    assert reopened.pending_proposals == (proposal,)
+    reopened.reject_proposal(proposal)
+    assert not DraftVersionStore(tmp_path).pending_proposals
