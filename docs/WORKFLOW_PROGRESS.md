@@ -1,36 +1,38 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
-**Kiểm tra độc lập mã đã lưu · Lượt 34.** Checkout sạch `3e2c29d` qua 16 ca và 30 kiểm tra con về tìm bài, hàng nút, menu và điều hướng. Không cần tệp riêng để các ca này chạy. Tiếp theo dựng gói thử từ bản sao tách biệt của phiên bản tại máy, gồm cả thay đổi giao diện có trước lượt này, giữ nguyên gói cũ. Chưa nghiệm thu EXE.
+**Saved runs trên EXE thử đầu.** Bản `3e2c29d` + thay đổi tại máy dừng với mã 1 ở `--smoke-test --saved-runs`, chưa đo được 250 hồ sơ. Bộ đo trong app.py vẫn gọi mục runs của More đã bỏ. Đã chuyển sang nhấp nút Saved runs trên thanh bên, tiếp theo đo lại mã nguồn và dựng lại EXE. Không dùng bản thử đầu làm bản giao.
 
-**Hồi quy tích hợp · Lượt 34.** Bản nguồn `1a3fa4f` + giao diện trước tinh chỉnh cuối đạt 193 ca và 50 kiểm tra con trong 347,93 giây. Lượt xem lại ảnh sau tinh chỉnh xác nhận ô chọn rõ hơn, nhãn cột vừa chỗ, nhấp menu Advanced tools → Export and formatting không hiện viền focus. Chưa thử trực tiếp nhà cung cấp, không duyệt bản thảo. Tiếp theo kiểm tra mã đã commit riêng và dựng gói Windows thử có giữ giao diện tại máy.
+**Gói thử `3e2c29d` + mã tại máy.** Đã xác minh SHA-256 EXE khớp manifest, 137.503.593 byte. Cả 144 tệp core khớp nội dung sau chuẩn hóa xuống dòng. Bốn module giao diện dự án, tìm bài, hộp tìm bài và xác thực tài liệu có trong kho PYZ. EXE chạy `--selftest` và `--smoke-test` đạt. Tiếp theo đo Saved runs với hồ sơ giả. Không gọi model hay duyệt bài.
 
-**Dừng và tiếp tục · Lượt 34.** `1a3fa4f` + bản sửa Qt nguồn đạt 4 ca, 5 kiểm tra con. Đã chặn chọn kết quả cũ sau đổi người nhận, mở được tìm bài từ Agent pilot, dừng khi yêu cầu đang xử lý, tiếp tục phần còn lại không gửi lặp, đóng khi bỏ chọn dự án. Hai lần thử gửi HTTP giả lũy kế trong ca dừng, lần đầu dừng chưa đọc xong, lần hai có kết quả một phần. Chưa chạy API thật. Tiếp theo xem lại ảnh và đối chiếu bản đóng gói.
+### Lượt 35 · 26/12/2026 · Gói Windows thử
 
-**Ảnh Qt ngoại tuyến · Lượt 34.** `1a3fa4f` + thay đổi tại máy. Ở cửa sổ 1024 × 576, ba màn hình công cụ cùng hàng, bảng quyền giữ dòng chọn và bỏ nét chấm, menu chỉ còn các công cụ nâng cao. Đã xem thêm Idea và hộp tìm bài trước và sau khi nhận kết quả tổng hợp. Thấy ô chọn bài quá tối, tiêu đề cột tài sản bị cắt và focus tự chuyển có thể làm sáng viền, tiếp theo chỉnh và kiểm tra lại. Chưa đo trên EXE.
+- Đã dựng một EXE bằng PyInstaller 6.22.3 và môi trường khóa sẵn từ worktree riêng `3e2c29d` + mã giao diện và xử lý dữ liệu đã có tại máy. Preflight và kiểm tra gói tự động đạt. Đối chiếu sơ bộ có 43 tệp core khác mã băm giữa checkout và máy, cần kiểm tra khác biệt xuống dòng trước khi sử dụng. Chưa chạy thử gói, chưa ký hoặc phát hành.
 
-**Tích hợp tìm bài · Lượt 34.** `1a3fa4f` + giao diện và mã nhận diện mới đạt 11 ca ngoại tuyến. Qua luồng dự án → duyệt truy vấn → nhận nguồn → thêm tệp tham khảo → lưu, xác thực → mở lại đúng kết quả, không tự cấp quyền hay gửi lại. Tiếp theo chạy hồi quy Labs và kiểm tra màn hình hẹp. Chưa thử máy chủ thật hay gói Windows mới.
+## 26/12/2026 · Sau đánh giá R0
 
-**Mở lại kết quả · Lượt 34.** `1a3fa4f` + Qt mới, ca worker đã hoàn tất nhưng còn 1 lỗi mở lại sau khi xác thực tài liệu lần đầu trên workspace chưa có mã nhận diện. Khởi tạo nhận diện lúc duyệt tìm kiếm và kiểm tra lại khi đọc, giữ bước xem trước chỉ đọc. Tiếp theo kiểm tra lại qua xác thực nguồn và đổi workspace. Dữ liệu tổng hợp, chưa có bản thảo được duyệt.
+Chủ dự án đã hoàn tất đánh giá R0. Tiếp tục R1 và [nhánh tìm bài của R5](2026-12-25-labs-product-roadmap.md#idea-discovery) trên `codex/research-workflows`. Các nhóm kiểm tra dưới đây có ca trùng nhau, không cộng dồn. Mọi truy vấn dùng phản hồi giả. Chưa chạy model hoặc duyệt bản thảo mới.
 
-**Qt tìm bài · Lượt 34.** `1a3fa4f` + giao diện tại máy đạt 2 ca và 5 kiểm tra con, 1 ca lỗi do kiểm tra khi worker chưa xong, kèm lỗi dọn tệp tạm đang mở. Tiếp theo xử lý sự kiện Qt và nhường thời gian cho worker, kiểm tra lại trước khi dọn tệp. Không gọi mạng thật hoặc duyệt bản thảo.
+### Lượt 34 · Tìm tài liệu từ ý tưởng
 
-**Tầng tìm bài · Lượt 34.** `9e96aa4` + mã mới đạt 98 ca tìm bài/kiểm kê gói và preflight cục bộ. Đã thử giới hạn số nguồn, thời gian, chuyển hướng HTTP, nhánh trùng và lịch sử sai. Ca Qt đầu tiên thất bại do trang Idea chưa có nút mở tìm bài. Tiếp theo nối worker, chọn nguồn và lưu tài liệu cục bộ. Chưa dựng bản mới hay gửi dữ liệu ra ngoài.
+Đã nối **Find papers** với dự án. Người dùng có thể chọn chỉ mục, duyệt truy vấn, dừng và tiếp tục theo lịch sử, xem kết quả rồi thêm một tệp tham khảo vào Materials. Lưu dự án, xác thực và quyền gửi là các bước riêng.
 
-### Lượt 34 · 26/12/2026 · Tìm bài từ ý tưởng
-- Qt/Python nguồn `9e96aa4` + tầng tìm bài mới đạt 6 ca ngoại tuyến qua bộ chuyển đổi OpenAlex và Crossref với HTTP giả. Đã kiểm tra lập kế hoạch cục bộ, gộp DOI, chuyển sang tài liệu trích dẫn, dừng/tiếp tục, lỗi mạng, thay đổi dự án và lần gửi chưa rõ kết quả. Tiếp theo kiểm tra trần, tệp bị thay đổi, tích hợp giao diện và đóng gói. Chưa gửi truy vấn thật, không gọi model, chưa đánh giá bài.
+| Bản nguồn và lượt kiểm tra | Kết quả | Xử lý và bước tiếp |
+|---|---|---|
+| `9e96aa4` → tầng tìm bài | Dừng thu thập khi thiếu module. Sau triển khai đạt 6 ca. Sau mở rộng đạt 98 ca gồm kiểm kê gói, preflight đạt. | Đã thử gộp DOI, trần, xung đột tệp, mất mạng và lần gửi chưa rõ. Ca Qt còn lỗi thiếu nút mở. |
+| `1a3fa4f` + Qt | 2 đạt, 5 kiểm tra con đạt, 1 lỗi chờ worker và 1 lỗi dọn tệp. Chạy lại còn 1 lỗi mở kết quả sau xác thực lần đầu. | Nhường thời gian cho worker trong vòng chờ thử. Khởi tạo mã workspace khi duyệt tìm kiếm, giữ xem trước chỉ đọc. |
+| `1a3fa4f` + sửa liên kết | 11 đạt. Hồi quy trước tinh chỉnh cuối đạt 193 ca, 50 kiểm tra con trong 347,93 giây. | Đã lưu và mở lại nguồn không gửi thêm, không tự cấp quyền. |
+| `1a3fa4f` + tinh chỉnh | 4 ca, 5 kiểm tra con đạt. Trong ca dừng, lũy kế 2 lần thử HTTP giả. Lần đầu chưa đọc xong, lần sau chỉ gọi phần còn lại, kết quả một phần. | Đã kiểm tra đổi chỉ mục, bỏ chọn dự án và mở từ Agent pilot. |
+| `3e2c29d` sạch | 16 ca và 30 kiểm tra con đạt. | Đối chiếu độc lập menu, hàng nút và tìm bài trên checkout mới. |
+| `3e2c29d` + mã hiện có tại máy | 74 ca ngoại tuyến đạt trên bản sao dùng dựng gói. | Đã kiểm tra trích dẫn, tìm web, tiếp tục, agent và tìm bài. Tiếp theo kiểm tra gói và độ liên quan trên dữ liệu công khai khi được phép. |
 
-**Hoàn tất sửa giao diện · Lượt 33.** Qt nguồn `30f7d21` + bản sửa đạt lại 27 ca, 23 kiểm tra con trong 7,79 giây sau khi hủy cửa sổ thử. Cụm biên dịch, xuất, thí nghiệm, engine và đánh giá được xếp ngang, nhãn rút gọn theo độ rộng. Bỏ nét chấm trong cây và viền focus do chuột, giữ dấu chọn và viền bàn phím. Tiếp theo kiểm tra tích hợp cùng tìm bài. Chưa dựng EXE ở mốc này.
+### Lượt 33 · Điều hướng và hàng nút
 
-**Hồi quy Qt · 26/12/2026.** Trên `30f7d21` + hàng nút và focus, nhóm gộp đạt 27 ca, 23 kiểm tra con trong 227,45 giây. Nhóm giao diện và engine riêng đạt 24 ca. Lượt chẩn đoán gộp qua 3 ca đầu rồi dừng khi áp lại stylesheet cho các cửa sổ thử chưa hủy. Đã yêu cầu Qt xử lý việc hủy từng cửa sổ trong teardown, tiếp theo chạy lại nhóm gộp. Bộ thử tìm bài mới dừng ở thu thập do chưa có module. Không phát sinh yêu cầu thực hoặc phê duyệt bản thảo.
-
-**Hàng nút · 26/12/2026.** Trên `30f7d21` + bản sửa giao diện, Qt nguồn đạt 3 ca và 23 kiểm tra con ở các cửa sổ ngắn, nút cùng hàng, thao tác chuột và Tab. Hai phép thử sự kiện tại máy cho thấy cờ của cửa sổ thiếu trường hợp đặt focus Tab, còn tín hiệu đổi đối tượng nhận focus đi trước sự kiện focus của nút. Chuyển sang theo dõi từng nút để tránh xử lý mọi sự kiện của ứng dụng, cần kiểm tra lại với bảng và các màn hình liên quan. Chưa dựng EXE.
-
-**Kiểm thử trước khi thu gọn nút · 26/12/2026.** Trên mã menu vừa sửa (nay là `30f7d21`), ca Qt nguồn tái hiện 6 lỗi gồm 5 nhóm nút còn tách hàng và 1 viền focus khi nhấp. Tiếp theo sửa hàng nút và phân biệt bàn phím với chuột, rồi chạy lại. Chưa chạy workflow thật.
-
-**Kết quả điều hướng · Lượt 33.** Qt nguồn `bfc29c6` + bản sửa menu tại máy đạt 23 ca và 28 kiểm tra con. Advanced tools mở trực tiếp, đã chuyển Workspace files sang thanh bên và giữ điều hướng dự án, lịch sử, trợ giúp F1 và công cụ thí nghiệm. Tiếp theo thu gọn hàng nút, kiểm tra focus chuột và bàn phím. Chưa chạy trên EXE hay gọi model.
-
-### Lượt 33 · 26/12/2026 · Điều hướng sau đánh giá R0
-- Chủ dự án đã hoàn tất đánh giá R0. Trên nền `bfc29c6` cùng thay đổi tại máy, kiểm tra ban đầu ở Qt nguồn có 1 đạt, 1 lỗi đúng tại nút More cũ, 3 kiểm tra con đạt. Bổ sung kiểm tra danh sách phẳng và lối mở tệp, tiếp theo kiểm tra lại các đường dẫn sau khi bỏ mục trùng. Chưa nghiệm thu bản phát hành hoặc đánh giá bản thảo mới.
+| Bản Qt nguồn | Kết quả | Xử lý và bước tiếp |
+|---|---|---|
+| `bfc29c6` + thay đổi tại máy | Ban đầu 1 đạt, 1 lỗi menu cũ, 3 kiểm tra con đạt. Sau sửa 23 ca và 28 kiểm tra con đạt. | Advanced tools mở thẳng. Workspace files chuyển sang thanh bên. Giữ điều hướng dự án, lịch sử, F1 và thí nghiệm. |
+| `30f7d21` + hàng nút | Tái hiện 6 lỗi gồm 5 cụm tách hàng và viền khi nhấp. Sau sửa 3 ca và 23 kiểm tra con đạt. | Hai phép thử sự kiện cho thấy nên theo dõi nút nhận focus trước khi Qt phát FocusIn. Giữ viền khi Tab. |
+| `30f7d21` + sửa focus | 27 ca, 23 kiểm tra con đạt trong 227,45 giây. Nhóm riêng 24 đạt. Chẩn đoán dừng sau 3 ca khi áp lại stylesheet. | Hủy cửa sổ thử đúng lúc. Cùng nhóm 27 ca và 23 kiểm tra con đạt lại trong 7,79 giây. |
+| `1a3fa4f` + giao diện tích hợp | Ảnh Qt 1024 × 576 xác nhận nhóm biên dịch, xuất, thí nghiệm, engine và đánh giá nằm ngang. Bảng quyền giữ màu chọn, hết nét chấm. | Sau khi thấy ô chọn tối, nhãn cột bị cắt và viền tự sáng, đã chỉnh và xem lại ảnh. Nhấp Advanced tools → Export and formatting không để lại viền focus. |
 
 **Cập nhật ngày 25/12/2026 • Nhánh `codex/research-workflows` • Đang kiểm thử, chưa phát hành**
 

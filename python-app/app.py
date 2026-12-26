@@ -140,7 +140,7 @@ def _smoke_saved_runs(win, app):
         win._show_labs_tool(win.labs_setup_scroll)
         app.processEvents()
         start = time.perf_counter()
-        win.labs_more_actions["runs"].trigger()
+        win._sidebar_quick_buttons["runs"].click()
         app.processEvents()
         # Measure until the catalog is usable, including the worker and Qt dispatch.
         while win._catalog_loading:
