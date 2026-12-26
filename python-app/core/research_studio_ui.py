@@ -5,7 +5,7 @@ Local actions remain offline. Only explicitly approved requests can reach Studio
   attributable human decisions (Confirm / Request revision / Dismiss with reason) and report export.
 - Tab 2 (R3): Versioned draft history, scoped revision proposals, scientific risk comparison,
   Accept (with table lock), Reject, and append-only Undo.
-- Tab 3 (R4): Change impact analyzer and read-only selective rerun dry-run preview.
+- Tab 3 (R4): Confirm a pinned writer or reviewer retry after a local scope preview.
 - Tab 4 (R5): Local pilot plan and approval only. No autonomous step is dispatched.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ import tempfile
 from io import StringIO
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCursor, QTextCharFormat, QTextFormat
 from PySide6.QtWidgets import (
     QComboBox,
@@ -199,6 +199,8 @@ class DraftPreview(QTextBrowser):
 class ResearchStudioPanel(QWidget):
     """Desktop tools for manuscript review, revision and planning."""
 
+    rerunRequested = Signal(object)
+
     def __init__(self, *, recipient_fn=None, render_pdf=None, parent=None):
         super().__init__(parent)
         self._base: Path | None = None
@@ -230,7 +232,7 @@ class ResearchStudioPanel(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setDrawBase(False)
         for title, build in (("Reviewer", self._build_review_tab), ("Writing", self._build_writing_tab),
-                             ("Rerun preview", self._build_rerun_tab), ("Agent pilot", self._build_agent_tab)):
+                             ("Selective rerun", self._build_rerun_tab), ("Agent pilot", self._build_agent_tab)):
             scroll = QScrollArea()
             configure_labs_tool_scroll(scroll, build(), title)
             self.tabs.addTab(scroll, title)
@@ -253,6 +255,8 @@ class ResearchStudioPanel(QWidget):
         self._sync_review_actions()
         if hasattr(self, "btn_w_suggest"):
             self.btn_w_suggest.setEnabled(bool(self._span and not running))
+        if hasattr(self, "btn_r_start"):
+            self.btn_r_start.setEnabled(not running and self._retry_plan is not None)
         if hasattr(self, "_sync_agent_buttons"):
             self._sync_agent_buttons()
 
@@ -291,7 +295,7 @@ class ResearchStudioPanel(QWidget):
         self.rev_version.setCurrentIndex(0)
         self.rev_reviewer_name.setText("researcher")
         self.w_ms_path.setText("draft.md")
-        self.r_preview_out.clear()
+        self._invalidate_rerun()
         self.r_change_kind.setCurrentIndex(0)
         self._update_change_impact()
         self.a_sources.clear()
@@ -1308,47 +1312,68 @@ class ResearchStudioPanel(QWidget):
         v = QVBoxLayout(w)
         v.setSpacing(6)
 
-        form = QFormLayout()
-        self.r_change_kind = QComboBox()
-        for key in RERUN.CHANGE_KINDS:
-            self.r_change_kind.addItem(key.replace("_", " ").capitalize(), key)
-        self.r_change_kind.currentIndexChanged.connect(self._update_change_impact)
-        form.addRow("What changed?", self.r_change_kind)
-
+        self._retry_plan = None
         self.r_run_combo = QComboBox()
-        form.addRow("Saved run:", self.r_run_combo)
-
-        self.r_node_combo = QComboBox()
-        self.r_node_combo.addItems(list(RERUN.SUPPORTED_RERUN_NODES))
-        form.addRow("Restart from", self.r_node_combo)
-        v.addLayout(form)
-
-        self.lbl_r_impact = QLabel("")
+        self.r_run_combo.setMinimumContentsLength(12)
+        self.r_run_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.r_run_combo.setAccessibleName("Saved run")
+        self.r_change_kind = QComboBox()
+        self.r_change_kind.setAccessibleName("What changed")
+        for key, label in (
+                ("review_only", "Review the saved draft"),
+                ("rewrite", "Rewrite and review"),
+                ("prose_edit", "Edited a passage"),
+                ("measurement_change", "Changed a measurement"),
+                ("source_change", "Changed a source"),
+                ("recipient_or_consent_change", "Changed sharing"),
+                ("unknown", "Other changes")):
+            self.r_change_kind.addItem(label, key)
+        choice = QHBoxLayout()
+        choice.addWidget(self.r_run_combo, 3)
+        choice.addWidget(self.r_change_kind, 2)
+        self.btn_r_preview = QPushButton("Preview")
+        self.btn_r_preview.clicked.connect(self._run_rerun_preview)
+        choice.addWidget(self.btn_r_preview)
+        v.addLayout(choice)
+        self.lbl_r_impact = QLabel()
         self.lbl_r_impact.setObjectName("hint")
         self.lbl_r_impact.setWordWrap(True)
         self.lbl_r_impact.setTextFormat(Qt.PlainText)
         v.addWidget(self.lbl_r_impact)
-
-        bar = QHBoxLayout()
-        self.btn_r_preview = QPushButton("Preview rerun")
-        self.btn_r_preview.setObjectName("primary")
-        self.btn_r_preview.clicked.connect(self._run_rerun_preview)
-        bar.addWidget(self.btn_r_preview)
-        bar.addWidget(QLabel("Read only · No steps will run or consume quota."))
-        bar.addStretch(1)
-        v.addLayout(bar)
-
         self.r_preview_out = QPlainTextEdit()
+        self.r_preview_out.setAccessibleName("Scope, permissions and cost")
         self.r_preview_out.setReadOnly(True)
         v.addWidget(self.r_preview_out, 1)
-        self.r_node_combo.currentIndexChanged.connect(self.r_preview_out.clear)
-        self.r_run_combo.currentIndexChanged.connect(self.r_preview_out.clear)
+        bar = QHBoxLayout()
+        self.r_status = QLabel()
+        self.r_status.setWordWrap(True)
+        self.r_status.setTextFormat(Qt.PlainText)
+        bar.addWidget(self.r_status, 1)
+        self.btn_r_edits = QPushButton("Check latest draft")
+        self.btn_r_edits.clicked.connect(self._review_edited_draft)
+        bar.addWidget(self.btn_r_edits)
+        self.btn_r_start = QPushButton("Confirm rerun…")
+        self.btn_r_start.setObjectName("primary")
+        self.btn_r_start.clicked.connect(self._request_rerun)
+        bar.addWidget(self.btn_r_start)
+        v.addLayout(bar)
+        self.r_change_kind.currentIndexChanged.connect(self._update_change_impact)
+        self.r_run_combo.currentIndexChanged.connect(self._invalidate_rerun)
         self._update_change_impact()
         return w
 
+    def _invalidate_rerun(self):
+        self._retry_plan = None
+        self.r_preview_out.clear()
+        self.r_status.clear()
+        self.btn_r_start.setEnabled(False)
+        self.btn_r_edits.setEnabled(bool(self.r_run_combo.currentData()))
+
     def _refresh_rerun_runs(self) -> None:
         previous = self.r_run_combo.currentData()
+        self._invalidate_rerun()
         self.r_run_combo.clear()
+        self.r_run_combo.setPlaceholderText("No saved runs")
         self.r_preview_out.setPlaceholderText("No runs with saved checkpoints in this workspace.")
         self.btn_r_preview.setEnabled(False)
         if self._base is None:
@@ -1373,59 +1398,113 @@ class ResearchStudioPanel(QWidget):
             self.r_preview_out.setPlaceholderText("Choose a saved run to check permissions, steps and remaining budget.")
 
     def _update_change_impact(self):
-        self.r_preview_out.clear()
-        impact = RERUN.analyze_change_impact(self.r_change_kind.currentData())
-        if impact.recommended_node:
-            self.r_node_combo.setCurrentText(impact.recommended_node)
-        self.r_node_combo.setEnabled(bool(impact.recommended_node))
-        retained = ", ".join(impact.retained).replace("_", " ") or "none"
-        checks = ", ".join(impact.recheck).replace("_", " ")
-        self.lbl_r_impact.setText(f"Keep · {retained}\nRecheck · {checks} {impact.uncertainty_notice}")
+        self._invalidate_rerun()
+        kind = self.r_change_kind.currentData()
+        impact = RERUN.analyze_change_impact(kind)
+        self.btn_r_edits.setVisible(kind == "prose_edit")
+        self.btn_r_start.setVisible(kind in {"review_only", "rewrite"})
+        self.lbl_r_impact.setText({
+            "review_only": "Keep the saved text. Replace its assessment and request a fresh decision.",
+            "rewrite": "Reuse sources and analysis. Archive the current draft before starting the writer.",
+            "prose_edit": "Check claims and citations on the latest version in Reviewer. Search stays off.",
+            "source_change": "Check claims, synthesis and references that used the previous source.",
+            "measurement_change": "Confirm data again before recalculating tables, figures and conclusions.",
+            "recipient_or_consent_change": "Review sharing in Materials before sending anything else.",
+        }.get(kind, impact.uncertainty_notice))
+
+    def _review_edited_draft(self):
+        if not self.r_run_combo.currentData() or self._base is None:
+            return
+        relative = f"runs/{self.r_run_combo.currentText()}/08_report.md"
+        try:
+            unlinked(self._base, relative)
+            REVIEWER.load_manuscript_and_sources(self._base, relative)
+        except (OSError, ValueError) as exc:
+            self.r_status.setText(str(exc))
+            return
+        self.w_ms_path.setText(relative)
+        self._recheck()
 
     def _run_rerun_preview(self):
-        run_dir = self.r_run_combo.currentData()
-        if not run_dir:
+        self._invalidate_rerun()
+        if not self.r_run_combo.currentData() or self._base is None:
             return
-        node = self.r_node_combo.currentText()
-        impact = RERUN.analyze_change_impact(self.r_change_kind.currentData())
+        kind = self.r_change_kind.currentData()
+        impact = RERUN.analyze_change_impact(kind)
         recipient = self._recipient()
+        node = impact.recommended_node or "reviewer"
         try:
-            base = unlinked(self._base, f"runs/{self.r_run_combo.currentText()}")
-            unlinked(base, "context/checkpoint.json")
-            plan = RERUN.preview_selective_rerun(base, node, workspace_base=self._base, recipient=recipient)
+            run = unlinked(self._base, f"runs/{self.r_run_combo.currentText()}")
+            unlinked(run, "context/checkpoint.json")
+            preview = RERUN.preview_selective_rerun(run, node, workspace_base=self._base, recipient=recipient)
+            blockers = list(preview["blockers"])
+            if kind not in {"review_only", "rewrite"}:
+                blockers.append({
+                    "prose_edit": "Open the latest version for a local check or a scoped AI review.",
+                    "measurement_change": "Approve the updated data in Materials and start a new run.",
+                    "source_change": "Start a new run with the replacement source and its sharing settings.",
+                    "recipient_or_consent_change": "Sharing must be confirmed for the new recipient.",
+                }.get(kind, impact.uncertainty_notice))
+            if recipient != "openrouter":
+                blockers.append("Choose the original OpenRouter recipient in Settings.")
+            if not blockers:
+                try:
+                    from . import crew_state
+                    record = crew_state.read_json(run, "context/checkpoint.json")
+                    if ((record.get("options") or {}).get("run_experiments")
+                            or (record.get("research_project") or {}).get("mode") == "new_experiment"):
+                        raise ValueError("This older experiment is read-only. Use Experiment for isolated jobs.")
+                    self._retry_plan = RERUN.prepare_retry(run, node, workspace_base=self._base)
+                except (ValueError, OSError) as exc:
+                    blockers.append(str(exc))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            self.r_preview_out.setPlainText(f"Cannot verify the saved checkpoint · {exc}")
+            self.r_status.setText(f"Cannot verify the saved run · {exc}")
             return
-        blockers = list(plan["blockers"])
-        if impact.requires_reconsent or not recipient:
-            blockers.append("Confirm the recipient and sharing permissions in Materials.")
-        if impact.requires_data_reapproval:
-            blockers.append("Approve the changed measurements before writing.")
-        if node == "reviewer" and impact.recommended_node == "writer":
-            blockers.append("This change requires a new writing step.")
-        if impact.uncertainty_notice:
-            blockers.append(impact.uncertainty_notice)
-        budget = plan["budget"]
+        budget = preview["budget"]
 
         def amount(key):
             value = budget.get(key)
             return "unknown" if value is None else f"{value:,}"
 
-        lines = [
-            f"Can rerun: {not blockers}   ·   Start at {node}   ·   Recipient {recipient or 'unknown'}",
-            *[f"• {blocker}" for blocker in blockers], "",
-            "Saved checkpoint",
-            "Keep   ·   " + (", ".join(plan["retained_nodes"]) or "none"),
-            "Repeat   ·   " + (", ".join(plan["rerun_nodes"]) or "none"),
-            "", "Run budget",
-            f"HTTP confirmed   ·   {amount('confirmed_http_attempts')}",
-            f"Request slots used   ·   {amount('reserved_requests')} of {amount('max_requests')}",
-            f"Requests remaining   ·   {amount('remaining_requests')}",
-            f"Tokens used   ·   {amount('actual_tokens')}   ·   Remaining {amount('remaining_tokens')}",
-            f"Active seconds remaining   ·   {amount('remaining_seconds')}",
-            "", "This preview checks the saved run only. Changes to drafts or evidence are not applied.",
-        ]
+        lines = []
+        if blockers:
+            lines.extend(["Before you continue", *[f"• {item}" for item in dict.fromkeys(blockers)], ""])
+        if kind in {"review_only", "rewrite"}:
+            lines.extend(["Keep    " + (", ".join(preview["retained_nodes"]) or "none"),
+                          "Run     " + (" → ".join(preview["rerun_nodes"]) or "unavailable")])
+        else:
+            lines.extend(["Keep    " + (", ".join(impact.retained).replace("_", " ") or "none"),
+                          "Check   " + ", ".join(impact.recheck).replace("_", " ")])
+        plan = self._retry_plan
+        if plan:
+            subject = "Saved manuscript" if node == "reviewer" else "Saved writing brief"
+            lines.extend(["", "OpenRouter  ·  verified free models",
+                          f"{subject}  ·  question, evidence and analysis", *plan.materials])
+            if plan.report_sha256:
+                lines.append(f"Draft   {plan.report_sha256[:12]}  ·  08_report.md")
+        lines.extend(["", "Run budget",
+                      f"{amount('confirmed_http_attempts')} sent   ·   {amount('reserved_requests')} reserved"
+                      f"   ·   {amount('remaining_requests')} requests left",
+                      f"{amount('known_tokens')} known tokens   ·   {amount('held_tokens')} held"
+                      f"   ·   {amount('remaining_tokens')} tokens left"])
+        if budget.get("unknown_usage"):
+            lines.append(f"Token usage unavailable for {amount('unknown_usage')} requests.")
+        if budget.get("remaining_seconds") is not None:
+            lines.append(f"Active time left   {int(budget['remaining_seconds'])} s")
+        if plan:
+            lines.extend(["", "Models", *plan.models])
         self.r_preview_out.setPlainText("\n".join(lines))
+        self.r_status.setText("Review the scope before starting." if plan else "No request sent.")
+        self.btn_r_start.setEnabled(bool(plan and not self.tasks.worker and not self.external_busy))
+
+    def _request_rerun(self):
+        plan = self._retry_plan
+        if plan is None or self.tasks.worker or self.external_busy:
+            return
+        self._retry_plan = None
+        self.btn_r_start.setEnabled(False)
+        self.r_status.setText("Refresh the preview to request another run.")
+        self.rerunRequested.emit(plan)
 
     # ========================= R5: Bounded Agent Tab =========================
     def _build_agent_tab(self) -> QWidget:

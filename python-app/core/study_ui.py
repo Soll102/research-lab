@@ -1095,7 +1095,7 @@ class StudyDesk(QScrollArea):
         elif page is win.labs_studio_panel:
             index = page.tabs.currentIndex()
             stage = {0: 5, 1: 4}.get(index)
-            title = ("Review & Export", "Writing", "Rerun preview", "Agent pilot")[index]
+            title = ("Review & Export", "Writing", "Selective rerun", "Agent pilot")[index]
         elif page is win.labs_utility_stack and win.labs_utility_stack.currentWidget() is win.labs_utility_pages["experiments"][0]:
             stage = 2
             title = "Experiment tools"

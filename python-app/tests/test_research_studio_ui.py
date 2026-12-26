@@ -102,10 +102,11 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
 
     # --- R4: Preview selective rerun on run-demo ---
     assert panel.r_run_combo.count() == 1
-    panel.r_node_combo.setCurrentText("reviewer")
+    assert panel.r_change_kind.currentData() == "review_only"
     panel.btn_r_preview.click()
     preview_text = panel.r_preview_out.toPlainText()
-    assert "Can rerun: True" in preview_text
+    assert "Before you continue" in preview_text
+    assert not panel.btn_r_start.isEnabled()  # Minimal fixture has no durable workspace or quota binding.
     assert "writer" in preview_text
 
     # --- R5: Build & approve bounded agent pilot plan ---

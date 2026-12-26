@@ -95,7 +95,7 @@ class CrewWorker(QThread):
                   autonomous_web: bool = True, max_run_seconds: int = 0,
                   max_tokens: int = 0, preserve_resume_settings: bool = False,
                   run_spec=None, retention: str = "", expected_workspace_id: str = "",
-                  review_only: bool = False):
+                  review_only: bool = False, retry_plan=None):
         super().__init__()
         from .run_coordinator import RunCoordinator
 
@@ -144,6 +144,7 @@ class CrewWorker(QThread):
             retention=retention,
             expected_workspace_id=expected_workspace_id,
             review_only=review_only,
+            retry_plan=retry_plan,
         )
         self.run_spec = run_spec
         self.review_only = review_only

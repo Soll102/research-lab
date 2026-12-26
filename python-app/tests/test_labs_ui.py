@@ -3632,6 +3632,61 @@ class LabsUiTests(unittest.TestCase):
         self.assertTrue(win._verify_run_preview(spec, resume_from=str(run)))
 
 
+    def test_selective_rerun_preview_cancel_changed_input_and_confirm(self):
+        from core import crew_graph as graph, crew_protocol as protocol, crew_state as state
+        from core.crew import Crew
+        from core.run_budget import RunBudget
+        win = self.window()
+        base = workspace.ensure_layout()
+        run = base / "runs" / "survey-saved"
+        old = Crew("A saved literature survey", "offline", workspace_base=base, out_dir=run,
+                   task_kind="survey", long_run=True, autonomous_web=True, run_experiments=False,
+                   max_requests=10, production_budget=RunBudget(50_000, 10))
+        old.report = "# Results\n\nA preliminary observation."
+        old._write("08_report.md", old.report)
+        nodes = graph.nodes_for_kind("survey", allow_code=False, autonomous=True)
+        receipts = {node.name: {"state": "complete", "workflow_version": protocol.WORKFLOW_VERSION,
+                               "output": {}, "output_sha256": protocol.digest({})} for node in nodes}
+        state.checkpoint(old, {"node_receipts": receipts, "report": old.report, "validation_passed": True},
+                         graph_signature=protocol.digest([(n.name, n.deps) for n in nodes]),
+                         completed_nodes=sorted(receipts), phase="complete")
+        panel = win.labs_studio_panel
+        panel.set_workspace(base)
+        win._open_labs_studio_tab(2)
+        with patch.object(storage, "get_api_key", side_effect=AssertionError("Preview opened key")), \
+             patch.object(win, "_approve_rerun", return_value=False) as approve:
+            panel.btn_r_preview.click()
+            self.assertTrue(panel.btn_r_start.isEnabled(), panel.r_preview_out.toPlainText())
+            self.assertIn("10 requests left", panel.r_preview_out.toPlainText())
+            self.assertIn("OpenRouter", panel.r_preview_out.toPlainText())
+            panel.btn_r_start.click()
+            self.assertEqual(approve.call_count, 1)
+            self.assertIn("Cancelled", panel.r_status.text())
+            self.assertFalse(panel.btn_r_start.isEnabled())
+            panel.btn_r_preview.click()
+            panel.r_change_kind.setCurrentIndex(panel.r_change_kind.findData("rewrite"))
+            self.assertFalse(panel.btn_r_start.isEnabled())
+            panel.r_change_kind.setCurrentIndex(panel.r_change_kind.findData("review_only"))
+            panel.btn_r_preview.click()
+            old._write("08_report.md", "Locally changed")
+            panel.btn_r_start.click()
+            self.assertIn("Preview again", panel.r_status.text())
+            self.assertEqual(approve.call_count, 1)
+        self.assertEqual(FakeCrewWorker.instances, [])
+        old._write("08_report.md", old.report)
+        panel.btn_r_preview.click()
+        with patch.object(win, "_approve_rerun", return_value=True):
+            panel.btn_r_start.click()
+        self.assertEqual(len(FakeCrewWorker.instances), 1, panel.r_status.text())
+        worker = FakeCrewWorker.instances[-1]
+        plan = worker.options["retry_plan"]
+        self.assertEqual(plan.node, "reviewer")
+        self.assertEqual(plan.run_dir, run)
+        self.assertEqual(worker.question, old.question)
+        self.assertEqual(worker.options["expected_workspace_id"], plan.workspace_id)
+        self.assertFalse(worker.options["allow_run"])
+        worker.running = False
+
     def test_topic_preview_includes_context_and_rechecks_files_after_confirmation(self):
         from core import send_preview
         win = self.window()

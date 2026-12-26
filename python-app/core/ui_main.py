@@ -2890,6 +2890,7 @@ class MainWindow(QMainWindow):
         )
         self.workspace_panel.baseChanged.connect(lambda base: self.labs_studio_panel.set_workspace(base))
         self.labs_studio_panel.tasks.busyChanged.connect(self._set_workspace_busy)
+        self.labs_studio_panel.rerunRequested.connect(self._confirm_selective_rerun)
         self.labs_tools.addTab(self.labs_studio_panel, "Research Studio")
         self.labs_studio_panel.tabs.currentChanged.connect(self._sync_studio_shortcuts)
         self.labs_studio_panel.w_ms_path.textChanged.connect(self._sync_studio_shortcuts)
@@ -2924,7 +2925,7 @@ class MainWindow(QMainWindow):
         usage.triggered.connect(lambda: self._show_labs_tool(self.labs_usage_page))
         self.labs_more_actions["usage"] = usage
         advanced.addSeparator()
-        for key, label, symbol, tab in (("rerun", "Rerun preview", "play", 2),
+        for key, label, symbol, tab in (("rerun", "Selective rerun", "play", 2),
                                         ("agent", "Agent pilot", "flask-conical", 3)):
             action = advanced.addAction(icon(symbol), label)
             action.triggered.connect(lambda _=False, i=tab: self._open_labs_studio_tab(i))
@@ -4762,7 +4763,49 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def _on_crew_start(self, _checked=False, *, resume_from=None, experiment=False):
+    def _confirm_selective_rerun(self, plan):
+        from .selective_rerun import verify_retry
+
+        panel = self.labs_studio_panel
+        if panel.base != plan.base or self._workspace_busy():
+            panel.r_status.setText("Wait for the current job or reopen the original workspace.")
+            return
+        try:
+            verify_retry(plan)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            panel.r_status.setText(f"Preview again · {exc}")
+            return
+        if self._approve_rerun(plan):
+            self._on_crew_start(resume_from=str(plan.run_dir), retry_plan=plan)
+        else:
+            panel.r_status.setText("Cancelled. Nothing was sent.")
+
+    def _approve_rerun(self, plan):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Confirm selective rerun")
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setText("Review the saved draft?" if plan.node == "reviewer" else "Archive and rewrite this draft?")
+        scope = ("The text stays unchanged. Previous decisions remain in history."
+                 if plan.node == "reviewer" else
+                 "A new writer pass will replace the active draft. The old version stays in history.")
+        time_left = f"  ·  {int(plan.seconds)} s" if plan.seconds is not None else ""
+        dialog.setInformativeText(
+            f"{plan.run_dir.name}  ·  {plan.report_sha256[:12] or 'No draft yet'}\n"
+            + " → ".join(plan.repeat) + "\n" + scope
+            + "\n\nOpenRouter  ·  verified free models\n"
+            + f"Up to {plan.remaining} requests  ·  {plan.tokens_remaining:,} tokens{time_left}\n"
+            + "Includes the saved question, evidence and analysis"
+            + (" and manuscript." if plan.node == "reviewer" else "."))
+        dialog.setDetailedText("\n".join([*plan.materials, "", "Permitted model pool", *plan.models]))
+        dialog.setStandardButtons(QMessageBox.Cancel)
+        confirm = dialog.addButton("Start rerun", QMessageBox.AcceptRole)
+        dialog.setDefaultButton(QMessageBox.Cancel)
+        dialog.exec()
+        approved = dialog.clickedButton() == confirm
+        dialog.deleteLater()
+        return approved
+
+    def _on_crew_start(self, _checked=False, *, resume_from=None, experiment=False, retry_plan=None):
         if experiment:
             self._labs_start_experiment()
             return
@@ -4805,7 +4848,18 @@ class MainWindow(QMainWindow):
         record = None
         if resume_from:
             record = self._labs_resume_metadata(resume_from)
-            if self._labs_resume_blocker(resume_from, record):
+            if retry_plan is not None:
+                from .selective_rerun import verify_retry
+                try:
+                    if Path(resume_from).absolute() != retry_plan.run_dir:
+                        raise ValueError("The selected run changed.")
+                    verify_retry(retry_plan)
+                    from . import crew_state
+                    record = crew_state.read_json(retry_plan.run_dir, "context/checkpoint.json")
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    self.labs_studio_panel.r_status.setText(f"Preview again · {exc}")
+                    return
+            elif self._labs_resume_blocker(resume_from, record):
                 self._labs_run_selected()
                 return
             saved_options = record.get("options")
@@ -4835,7 +4889,7 @@ class MainWindow(QMainWindow):
         chat_ctx = spec.chat_context
         seeds = spec.seed_papers
         from .crew_state import final_review_only
-        review_only = bool(resume_from) and final_review_only(record)
+        review_only = bool(resume_from) and retry_plan is None and final_review_only(record)
         try:
             key = "" if review_only else storage.get_api_key()
             if not review_only:
@@ -4866,7 +4920,10 @@ class MainWindow(QMainWindow):
         self.save_notice.clear()
         self.agent_progress.reset()
         if resume_from:
-            self.agent_progress.restore(record.get("progress") or {})
+            progress = record.get("progress") or {}
+            if retry_plan is not None:
+                progress = {"completed_nodes": list(retry_plan.kept), "phase": "layers"}
+            self.agent_progress.restore(progress)
         self._clear_labs_step_details()
         self.crew_rep_scroll.clear()
         self._reset_crew_artifacts()
@@ -4898,6 +4955,7 @@ class MainWindow(QMainWindow):
                          resume_from=resume_from,
                          preserve_resume_settings=True,
                          review_only=review_only,
+                         retry_plan=retry_plan,
                          role_models=spec.role_models_dict,
                          retention=spec.retention,
                          expected_workspace_id=expected_workspace_id,
@@ -5535,6 +5593,14 @@ class MainWindow(QMainWindow):
         self.save_notice.show_result(self._crew_run_dir, summary)
         self.crew_timeline.setText(
             f"{self.crew_timeline.text()}<br><b>{html.escape(result.timeline)}</b>")
+        if usage := summary.get("selective_usage"):
+            comparison = (f" vs {usage['original_http']} original"
+                          if usage.get("original_http") is not None else "")
+            cost = (f"Rerun · {usage['attempt_http']} requests{comparison} · {usage['total_http']} total"
+                    f" · {usage['attempt_known_tokens']:,} known tokens")
+            if usage["attempt_unknown_usage"]:
+                cost += f" · {usage['attempt_unknown_usage']} with usage unavailable"
+            self.crew_timeline.setText(self.crew_timeline.text() + "<br>" + html.escape(cost))
         self._update_labs_navigation()
         self._read_crew_artifacts(self._crew_run_dir)
         self._load_labs_report_versions()
