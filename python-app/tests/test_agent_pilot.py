@@ -234,3 +234,156 @@ def test_unauthorized_input_or_duplicate_content_never_enters_the_pilot(tmp_path
     with pytest.raises(ValueError, match="distinct"):
         _approved(tmp_path)
     assert not selected["posts"] and not selected["key_reads"]
+
+
+def _qt_panel(base):
+    from core.research_studio_ui import ResearchStudioPanel
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    panel = ResearchStudioPanel()
+    panel.set_workspace(base)
+    panel.tabs.setCurrentIndex(3)
+    panel.a_sources.setText(", ".join(PATHS))
+    return panel, app
+
+
+@pytest.mark.parametrize("use_model", [True, False])
+def test_pilot_qt_approval_cancel_reopen_evidence_and_propose(tmp_path, selected, monkeypatch, use_model):
+    from core import agent_pilot_ui as ui
+    from test_studio_requests import _finish_task
+    panel, app = _qt_panel(tmp_path)
+    panel.a_mode.setCurrentIndex(int(use_model))
+    panel.btn_a_plan.click()
+    assert panel.btn_a_approve.isEnabled(), panel.a_status.text()
+    assert not panel.btn_a_run.isEnabled()
+    assert "No web search" in panel.a_plan_out.toPlainText()
+    panel.btn_a_approve.click()
+    assert panel.btn_a_run.isEnabled(), panel.a_status.text()
+    if use_model:
+        monkeypatch.setattr(ui, "confirm_session", lambda *a: False)
+        panel.btn_a_run.click()
+        assert not selected["key_reads"] and not selected["posts"] and not panel.tasks.worker
+        monkeypatch.setattr(ui, "confirm_session", lambda *a: True)
+    panel.btn_a_run.click()
+    _finish_task(panel)
+    assert "Ready for review" in panel.a_status.text(), panel.a_status.text()
+    assert panel.a_matrix.rowCount() >= 1
+    assert "protocol notes.md" in panel.a_excerpts.toPlainText()
+    assert "## Related Work" in panel.a_draft.toPlainText()
+    plan_id = panel._agent_plan["plan_id"]
+    assert plan_id in pilot.list_plans(tmp_path)
+    panel.btn_a_stop.click()
+    assert not panel._agent_runner
+    panel._open_pilot(plan_id)
+    assert panel.btn_a_reviewer.isEnabled()
+    panel.btn_a_reviewer.click()
+    assert panel.tabs.currentIndex() == 0
+    assert len(panel._review_report["sources"]) == 2
+    panel.w_ms_path.setText("main.md")
+    panel.btn_w_load.click()
+    panel.tabs.setCurrentIndex(3)
+    panel.btn_a_propose.click()
+    assert panel.tabs.currentIndex() == 1, panel.a_status.text()
+    assert panel.btn_w_accept.isEnabled() and len(panel._draft_store.versions) == 1
+    assert (tmp_path / "main.md").read_text() == "# Main draft"
+    panel.btn_w_accept.click()
+    assert len(panel._draft_store.versions) == 2, panel.w_status.text()
+    new = panel._draft_store.current_version
+    assert "## Related Work" in new["content"]
+    assert not new["reviewed_draft"]
+    assert new["evidence_paths"] == list(PATHS)
+    panel.btn_w_recheck.click()
+    assert panel._review_report["version_id"] == new["version_id"]
+    assert len(panel._review_report["sources"]) == 2
+    assert (tmp_path / "main.md").read_text() == "# Main draft"
+    panel.close()
+    panel.deleteLater()
+    app.processEvents()
+
+
+def test_pilot_proposal_renumbers_without_touching_existing_references_and_rechecks_source(tmp_path, selected):
+    from core.manuscript_reviewer import load_sources
+    from core.writing_assistant import DraftVersionStore
+    runner = _approved(tmp_path)
+    _execute(tmp_path, runner)
+    original = "# Discussion\n\nSee [1].\n\n## References\n\n[1] Existing study.\n"
+    (tmp_path / "old.md").write_bytes(original.encode())
+    (tmp_path / "first.txt").write_bytes(b"First source.")
+    store = DraftVersionStore.for_manuscript(tmp_path, "old.md", original)
+    store.initialize(original)
+    with pytest.raises(ValueError, match="citation order"):
+        pilot.propose_section(tmp_path, runner, store, "old.md")
+    sources = load_sources(tmp_path, ("first.txt",))
+    prop = pilot.propose_section(tmp_path, runner, store, "old.md", sources)
+    assert prop.original_excerpt == ""
+    assert all(x in prop.proposed_excerpt for x in ("[2]", "[3]"))
+    assert "[1]" not in prop.proposed_excerpt
+    reopened = DraftVersionStore.for_manuscript(tmp_path, "old.md", original)
+    assert reopened.pending_proposals[-1] == prop
+    (tmp_path / PATHS[0]).write_bytes(b"A later version")
+    with pytest.raises(ValueError, match="changed"):
+        reopened.accept_proposal(prop)
+    assert reopened.current_version["content"] == original
+    assert len(reopened.versions) == 1
+
+
+def test_saved_evidence_survives_edits_undo_and_stale_reopen(tmp_path, selected):
+    from core.manuscript_reviewer import load_sources
+    from core.writing_assistant import DraftVersionStore
+    quote = "The first calibration test cites [1] and [88] in its own bibliography."
+    (tmp_path / PATHS[0]).write_text(quote)
+    runner = _approved(tmp_path, use_model=False)
+    _execute(tmp_path, runner)
+    original = "# Main draft"
+    store = DraftVersionStore.for_manuscript(tmp_path, "main.md", original)
+    store.initialize(original)
+    existing = load_sources(tmp_path, ["unselected.txt"])
+    proposal = pilot.propose_section(tmp_path, runner, store, "main.md", existing)
+    assert "Source [2]" in proposal.proposed_excerpt and quote in proposal.proposed_excerpt
+    merged = store.accept_proposal(proposal)
+    edited = store.edit_manually(start=2, end=6, replacement="New")
+    restored = store.undo()
+    for version in (edited, restored):
+        assert version["evidence_paths"] == ["unselected.txt", *PATHS]
+        assert version["evidence_hashes"] == merged["evidence_hashes"]
+        assert not version["reviewed_draft"]
+    panel, app = _qt_panel(tmp_path)
+    panel.open_latest_review("main.md")
+    assert panel._review_report["version_id"] == "v4"
+    assert len(panel._review_report["sources"]) == 3
+    (tmp_path / PATHS[0]).write_text("A new version.")
+    panel.open_latest_review("main.md")
+    assert not panel._review_report and "changed" in panel.rev_status.text()
+    assert not selected["posts"]
+    panel.close()
+    panel.deleteLater()
+    app.processEvents()
+
+
+def test_pilot_qt_pause_persists_and_requires_fresh_send_confirmation(tmp_path, selected, monkeypatch):
+    from core import agent_pilot_ui as ui
+    from test_studio_requests import _finish_task
+    panel, app = _qt_panel(tmp_path)
+    approved = []
+    monkeypatch.setattr(ui, "confirm_session", lambda parent, p: approved.append(p.fingerprint) or True)
+    panel.a_mode.setCurrentIndex(1)
+    panel.btn_a_plan.click()
+    panel.btn_a_approve.click()
+
+    def after():
+        selected.update(reply=DRAFT, after=None)
+        panel._pilot_pause.set()
+
+    selected.update(after=after)
+    panel.btn_a_run.click()
+    _finish_task(panel)
+    assert panel._pilot_view["status"] == "paused"
+    assert panel.btn_a_run.isEnabled() and "Resume" in panel.btn_a_run.text()
+    panel._open_pilot(panel._agent_plan["plan_id"])
+    panel.btn_a_run.click()
+    _finish_task(panel)
+    assert len(set(approved)) == len(selected["posts"]) == 2
+    assert panel._pilot_view["status"] == "awaiting_review"
+    panel.close()
+    panel.deleteLater()
+    app.processEvents()

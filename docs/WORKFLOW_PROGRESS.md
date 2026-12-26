@@ -783,3 +783,13 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R503 · `42ba284` | Thí điểm trích đoạn tại máy và chuỗi OpenRouter mô phỏng qua HTTP, hạn mức, nguồn thay đổi, dừng, tạm dừng, thử lại và phục hồi | 1 thất bại, 42 đạt · mã 1 · 22.0 giây | Mô phỏng đã thay cả bộ đếm quota ngày nên ghi 0 trong khi đã gửi 2 HTTP giả lập. Dùng bộ đếm gốc với hồ sơ tạm và kiểm tra lại. |
 | R504 · `42ba284` | Lặp với bộ đếm quota gốc, thêm 429, thay tệp khi chờ, quyền bị thiếu, nguồn trùng và giới hạn 0 vòng sửa | 58 đạt · mã 0 · 29.0 giây | Soát biên nhận đang giữ, cách xử lý lỗi mạng và màn hình điều khiển. |
 | R505 · `42ba284` | Giới hạn thử lại khi dịch vụ trả 429 qua hai lần mở, không tự gửi thêm, đối chiếu lại bộ điều phối chung | 37 đạt · mã 0 · 23.0 giây | Thêm điều khiển chạy, quan sát, lưu và xem bản thảo riêng trong Qt. |
+| R506 · `0cf43e1` | Qt thí điểm cục bộ và AI, hủy trước gửi, mở lại bảng, tạm dừng rồi xác nhận mới, đề xuất với trích dẫn đánh số lại và chặn khi đổi nguồn | 47 đạt · mã 0 · 31.6 giây | Sửa luồng tương tác hoặc nhận dạng phiên bản nếu có lỗi, xác minh trong cửa sổ Labs. |
+
+## Hoàn thiện từ mã nguồn · 26/12/2026
+
+Kiểm thử trong hồ sơ tạm với dữ liệu tổng hợp, không gọi dịch vụ thật, không duyệt bài thay người dùng và không dựng EXE. Mỗi dòng là một lượt riêng, các bộ có thể trùng ca.
+
+| Lượt · phiên bản kèm thay đổi tại máy | Phạm vi | Kết quả | Còn thiếu và bước tiếp theo |
+|---|---|---|---|
+| S00 · `9e4227e` | Kiểm tra môi trường trước khi chạy toàn kho | Dừng trước khi thu thập, mã 1. Môi trường dựng gói thiếu pytest | Đã tìm thấy Python 3.11.9, pytest 9.1.1 và PySide6 6.11.2 ở môi trường phát triển. Chuyển sang bộ chạy ngoại tuyến của dự án. |
+| S01 · `9e4227e` | Giao diện Agent, chuyển bản nháp sang Writing và Reviewer, sửa tay, hoàn tác, đổi tệp, mở lại, kiểm tra đề xuất và quyền gửi | 65 đạt, mã 0, 60,17 giây | Đã giữ thứ tự và phiên bản nguồn, bảo toàn số trong trích đoạn. Tiếp theo nối từ trang kế hoạch và kiểm tra trên cửa sổ Labs. |

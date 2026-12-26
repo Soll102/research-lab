@@ -115,9 +115,9 @@ def test_studio_end_to_end_demo_flow_and_workspace_isolation(tmp_path):
     panel.btn_a_plan.click()
     assert panel._agent_runner.state["status"] == "awaiting_plan_approval"
     assert "Awaiting approval" in panel.a_status.text()
-    assert "Outside web search: False" in panel.a_plan_out.toPlainText()
+    assert "No web search" in panel.a_plan_out.toPlainText()
     panel.btn_a_approve.click()
-    assert "Status: ready" in panel.a_status.text()
+    assert "Ready to run" in panel.a_status.text()
 
     # --- Workspace switch to ws_b clears state cleanly ---
     panel.set_workspace(ws_b)

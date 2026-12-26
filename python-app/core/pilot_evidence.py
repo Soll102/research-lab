@@ -135,7 +135,7 @@ def inspect_draft(text, sources):
         issues.append("Remove out-of-range citations.")
     if expected - citations:
         issues.append("Cite the selected sources individually using [1], [2] and so on.")
-    if re.search(r"\[(?:[sS]\d|[\d, \-]+\s*,)", text):
+    if re.search(r"\[(?:[sS]\d|\d+\s*[,–-])", text):
         issues.append("Use separate, numbered citations.")
     result = review.check_locally(text, sources)
     high = [f for f in result["findings"] if f["severity"] == "high"]

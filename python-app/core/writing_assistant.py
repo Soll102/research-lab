@@ -371,6 +371,10 @@ class DraftVersionStore:
             raise StaleProposalError("Target excerpt no longer matches the current manuscript.")
 
         pending = self._pending(proposal)
+        pilot_sources = None
+        if proposal.origin.startswith("pilot:"):
+            from .agent_pilot import check_proposal
+            pilot_sources = check_proposal(self._base, proposal)
         diff = self.compare_proposal(proposal)
         if diff["measurements_locked"]:
             raise ScopeViolationError("Approved measurements are locked. Revisit data approval before changing them.")
@@ -401,6 +405,11 @@ class DraftVersionStore:
             "diff_summary": {k: v for k, v in diff.items() if k != "unified_diff"},
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        if pilot_sources:
+            rec["evidence_paths"] = pilot_sources
+            rec["evidence_hashes"] = [item.split(":", 1)[0] for item in proposal.allowed_source_ids]
+        else:
+            _inherit_evidence(rec, cur)
         self._state["versions"].append(rec)
         self._state["current_version_id"] = next_id
         pending.update(status="accepted", result_version_id=next_id)
@@ -444,7 +453,15 @@ class DraftVersionStore:
             "needs_recheck_spans": [{"start": 0, "end": len(parent["content"]), "reason": "restored_version"}],
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        _inherit_evidence(rec, parent)
         self._state["versions"].append(rec)
         self._state["current_version_id"] = next_id
         self._save()
         return rec
+
+
+def _inherit_evidence(version, original):
+    """Preserve citation order across versions without inheriting a review decision."""
+    for key in ("evidence_paths", "evidence_hashes"):
+        if key in original:
+            version[key] = list(original[key])

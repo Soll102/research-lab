@@ -1674,13 +1674,7 @@ class StudyDesk(QScrollArea):
         if stage == 4:
             studio.open_report_history(relative, text)
         else:
-            studio.tabs.setCurrentIndex(0)
-            if studio.rev_ms_path.text() != relative:
-                studio.rev_sources_path.clear()
-            studio.rev_ms_path.setText(relative)
-            studio.rev_version.setCurrentIndex(0)
-            studio.rev_filter.setCurrentIndex(0)
-            studio._run_local_review()
+            studio.open_latest_review(relative)
         self.win._sync_studio_shortcuts()
         if stage != 4 or studio.w_ms_path.text() == relative:
             self.flush("Opened " + STAGES[stage])

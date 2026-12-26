@@ -388,3 +388,92 @@ def execute(base, runner, approved, *, approved_fingerprint, should_stop, should
         raise PermissionError("The approved evidence, identity or budget changed. Preview again.")
     steps = _PilotSteps(base, runner, approved, should_stop, should_pause)
     return runner.run(steps, tracked=True, on_observe=observe)
+
+
+def _insertion(content, text, ordered_sources):
+    """Replace only an existing Related Work section, or insert it before back matter."""
+    headings = list(re.finditer(r"(?mi)^(#{1,6})[ \t]+([^\n]+)", content))
+    matches = [h for h in headings if h[2].strip(" #\t").casefold() == "related work"]
+    if len(matches) > 1:
+        raise ValueError("Several Related Work sections exist. Select a passage manually in Writing.")
+    if matches:
+        start = matches[0].start()
+        level = len(matches[0][1])
+        end = next((h.start() for h in headings if h.start() > start and len(h[1]) <= level), len(content))
+    else:
+        level = 2
+        start = end = next((h.start() for h in headings
+                            if h[2].strip(" #\t").casefold() in {"references", "bibliography", "appendix"}),
+                           len(content))
+    cited = reviewer._extract_cite_numbers(content[:start] + content[end:])
+    if cited and (min(cited) < 1 or max(cited) > len(ordered_sources)):
+        raise ValueError("Check this manuscript in Reviewer with its existing sources in citation order first.")
+    if not re.match(r"(?i)^##[ \t]+Related Work[ \t]*\n", text):
+        raise ValueError("A Related Work section heading is required before insertion.")
+    body = "#" * level + text[2:].strip("\n")
+    if re.search(r"(?m)^#{1,6}\s+", body[body.find("\n") + 1:]):
+        raise ValueError("Review additional section headings manually in Writing.")
+    prefix = "" if not start or content[:start].endswith("\n\n") else "\n" if content[:start].endswith("\n") else "\n\n"
+    return start, end, prefix + body + ("\n\n" if end < len(content) else "\n")
+
+
+def propose_section(base, runner, store, target, existing=()):
+    """Send a proposal to Writing. Only a human Accept can create the next version."""
+    relative, paths, text = review_files(base, runner)
+    state = runner.state
+    if relative == target or target.startswith(SOURCE_ROOT + "/") or target in paths:
+        raise ValueError("Choose a separate manuscript in Writing.")
+    if state["step_outputs"]["draft_related_work"]["remaining_checks"]:
+        raise ValueError("Resolve the remaining citation or numerical issues in Writing first.")
+    current = store.current_version
+    if not current or store._relative != target:
+        raise ValueError("Open the target manuscript in Writing.")
+    if not existing and current.get("evidence_paths"):
+        existing = reviewer.load_sources(base, current["evidence_paths"])
+        if current.get("evidence_hashes") and [s.sha256 for s in existing] != current["evidence_hashes"]:
+            raise ValueError("The manuscript's evidence changed. Check its sources in Reviewer first.")
+    start, end, replacement = _insertion(current["content"], text, existing)
+    bindings = [(src.path, src.sha256) for src in existing]
+    positions = {}
+    for idx, rel in enumerate(paths, 1):
+        digest = state["plan"]["source_hashes"][f"S{idx}:{rel}"]
+        if not any(h == digest for _, h in bindings):
+            bindings.append((rel, digest))
+        positions[idx] = 1 + next(i for i, (_, h) in enumerate(bindings) if h == digest)
+    if len(bindings) > 32:
+        raise ValueError("The combined manuscript exceeds the review limit of 32 sources.")
+
+    def marker(match):
+        index = int(match.group(1))
+        if index not in positions:
+            raise ValueError("A reference in this section has no source in the pilot.")
+        return f"[{positions[index]}]"
+
+    if state["plan"]["recipient"]:
+        if any(not match[1].isdigit() for match in reviewer._CITE_RE.finditer(replacement)):
+            raise ValueError("Use separate numbered citations before merging the section.")
+        replacement = re.sub(r"\[(\d+)\]", marker, replacement)
+    else:
+        # Local reading notes contain verbatim excerpts. Numbers in these quotes
+        # belong to the cited paper, and must never be rewritten as our citations.
+        replacement = re.sub(r"(?m)(?<=^Source )\[(\d+)\]", marker, replacement)
+    if current["content"][start:end] == replacement:
+        raise ValueError("The same Related Work section is already present.")
+    return store.create_proposal(start=start, end=end, proposed_excerpt=replacement,
+                                 origin="pilot:" + state["plan"]["plan_id"],
+                                 allowed_source_ids=[digest + ":" + path for path, digest in bindings],
+                                 reason="Review the proposed Related Work section and source numbering.")
+
+
+def check_proposal(base, proposal):
+    """Revalidate a saved proposal even when Writing was reopened without the pilot UI."""
+    plan_id = proposal.origin.removeprefix("pilot:")
+    runner = reopen(base, plan_id)
+    review_files(base, runner)
+    bindings = [item.split(":", 1) for item in proposal.allowed_source_ids]
+    paths = [path for _, path in bindings]
+    current = reviewer.load_sources(base, paths)
+    if ([s.sha256 for s in current] != [digest for digest, _ in bindings]
+            or not set(runner.state["plan"]["source_hashes"].values()) <= {s.sha256 for s in current}):
+        raise ValueError("The proposal's evidence changed. Recheck sources before accepting.")
+    return paths

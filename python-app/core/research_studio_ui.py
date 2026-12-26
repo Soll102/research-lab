@@ -6,7 +6,7 @@ Local actions remain offline. Only explicitly approved requests can reach Studio
 - Tab 2 (R3): Versioned draft history, scoped revision proposals, scientific risk comparison,
   Accept (with table lock), Reject, and append-only Undo.
 - Tab 3 (R4): Confirm a pinned writer or reviewer retry after a local scope preview.
-- Tab 4 (R5): Local pilot plan and approval only. No autonomous step is dispatched.
+- Tab 4 (R5): Bounded Related Work synthesis, recovery and review of separate drafts.
 """
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
-    QSpinBox,
     QSplitter,
     QTabWidget,
     QTabBar,
@@ -45,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import bounded_agent as AGENT
+from .agent_pilot_ui import PilotUi
 from . import manuscript_reviewer as REVIEWER
 from . import review_checks as CHECKS
 from . import passage_assistance as ASSIST
@@ -196,7 +196,7 @@ class DraftPreview(QTextBrowser):
         return result
 
 
-class ResearchStudioPanel(QWidget):
+class ResearchStudioPanel(PilotUi, QWidget):
     """Desktop tools for manuscript review, revision and planning."""
 
     rerunRequested = Signal(object)
@@ -219,7 +219,6 @@ class ResearchStudioPanel(QWidget):
         # R5 state
         self._agent_plan: dict | None = None
         self._agent_runner: AGENT.BoundedAgentRunner | None = None
-        self._agent_stop_flag: dict = {"stop": False}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -250,7 +249,7 @@ class ResearchStudioPanel(QWidget):
         self._clear_plan()
 
     def _task_busy(self, running):
-        self.btn_stop_task.setVisible(running)
+        self.btn_stop_task.setVisible(running and not self._pilot_running)
         self.lbl_ws.setVisible(not running)
         self._sync_review_actions()
         if hasattr(self, "btn_w_suggest"):
@@ -263,6 +262,7 @@ class ResearchStudioPanel(QWidget):
     def set_external_busy(self, busy):
         self.external_busy = bool(busy)
         self.setEnabled(not busy or self.tasks.worker is not None)
+        self._sync_agent_buttons()
 
     @property
     def base(self) -> Path | None:
@@ -1213,13 +1213,29 @@ class ResearchStudioPanel(QWidget):
             self.rev_status.setText("Draft changed. Check the latest edit to refresh findings.")
 
     def _recheck(self):
-        path = self.w_ms_path.text().strip()
+        self.open_latest_review(self.w_ms_path.text().strip())
+
+    def open_latest_review(self, path):
+        """Use the same saved evidence order from Writing and the project's Review step."""
         if path != self.rev_ms_path.text().strip():
             self.rev_sources_path.clear()
         self.rev_ms_path.setText(path)
         self.rev_filter.setCurrentIndex(0)
         self.rev_version.setCurrentIndex(0)
         self.tabs.setCurrentIndex(0)
+        try:
+            text, _, _ = REVIEWER.load_manuscript_and_sources(self._base, path)
+            store = WRITER.DraftVersionStore.for_manuscript(self._base, path, text)
+            version = store.current_version or {}
+            paths = version.get("evidence_paths", [])
+            if paths or any(v.get("evidence_paths") for v in store.versions):
+                self.rev_sources_path.setText(_format_paths(paths))
+                self._library_hashes.clear()
+                self._library_hashes.update(zip(paths, version.get("evidence_hashes", [])))
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            self._clear_review()
+            self.rev_status.setText(f"Cannot open the latest edit · {exc}")
+            return
         self._run_local_review()
 
     def _selected_draft(self):
@@ -1505,144 +1521,3 @@ class ResearchStudioPanel(QWidget):
         self.btn_r_start.setEnabled(False)
         self.r_status.setText("Refresh the preview to request another run.")
         self.rerunRequested.emit(plan)
-
-    # ========================= R5: Bounded Agent Tab =========================
-    def _build_agent_tab(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setSpacing(6)
-
-        form = QFormLayout()
-        self.a_goal = QLineEdit("Synthesize approved sources into a Related Work draft")
-        form.addRow("Pilot goal:", self.a_goal)
-        self.a_sources = QLineEdit("")
-        self.a_sources.setPlaceholderText("Up to 10 local files, separated by commas")
-        self._file_row(form, "Local sources", self.a_sources, sources=True)
-
-        caps = QHBoxLayout()
-        self.a_max_req = QSpinBox()
-        self.a_max_req.setRange(1, 20)
-        self.a_max_req.setValue(20)
-        self.a_max_tok = QSpinBox()
-        self.a_max_tok.setRange(1000, 1000000)
-        self.a_max_tok.setSingleStep(10000)
-        self.a_max_tok.setValue(100000)
-        self.a_max_sec = QSpinBox()
-        self.a_max_sec.setRange(60, 1800)
-        self.a_max_sec.setValue(1800)
-        caps.addWidget(QLabel("Requests"))
-        caps.addWidget(self.a_max_req)
-        caps.addWidget(QLabel("Tokens"))
-        caps.addWidget(self.a_max_tok)
-        caps.addWidget(QLabel("Seconds"))
-        caps.addWidget(self.a_max_sec)
-        form.addRow("Pilot limits:", caps)
-
-        self.a_reviewer = QLineEdit("researcher")
-        form.addRow("Approver:", self.a_reviewer)
-        v.addLayout(form)
-
-        bar = QHBoxLayout()
-        self.btn_a_plan = QPushButton("Build pilot plan")
-        self.btn_a_plan.clicked.connect(self._build_agent_plan)
-        self.btn_a_approve = QPushButton("Approve plan")
-        self.btn_a_approve.setObjectName("primary")
-        self.btn_a_approve.clicked.connect(self._approve_agent_plan)
-        self.btn_a_stop = QPushButton("Clear plan")
-        self.btn_a_stop.clicked.connect(self._clear_plan)
-        bar.addWidget(self.btn_a_plan)
-        bar.addWidget(self.btn_a_approve)
-        bar.addWidget(self.btn_a_stop)
-        bar.addStretch(1)
-        self.btn_find_papers = QPushButton("Find project papers")
-        self.btn_find_papers.setToolTip("Open a separate literature search for the saved project's question.")
-        bar.addWidget(self.btn_find_papers)
-        v.addLayout(bar)
-
-        self.a_status = QLabel("No plan created.")
-        self.a_status.setObjectName("hint")
-        self.a_status.setWordWrap(True)
-        self.a_status.setTextFormat(Qt.PlainText)
-        v.addWidget(self.a_status)
-
-        self.a_plan_out = QPlainTextEdit()
-        self.a_plan_out.setReadOnly(True)
-        self.a_plan_out.setPlaceholderText(
-            "Planning only · Build and approve a plan here. This pilot does not send files or start a model.")
-        for field in (self.a_goal, self.a_sources, self.a_reviewer):
-            field.textChanged.connect(self._clear_plan)
-        for field in (self.a_max_req, self.a_max_tok, self.a_max_sec):
-            field.valueChanged.connect(self._clear_plan)
-        v.addWidget(self.a_plan_out, 1)
-        return w
-
-    def _clear_plan(self):
-        self._agent_stop_flag["stop"] = True
-        self._agent_runner = self._agent_plan = None
-        self.a_plan_out.clear()
-        self.a_status.setText("No plan created.")
-        self.btn_a_approve.setEnabled(False)
-        self.btn_a_stop.setEnabled(False)
-
-    def _build_agent_plan(self) -> None:
-        self._clear_plan()
-        if self._base is None:
-            self.a_status.setText("Select a workspace first.")
-            return
-        try:
-            hashes = self._pilot_hashes()
-            limits = AGENT.AgentLimits(
-                max_sources=min(10, len(hashes)),
-                max_requests=self.a_max_req.value(),
-                max_tokens=self.a_max_tok.value(),
-                max_seconds=self.a_max_sec.value(),
-            )
-            plan = AGENT.build_pilot_plan(self.a_goal.text().strip(), hashes, limits=limits)
-            self._agent_stop_flag = {"stop": False}
-            self._agent_plan = plan
-            self._agent_runner = AGENT.BoundedAgentRunner(
-                unlinked(self._base, f"agent_pilot/{plan['plan_id']}"),
-                plan,
-                stop_flag=self._agent_stop_flag,
-                read_source_hashes=self._pilot_hashes,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.a_status.setText(f"Could not build plan: {exc}")
-            return
-        lines = [
-            plan["goal"], "", "Planning only   ·   Outside web search: False",
-            f"Sources · {len(hashes)}   ·   Requests · {limits.max_requests}   ·   {limits.max_tokens:,} tokens"
-            f"   ·   {limits.max_seconds} seconds",
-            f"Up to {limits.max_revision_rounds} revisions and {limits.max_retries_per_step} retry per step",
-            "", *[f"{name}   ·   {digest[:12]}" for name, digest in hashes.items()],
-        ]
-        for index, step in enumerate(plan["steps"], 1):
-            lines.extend(["", f"{index}. {step['title']}", step["done_criteria"],
-                          "Output   ·   " + ", ".join(step["outputs"]),
-                          "Stop on   ·   " + ", ".join(step["stop_conditions"]).replace("_", " ")])
-        self.btn_a_approve.setEnabled(True)
-        self.btn_a_stop.setEnabled(True)
-        self.a_plan_out.setPlainText("\n".join(lines))
-        self.a_status.setText("Awaiting approval · Review the limits, inputs and steps. No model requests.")
-
-    def _pilot_hashes(self):
-        paths = _paths(self.a_sources.text())
-        if not 1 <= len(paths) <= 10 or len(set(paths)) != len(paths):
-            raise ValueError("Choose 1–10 distinct source files.")
-        return {f"S{i}:{rel}": sha(read_bytes(unlinked(self._base, rel))) for i, rel in enumerate(paths, 1)}
-
-    def _approve_agent_plan(self) -> None:
-        if self._agent_runner is None:
-            self.a_status.setText("Build a pilot plan first.")
-            return
-        try:
-            if self._pilot_hashes() != self._agent_plan["source_hashes"]:
-                raise ValueError("Source changed. Build a new plan before approval.")
-            st = self._agent_runner.approve_plan(reviewer=self.a_reviewer.text().strip())
-        except Exception as exc:  # noqa: BLE001
-            self._clear_plan()
-            self.a_status.setText(f"Approval failed: {exc}")
-            return
-        self.btn_a_approve.setEnabled(False)
-        self.a_status.setText(f"Plan approved by {self.a_reviewer.text().strip()} · Status: {st['status']}. "
-                              "No steps started or files sent.")
