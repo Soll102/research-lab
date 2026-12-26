@@ -25,11 +25,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 import math
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import tempfile
 import time
 from uuid import uuid4
 
@@ -293,14 +295,18 @@ class BoundedAgentRunner:
                     or ledger.max_tokens - snap["remaining_tokens"] != saved["tokens_used"]):
                 raise ValueError("Saved request receipts differ from this plan's limits or usage.")
         self._validate_artifacts(saved)
-        if saved["status"] == "running":
-            if saved["pending_dispatch"]:
-                saved["ambiguous_step"] = saved["active_step"]
-                saved["stop_reason"] = "ambiguous_prior_dispatch"
-            else:
-                saved["stop_reason"] = "interrupted"
-            saved["status"] = "paused"
+        if "pending_result" in saved:
+            self._pending_step(saved)
+        self._pause_interrupted(saved)
         return saved
+
+    @staticmethod
+    def _pause_interrupted(state):
+        """Use the same conservative recovery after a write failure and a restart."""
+        if state["status"] == "running":
+            state.update(status="paused", stop_reason="interrupted")
+            if state["pending_dispatch"]:
+                state.update(ambiguous_step=state["active_step"], stop_reason="ambiguous_prior_dispatch")
 
     def _validate_artifacts(self, state):
         for rel, digest in state["artifacts"].items():
@@ -316,26 +322,40 @@ class BoundedAgentRunner:
             raise ValueError("Saved pilot changed in another window. Reopen it before continuing.")
         self._validate_artifacts(self._state)
 
-    def _save(self, state=None, *, artifact=None):
-        current = self._state if state is None else state
+    def _publish_output(self, rel, data):
+        """Publish once, or verify the exact bytes left by an interrupted commit."""
+        target = unlinked(self._dir, rel)
+        if not target.exists():
+            with tempfile.TemporaryDirectory(prefix=".ws-pilot-", dir=self._dir) as directory:
+                staged = Path(directory) / rel
+                WS.atomic_write(staged, data, base=self._dir)
+                try:
+                    if os.name == "nt":
+                        staged.rename(target)
+                    else:
+                        os.link(staged, target)
+                except FileExistsError:
+                    pass  # A concurrent writer won. Check its output without replacing it.
+        if read_record(unlinked(self._dir, rel)) != data:
+            raise ValueError(f"File already exists · {rel}. Your edits were preserved.")
+
+    def _save(self, state, *, artifact=None):
+        """Publish the candidate in memory only after its checkpoint is durable."""
+        data = json.dumps({**state, "state_sha256": sha(state)}, ensure_ascii=False,
+                          allow_nan=False, indent=2).encode()
+        if len(data) > 32 * 1024 * 1024:
+            raise ValueError("Pilot state is too large.")
         path = self._state_path()
         self._dir.mkdir(parents=True, exist_ok=True)
         with WS.metadata_update(self._dir):
             if (read_record(path) if path.exists() else None) != self._snapshot:
                 raise ValueError("Saved pilot changed in another window. Reopen it before continuing.")
             if artifact:
-                rel, data = artifact
-                target = unlinked(self._dir, rel)
-                if target.exists() and read_record(target) != data:
-                    raise ValueError(f"File already exists · {rel}. Your edits were preserved.")
-                WS.atomic_write(target, data, base=self._dir)
-                current["artifacts"][rel] = sha(data)
-            data = json.dumps({**current, "state_sha256": sha(current)}, ensure_ascii=False,
-                              allow_nan=False, indent=2).encode()
-            if len(data) > 32 * 1024 * 1024:
-                raise ValueError("Pilot state is too large.")
+                self._validate_artifacts(self._state)
+                self._publish_output(*artifact)
             WS.atomic_write(path, data, base=self._dir)
             self._snapshot = data
+            self._state = state
 
     def approve_plan(self, *, reviewer):
         self.assert_current()
@@ -345,11 +365,12 @@ class BoundedAgentRunner:
             raise ValueError("Enter a name to approve the plan.")
         if self._read_source_hashes() != self._state["plan"]["source_hashes"]:
             raise ValueError("Source changed. Build a new plan before approval.")
-        self._state["plan"]["approved"] = True
-        self._state.update(status="ready", stop_reason="")
-        self._state["decisions"].append({"action": "approve_plan", "reviewer": reviewer.strip(),
-                                         "plan_sha256": self._state["plan"]["plan_sha256"], "decided_at": _stamp()})
-        self._save()
+        state = self.state
+        state["plan"]["approved"] = True
+        state.update(status="ready", stop_reason="")
+        state["decisions"].append({"action": "approve_plan", "reviewer": reviewer.strip(),
+                                   "plan_sha256": state["plan"]["plan_sha256"], "decided_at": _stamp()})
+        self._save(state)
         return self.state
 
     def resolve_ambiguous_step(self, *, already_completed: bool, reviewer: str, output: dict | None = None):
@@ -360,52 +381,52 @@ class BoundedAgentRunner:
             return self.state
         if type(already_completed) is not bool or not reviewer.strip() or len(reviewer) > 120:
             raise ValueError("Enter the name of the person who verified the previous request.")
+        state = self.state
         if already_completed:
-            if not isinstance(output, dict) or self._state["plan"].get("recipient"):
+            if not isinstance(output, dict) or state["plan"].get("recipient"):
                 raise ValueError("A verified output is required. The model pilot cannot invent a missing reply.")
-            self._state["completed_steps"].append(sid)
-            self._state["step_outputs"][sid] = deepcopy(output)
-        else:
-            if not self._use_retry(sid):
-                return self._halt("retry_limit_reached")
-        if self._state.get("production_budget"):
-            ledger = RunBudget.restore(self._state["production_budget"], deadline=None)
+            state["completed_steps"].append(sid)
+            state["step_outputs"][sid] = deepcopy(output)
+        elif not self._use_retry(state, sid):
+            return self._halt(state, "retry_limit_reached")
+        if state.get("production_budget"):
+            ledger = RunBudget.restore(state["production_budget"], deadline=None)
             for row in ledger.snapshot()["receipts"]:
                 if not row["settled"]:
                     ledger.settle(row["request_id"], None)
-            self._state["production_budget"] = ledger.snapshot()
-        self._state["decisions"].append({
+            state["production_budget"] = ledger.snapshot()
+        state["decisions"].append({
             "action": "resolve_ambiguous_step", "step_id": sid, "already_completed": already_completed,
-            "reviewer": reviewer.strip(), "decided_at": _stamp(), "request_id": self._state["pending_dispatch"],
+            "reviewer": reviewer.strip(), "decided_at": _stamp(), "request_id": state["pending_dispatch"],
         })
-        self._state.update(ambiguous_step="", pending_dispatch="", active_step="", stop_reason="", status="ready")
-        self._save()
+        state.update(ambiguous_step="", pending_dispatch="", active_step="", stop_reason="", status="ready")
+        self._save(state)
         return self.state
 
-    def _use_retry(self, sid):
-        retries = self._state["step_retries"]
-        if retries.get(sid, 0) >= self._state["plan"]["limits"]["max_retries_per_step"]:
+    @staticmethod
+    def _use_retry(state, sid):
+        retries = state["step_retries"]
+        if retries.get(sid, 0) >= state["plan"]["limits"]["max_retries_per_step"]:
             return False
         retries[sid] = retries.get(sid, 0) + 1
         return True
 
-    def _tick(self):
+    def _tick(self, state):
         if self._started is not None:
-            self._state["elapsed_seconds"] = self._base_elapsed + max(0.0, self._clock() - self._started)
+            state["elapsed_seconds"] = self._base_elapsed + max(0.0, self._clock() - self._started)
 
     def _notify(self):
         if self._observe:
             self._observe({**self.state, "current_step": self._state["active_step"]})
 
-    def _halt(self, reason, status="stopped"):
-        self._tick()
-        self._state.update(stop_reason=reason, status=status)
-        self._save()
+    def _halt(self, state, reason, status="stopped"):
+        self._tick(state)
+        state.update(stop_reason=reason, status=status)
+        self._save(state)
         self._notify()
         return self.state
 
-    def _preflight(self, *, local=False):
-        state = self._state
+    def _preflight(self, state, *, local=False):
         if not state["plan"]["approved"]:
             return "plan_not_approved"
         if state["ambiguous_step"]:
@@ -433,12 +454,13 @@ class BoundedAgentRunner:
         if (not self._state["active_step"] or self._state["status"] != "running"
                 or ledger.max_requests != limits["max_requests"] or ledger.max_tokens != limits["max_tokens"]):
             raise ValueError("No matching approved pilot budget.")
-        self._tick()
+        state = self.state
+        self._tick(state)
         snap = ledger.snapshot()
-        self._state.update(production_budget=snap, requests_used=snap["requests"],
-                           tokens_used=ledger.max_tokens - snap["remaining_tokens"],
-                           pending_dispatch=request_id)
-        self._save()
+        state.update(production_budget=snap, requests_used=snap["requests"],
+                     tokens_used=ledger.max_tokens - snap["remaining_tokens"],
+                     pending_dispatch=request_id)
+        self._save(state)
         self._notify()
 
     def record_revision(self, draft, findings):
@@ -447,33 +469,68 @@ class BoundedAgentRunner:
             raise ValueError("Only the drafting step can revise a suggestion.")
         if self._state["revision_rounds"] >= self._state["plan"]["limits"]["max_revision_rounds"]:
             raise ValueError("The approved revision limit has been reached.")
-        self._state["revision_rounds"] += 1
-        self._state.setdefault("prior_drafts", []).append(
+        state = self.state
+        state["revision_rounds"] += 1
+        state.setdefault("prior_drafts", []).append(
             {"content": draft, "sha256": sha(draft.encode()), "checks": deepcopy(findings)})
-        self._state["pending_dispatch"] = ""
-        self._tick()
-        self._save()
+        state["pending_dispatch"] = ""
+        self._tick(state)
+        self._save(state)
         self._notify()
 
-    def _commit_step(self, step, res):
-        sid = step["step_id"]
+    @staticmethod
+    def _pending_step(state):
+        steps = state["plan"]["steps"]
+        index = len(state["completed_steps"])
+        result = state["pending_result"]
+        if (not state["plan"]["approved"] or index >= len(steps)
+                or not isinstance(result, dict) or not isinstance(result.get("output"), dict)
+                or not isinstance(result.get("open_questions"), list)
+                or result.get("step_id") != steps[index]["step_id"]
+                or state["active_step"] != result["step_id"] or state["ambiguous_step"]
+                or state["pending_dispatch"] or state["status"] not in {"running", "paused"}
+                or steps[index]["outputs"][0] in state["artifacts"]
+                or ("draft_text" in result and (result["step_id"] != "draft_related_work"
+                                                or not isinstance(result["draft_text"], str)))):
+            raise ValueError("Pending pilot output does not match the approved step.")
+        return steps[index]
+
+    def _commit_step(self, state, step, res):
+        """Journal the reply before publishing its output, without advancing the step."""
         output = deepcopy(res.get("output") or {})
         if not isinstance(output, dict):
             raise ValueError("Invalid step output.")
+        result = {"step_id": step["step_id"], "output": output,
+                  "open_questions": deepcopy(list(res.get("open_questions") or []))}
+        if step["step_id"] == "draft_related_work" and isinstance(res.get("draft_text"), str):
+            result["draft_text"] = res["draft_text"]
+        state["pending_result"] = result
+        self._save(state)
+        self._finish_pending()
+
+    def _finish_pending(self):
+        """Replay only local publication. The executor must never be called for this result."""
+        state = self.state
+        step = self._pending_step(state)
+        result = state.pop("pending_result")
+        sid = step["step_id"]
+        output = result["output"]
         rel = step["outputs"][0]
-        if sid == "draft_related_work" and isinstance(res.get("draft_text"), str):
-            data = res["draft_text"].encode("utf-8")
-            self._state["draft_rel_path"] = rel
+        if "draft_text" in result:
+            data = result["draft_text"].encode("utf-8")
+            state["draft_rel_path"] = rel
             artifact = (rel, data)
         elif rel.endswith(".json"):
             artifact = (rel, json.dumps(output, allow_nan=False, ensure_ascii=False, indent=2).encode("utf-8"))
         else:
             artifact = None
-        self._state["completed_steps"].append(sid)
-        self._state["step_outputs"][sid] = output
-        self._state["open_questions"].extend(deepcopy(res.get("open_questions") or []))
-        self._state.update(pending_dispatch="", active_step="")
-        self._save(artifact=artifact)
+        if artifact:
+            state["artifacts"][rel] = sha(artifact[1])
+        state["completed_steps"].append(sid)
+        state["step_outputs"][sid] = output
+        state["open_questions"].extend(result["open_questions"])
+        state["active_step"] = ""
+        self._save(state, artifact=artifact)
         self._notify()
 
     def run(self, executor, *, on_observe=None, tracked=False):
@@ -485,65 +542,74 @@ class BoundedAgentRunner:
         self._started = self._clock()
         self._base_elapsed = self._state["elapsed_seconds"]
         try:
+            if "pending_result" in self._state:
+                self._finish_pending()
             return self._advance(executor, tracked)
         finally:
+            self._pause_interrupted(self._state)
             self._started = self._observe = None
 
     def _advance(self, executor, tracked):
-        state = self._state
-        limits = state["plan"]["limits"]
-        for step in state["plan"]["steps"]:
+        limits = self._state["plan"]["limits"]
+        for step in self._state["plan"]["steps"]:
             sid = step["step_id"]
-            if sid in state["completed_steps"]:
+            if sid in self._state["completed_steps"]:
                 continue
             while True:
-                self._tick()
+                state = self.state
+                self._tick(state)
                 self.assert_current()
-                reason = self._preflight(local=tracked and sid in {"extract_findings", "local_check"})
+                reason = self._preflight(state, local=tracked and sid in {"extract_findings", "local_check"})
                 if reason:
-                    return self._halt(reason, "paused" if reason in {
+                    return self._halt(state, reason, "paused" if reason in {
                         "plan_not_approved", "user_stopped", "user_paused", "ambiguous_prior_dispatch",
                         "network_unavailable", "daily_quota_exhausted"} else "stopped")
+                rel = step["outputs"][0]
+                if unlinked(self._dir, rel).exists():
+                    raise ValueError(f"File already exists · {rel}. Your edits were preserved.")
                 state.update(status="running", stop_reason="", active_step=sid,
                              pending_dispatch="" if tracked else "unconfirmed")
-                self._save()
+                self._save(state)
                 self._notify()
                 try:
                     res = executor(deepcopy(step), deepcopy(state["step_outputs"]))
                 except Exception:
+                    state = self.state
                     if state["pending_dispatch"]:
                         state["ambiguous_step"] = sid
-                        return self._halt("ambiguous_prior_dispatch", "paused")
-                    self._halt("step_failed")
+                        return self._halt(state, "ambiguous_prior_dispatch", "paused")
+                    self._halt(state, "step_failed")
                     raise
-                self._tick()
+                # A tracked executor may have persisted newer receipts or a revision.
+                state = self.state
+                self._tick(state)
                 if not tracked:
                     state["requests_used"] += _amount(res.get("requests", 0))
                     state["tokens_used"] += _amount(res.get("tokens", 0))
                 outcome = res.get("status")
                 if outcome == "ambiguous_timeout" or res.get("ambiguous") is True:
                     state["ambiguous_step"] = sid
-                    return self._halt(res.get("reason") or "ambiguous_prior_dispatch", "paused")
+                    return self._halt(state, res.get("reason") or "ambiguous_prior_dispatch", "paused")
                 state["pending_dispatch"] = ""
                 if state["elapsed_seconds"] >= limits["max_seconds"]:
-                    return self._halt("time_limit_reached")
+                    return self._halt(state, "time_limit_reached")
                 if state["requests_used"] > limits["max_requests"]:
-                    return self._halt("request_limit_reached")
+                    return self._halt(state, "request_limit_reached")
                 if state["tokens_used"] > limits["max_tokens"]:
-                    return self._halt("token_limit_reached")
+                    return self._halt(state, "token_limit_reached")
                 if outcome == "ok":
-                    self._commit_step(step, res)
+                    self._commit_step(state, step, res)
                     break
                 if outcome == "retryable_error":
-                    if not self._use_retry(sid):
-                        return self._halt("retry_limit_reached")
-                    self._save()
+                    if not self._use_retry(state, sid):
+                        return self._halt(state, "retry_limit_reached")
+                    self._save(state)
                     continue
                 if outcome == "network_error":
-                    return self._halt("network_unavailable", "paused")
+                    return self._halt(state, "network_unavailable", "paused")
                 if outcome in {"paused", "stopped"}:
-                    if res.get("counts_as_retry") and not self._use_retry(sid):
-                        return self._halt("retry_limit_reached")
-                    return self._halt(str(res.get("reason") or "step_failed"), outcome)
-                return self._halt("step_failed")
-        return self._halt("completed_for_review", "awaiting_review")
+                    if res.get("counts_as_retry") and not self._use_retry(state, sid):
+                        return self._halt(state, "retry_limit_reached")
+                    return self._halt(state, str(res.get("reason") or "step_failed"), outcome)
+                return self._halt(state, "step_failed")
+        return self._halt(self.state, "completed_for_review", "awaiting_review")

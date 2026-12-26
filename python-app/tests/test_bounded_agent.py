@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 import sys
 
@@ -11,8 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.bounded_agent import AgentLimits, BoundedAgentRunner, build_pilot_plan
+from core import workspace
+from core.bounded_agent import AGENT_STATE_FILE, AgentLimits, BoundedAgentRunner, build_pilot_plan
 from core.research_project import sha
+from core.run_budget import RunBudget
 
 
 class FakeClock:
@@ -198,8 +201,6 @@ def test_plan_and_state_are_immutable_to_callers_and_untrusted_steps(tmp_path):
 
 
 def test_agent_rejects_changed_plan_and_stale_process(tmp_path):
-    from core.bounded_agent import AGENT_STATE_FILE
-    import json
     plan = _plan()
     first = BoundedAgentRunner(tmp_path, plan)
     other = BoundedAgentRunner(tmp_path, plan)
@@ -265,3 +266,137 @@ def test_retry_and_final_deadline_cannot_be_reset_by_reopening(tmp_path):
         return {"status": "ok", "output": {}}
 
     assert late.run(expire)["stop_reason"] == "time_limit_reached"
+
+
+def _fail_writes(monkeypatch, when):
+    write = workspace.atomic_write
+
+    def interrupted(path, data, **kwargs):
+        if when(path.name, data):
+            raise OSError("injected failure")
+        return write(path, data, **kwargs)
+
+    monkeypatch.setattr(workspace, "atomic_write", interrupted)
+
+
+@pytest.mark.parametrize("decision", ["approve", "retry", "accept"])
+def test_failed_decision_never_unlocks_a_step(tmp_path, monkeypatch, decision):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    if decision != "approve":
+        runner.approve_plan(reviewer="rev")
+        runner.run(lambda *_: {"status": "ambiguous_timeout", "requests": 1})
+    before = runner.state
+    with monkeypatch.context() as fault:
+        _fail_writes(fault, lambda name, data: name == AGENT_STATE_FILE)
+        with pytest.raises(OSError, match="injected"):
+            if decision == "approve":
+                runner.approve_plan(reviewer="rev")
+            else:
+                runner.resolve_ambiguous_step(
+                    already_completed=decision == "accept", reviewer="rev", output={"verified": True})
+    assert runner.state == BoundedAgentRunner(tmp_path, plan).state == before
+    expected = "plan_not_approved" if decision == "approve" else "ambiguous_prior_dispatch"
+    assert runner.run(lambda *_: pytest.fail("uncommitted decision"))["stop_reason"] == expected
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_missing_result_receipt_blocks_automatic_redispatch(tmp_path, monkeypatch, tracked):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    runner.approve_plan(reviewer="rev")
+    ledger = RunBudget(plan["limits"]["max_tokens"], plan["limits"]["max_requests"])
+
+    def dispatch(*_):
+        if tracked:
+            ledger.reserve("request-1", 100, 20)
+            runner.record_budget(ledger, "request-1")
+        return {"status": "ok", "output": {"received": True}}
+
+    with monkeypatch.context() as fault:
+        _fail_writes(fault, lambda name, data: name == AGENT_STATE_FILE and "pending_result" in json.loads(data))
+        with pytest.raises(OSError, match="injected"):
+            runner.run(dispatch, tracked=tracked)
+    assert not (tmp_path / "extracted_findings.json").exists()
+    assert runner.state == BoundedAgentRunner(tmp_path, plan).state
+    assert runner.state["ambiguous_step"] == "extract_findings"
+    if tracked:
+        assert runner.state["production_budget"] == ledger.snapshot()
+    for controller in (runner, None):
+        controller = controller or BoundedAgentRunner(tmp_path, plan)
+        state = controller.run(lambda *_: pytest.fail("duplicate request"), tracked=tracked)
+        assert state["stop_reason"] == "ambiguous_prior_dispatch"
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+@pytest.mark.parametrize("fault_at", ["publish", "checkpoint"])
+def test_reply_survives_publication_and_checkpoint_failure(tmp_path, monkeypatch, reopen, fault_at):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    runner.approve_plan(reviewer="rev")
+    calls = []
+    draft = tmp_path / "draft_related_work.md"
+    text = "## Draft\nĐiểm cần kiểm tra\n"
+
+    def execute(step, prior):
+        calls.append(step["step_id"])
+        return {"status": "ok", "requests": 1, "tokens": 8, "draft_text": text,
+                "output": {"index": len(calls)}, "open_questions": [step["step_id"]]}
+
+    def fail(name, data):
+        if fault_at == "publish":
+            return name == draft.name
+        return name == AGENT_STATE_FILE and "draft_related_work" in json.loads(data)["completed_steps"]
+
+    with monkeypatch.context() as fault:
+        _fail_writes(fault, fail)
+        with pytest.raises(OSError, match="injected"):
+            runner.run(execute)
+    assert draft.exists() == (fault_at == "checkpoint")
+    restored = BoundedAgentRunner(tmp_path, plan)
+    assert restored.state == runner.state
+    assert runner.state["completed_steps"] == ["extract_findings", "build_matrix"]
+    assert runner.state["requests_used"] == 3 and not runner.state["draft_rel_path"]
+    assert "draft_related_work" not in runner.state["step_outputs"]
+    assert draft.name not in runner.state["artifacts"]
+    final = (restored if reopen else runner).run(execute)
+    assert final["status"] == "awaiting_review" and "pending_result" not in final
+    assert calls == final["open_questions"] == [s["step_id"] for s in plan["steps"]]
+    assert final["requests_used"] == 4 and final["tokens_used"] == 32
+    assert final["step_outputs"]["draft_related_work"] == {"index": 3}
+    assert draft.read_bytes() == text.encode()
+    assert final["artifacts"][draft.name] == sha(text.encode())
+    assert BoundedAgentRunner(tmp_path, plan).state == final
+
+
+def test_pending_output_cannot_overwrite_an_external_edit_or_replay_a_changed_journal(tmp_path, monkeypatch):
+    plan = _plan()
+    runner = BoundedAgentRunner(tmp_path, plan)
+    runner.approve_plan(reviewer="rev")
+    target = tmp_path / "extracted_findings.json"
+
+    def edit_during_publication(name, data):
+        if name == target.name:
+            target.write_bytes(b"external edit")
+        return False
+
+    with monkeypatch.context() as fault:
+        _fail_writes(fault, edit_during_publication)
+        with pytest.raises(ValueError, match="preserved"):
+            runner.run(lambda *_: {"status": "ok", "output": {"kept": True}, "requests": 1})
+    for controller in (runner, BoundedAgentRunner(tmp_path, plan)):
+        with pytest.raises(ValueError, match="preserved"):
+            controller.run(lambda *_: pytest.fail("duplicate request"))
+        assert not controller.state["completed_steps"]
+        assert target.read_bytes() == b"external edit"
+    checkpoint = tmp_path / AGENT_STATE_FILE
+    record = json.loads(checkpoint.read_bytes())
+    record["pending_result"]["step_id"] = "build_matrix"
+    checkpoint.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="state changed"):
+        BoundedAgentRunner(tmp_path, plan)
+    record.pop("state_sha256")
+    record["state_sha256"] = sha(record)
+    checkpoint.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="approved step"):
+        BoundedAgentRunner(tmp_path, plan)
