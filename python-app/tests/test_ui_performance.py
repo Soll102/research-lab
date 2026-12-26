@@ -76,13 +76,14 @@ def test_svg_refresh_icon_renders_antialiased_at_device_scale(scale):
 
 
 def test_bundled_fonts_cover_vietnamese_and_have_real_text_weights():
-    assert configure_typography(APP) == FONT_BODY == "IBM Plex Sans"
+    assert configure_typography(APP) == FONT_BODY == "Inter"
     for family in (FONT_BODY, FONT_MONO):
         assert family in QFontDatabase.families()
         font = QRawFont.fromFont(QFont(family, 11))
         vietnamese = "ĐđĂăÂâÊêÔôƠơƯư" + "".join(chr(code) for code in range(0x1EA0, 0x1EFA))
         assert font.isValid() and all(font.supportsCharacter(ord(char)) for char in vietnamese)
-    assert {"Regular", "Medium", "SemiBold", "Bold", "Italic"} <= set(QFontDatabase.styles(FONT_BODY))
+    font = QRawFont.fromFont(QFont(FONT_BODY, 11))
+    assert font.fontTable("fvar")  # Native variable weight range, no simulated bold.
     assert APP.font().weight() == QFont.Normal
 
 
@@ -111,7 +112,8 @@ def test_resolved_theme_has_readable_neutral_text_and_matching_editor(dark):
                   ("accent_ink", ("primary", "primary_hover", "primary_pressed", "accent")),
                   ("ink", ("hover_fill", "selected")),
                   ("disabled", ("disabled_bg",)),
-                  ("secondary", ("sidebar",)),
+                  ("nav_ink", ("sidebar", "nav_active", "nav_hover")),
+                  ("secondary", ("surface", "well")),
                   ("success", ("surface", "selected")),
                   ("warning", ("surface", "selected")),
               )
@@ -141,7 +143,7 @@ def test_neutral_chart_series_remain_distinguishable_in_both_themes():
     theme_stylesheet(True)
 
 
-def test_primary_icon_uses_graphite_primary_text_ink_for_both_preference_values():
+def test_primary_icon_uses_indigo_primary_text_ink_for_both_preference_values():
     from core.ui_icons import VectorIconEngine
     from PySide6.QtGui import QIcon
     engine = VectorIconEngine("download", "accent_ink")
@@ -152,8 +154,7 @@ def test_primary_icon_uses_graphite_primary_text_ink_for_both_preference_values(
     opaque = [(x, y) for y in range(20) for x in range(20)
               if dark.pixelColor(x, y).alpha() > 200]
     assert opaque
-    # The primary fill is brushed brass now; like its label, the icon needs
-    # dark ink (contrast against all primary states is checked above).
+    # Match the light foreground of the primary button in every state.
     expected = QColor(SLATE["accent_ink"])
     for image in (dark, light):
         for x, y in opaque:
@@ -302,7 +303,7 @@ def test_observation_chart_fits_end_ticks_on_1024x576_widget_render():
             assert graph.rect().contains(box)
             assert fm.horizontalAdvance(text) <= box.width()
             # Real Qt rendering must place readable pixels in every tick box.
-            assert any(image.pixelColor(x, y).lightness() > 110
+            assert any(image.pixelColor(x, y).lightness() < 165
                        for x in range(box.left(), box.right() + 1)
                        for y in range(box.top(), box.bottom() + 1))
         assert left > 0 and right < image.width()

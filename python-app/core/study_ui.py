@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import research_project as P, research_results as R, research_workspace as RW, workspace as WS
-from .ui_design import SLATE, configure_labs_tool_scroll
+from .ui_design import FONT_BODY, SLATE, configure_labs_tool_scroll
 from .ui_icons import icon
 
 STAGES = ("Idea", "Research plan", "Experiment", "Analysis", "Writing", "Review & Export")
@@ -252,7 +252,7 @@ class TrialDelegate(QStyledItemDelegate):
 
 
 class GreenLineGraph(QWidget):
-    """Terminal-grade green line on black observation chart (non-neon, matte)."""
+    """Observation series for the current data selection."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -261,7 +261,7 @@ class GreenLineGraph(QWidget):
         self._title = "Observation trajectory"
         self.setMinimumHeight(188)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setAccessibleName("Observation green line chart")
+        self.setAccessibleName("Observation line chart")
 
     def set_series(self, points: list[tuple[str, float]], *, title: str = "", unit: str = ""):
         self._points = list(points)
@@ -272,7 +272,7 @@ class GreenLineGraph(QWidget):
 
     @staticmethod
     def _axis_font():
-        font = QFont("IBM Plex Mono")
+        font = QFont(FONT_BODY)
         font.setPixelSize(13)
         return font
 
@@ -304,11 +304,11 @@ class GreenLineGraph(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         rect = self.rect()
-        bg = QColor(SLATE.get("chart_bg", "#0B0C0E"))
-        grid_c = QColor(SLATE.get("chart_grid", "#1A1D22"))
+        bg = QColor(SLATE["chart_bg"])
+        grid_c = QColor(SLATE["chart_grid"])
         border_c = QColor(SLATE["rule"])
-        line_c = QColor(SLATE.get("chart_line", "#3EB46E"))
-        base_c = QColor(SLATE.get("chart_baseline", "#555C69"))
+        line_c = QColor(SLATE["chart_line"])
+        base_c = QColor(SLATE["chart_baseline"])
         muted_c = QColor(SLATE["muted"])
         ink_c = QColor(SLATE["ink"])
 
@@ -373,7 +373,7 @@ class GreenLineGraph(QWidget):
             y = bottom - ((val - ymin) / span) * plot_h
             coords.append(QPointF(x, y))
 
-        # Subtle flat green fill beneath line (no neon gradient)
+        # Subtle fill beneath the line
         if len(coords) >= 2:
             poly = QPolygonF([QPointF(coords[0].x(), bottom), *coords, QPointF(coords[-1].x(), bottom)])
             painter.setPen(Qt.NoPen)
@@ -1120,7 +1120,9 @@ class StudyDesk(QScrollArea):
             hint = "Export the checked draft or save findings separately." if stage == 5 else "Save your edit before checking the latest version."
         if page is win.labs_setup_scroll:
             hint = "Starting an AI run requires a separate confirmation."
-        self.guidance.setText(hint)
+        # Provide step guidance on demand without repeating the active page.
+        self.forward.setToolTip(hint)
+        self.guidance.setText(hint if page is self.panel or page is win.labs_setup_scroll else "")
 
     def assistant(self):
         from PySide6.QtWidgets import QCheckBox
@@ -1534,8 +1536,8 @@ class StudyDesk(QScrollArea):
             if row["trial_status"] == "succeeded":
                 values.append(Decimal(row["value"]))
         lo, hi = min(values, default=0), max(values, default=0)
-        # Matte graphite-green desaturated heat tiers for dark surface legibility
-        colors = ("#151A17", "#19241E", "#1E2F26", "#233B2E", "#294838", "#305742")
+        # Every tier retains a dark, readable numeric label.
+        colors = ("#F6F5FC", "#EDE9FF", "#E0DAFD", "#D0C9F7", "#BEB4F2", "#ACA0EB")
         width = max(map(len, methods.values()))
         self.matrix.setColumnCount(width + 2)
         self.matrix.setHeaderLabels(["Method"] + [f"Slot {i+1}" for i in range(width)] + ["Median"])
@@ -1562,7 +1564,7 @@ class StudyDesk(QScrollArea):
                 level = int(5 * (number-lo) / (hi-lo)) if lo != hi else 1
                 item.setText(col, str(row["value"]))
                 item.setBackground(col, QColor(colors[level]))
-                item.setForeground(col, QColor("#E6E8EC" if level >= 3 else "#A8B5AD"))
+                item.setForeground(col, QColor(SLATE["strong"]))
             item.setText(width+1, str(median(numbers)) if numbers else "—")
             item.setTextAlignment(width+1, Qt.AlignCenter)
             self.matrix.addTopLevelItem(item)
@@ -1587,7 +1589,7 @@ class StudyDesk(QScrollArea):
         location = " / ".join(f"{k.replace('_', ' ')} {v}" for k, v in source["location"].items())
         approval = "Approved" if row["id"] in self.approved else "Not approved"
         val_txt = f"{row['value']} {row.get('unit') or ''}".strip() if row.get("value") is not None else row.get("trial_status", "")
-        legend = row.get("reason") or "Scale: brighter green indicates a higher value."
+        legend = row.get("reason") or "Scale: deeper indigo indicates a higher value."
         self.detail.setText(
             f"{row['method']}  ·  {val_txt}  ·  Run {row['run_id']}  ·  Trial {row['id']}  ·  {approval}\n"
             f"Source: {source['material_id']} ({location[:140]})  ·  {legend}"

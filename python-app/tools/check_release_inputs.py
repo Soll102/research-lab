@@ -29,7 +29,7 @@ crew_state crew_stats crew_task_validation crew_taxonomy crew_tools crew_usage
 crew_verifier crew_web crew_web_tools discovery_ui draft_formats experiment_batch experiment_batch_ui
 backup experiment_profiles experiment_settings experiment_ui feed_http fixed_regression_handoff free_model_pool_ui
 idea_search idea_search_ui isolated_jobs labs_presenter labs_ui study_ui loading_skeleton local_cache
-manuscript_contract manuscript_reviewer md model_catalog model_gateway model_health model_policy
+manuscript_contract manuscript_reviewer material_review md model_catalog model_gateway model_health model_policy
 news_feeds news_social news_social_ui orchestra_broker
 orchestra_jobs orchestra_ui profile_lock providers research_authoring_ui run_spec
 research_documents research_engines research_export research_figures research_import
@@ -61,6 +61,11 @@ REQUIRED_RELEASE_INPUTS = (
     *(f"core/{name}.py" for name in REQUIRED_CORE_MODULES),
     "core/theme.qss",
     "assets/sources.json",
+    "assets/fonts/Inter.ttf", "assets/fonts/Inter-OFL.txt",
+    "assets/fonts/Montserrat.ttf", "assets/fonts/Montserrat-OFL.txt",
+    "assets/fonts/OpenSans.ttf", "assets/fonts/OpenSans-OFL.txt",
+    "assets/fonts/IBMPlexMono-Regular.ttf", "assets/fonts/IBM-Plex-OFL.txt",
+    "assets/icons/check.svg", "assets/icons/check-inverse.svg", "assets/icons/flask-conical.svg",
     "tools/orchestra_worker/runner.py",
     "tools/orchestra_worker/adapter.py",
     "tools/research_worker/runner.py",

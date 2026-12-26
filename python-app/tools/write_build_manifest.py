@@ -100,6 +100,7 @@ def _bundled_file(relative: str) -> bool:
     if len(parts) == 3 and parts[:2] == ("assets", "fonts"):
         return path.suffix == ".ttf" or path.name in {
             "README.md", "OFL.txt", "IBM-Plex-OFL.txt", "Lato-OFL.txt",
+            "Inter-OFL.txt", "Montserrat-OFL.txt", "OpenSans-OFL.txt",
         }
     if len(parts) == 3 and parts[:2] == ("assets", "icons"):
         return path.suffix == ".svg" or path.name == "LICENSE.txt"

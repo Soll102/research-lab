@@ -1027,7 +1027,6 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
 
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage("Ready.")
         provider, model = storage.get_api_provider(), storage.get_model()
         self.lbl_model = QLabel(
             "OpenRouter: choose a usable model in My pool"
@@ -1068,7 +1067,7 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         # DWM owns the title bar, so it needs a per-window opt-in. Re-applied on
         # every show because winId() changes when the window is re-created.
-        enable_dark_title_bar(self, True)
+        enable_dark_title_bar(self, False)
         super().showEvent(event)
 
     def resizeEvent(self, event):
@@ -1076,6 +1075,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_sidebar_mode", "expanded") == "expanded" and hasattr(self, "main_splitter"):
             target = max(180, min(360, getattr(self, "_sidebar_expanded_width", 220)))
             self.main_splitter.setSizes([target, max(200, self.width() - target)])
+        if hasattr(self, "project_rail"):
+            self._fit_project_rail()
         if hasattr(self, "labs_gate_scroll"):
             self._fit_labs_gate()
 
@@ -1100,32 +1101,36 @@ class MainWindow(QMainWindow):
         return scroll
 
     def _build_project_rail(self):
-        from PySide6.QtWidgets import QToolButton
         from .study_ui import STAGES
         rail = QFrame()
         rail.setObjectName("projectRail")
-        rail.setFixedWidth(106)
         self.rail_buttons = {}
         self._full_workspace = False
         layout = QVBoxLayout(rail)
-        layout.setContentsMargins(0, 10, 0, 10)
-        layout.setSpacing(2)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(4)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(10, 4, 0, 12)
+        brand.addWidget(IconView("flask-conical"))
+        self.rail_title = QLabel(config.APP_DISPLAY_NAME)
+        self.rail_title.setObjectName("railBrand")
+        brand.addWidget(self.rail_title, 1)
+        layout.addLayout(brand)
 
         def add(title, symbol, callback):
-            control = QToolButton()
-            control.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            control.setIcon(icon(symbol, SLATE["secondary"]))
+            control = QPushButton(title.replace("&", "&&"))
+            control.setObjectName("railLink")
+            control.setIcon(icon(symbol, "nav_ink"))
             control.setIconSize(QSize(18, 18))
-            control.setText(title.replace("&", "&&"))
             control.setAccessibleName(title)
+            control.setToolTip(title)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            control.setMaximumHeight(68)
-            control.setMinimumHeight(52)
+            control.setMaximumHeight(42)
             control.clicked.connect(lambda _: callback())
             layout.addWidget(control)
             return control
 
-        add("Home", "flask-conical", self._show_home)
+        add("Home", "leaderboard", self._show_home)
         for stage, (name, symbol) in enumerate(zip(("Overview", *STAGES),
                 ("folder-open", "star", "book-open", "flask-conical", "chart-no-axes-combined",
                  "pencil", "check")), -1):
@@ -1136,6 +1141,19 @@ class MainWindow(QMainWindow):
         add("Workspace", "panel-left-close", self._toggle_workspace)
         rail.hide()
         return rail
+
+    def _fit_project_rail(self):
+        # Keep navigation accessible at low resolutions. Only hide the
+        # captions when the manuscript and inspector need the extra width.
+        compact = self.width() < 1100
+        width = 68 if compact else 218
+        if self.project_rail.width() == width:
+            return
+        self.project_rail.setFixedWidth(width)
+        self.rail_title.setVisible(not compact)
+        for control in self.project_rail.findChildren(QPushButton):
+            label = control.accessibleName().replace("&", "&&")
+            control.setText("" if compact else label)
 
     def _toggle_workspace(self):
         self._full_workspace = not self._full_workspace
@@ -1148,6 +1166,8 @@ class MainWindow(QMainWindow):
         if not project:
             self._full_workspace = False
         show = project and not self._full_workspace and self._sidebar_mode == "expanded"
+        if show:
+            self._fit_project_rail()
         self.project_rail.setVisible(show)
         self.sidebar_scroll.setVisible(not show and self._sidebar_mode != "hidden")
         self.rail_switch.setVisible(project and self._full_workspace)
@@ -1178,7 +1198,7 @@ class MainWindow(QMainWindow):
 
         self.btn_sidebar_compact = QPushButton("")
         self.btn_sidebar_compact.setObjectName("sidebarCtrl")
-        self.btn_sidebar_compact.setIcon(icon("ellipsis"))
+        self.btn_sidebar_compact.setIcon(icon("ellipsis", "nav_ink"))
         self.btn_sidebar_compact.setIconSize(QSize(15, 15))
         self.btn_sidebar_compact.setToolTip("Compact / Expand sidebar")
         self.btn_sidebar_compact.setAccessibleName("Compact sidebar")
@@ -1187,7 +1207,7 @@ class MainWindow(QMainWindow):
 
         self.btn_sidebar_hide = QPushButton("")
         self.btn_sidebar_hide.setObjectName("sidebarCtrl")
-        self.btn_sidebar_hide.setIcon(icon("panel-left-close"))
+        self.btn_sidebar_hide.setIcon(icon("panel-left-close", "nav_ink"))
         self.btn_sidebar_hide.setIconSize(QSize(15, 15))
         self.btn_sidebar_hide.setToolTip("Hide sidebar (Ctrl+B)")
         self.btn_sidebar_hide.setAccessibleName("Hide sidebar")
@@ -1201,10 +1221,10 @@ class MainWindow(QMainWindow):
 
         def add_group(title: str, keys: tuple[str, ...]) -> None:
             v.addSpacing(10)
-            heading = QLabel(title)
-            heading.setObjectName("navGroup")
-            self._sidebar_group_labels.append(heading)
             if title == "DISCOVER":
+                heading = QLabel("Discover")
+                heading.setObjectName("navGroup")
+                self._sidebar_group_labels.append(heading)
                 row = QHBoxLayout()
                 row.addWidget(heading, 1)
                 toggle = self.btn_discover = QPushButton("Show")
@@ -1214,19 +1234,17 @@ class MainWindow(QMainWindow):
                 toggle.toggled.connect(self._sync_discover)
                 row.addWidget(toggle)
                 v.addLayout(row)
-            else:
-                v.addWidget(heading)
             for key in keys:
                 button = QPushButton(self._sidebar_labels[key])
                 button.setCheckable(True)
                 button.setMinimumHeight(36)
                 button.setObjectName("nav")
-                button.setIcon(icon(NAV_ICONS[key]))
+                button.setIcon(icon(NAV_ICONS[key], "nav_ink"))
                 button.setIconSize(QSize(17, 17))
                 button.setToolTip(self._sidebar_labels[key])
                 button.setAccessibleName(self._sidebar_labels[key])
                 if key == "crew":
-                    button.setIcon(icon("folder-open"))
+                    button.setIcon(icon("leaderboard", "nav_ink"))
                     button.clicked.connect(self._show_home)
                 else:
                     button.clicked.connect(lambda _=False, k=key: self._set_page(k))
@@ -1250,6 +1268,7 @@ class MainWindow(QMainWindow):
                 ("files", "Workspace files", "copy", lambda: self._open_labs_destination("files"))):
             link = button(title, target, symbol)
             link.setObjectName("sidebarSubNav")
+            link.setIcon(icon(symbol, "nav_ink"))
             link.setCheckable(True)
             self._sidebar_quick_buttons[key] = link
             qv.addWidget(link)
@@ -1266,6 +1285,7 @@ class MainWindow(QMainWindow):
         qv.addWidget(q_head)
         overview = button("Overview", lambda: self.study.go(-1), "chart-no-axes-combined")
         overview.setObjectName("sidebarSubNav")
+        overview.setIcon(icon("folder-open", "nav_ink"))
         overview.setCheckable(True)
         self._sidebar_quick_buttons["overview"] = overview
         qv.addWidget(overview)
@@ -1286,9 +1306,9 @@ class MainWindow(QMainWindow):
         v.addStretch(1)
         self.btn_sidebar_guide = QPushButton("Quick guide    F1")
         self.btn_sidebar_guide.setObjectName("sidebarSubNav")
-        self.btn_sidebar_guide.setIcon(icon("book-open", "accent"))
+        self.btn_sidebar_guide.setIcon(icon("book-open", "nav_ink"))
         self.btn_sidebar_guide.setAccessibleName("Quick guide · F1")
-        self.btn_sidebar_guide.setToolTip("Hướng dẫn sử dụng / Quick guide (F1)")
+        self.btn_sidebar_guide.setToolTip("Quick guide (F1)")
         self.btn_sidebar_guide.clicked.connect(self._show_labs_guide)
         v.addWidget(self.btn_sidebar_guide)
         add_group("PREFERENCES", ("settings",))
@@ -5352,7 +5372,7 @@ class MainWindow(QMainWindow):
         icon = "✓" if step.ok else "×"
         color = SLATE["success" if step.ok else "error"]
         if getattr(step, "state", "") == "running":
-            icon, color = "·", "#B48A20"
+            icon, color = "·", SLATE["working"]
         elif getattr(step, "state", "") == "paused":
             icon, color = "·", SLATE["muted"]
         line = (f'<span style="color:{color}; font-weight:600">{icon}</span> '

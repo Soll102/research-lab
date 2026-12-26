@@ -80,16 +80,17 @@ class _DiffColors(QSyntaxHighlighter):
             from PySide6.QtGui import QTextCharFormat
             fmt = QTextCharFormat()
             if text.startswith("+"):
-                fmt.setForeground(QColor("#C3D4CA"))
+                fmt.setForeground(QColor("#11654F"))
                 fmt.setBackground(QColor(74, 134, 99, 38))
             else:
-                fmt.setForeground(QColor("#C7B3B3"))
+                fmt.setForeground(QColor("#A72A43"))
                 fmt.setBackground(QColor(154, 98, 98, 36))
             self.setFormat(0, len(text), fmt)
 
 
 def _reader(name):
     reader = QPlainTextEdit()
+    reader.setObjectName("passage")
     reader.setReadOnly(True)
     reader.setMinimumHeight(100)
     reader.setAccessibleName(name)
@@ -591,6 +592,7 @@ class ResearchStudioPanel(QWidget):
         self.w_target_text.setAccessibleName("Original passage")
         rv.addWidget(self.w_target_text)
         self.w_proposed_text = QPlainTextEdit()
+        self.w_proposed_text.setObjectName("passage")
         self.w_proposed_text.setMinimumHeight(90)
         self.w_proposed_text.setAccessibleName("Replacement")
         self.w_proposed_text.setPlaceholderText("Write your replacement here")

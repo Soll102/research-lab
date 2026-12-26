@@ -1,10 +1,12 @@
-"""Shared native UI colors and locally bundled IBM Plex typography."""
+"""Shared native UI colors and locally bundled Indigo typography."""
 from pathlib import Path
 import os
 import re
 import sys
 
-FONT_BODY = "IBM Plex Sans"
+FONT_BODY = "Inter"
+FONT_TITLE = "Montserrat"
+FONT_READING = "Open Sans"
 FONT_MONO = "IBM Plex Mono"
 _FONT_IDS = None
 
@@ -115,9 +117,7 @@ def configure_typography(app):
     if _FONT_IDS is None:
         base = Path(__file__).resolve().parents[1] / "assets/fonts"
         _FONT_IDS = [QFontDatabase.addApplicationFont(str(base / name))
-                     for name in ("IBMPlexSans-Regular.ttf", "IBMPlexSans-Medium.ttf",
-                                  "IBMPlexSans-SemiBold.ttf", "IBMPlexSans-Bold.ttf",
-                                  "IBMPlexSans-Italic.ttf", "IBMPlexMono-Regular.ttf")]
+                     for name in ("Inter.ttf", "Montserrat.ttf", "OpenSans.ttf", "IBMPlexMono-Regular.ttf")]
     families = QFontDatabase.applicationFontFamilies(_FONT_IDS[0]) if _FONT_IDS[0] >= 0 else []
     font = QFont(families[0] if families else "Segoe UI", 10)
     font.setPointSizeF(10.5)
@@ -130,43 +130,29 @@ def configure_typography(app):
     app.setFont(font)
     return font.family()
 
-_GRAPHITE = {
-    # Matte Graphite Studio (Design 03): low-glare obsidian/graphite surfaces,
-    # muted brushed brass accent, desaturated status inks, and green-on-black charts.
-    "canvas": "#111214", "surface": "#16181B", "raised": "#25292F",
-    "rule": "#282B32", "ink": "#E6E8EC", "strong": "#F1F3F6",
-    "muted": "#929AA7", "disabled": "#838A96", "accent": "#BFA274",
-    "accent_hover": "#D1B68B", "accent_ink": "#14120E", "error": "#C78A89",
-    "success": "#5E9677", "working": "#BFA274", "warning": "#9E825E",
-    "sidebar": "#16181B", "well": "#0B0C0E", "selected": "#1D2024",
-    "hover_fill": "#1D2024", "disabled_bg": "#131417", "control_rule": "#697381",
-    "hover_rule": "#86909F", "focus": "#BFA274", "primary_focus": "#433720",
-    "secondary": "#A2A8B4", "primary": "#BFA274", "primary_hover": "#D1B68B",
-    "primary_pressed": "#A88C5F", "chart_input": "#555C69", "chart_output": "#3EB46E",
-    "chart_bg": "#0B0C0E", "chart_grid": "#1A1D22", "chart_line": "#3EB46E",
-    "chart_baseline": "#555C69",
+# Only navigation lives on a dark background. All semantic roles for content
+# (including graphs, tables and dialogs) use the light document surface.
+_INDIGO = {
+    "canvas": "#F5F5F9", "surface": "#FFFFFF", "raised": "#E6E5F2",
+    "rule": "#DCDDE8", "ink": "#222335", "strong": "#17182B",
+    "muted": "#55576F", "disabled": "#62657A", "accent": "#5944BD",
+    "accent_hover": "#49359F", "accent_ink": "#FFFFFF", "error": "#A72A43",
+    "success": "#11654F", "working": "#5944BD", "warning": "#974019",
+    "sidebar": "#202134", "nav_ink": "#E0E1ED", "nav_active": "#40396A",
+    "nav_hover": "#303249", "nav_focus": "#B5A8FF", "nav_muted": "#B7B8CD",
+    "well": "#F8F8FC", "selected": "#EDE9FF", "hover_fill": "#F3F1FC",
+    "disabled_bg": "#EEEEF4", "control_rule": "#7A7D94", "hover_rule": "#746C9B",
+    "focus": "#614BCE", "primary_focus": "#F5F2FF", "secondary": "#474A62",
+    "primary": "#614BCE", "primary_hover": "#513DBD", "primary_pressed": "#403098",
+    "chart_input": "#63718B", "chart_output": "#147969", "chart_bg": "#FFFFFF",
+    "chart_grid": "#E3E3ED", "chart_line": "#5944BD", "chart_baseline": "#878CA1",
 }
-# Labs widgets can be built before Qt loads the application stylesheet.
-SLATE = dict(_GRAPHITE)
-
-# Canonical QSS literals are mapped once to semantic roles.
-# A single substitution avoids replacing a light value a second time when it
-# happens to match another dark token.
-_QSS_COLOR_ROLES = {
-    "#0F1013": "canvas", "#16181C": "surface", "#2E3138": "raised",
-    "#26282E": "rule", "#E8EAED": "ink", "#F2F4F8": "strong",
-    "#A6ACB8": "muted", "#606572": "disabled", "#9B8A6E": "accent",
-    "#B0A184": "accent_hover", "#111214": "accent_ink", "#F09595": "error",
-    "#0B0C0E": "sidebar", "#1E2025": "selected", "#3A3D45": "hover_rule",
-    "#4A4E58": "disabled", "#C7CEDA": "secondary", "#DCE7F5": "strong",
-    "#111216": "well", "#1B1D22": "selected", "#8B909A": "muted",
-    "#D6D1C7": "primary", "#17191C": "accent_ink", "#E2DDD3": "primary_hover",
-}
+SLATE = dict(_INDIGO)
 
 
 def set_theme(dark: bool = True) -> None:
     SLATE.clear()
-    SLATE.update(_GRAPHITE)
+    SLATE.update(_INDIGO)
     from PySide6.QtGui import QColor, QPalette
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
@@ -177,7 +163,7 @@ def set_theme(dark: bool = True) -> None:
                             (QPalette.Text, "ink"),
                             (QPalette.Button, "surface"), (QPalette.ButtonText, "ink"),
                             (QPalette.Highlight, "raised"), (QPalette.HighlightedText, "strong"),
-                            (QPalette.Link, "ink"), (QPalette.LinkVisited, "muted"),
+                            (QPalette.Link, "accent"), (QPalette.LinkVisited, "muted"),
                             (QPalette.PlaceholderText, "muted"),
                             (QPalette.ToolTipBase, "surface"), (QPalette.ToolTipText, "ink")):
             palette.setColor(role, QColor(SLATE[token]))
@@ -189,19 +175,15 @@ def set_theme(dark: bool = True) -> None:
 
 
 def _compile_stylesheet(text: str) -> str:
-    # Reuse the existing Lucide check asset, bundled with the other app icons.
-    check_asset = (Path(__file__).resolve().parents[1] / "assets" / "icons" / "check.svg").as_posix()
-    tokens = {**SLATE, "font_body": FONT_BODY, "font_mono": FONT_MONO, "check_asset": check_asset}
-    def replace(match):
-        value = match.group(0)
-        return tokens[value[1:-1]] if value.startswith("@") else SLATE[_QSS_COLOR_ROLES[value.upper()]]
-    pattern = "@[a-z_]+@|" + "|".join(_QSS_COLOR_ROLES)
-    return re.sub(pattern, replace, text, flags=re.IGNORECASE)
+    check_asset = (Path(__file__).resolve().parents[1] / "assets/icons/check-inverse.svg").as_posix()
+    tokens = {**SLATE, "font_body": FONT_BODY, "font_title": FONT_TITLE,
+              "font_reading": FONT_READING, "font_mono": FONT_MONO, "check_asset": check_asset}
+    return re.sub(r"@([a-z_]+)@", lambda match: tokens[match[1]], text)
 
 
 def theme_stylesheet(dark: bool | None = None) -> str:
-    # Matte Graphite Studio (Design 03) is the active desktop appearance.
-    set_theme(True)
+    # The legacy theme preference does not change the approved desktop design.
+    set_theme(False)
     qss = (Path(__file__).with_name("theme.qss")).read_text(encoding="utf-8")
     return _compile_stylesheet(qss)
 
@@ -227,11 +209,11 @@ QTextEdit#labsQuestion:disabled {{ color: {SLATE['disabled']}; background: {SLAT
 def benchmark_stylesheet() -> str:
     style = f"""
 QWidget#benchmarksPage {{ background: {SLATE['canvas']}; }}
-QLabel#benchHeading {{ color: {SLATE['strong']}; background: transparent; font-size: 22px; font-weight: 700; }}
+QLabel#benchHeading {{ color: {SLATE['strong']}; background: transparent; font-size: 22px; font-family: "{FONT_TITLE}"; font-weight: 440; }}
 QLabel#benchCount {{ color: {SLATE['strong']}; background: transparent; font-size: 13px; }}
 QLabel#benchCaption, QLabel#benchStatus {{ color: {SLATE['muted']}; background: transparent; font-size: 13px; font-weight: 400; }}
 QLabel#benchStatus[state="error"] {{ color: {SLATE['error']}; }}
-QLabel#benchEmptyTitle {{ color: {SLATE['strong']}; background: transparent; font-size: 18px; font-weight: 600; }}
+QLabel#benchEmptyTitle {{ color: {SLATE['strong']}; background: transparent; font-size: 18px; font-weight: 465; }}
 QLineEdit#benchSearch, QComboBox#benchFilter {{
     background: {SLATE['surface']}; color: {SLATE['ink']}; border: 1px solid {SLATE['rule']};
     border-radius: 8px; padding: 8px 12px; min-height: 20px;
@@ -262,7 +244,7 @@ QTableView#benchTable::item:hover {{ background: {SLATE['surface']}; }}
 QHeaderView {{ background: {SLATE['surface']}; }}
 QHeaderView::section {{
     background: {SLATE['surface']}; color: {SLATE['muted']};
-    border: 0; border-bottom: 1px solid {SLATE['rule']}; padding: 12px 8px; font-size: 13px; font-weight: 600;
+    border: 0; border-bottom: 1px solid {SLATE['rule']}; padding: 12px 8px; font-size: 13px; font-weight: 465;
 }}
 QComboBox QAbstractItemView {{
     background: {SLATE['surface']}; color: {SLATE['ink']};

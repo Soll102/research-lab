@@ -723,3 +723,16 @@ Mỗi dòng mới ghi phạm vi, kết quả, phần chưa đạt và bước x�
 | ui39 • `a681f5a` + bảng màu thống nhất | Đạt kiểm tra 5 mẫu × 6 bước ở 1.320 × 820, đổi mẫu bằng phím và chuột ở 960 × 650, xuất bản nháp minh họa. Không lỗi tải, tràn khung, đổ bóng hoặc chuyển màu | Đồng bộ nền trắng, xám và xanh dương cho cả năm mẫu. Đây là bản xem thử cục bộ, chưa áp dụng vào ứng dụng hay đánh giá bản thảo. Tiếp theo chọn bố cục. |
 | ui40a • `1c43b20` + loạt trắng xanh | Lượt đầu dừng khi chờ phần tử trên trang trống do trùng tên biến trình duyệt | Đổi tên hàm dựng thanh đầu trang rồi thử lại. |
 | ui40b • `1c43b20` + loạt trắng xanh sau sửa | 5 mẫu phân tích hiển thị vừa 1.320 × 820, thử chọn lô trên cả 5 mẫu đạt | Đã tạo bản xem thử riêng, giữ lại các mẫu cũ. Chưa thay ứng dụng, chưa chạy nghiên cứu hay đánh giá báo cáo. Tiếp theo chọn bố cục. |
+
+
+## 26/12/2026 · Giao diện Indigo và R1–R5 từ mã nguồn
+
+Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh và ba phông chữ đã chọn. Chỉ thử trên dữ liệu tổng hợp trong hồ sơ cô lập. Các dòng kiểm thử có thể trùng nhau, không cộng dồn. Không gọi nhà cung cấp thật, không duyệt bài hay dựng EXE trong các lượt ngoại tuyến. Chờ nghiệm thu riêng trước khi đóng gói.
+
+| Lượt và nền nguồn kèm sửa tại máy | Phần kiểm tra | Kết quả | Còn thiếu và bước tiếp theo |
+|---|---|---|---|
+| D02 · `2f0fa0e` | Bổ sung yêu cầu màu, font thật và danh sách phụ thuộc | 3 thất bại · mã 1 · 2.6 giây | Đồng bộ phông chữ, bảng màu và danh sách tệp bắt buộc. |
+| D03 · `2f0fa0e` | Vòng đầu bảng màu, font biến thiên và danh sách tệp bắt buộc | 3 đạt · mã 0 · 2.8 giây | Kiểm tra trọng lượng thực tế của chữ và độ tương phản trên Qt. |
+| D04 · `501a30f` | Kiểm tra màu, đồ thị, cỡ chữ, focus, điều hướng dự án và F1 | 2 thất bại, 23 đạt · mã 1 · 10.2 giây | Xem lỗi trên Qt và chỉnh bố cục cửa sổ hẹp. |
+| D06 · `501a30f` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 10.6 giây | Đối chiếu ảnh từng trang, các nút ưu tiên và khả năng đọc khi thu nhỏ. |
+| D05 · `501a30f` | Đo lại tương phản, bàn phím, phông chữ, nhận diện dự án và kiểm kê tài nguyên | 142 đạt · mã 0 · 61.9 giây | Kiểm tra ảnh nhiều cỡ, xử lý trường hợp cắt chữ. |

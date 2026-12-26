@@ -993,7 +993,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertFalse(row.indicator.timer.isActive())
             win._on_crew_step(Step("agent", "Literature Agent", ok=True, node="literature", state="succeeded"))
             self.assertEqual(row.animation.state(), QAbstractAnimation.Stopped)
-            self.assertEqual(row._fill.name().upper(), "#17251E")
+            self.assertEqual(row._fill.name().upper(), "#E6F3EC")
             win._on_gate({"stage": "literature", "summary": "Review selected sources."})
             win._on_crew_done({"status": "stopped", "execution_status": "stopped"})
             self.assertEqual(row.state, "paused")
@@ -1381,7 +1381,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertIn(design["SLATE"]["ink"], design["question_stylesheet"]())
         self.assertEqual(design["SLATE"], ui_design.SLATE)
 
-    def test_matte_graphite_theme_is_the_default(self):
+    def test_indigo_theme_is_the_default(self):
         from PySide6.QtGui import QColor
 
         with patch.object(storage, "get_setting", side_effect=lambda key, default="": default):
@@ -1389,11 +1389,11 @@ class LabsUiTests(unittest.TestCase):
         palette = ui_design.SLATE
         self.assertIn(f"QMainWindow {{ background: {palette['canvas']}; }}", styles)
         self.assertIn(f"color: {palette['ink']}", styles)
-        self.assertLessEqual(QColor(palette["canvas"]).lightness(), 35)
-        self.assertLessEqual(QColor(palette["surface"]).lightness(), 45)
-        self.assertGreaterEqual(QColor(palette["ink"]).lightness(), 200)
-        self.assertEqual(palette["chart_line"], "#3EB46E")
-        self.assertEqual(palette["chart_bg"], "#0B0C0E")
+        self.assertGreaterEqual(QColor(palette["canvas"]).lightness(), 235)
+        self.assertGreaterEqual(QColor(palette["surface"]).lightness(), 245)
+        self.assertLessEqual(QColor(palette["ink"]).lightness(), 55)
+        self.assertEqual(palette["chart_line"], "#5944BD")
+        self.assertEqual(palette["chart_bg"], "#FFFFFF")
         self.assertEqual(ui_design.theme_stylesheet(False), styles)
 
     def test_green_line_graph_and_low_request_limit_saved(self):
@@ -1526,7 +1526,7 @@ class LabsUiTests(unittest.TestCase):
         with self.assertRaisesRegex(RS.RunSpecError, "between 1 and 400"):
             RS.RunLimits(words=3000, requests=0)
 
-        # (3) Run progress AgentRow card fill contrast on dark theme across all states
+        # (3) Run progress AgentRow card fill contrast on light theme across all states
         ink_l = QColor(ui_design.SLATE["ink"]).lightness()
         for state in ("idle", "running", "succeeded", "error", "waiting", "paused"):
             fill, _border = _agent_row_colors(state)
@@ -1534,11 +1534,11 @@ class LabsUiTests(unittest.TestCase):
                                     f"Low contrast on AgentRow state={state}")
         row_widget = AgentRow("Direction")
         row_widget.set_state("paused", "Stopped at Research direction")
-        self.assertLess(row_widget._fill.lightness(), 60)
+        self.assertGreater(row_widget._fill.lightness(), 210)
 
-        # Alternate row palette color must stay dark on dark theme
+        # Alternate row palette color must stay light on light theme
         alt = APP.palette().color(QPalette.AlternateBase)
-        self.assertLess(alt.lightness(), 60)
+        self.assertGreater(alt.lightness(), 210)
 
         win = self.window()
         win._show_home()
@@ -1640,7 +1640,7 @@ class LabsUiTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(len(win.study.trend_graph._points), 6)
         self.assertEqual(win.study.matrix.topLevelItemCount(), 6)
-        self.assertIn("brighter green indicates a higher value", win.study.detail.text())
+        self.assertIn("deeper indigo indicates a higher value", win.study.detail.text())
         self.assertNotIn("Darker blue", win.study.detail.text())
 
         # (4) Advanced tools icon & text alignment in More menu stylesheet
@@ -2364,7 +2364,7 @@ class LabsUiTests(unittest.TestCase):
         self.assertEqual(
             {label.text() for label in sidebar.findChildren(QLabel)
              if label.objectName() == "navGroup"},
-            {"WORKSPACE", "CURRENT PROJECT", "DISCOVER", "PREFERENCES"},
+            {"CURRENT PROJECT", "Discover"},
         )
 
     def test_codex_style_sidebar_compact_hide_reveal_and_studio_shortcuts(self):
@@ -2453,7 +2453,7 @@ class LabsUiTests(unittest.TestCase):
             self.assertTrue(guide.isVisible())
             self.assertEqual(guide.topic.count(), 9)
             guide.topic.setCurrentRow(8)
-            guide.language.click()
+            self.assertEqual(guide.title.text(), "Quick guide")
             self.assertIn("Write from results", guide.lines[0].text())
             self.assertEqual(win.labs_setup.choices.checkedId(), 0)
             guide.go.click()

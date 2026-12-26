@@ -27,7 +27,7 @@ class VectorIconEngine(QIconEngine):
         elif not self.color and (state == QIcon.On or mode == QIcon.Active):
             color = SLATE["accent_hover"]
         if color not in self._renderers:
-            svg = self._svg.replace(b"currentColor", color.encode())
+            svg = self._svg.replace(b"currentColor", color.encode()).replace(b'stroke-width="2"', b'stroke-width="1.6"')
             if self.name == "star-filled":
                 svg = svg.replace(b'fill="none"', ('fill="' + color + '"').encode())
             self._renderers[color] = QSvgRenderer(QByteArray(svg))
@@ -97,10 +97,9 @@ class IconView(QWidget):
         super().__init__(parent)
         self.setObjectName("iconView")
         self._name = name
-        self._icon = icon(name, SLATE["accent"])
+        self._icon = icon(name, "nav_ink")
         self.setFixedSize(20, 20)
 
     def paintEvent(self, event):
-        self._icon = icon(self._name, SLATE["accent"])
         painter = QPainter(self)
         self._icon.paint(painter, self.rect())
