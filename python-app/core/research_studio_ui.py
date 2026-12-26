@@ -1002,6 +1002,9 @@ class ResearchStudioPanel(QWidget):
         bar.addWidget(self.btn_a_approve)
         bar.addWidget(self.btn_a_stop)
         bar.addStretch(1)
+        self.btn_find_papers = QPushButton("Find project papers")
+        self.btn_find_papers.setToolTip("Open a separate literature search for the saved project's question.")
+        bar.addWidget(self.btn_find_papers)
         v.addLayout(bar)
 
         self.a_status = QLabel("No plan created.")

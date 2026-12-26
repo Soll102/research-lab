@@ -569,6 +569,13 @@ QTreeWidget#studyGrid, QListWidget#studyEvents {
   background: @surface@; border: 1px solid @rule@; border-radius: 6px;
   outline: 0; font-size: 13px;
 }
+QTreeWidget#studyGrid::indicator {
+  width: 15px; height: 15px; border: 1px solid @control_rule@;
+  background: @surface@; border-radius: 4px;
+}
+QTreeWidget#studyGrid::indicator:checked {
+  image: url("@check_asset@"); background: @accent@; border-color: @accent@;
+}
 QTreeWidget#studyGrid QHeaderView { background: @well@; }
 QTreeWidget#studyGrid QHeaderView::section {
   background: @well@; border: 0; border-bottom: 1px solid @rule@;

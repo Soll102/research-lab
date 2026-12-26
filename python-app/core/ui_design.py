@@ -84,7 +84,7 @@ def _install_button_focus(app):
             if kind == QEvent.FocusIn:
                 if event.reason() in (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason):
                     return False
-                keyboard = event.reason() != Qt.MouseFocusReason
+                keyboard = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
             else:
                 keyboard = kind == QEvent.KeyPress
             if bool(widget.property("keyboardFocus")) != keyboard:

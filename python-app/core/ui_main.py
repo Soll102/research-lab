@@ -2799,6 +2799,7 @@ class MainWindow(QMainWindow):
         self.labs_studio_panel.rev_ms_path.textChanged.connect(self._sync_studio_shortcuts)
         from .study_ui import StudyDesk, StudyHome
         self.study = StudyDesk(self)
+        self.labs_studio_panel.btn_find_papers.clicked.connect(self.study.open_paper_search)
         self.study_home = StudyHome(self)
         self.labs_tools.addTab(self.study_home, "Home")
         self.labs_tools.addTab(self.study, "Project overview")
@@ -3830,6 +3831,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self._cancel_run_catalog()
+        search = getattr(getattr(self, "study", None), "search_dialog", None)
+        if search is not None:
+            search.reject()
         # Keep QThreads alive until cancellation has saved their current work.
         # In particular a semi-autonomous run can be waiting at a review gate.
         for name in ("_stop_flag", "_crew_stop_flag"):

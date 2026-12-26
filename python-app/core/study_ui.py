@@ -492,6 +492,7 @@ class StudyDesk(QScrollArea):
         self.win = win
         self.panel = win.workspace_panel.research_panel
         self.book = None
+        self.search_dialog = None
         self.stage = -1
         self.runs = []
         self.fields = {}
@@ -534,11 +535,39 @@ class StudyDesk(QScrollArea):
         brief.addWidget(self.brief)
         actions(brief, button("Edit project details", lambda: self.materials(0), "pencil"),
                 button("Project overview", lambda: self.go(-1), "folder-open"))
+        discovery = card(box, "Literature search")
+        discovery.addWidget(label("Find papers for this question. Review the search terms and indexes first, "
+                                  "then choose which results to keep.", "hint"))
+        self.find_papers = button("Find papers", self.open_paper_search, "search", True)
+        actions(discovery, self.find_papers)
         work = card(box, "AI-assisted research")
         work.addWidget(label("You can work locally through the steps on the left. To run the AI workflow, "
                              "review your materials, permissions and limits first.", "hint"))
         actions(work, button("Configure AI run", lambda: self.win._show_labs_tool(self.win.labs_setup_scroll), "play"),
                 button("Review sharing", lambda: self.materials(3), "settings-2"))
+
+    def open_paper_search(self):
+        from .idea_search_ui import PaperSearchDialog
+        if self.search_dialog is not None:
+            self.search_dialog.raise_()
+            return
+        if not self.linked or self.win._workspace_busy():
+            self.win.statusBar().showMessage("Open a saved project and wait for active work to finish.", 8000)
+            return
+        if not self.flush():
+            return
+        try:
+            dialog = PaperSearchDialog(self)
+        except (ValueError, OSError, RuntimeError) as exc:
+            self._error(exc)
+            return
+        self.search_dialog = dialog
+        dialog.finished.connect(self._search_closed)
+        dialog.open()
+
+    def _search_closed(self):
+        self.search_dialog.deleteLater()
+        self.search_dialog = None
 
     def _overview(self, box):
         self.metrics = []
@@ -573,7 +602,7 @@ class StudyDesk(QScrollArea):
         self.recommendation = label("")
         route.addWidget(self.recommendation)
         self.resume = button("Continue", self._continue, "play", True)
-        actions(route, self.resume, button("Research plan", lambda: self.go(1), "pencil"),
+        actions(route, self.resume, button("Find papers", self.open_paper_search, "search"), button("Research plan", lambda: self.go(1), "pencil"),
                 button("Project library", self.library, "folder-open"))
         lower = QHBoxLayout()
         lower.setSpacing(12)
@@ -629,7 +658,7 @@ class StudyDesk(QScrollArea):
         for text, cb, symbol in (
                 ("Add sources", lambda: self.materials(1), "plus"),
                 ("Project library", self.library, "book-open"),
-                ("Find papers", lambda: self.win._set_page("papers"), "search"),
+                ("Find papers", self.open_paper_search, "search"),
                 ("Read a PDF", self.read_pdf, "folder-open")):
             link = button(text, cb, symbol)
             link.setObjectName("projectLink")
@@ -745,6 +774,8 @@ class StudyDesk(QScrollArea):
         self.win.labs_studio_panel.lbl_ws.hide()
 
     def project_changed(self, *_):
+        if self.search_dialog is not None:
+            self.search_dialog.reject()
         self.flush()
         # A hidden page must not expose another project's notes after a workspace switch.
         if self.win.labs_tools.currentWidget() is self:

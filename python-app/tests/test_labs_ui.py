@@ -330,6 +330,103 @@ class LabsUiTests(unittest.TestCase):
             self.assertTrue(win._sidebar_quick_buttons["overview"].isChecked())
             self.assertFalse(FakeCrewWorker.instances)
 
+    def test_idea_search_approved_queries_to_local_reference_and_reopen(self):
+        from core.study_ui import NewStudy
+        from core import idea_search
+        from test_idea_search import response
+        win = self.window()
+        desk = win.study
+        dialog = NewStudy(win, "How to measure urban tree canopy?", route=1)
+        dialog.name.setText("trees")
+        dialog.create.click()
+        desk.go(0)
+        panel = desk.panel
+        with patch.object(idea_search.requests, "get", side_effect=response) as send:
+            desk.find_papers.click()
+            search = desk.search_dialog
+            self.assertTrue(search.isVisible())
+            self.assertIn("canopy", search.queries.toPlainText())
+            self.assertFalse(search.add.isEnabled())
+            search.queries.setPlainText("urban tree canopy")
+            self.assertEqual(send.call_count, 0)
+            search.start.click()
+            deadline = time.monotonic() + 8
+            while search.running and time.monotonic() < deadline:
+                APP.processEvents()
+                time.sleep(.01)
+            self.assertFalse(search.running)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(search.results.topLevelItemCount(), 2)
+            self.assertFalse(search.add.isEnabled())
+            self.assertEqual(panel.materials.rowCount(), 0)
+            search.results.topLevelItem(0).setCheckState(0, Qt.Checked)
+            self.assertTrue(search.open_paper.isEnabled())
+            search.providers["Crossref"].setChecked(False)
+            self.assertFalse(search.add.isEnabled())
+            search.providers["Crossref"].setChecked(True)
+            search.add.click()
+            self.assertIs(win.labs_tools.currentWidget(), panel)
+            self.assertEqual(panel.materials.item(0, 1).text(), "reference")
+            self.assertFalse(panel.project["materials"])
+            panel.save_project()
+            panel.validate_inputs()
+            self.assertEqual(panel.grants.topLevelItemCount(), 0)
+            desk.go(1)
+            desk.open_paper_search()
+            reopened = desk.search_dialog
+            self.assertEqual(reopened.results.topLevelItemCount(), 2)
+            self.assertEqual(send.call_count, 2)
+            self.assertFalse(FakeCrewWorker.instances)
+            reopened.reject()
+
+    def test_paper_search_stops_in_flight_then_resumes_remaining_only(self):
+        from threading import Event
+        from core.study_ui import NewStudy
+        from core import idea_search
+        from test_idea_search import response
+
+        win = self.window()
+        dialog = NewStudy(win, "Urban tree canopy", route=1)
+        dialog.name.setText("stop-search")
+        dialog.create.click()
+        win.labs_more_actions["agent"].trigger()
+        win.labs_studio_panel.btn_find_papers.click()
+        search = win.study.search_dialog
+        search.queries.setPlainText("urban canopy")
+        started, release = Event(), Event()
+
+        def wait_for_stop(url, **kw):
+            started.set()
+            release.wait(5)
+            return response(url, **kw)
+
+        def finish():
+            deadline = time.monotonic() + 8
+            while search.running and time.monotonic() < deadline:
+                APP.processEvents()
+                time.sleep(.01)
+            self.assertFalse(search.running)
+
+        with patch.object(idea_search.requests, "get", side_effect=wait_for_stop) as send:
+            search.start.click()
+            try:
+                self.assertTrue(started.wait(5))
+                search.stop.click()
+            finally:
+                release.set()
+            finish()
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(search.saved["status"], "stopped")
+            self.assertEqual(search.start.text(), "Resume remaining")
+            search.start.click()
+            finish()
+            self.assertEqual(send.call_count, 2)
+            self.assertIn("crossref", send.call_args.args[0])
+            self.assertEqual(search.saved["status"], "partial")
+            self.assertGreater(search.results.topLevelItemCount(), 0)
+            win.study.panel.use_project.setChecked(False)
+            self.assertIsNone(win.study.search_dialog)
+
     def test_study_project_notebook_routes_and_workspace_isolation(self):
         from core.study_ui import NewStudy, Notebook, create_project
         win = self.window()

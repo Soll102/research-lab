@@ -113,6 +113,7 @@ class ConferenceAuthoringPanel(QScrollArea):
         self.assets = QTreeWidget()
         self.assets.setAccessibleName("Generated assets for explicit consent")
         self.assets.setHeaderLabels(["Generated asset", "Hash"])
+        self.assets.setColumnWidth(0, 220)
         self.assets.setMinimumHeight(110)
         self.assets.setMaximumHeight(166)
         layout.addWidget(self.assets)

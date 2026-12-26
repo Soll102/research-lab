@@ -34,8 +34,8 @@ _GUIDE = (
     ("plan", "Research plan", "Lập kế hoạch", "Plan your research", (
         ("Nêu mục tiêu, cách kiểm tra và tiêu chí so sánh. Ghi chú tự lưu theo dự án.",
          "Define an objective, method and comparison criteria. Notes save locally by project."),
-        ("Dùng Add sources để chọn tài liệu hoặc Read a PDF để đọc và ghi chú kèm số trang.",
-         "Use Add sources for project materials or Read a PDF for page notes."),
+        ("Dùng Find papers để duyệt truy vấn, chọn nguồn tìm và chạy. Đánh dấu bài, chọn Add to Materials rồi Save materials. Add sources dùng cho tệp có sẵn.",
+         "Use Find papers to review queries and search indexes. Check papers, choose Add to Materials, then Save materials. Use Add sources for local files."),
         ("Chọn Next để sang thử nghiệm. Dự án tổng quan tài liệu chuyển thẳng sang viết bài.",
          "Choose Next to prepare an experiment. Literature reviews skip directly to writing."),
     )),

@@ -113,7 +113,7 @@ class ProjectSearch:
         self.project_hash = P.sha(project)
         self.workspace_id = run_spec.workspace_identity(base)
         # Adding a checked reference should not hide the search it came from.
-        self.key = P.sha([self.workspace_id, relative, project["project_id"], project["question"]])
+        self.key = P.sha([relative, project["project_id"], project["question"]])
         self.path = f".labs-search/{self.key}.json"
         self._check()
         self._snapshot = self._read()
@@ -135,6 +135,7 @@ class ProjectSearch:
             envelope = P.json_bytes(self._snapshot)
             state = envelope["state"]
             if (envelope["sha256"] != P.sha(state) or state["key"] != self.key
+                    or not self.workspace_id or state["workspace_id"] != self.workspace_id
                     or state["schema"] != 1 or len(state["papers"]) > MAX_PAPERS):
                 raise ValueError
             saved = plan(state["queries"], state["providers"])
@@ -172,7 +173,11 @@ class ProjectSearch:
             if state["status"] not in ("running", "stopped"):
                 return state
         else:
-            state = dict(schema=1, key=self.key, queries=list(approved.queries), providers=list(approved.providers),
+            # Preview is read-only. Establish the same identity used for material
+            # validation on the first approved run, before reserving any step.
+            self.workspace_id = run_spec.initialize_workspace_identity(self.base)
+            state = dict(schema=1, key=self.key, workspace_id=self.workspace_id,
+                         queries=list(approved.queries), providers=list(approved.providers),
                          steps=[], papers=[], status="running", elapsed=0.0)
         start = time.monotonic()
         elapsed = state["elapsed"]

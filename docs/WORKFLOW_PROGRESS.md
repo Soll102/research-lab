@@ -1,5 +1,17 @@
 # Research Lab — kế hoạch và nhật ký chạy
 
+**Hồi quy tích hợp · Lượt 34.** Bản nguồn `1a3fa4f` + giao diện trước tinh chỉnh cuối đạt 193 ca và 50 kiểm tra con trong 347,93 giây. Lượt xem lại ảnh sau tinh chỉnh xác nhận ô chọn rõ hơn, nhãn cột vừa chỗ, nhấp menu Advanced tools → Export and formatting không hiện viền focus. Chưa thử trực tiếp nhà cung cấp, không duyệt bản thảo. Tiếp theo kiểm tra mã đã commit riêng và dựng gói Windows thử có giữ giao diện tại máy.
+
+**Dừng và tiếp tục · Lượt 34.** `1a3fa4f` + bản sửa Qt nguồn đạt 4 ca, 5 kiểm tra con. Đã chặn chọn kết quả cũ sau đổi người nhận, mở được tìm bài từ Agent pilot, dừng khi yêu cầu đang xử lý, tiếp tục phần còn lại không gửi lặp, đóng khi bỏ chọn dự án. Hai lần thử gửi HTTP giả lũy kế trong ca dừng, lần đầu dừng chưa đọc xong, lần hai có kết quả một phần. Chưa chạy API thật. Tiếp theo xem lại ảnh và đối chiếu bản đóng gói.
+
+**Ảnh Qt ngoại tuyến · Lượt 34.** `1a3fa4f` + thay đổi tại máy. Ở cửa sổ 1024 × 576, ba màn hình công cụ cùng hàng, bảng quyền giữ dòng chọn và bỏ nét chấm, menu chỉ còn các công cụ nâng cao. Đã xem thêm Idea và hộp tìm bài trước và sau khi nhận kết quả tổng hợp. Thấy ô chọn bài quá tối, tiêu đề cột tài sản bị cắt và focus tự chuyển có thể làm sáng viền, tiếp theo chỉnh và kiểm tra lại. Chưa đo trên EXE.
+
+**Tích hợp tìm bài · Lượt 34.** `1a3fa4f` + giao diện và mã nhận diện mới đạt 11 ca ngoại tuyến. Qua luồng dự án → duyệt truy vấn → nhận nguồn → thêm tệp tham khảo → lưu, xác thực → mở lại đúng kết quả, không tự cấp quyền hay gửi lại. Tiếp theo chạy hồi quy Labs và kiểm tra màn hình hẹp. Chưa thử máy chủ thật hay gói Windows mới.
+
+**Mở lại kết quả · Lượt 34.** `1a3fa4f` + Qt mới, ca worker đã hoàn tất nhưng còn 1 lỗi mở lại sau khi xác thực tài liệu lần đầu trên workspace chưa có mã nhận diện. Khởi tạo nhận diện lúc duyệt tìm kiếm và kiểm tra lại khi đọc, giữ bước xem trước chỉ đọc. Tiếp theo kiểm tra lại qua xác thực nguồn và đổi workspace. Dữ liệu tổng hợp, chưa có bản thảo được duyệt.
+
+**Qt tìm bài · Lượt 34.** `1a3fa4f` + giao diện tại máy đạt 2 ca và 5 kiểm tra con, 1 ca lỗi do kiểm tra khi worker chưa xong, kèm lỗi dọn tệp tạm đang mở. Tiếp theo xử lý sự kiện Qt và nhường thời gian cho worker, kiểm tra lại trước khi dọn tệp. Không gọi mạng thật hoặc duyệt bản thảo.
+
 **Tầng tìm bài · Lượt 34.** `9e96aa4` + mã mới đạt 98 ca tìm bài/kiểm kê gói và preflight cục bộ. Đã thử giới hạn số nguồn, thời gian, chuyển hướng HTTP, nhánh trùng và lịch sử sai. Ca Qt đầu tiên thất bại do trang Idea chưa có nút mở tìm bài. Tiếp theo nối worker, chọn nguồn và lưu tài liệu cục bộ. Chưa dựng bản mới hay gửi dữ liệu ra ngoài.
 
 ### Lượt 34 · 26/12/2026 · Tìm bài từ ý tưởng
