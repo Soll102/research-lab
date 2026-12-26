@@ -31,7 +31,7 @@ _GUIDE = (
     ("plan", "Research plan", "Plan your research", (
         'Define an objective, method and comparison criteria. Notes save locally by project.',
         'Use Find papers to review queries and search indexes. Check papers, choose Add to Materials, then Save materials. Use Add sources for local files.',
-        'Choose Next to prepare an experiment. Literature reviews skip directly to writing.',
+        'Choose Draft related work to compare sources, or Next to continue. Literature reviews skip the experiment steps.',
     )),
     ("experiment", "Experiment", "Run an experiment", (
         'Review the method. Use Experiment tools to check code and inputs before execution.',
@@ -41,7 +41,7 @@ _GUIDE = (
     ("analysis", "Analysis", "Analyse results", (
         'Compare like metrics and units. Select a trial to inspect its source or failure reason.',
         'Use Review observations to approve results. Sharing permissions are separate.',
-        'Record findings and limitations. The first visit to Writing creates an outline from local notes.',
+        'Add the approved table to notes before opening Writing. If you already have a draft, choose Compare approved table in Writing to update it.',
     )),
     ("writer", "Writing", "Revise a draft", (
         'Open a passage from Reviewer in Writing. Check the manuscript path and version.',
@@ -49,9 +49,9 @@ _GUIDE = (
         'Recheck the new version. Earlier decisions apply only to the version you reviewed.',
     )),
     ("reviewer", "Reviewer", "Check a manuscript", (
-        'Choose a Markdown or plain text manuscript and confirm which version you want to check.',
+        'Open a text draft or a PDF with selectable text. Confirm the version. PDFs are read-only.',
         'Add Evidence files in citation order. The first file corresponds to [1]. Missing sources limit verification.',
-        'Select Check locally, then choose a finding to inspect the claim and evidence. This step uses no model.',
+        'Select Check locally and inspect the evidence for each finding. Export the checked draft or save findings separately. Neither action approves the paper.',
     )),
     ("runs", "Saved runs", "Resume your work", (
         'Filter Saved runs by project. Select a run and read its status before opening it.',
@@ -67,6 +67,16 @@ _GUIDE = (
         'In Configure AI run, select Write from results. Enter your question and open Review materials.',
         'Add your results, inspect and approve the observations. Save the project and check provider permissions.',
         'Choose Use this project and return to Configure AI run. Confirm the project name before selecting Start writing.',
+    )),
+    ("agent", "Agent pilot", "Draft related work", (
+        'In Research plan, choose Draft related work. Check the question and select up to ten distinct sources in citation order. Local extracts uses no model.',
+        'Preview and approve the plan, then select Run. AI synthesis requires a separate confirmation of what will be sent. Use Saved to reopen a paused plan.',
+        'Inspect Evidence and Draft. Open in Reviewer checks the separate draft. Propose in Writing shows a comparison. Only Accept creates a new version.',
+    )),
+    ("rerun", "Selective rerun", "Repeat part of a run", (
+        'Choose a saved run and describe what changed. Review the saved draft keeps the text intact. Rewrite and review generates a new draft.',
+        'Select Preview. Check which steps will be repeated, the permissions and the remaining budget. Earlier requests still count.',
+        'Confirm only if the scope is correct. For a new passage, use Writing and Recheck. Changed measurements must be approved again in Analysis.',
     )),
 )
 

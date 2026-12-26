@@ -3564,7 +3564,7 @@ class MainWindow(QMainWindow):
         if self.labs_work_area.currentWidget() is self.labs_results_panel or page is self.labs_runs_page:
             key = "runs"
         elif page is self.labs_studio_panel:
-            key = "writer" if page.tabs.currentIndex() == 1 else "reviewer"
+            key = ("reviewer", "writer", "rerun", "agent")[page.tabs.currentIndex()]
         elif (page in (self.workspace_panel.research_panel, self.labs_projects_panel)
               or (page is self.labs_setup_scroll and self.labs_setup.choices.checkedId() == 1)):
             key = "materials"
@@ -3585,6 +3585,13 @@ class MainWindow(QMainWindow):
             self.labs_setup_scroll.verticalScrollBar().setValue(0)
         elif key in ("reviewer", "writer"):
             self.study.go(4 if key == "writer" else 5)
+        elif key in ("agent", "rerun"):
+            studio = self.labs_studio_panel
+            if (key == "agent" and self.study.linked and not studio._agent_plan
+                    and not studio.a_sources.text().strip() and not self._workspace_busy()):
+                self.study.open_project_pilot()
+            else:
+                self._open_labs_studio_tab(3 if key == "agent" else 2)
         elif key == "runs":
             self._show_labs_tool(self.labs_runs_page)
 

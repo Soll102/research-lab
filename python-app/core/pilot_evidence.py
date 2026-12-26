@@ -119,7 +119,7 @@ def local_draft(evidence):
     for i, src in enumerate(evidence["sources"], 1):
         entry = next(item for item in evidence["excerpts"] if item["source_id"] == src["source_id"])
         location = f"page {entry['page']}" if entry["page"] else f"line {entry['line']}"
-        lines.extend([f"Source [{i}] · {location}", "", "> " + entry["quote"], ""])
+        lines.extend([f"Source [{i}] · {location}", "> " + entry["quote"], ""])
     return "\n".join(lines)
 
 

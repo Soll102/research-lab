@@ -2612,7 +2612,7 @@ class LabsUiTests(unittest.TestCase):
             APP.processEvents()
             guide = win.labs_guide
             self.assertTrue(guide.isVisible())
-            self.assertEqual(guide.topic.count(), 9)
+            self.assertEqual(guide.topic.count(), 11)
             guide.topic.setCurrentRow(8)
             self.assertEqual(guide.title.text(), "Quick guide")
             self.assertIn("Write from results", guide.lines[0].text())
@@ -2630,6 +2630,13 @@ class LabsUiTests(unittest.TestCase):
             guide.topic.setCurrentRow(4)
             guide.go.click()
             self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), 1)
+            for key, index, topic in (("agent", 3, "Draft related work"), ("rerun", 2, "Repeat part of a run")):
+                win.labs_more_actions[key].trigger()
+                win.btn_sidebar_guide.click()
+                self.assertEqual(guide.topic.currentItem().text(), topic)
+                guide.go.click()
+                self.assertEqual(win.labs_studio_panel.tabs.currentIndex(), index)
+                self.assertIsNone(win.labs_studio_panel.tasks.worker)
             start.assert_not_called()
 
     def test_question_stays_inside_narrow_setup_viewport(self):

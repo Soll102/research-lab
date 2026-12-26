@@ -287,6 +287,15 @@ def check_locally(
         end = cand["end"]
         line = _line_number(text, start)
         cites = _extract_cite_numbers(claim)
+        # In an exact reading-note excerpt, bracketed numbers inside the quote
+        # refer to the paper's own bibliography. Require a literal source match.
+        excerpt = re.fullmatch(r"Source \[(\d{1,2})\] · (?:line|page) \d+\n> (.+)", claim)
+        if excerpt:
+            source = by_cite_idx.get(int(excerpt[1]))
+            if source and excerpt[2] in source.text:
+                cites = [source.citation_index]
+            else:
+                excerpt = None
         measurements = _extract_measurements(claim)
         fid = f"L{idx:03d}"
 
@@ -442,7 +451,7 @@ def check_locally(
         # 3. Non-measurement claim: mark whether a valid citation links it or it remains unverified.
         if cites:
             linked_ids = tuple(by_cite_idx[c].source_id for c in dict.fromkeys(cites))
-            literal = _CITE_RE.sub("", claim).strip(" \n\t.,;:!?")
+            literal = excerpt[2] if excerpt else _CITE_RE.sub("", claim).strip(" \n\t.,;:!?")
             locations = [CHECKS.literal_hits(by_cite_idx[c], literal) for c in dict.fromkeys(cites)]
             ambiguous = any(len(hits) > 1 for hits in locations)
             findings.append(

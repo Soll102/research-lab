@@ -351,6 +351,9 @@ def test_saved_evidence_survives_edits_undo_and_stale_reopen(tmp_path, selected)
     panel.open_latest_review("main.md")
     assert panel._review_report["version_id"] == "v4"
     assert len(panel._review_report["sources"]) == 3
+    linked = next(f for f in panel._review_report["findings"] if quote in f["claim"])
+    assert list(linked["source_ids"]) == ["S2"]
+    assert linked["source_quotes"][0]["line"] == 1
     (tmp_path / PATHS[0]).write_text("A new version.")
     panel.open_latest_review("main.md")
     assert not panel._review_report and "changed" in panel.rev_status.text()

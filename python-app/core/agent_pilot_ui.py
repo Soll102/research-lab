@@ -11,13 +11,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
-    QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
+    QScrollArea, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from . import agent_pilot as pilot, bounded_agent as agent
 from .research_project import read_bytes, unlinked
 from .run_coordinator import RunCoordinator
-from .ui_design import SLATE
+from .ui_design import SLATE, configure_labs_tool_scroll
 
 ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError, csv.Error)
 REASONS = {
@@ -155,7 +155,11 @@ class PilotUi:
 
     def _build_agent_tab(self):
         page = QWidget()
-        layout = QVBoxLayout(page)
+        panel = QVBoxLayout(page)
+        panel.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        body = QWidget()
+        layout = QVBoxLayout(body)
         layout.setSpacing(8)
         self._pilot_pause = Event()
         self._pilot_running = False
@@ -267,7 +271,10 @@ class PilotUi:
             action.addWidget(btn)
         for btn in (self.btn_a_plan, self.btn_a_approve, self.btn_a_run, self.btn_a_reviewer):
             btn.setObjectName("primary")
-        layout.addLayout(action)
+        configure_labs_tool_scroll(scroll, body, "Agent pilot")
+        panel.addWidget(scroll, 1)
+        action.setContentsMargins(10, 0, 10, 6)
+        panel.addLayout(action)
 
         for field in (self.a_goal, self.a_sources, self.a_reviewer):
             field.textChanged.connect(self._clear_plan)
@@ -432,8 +439,9 @@ class PilotUi:
             message = "Ready to run"
         elif status == "awaiting_review":
             info = outputs["local_check"]
-            message = (f"Ready for review   ·   {info['issues_count']} local issues"
-                       f"   ·   {len(state['open_questions'])} open questions")
+            issues, questions = info["issues_count"], len(state["open_questions"])
+            message = (f"Ready for review   ·   {issues} local issue{'s' if issues != 1 else ''}"
+                       f"   ·   {questions} open question{'s' if questions != 1 else ''}")
             path, _, draft = pilot.review_files(self._base, self._agent_runner)
             self.a_draft.setPlainText(draft)
             self.a_draft.setToolTip(path)

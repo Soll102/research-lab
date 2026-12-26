@@ -233,10 +233,11 @@ class ResearchStudioPanel(PilotUi, QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setDrawBase(False)
         for title, build in (("Reviewer", self._build_review_tab), ("Writing", self._build_writing_tab),
-                             ("Selective rerun", self._build_rerun_tab), ("Agent pilot", self._build_agent_tab)):
+                             ("Selective rerun", self._build_rerun_tab)):
             scroll = QScrollArea()
             configure_labs_tool_scroll(scroll, build(), title)
             self.tabs.addTab(scroll, title)
+        self.tabs.addTab(self._build_agent_tab(), "Agent pilot")
         corner = QWidget()
         controls = QHBoxLayout(corner)
         controls.setContentsMargins(0, 0, 0, 0)
@@ -905,10 +906,8 @@ class ResearchStudioPanel(PilotUi, QWidget):
         self._diff_colors = _DiffColors(self.w_diff.document())
         self.w_diff.setPlaceholderText("Compare to see changes in numbers, units, citations and claims.")
         rv.addWidget(self.w_diff, 1)
-        decisions = QHBoxLayout()
-        decisions.addWidget(self.btn_w_accept)
-        decisions.addWidget(self.btn_w_reject)
-        rv.addLayout(decisions)
+        edit_bar.addWidget(self.btn_w_reject)
+        edit_bar.addWidget(self.btn_w_accept)
         right.setMinimumWidth(290)
         split.setSizes([740, 340])
         split.setStretchFactor(0, 1)
@@ -1198,6 +1197,8 @@ class ResearchStudioPanel(PilotUi, QWidget):
 
     def _show_proposal(self, prop, diff):
         self._active_proposal = prop
+        self.w_reason.setCursorPosition(0)
+        self.w_reason.setToolTip(prop.reason)
         self._show_diff(diff)
         self.btn_w_pending.hide()
         self.btn_w_accept.show()
