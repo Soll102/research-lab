@@ -765,3 +765,5 @@ Giữ R0 đã được chủ dự án duyệt. Áp dụng mẫu D tiếng Anh v�
 | R303 · `b8384e5` | Năm kiểu gợi ý trên một đoạn, mở lại đề xuất, chấp nhận, hoàn tác, kiểm tra bản thảo gốc và lượt gửi mô phỏng | 39 đạt · mã 0 · 12.5 giây | Hoàn thiện xuất LaTeX và BibTeX có xác thực trích dẫn trên bản chọn. |
 | R304 · `b51e979` | LaTeX, BibTeX, RIS, đúng phiên bản, loại mục không trích dẫn, chống thay tệp trước khi lưu và luồng Qt | 58 đạt · mã 0 · 14.0 giây | Kiểm tra bố cục thật và các giới hạn định dạng trước R4. |
 | D13 · `b51e979` | Hiển thị Qt tại 3 kích thước với dữ liệu tổng hợp | Đạt · mã 0 · 8.1 giây | Đối chiếu màn hình Writing, Reviewer, Projects trên Qt sau khi hợp nhất lệnh xuất. |
+| R401 · `68ee540` | Duyệt lại khi reviewer đề nghị sửa, sử dụng mặc định của bộ điều phối như lúc mở lại | 1 thất bại · mã 1 · 3.0 giây | Khóa luồng chỉ duyệt qua mọi lần tiếp tục và giữ nguyên bài trước khi gắn nút chạy. |
+| R402 · `68ee540` | Kiểm tra đồ thị sau khi khóa nhánh viết lại và tách quyết định cuối của từng lần duyệt | 23 đạt · mã 0 · 7.6 giây | Xác nhận biên nhận chi phí, quyền và phiên bản trước khi mở lại lượt gửi. |

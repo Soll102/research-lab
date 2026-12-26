@@ -2362,7 +2362,12 @@ def _gate_subject(crew, stage: str, ctx: dict) -> dict:
     if stage == "plan":
         return {**common, "roadmap": ctx.get("roadmap"), "protocol": ctx.get("research_protocol"),
                 "proposal": crew.proposal, "inputs": crew.local_inputs, "allow_run": crew.allow_run}
-    return {**common, "report": crew.report or "", "readiness": ctx.get("readiness")}
+    subject = {**common, "report": crew.report or "", "readiness": ctx.get("readiness")}
+    # A fresh assessment requires a fresh decision even on byte-identical text.
+    attempt = getattr(crew, "_progress", {}).get("retry_archive")
+    if attempt:
+        subject["retry_archive"] = attempt
+    return subject
 
 
 def _gate_approved(crew, stage: str, ctx: dict) -> bool:
@@ -2499,6 +2504,15 @@ def run_graph(crew, max_revise: int | None = None) -> dict:
     if progress.get("graph_signature") and progress["graph_signature"] != signature:
         raise C.CrewError("Saved DAG differs from this workflow; start a new run")
     completed_nodes = set(progress.get("completed_nodes") or [])
+    if progress.get("retry_from") == "reviewer":
+        # This boundary survives a pause and an ordinary resume. The review
+        # may recommend revisions but must never execute them.
+        if (progress.get("revision_pending") == "writer"
+                or progress.get("base_report_sha256") != PROTOCOL.digest(crew.report)
+                or any(n.name != "reviewer" and n.name not in completed_nodes for n in nodes)):
+            raise C.CrewError("The review scope changed. Check the saved draft before restarting.")
+        _check_reviewed_draft(crew, "quality")
+        max_revise = 0
     if getattr(crew, "review_only", False):
         if (not CS.final_review_only(restored) or progress.get("graph_signature") != signature
                 or completed_layer != len(layers) - 1 or any(n.name not in completed_nodes for n in nodes)):

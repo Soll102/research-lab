@@ -305,7 +305,11 @@ def test_review_retry_preserves_current_article_experiment_and_prior_adverse_cyc
     assert (archive/"peer_review.json").read_bytes() == prior
     assert (archive/"08_report.md").read_bytes() == originals["08_report.md"]
     assert CS.read_json(archive,"context/checkpoint.json")["progress"]["revise_rounds"] == 3
-    G.run_graph(retried,max_revise=0)
+    # The GUI and a later ordinary resume use the graph's default number of
+    # revisions. A review-only retry must remain read-only across both paths.
+    monkeypatch.setattr(G, "_defer_revision", lambda *a, **k: False)
+    monkeypatch.setattr(G, "_revision_node", lambda *a: pytest.fail("Review rewrote the draft"))
+    G.run_graph(retried)
     assert calls == ["reviewer"]
     assert all((old.dir/name).read_bytes()==data for name,data in originals.items())
 
@@ -362,3 +366,30 @@ def test_small_allowance_is_only_valid_for_verified_report_resume(tmp_path, monk
     for node in ("writer", "reviewer"):
         rejected(small + resume + ["--retry-from", node], 20)
     assert not (old.dir / "context/retries").exists()
+
+
+def test_review_retry_requires_a_fresh_quality_decision_on_the_same_article(tmp_path):
+    old, _ = reviewed_attempt(tmp_path)
+    ctx = CS.read_json(old.dir, "context/checkpoint.json")["context"]
+    before = P.digest(G._gate_subject(old, "quality", ctx))
+    ctx["human_decisions"] = [{"stage": "quality", "decision": "approved", "subject_sha256": before}]
+    assert G._gate_approved(old, "quality", ctx)
+    CS.checkpoint(old, ctx)
+    retried = CS.retry_from(old.dir, "reviewer", "offline")
+    assert retried.report == old.report
+    assert not G._gate_approved(retried, "quality", retried._graph_context)
+    assert retried._graph_context["human_decisions"] == ctx["human_decisions"]
+    current = P.digest(G._gate_subject(retried, "quality", retried._graph_context))
+    retried._graph_context["human_decisions"].append(
+        {"stage": "quality", "decision": "approved", "subject_sha256": current})
+    assert G._gate_approved(retried, "quality", retried._graph_context)
+
+
+def test_reviewer_retry_may_not_restart_the_writer_on_resume(tmp_path):
+    old, _ = reviewed_attempt(tmp_path)
+    retried = CS.retry_from(old.dir, "reviewer", "offline")
+    CS.checkpoint(retried, retried._graph_context, revision_pending="writer")
+    reopened = CS.resume(old.dir, "offline")
+    with pytest.raises(Exception, match="review scope changed"):
+        G.run_graph(reopened)
+    assert (old.dir / "08_report.md").read_text(encoding="utf-8") == old.report
